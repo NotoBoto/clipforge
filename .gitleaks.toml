@@ -1,0 +1,35 @@
+# gitleaks configuration for ClipForge.
+# Default rules plus project-specific ones. See docs/INVARIANTS.md, "Секреты".
+title = "clipforge"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "oauth-client-secret"
+description = "OAuth client secret (Twitch, TikTok) next to a client_secret key"
+regex = '''(?i)client[_-]?secret["'\s:=]{1,6}["']?([0-9A-Za-z_-]{20,64})\b'''
+secretGroup = 1
+keywords = ["client_secret", "clientsecret", "client-secret"]
+
+[[rules.allowlists]]
+description = "Placeholders in examples"
+regexes = ['''(?i)^(your|example|placeholder|changeme|xxx)''']
+
+[[rules]]
+id = "twitch-oauth-token"
+description = "Twitch chat OAuth token"
+regex = '''\boauth:([0-9a-z]{30})\b'''
+secretGroup = 1
+keywords = ["oauth:"]
+
+[[rules]]
+id = "access-or-refresh-token"
+description = "Access or refresh token value next to its key"
+regex = '''(?i)\b(access|refresh)[_-]?token["'\s:=]{1,6}["']?([0-9A-Za-z._~+/-]{24,})'''
+secretGroup = 2
+keywords = ["access_token", "refresh_token", "accesstoken", "refreshtoken"]
+
+[[rules.allowlists]]
+description = "Placeholders in examples"
+regexes = ['''(?i)^(your|example|placeholder|changeme|xxx)''']

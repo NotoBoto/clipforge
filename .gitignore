@@ -1,0 +1,77 @@
+# ── Secrets: never commit ─────────────────────────────────────────────
+# They live in %CLIPFORGE_SECRETS% outside the repository; these names catch a copy
+# that landed in a worktree by mistake.
+secrets/
+**/twitch.json
+**/tiktok.json
+**/accounts.json
+*.pem
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+!.env.example
+
+# ── Personal data and media: databases, logs, streams, clips ──────────
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+logs/
+data/
+recordings/
+clips/
+exports/
+*.mp4
+*.mkv
+*.ts
+*.m4a
+*.wav
+# Small test media lives only under test-media/ and is added on purpose.
+!/test-media/**
+
+# ── AI models ─────────────────────────────────────────────────────────
+models/
+*.onnx
+*.gguf
+*.ggml
+*.pt
+*.safetensors
+
+# ── .NET ──────────────────────────────────────────────────────────────
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+publish/
+
+# ── Python ────────────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# ── Node ──────────────────────────────────────────────────────────────
+node_modules/
+dist/
+
+# ── IDE / OS ──────────────────────────────────────────────────────────
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Claude Code: local settings ───────────────────────────────────────
+.claude/settings.local.json
+.claude/worktrees/
