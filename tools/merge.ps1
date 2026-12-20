@@ -1,5 +1,6 @@
 # Squash-merges a pull request by plan/README.md, step 7, and nothing else.
-# Checks: PR open, not a draft, base main, required checks, "PR rules" and "Changes" green.
+# Checks: PR open, not a draft, base main, no check failing or running,
+# "PR rules", "Changes" and "Secrets scan (gitleaks)" green.
 # Message: "<title> (#N)" and the PR's "## Summary" section, attribution trailers removed.
 # Review is NOT checked here: the session merges only after its review is done.
 # Usage: powershell -File tools\merge.ps1 <PR number>
@@ -20,12 +21,18 @@ if ($pr.state -ne 'OPEN') { Stop-Merge "PR #$Number is $($pr.state)" }
 if ($pr.isDraft) { Stop-Merge "PR #$Number is a draft" }
 if ($pr.baseRefName -ne 'main') { Stop-Merge "PR #$Number targets $($pr.baseRefName), not main" }
 
-gh pr checks $Number --required | Out-Host
-if ($LASTEXITCODE -ne 0) { Stop-Merge 'required checks are not all green (exit 8 = still running)' }
-# "Changes" decides which CI jobs are skipped (a skipped required check counts as passed),
-# so it must have passed itself: a run cancelled during it leaves everything skipped.
-$checks = gh pr checks $Number --json name,bucket | ConvertFrom-Json
-foreach ($name in 'PR rules', 'Changes') {
+# No branch protection here (private repository on the free GitHub plan), so GitHub has no
+# "required" checks: the script itself demands that no check is failing, cancelled or running
+# and that the three named ones are green. A skipped CI job counts as passed, which is why
+# "Changes" (it decides what is skipped) must have passed itself.
+$checks = @(gh pr checks $Number --json name,bucket | ConvertFrom-Json)
+if ($checks.Count -eq 0) { Stop-Merge 'no checks reported yet' }
+$checks | ForEach-Object { '{0,-10} {1}' -f $_.bucket, $_.name } | Out-Host
+$notGreen = @($checks | Where-Object { $_.bucket -notin 'pass', 'skipping' })
+if ($notGreen.Count -gt 0) {
+  Stop-Merge "checks not green: $(($notGreen | ForEach-Object { "$($_.name) ($($_.bucket))" }) -join ', ')"
+}
+foreach ($name in 'PR rules', 'Changes', 'Secrets scan (gitleaks)') {
   $found = @($checks | Where-Object { $_.name -eq $name })
   if ($found.Count -eq 0 -or ($found | Where-Object { $_.bucket -ne 'pass' })) {
     Stop-Merge "'$name' check is missing or not green"
@@ -44,9 +51,9 @@ if ($subject -match $attribution -or $summary -match $attribution) {
 $bodyFile = Join-Path ([IO.Path]::GetTempPath()) "clipforge-merge-$Number.txt"
 [IO.File]::WriteAllText($bodyFile, $summary + "`n", (New-Object Text.UTF8Encoding $false))
 try {
-  gh pr merge $Number --squash --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
+  gh pr merge $Number --squash --delete-branch --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
   if ($LASTEXITCODE -ne 0) { Stop-Merge 'gh pr merge failed (head changed or merge blocked)' }
 } finally {
   Remove-Item $bodyFile -ErrorAction SilentlyContinue
 }
-Write-Host "merge: PR #$Number merged; the repository setting deletes the branch. Next: step 8 (tools\cleanup.ps1)." -ForegroundColor Green
+Write-Host "merge: PR #$Number merged, remote branch deleted. Next: step 8 (tools\cleanup.ps1)." -ForegroundColor Green
