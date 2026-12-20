@@ -32,6 +32,8 @@ if ($head -ne $pr.headRefOid) {
 Write-Host "cleanup: PR #$($pr.number) merged, nothing unsaved." -ForegroundColor Green
 if ($top -match '[\\/]\.claude[\\/]worktrees[\\/]') {
   Write-Host 'This worktree belongs to the app: archiving the session removes it.'
+  Write-Host 'If the local branch is still there afterwards:'
+  Write-Host "  git -C `"$mainDir`" branch -D $branch"
 } else {
   Write-Host 'From another folder:'
   Write-Host "  git -C `"$mainDir`" worktree remove `"$top`""

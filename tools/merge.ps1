@@ -17,7 +17,7 @@ function Stop-Merge([string]$Message) {
   exit 1
 }
 
-$pr = gh pr view $Number --json state,isDraft,headRefOid,headRefName,isCrossRepository,title,body,baseRefName | ConvertFrom-Json
+$pr = gh pr view $Number --json state,isDraft,headRefOid,headRefName,isCrossRepository,title,body,baseRefName,url | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $pr) { Stop-Merge "gh pr view $Number failed" }
 if ($pr.state -ne 'OPEN') { Stop-Merge "PR #$Number is $($pr.state)" }
 if ($pr.isDraft) { Stop-Merge "PR #$Number is a draft" }
@@ -61,7 +61,9 @@ try {
   # No --delete-branch: besides the remote branch it deletes the local one, and when that
   # branch is checked out in another linked worktree gh first runs "git worktree remove" on
   # it (gh 2.102, pkg/cmd/pr/merge/merge.go, deleteLocalBranch) - another session's folder.
-  gh pr merge $Number --squash --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
+  # The flag is spelled out as false so that gh never asks "Delete the branch locally?"
+  # (it does in a terminal when the PR turns out to be merged already).
+  gh pr merge $Number --squash --delete-branch=false --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
   if ($LASTEXITCODE -ne 0) { Stop-Merge 'gh pr merge failed (head changed or merge blocked)' }
 } finally {
   Remove-Item $bodyFile -ErrorAction SilentlyContinue
@@ -70,25 +72,35 @@ Write-Host "merge: PR #$Number merged." -ForegroundColor Green
 
 # The remote branch goes through the API, and only while it still points at the merged head:
 # a branch somebody pushed to after the merge is kept. A failure here does not undo the
-# merge, so it is a warning with the command to run, not an error.
+# merge, so it is a warning, not an error. The repository is taken from the PR's own URL
+# (not from the folder's remotes) and the branch name is escaped segment by segment, so the
+# request cannot land on another repository or another ref ("foo#bar" must not become "foo").
+# A push that arrives between the read and the delete is not covered: the API has no
+# "delete if still at <sha>".
 $branch = $pr.headRefName
 $kept = ''
+$byHand = $false
 if ($pr.isCrossRepository) {
   $kept = 'the PR comes from a fork'
+} elseif ($pr.url -notmatch '^https://[^/]+/([^/]+)/([^/]+)/pull/\d+$') {
+  $kept = "the repository could not be read from the PR URL ($($pr.url))"
+  $byHand = $true
 } else {
-  $remoteSha = (gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq '.object.sha' | Out-String).Trim()
+  $repo = "repos/$($Matches[1])/$($Matches[2])"
+  $ref = 'heads/' + ((($branch -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
+  $remoteSha = (gh api "$repo/git/ref/$ref" --jq '.object.sha' | Out-String).Trim()
   if ($LASTEXITCODE -ne 0) {
     $kept = 'it could not be read (already deleted?)'
   } elseif ($remoteSha -ne $pr.headRefOid) {
-    $kept = "it moved to $remoteSha after the merge"
+    $kept = "it moved to $remoteSha after the merge: look at the new commits first"
   } else {
-    gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/$branch" | Out-Null
-    if ($LASTEXITCODE -ne 0) { $kept = 'the delete request failed' }
+    gh api -X DELETE "$repo/git/refs/$ref" | Out-Null
+    if ($LASTEXITCODE -ne 0) { $kept = 'the delete request failed'; $byHand = $true }
   }
 }
 if ($kept) {
   Write-Host "merge: remote branch $branch NOT deleted: $kept." -ForegroundColor Yellow
-  Write-Host "  To delete it by hand: git push origin --delete $branch"
+  if ($byHand) { Write-Host "  To delete it by hand: git push origin --delete $branch" }
 } else {
   Write-Host "merge: remote branch $branch deleted." -ForegroundColor Green
 }
