@@ -3,6 +3,8 @@
 # "PR rules", "Changes" and "Secrets scan (gitleaks)" green.
 # Message: "<title> (#N)" and the PR's "## Summary" section, attribution trailers removed.
 # Review is NOT checked here: the session merges only after its review is done.
+# After the merge only the REMOTE branch is deleted. Local branches and worktrees are never
+# touched: that is step 8 (tools\cleanup.ps1) and the session that owns the worktree.
 # Usage: powershell -File tools\merge.ps1 <PR number>
 param([Parameter(Mandatory = $true)][int]$Number)
 $ErrorActionPreference = 'Stop'
@@ -15,7 +17,7 @@ function Stop-Merge([string]$Message) {
   exit 1
 }
 
-$pr = gh pr view $Number --json state,isDraft,headRefOid,title,body,baseRefName | ConvertFrom-Json
+$pr = gh pr view $Number --json state,isDraft,headRefOid,headRefName,isCrossRepository,title,body,baseRefName | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $pr) { Stop-Merge "gh pr view $Number failed" }
 if ($pr.state -ne 'OPEN') { Stop-Merge "PR #$Number is $($pr.state)" }
 if ($pr.isDraft) { Stop-Merge "PR #$Number is a draft" }
@@ -56,9 +58,39 @@ if ($subject -match $attribution -or $summary -match $attribution) {
 $bodyFile = Join-Path ([IO.Path]::GetTempPath()) "clipforge-merge-$Number.txt"
 [IO.File]::WriteAllText($bodyFile, $summary + "`n", (New-Object Text.UTF8Encoding $false))
 try {
-  gh pr merge $Number --squash --delete-branch --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
+  # No --delete-branch: besides the remote branch it deletes the local one, and when that
+  # branch is checked out in another linked worktree gh first runs "git worktree remove" on
+  # it (gh 2.102, pkg/cmd/pr/merge/merge.go, deleteLocalBranch) - another session's folder.
+  gh pr merge $Number --squash --match-head-commit $pr.headRefOid --subject ($subject -replace '(\\*)"', '$1$1\"') --body-file $bodyFile
   if ($LASTEXITCODE -ne 0) { Stop-Merge 'gh pr merge failed (head changed or merge blocked)' }
 } finally {
   Remove-Item $bodyFile -ErrorAction SilentlyContinue
 }
-Write-Host "merge: PR #$Number merged, remote branch deleted. Next: step 8 (tools\cleanup.ps1)." -ForegroundColor Green
+Write-Host "merge: PR #$Number merged." -ForegroundColor Green
+
+# The remote branch goes through the API, and only while it still points at the merged head:
+# a branch somebody pushed to after the merge is kept. A failure here does not undo the
+# merge, so it is a warning with the command to run, not an error.
+$branch = $pr.headRefName
+$kept = ''
+if ($pr.isCrossRepository) {
+  $kept = 'the PR comes from a fork'
+} else {
+  $remoteSha = (gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq '.object.sha' | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0) {
+    $kept = 'it could not be read (already deleted?)'
+  } elseif ($remoteSha -ne $pr.headRefOid) {
+    $kept = "it moved to $remoteSha after the merge"
+  } else {
+    gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/$branch" | Out-Null
+    if ($LASTEXITCODE -ne 0) { $kept = 'the delete request failed' }
+  }
+}
+if ($kept) {
+  Write-Host "merge: remote branch $branch NOT deleted: $kept." -ForegroundColor Yellow
+  Write-Host "  To delete it by hand: git push origin --delete $branch"
+} else {
+  Write-Host "merge: remote branch $branch deleted." -ForegroundColor Green
+}
+Write-Host 'merge: local branches and worktrees untouched. Next: step 8 (tools\cleanup.ps1).'
+exit 0  # the merge succeeded; a failed gh call above must not leak its exit code
