@@ -25,7 +25,12 @@ if ($pr.baseRefName -ne 'main') { Stop-Merge "PR #$Number targets $($pr.baseRefN
 # "required" checks: the script itself demands that no check is failing, cancelled or running
 # and that the three named ones are green. A skipped CI job counts as passed, which is why
 # "Changes" (it decides what is skipped) must have passed itself.
-$checks = @(gh pr checks $Number --json name,bucket | ConvertFrom-Json)
+# gh exits 8 while checks are running and 1 when one failed, still printing the JSON; any
+# other failure prints none. Windows PowerShell 5.1 emits a parsed JSON array as one object,
+# hence the ForEach-Object that unrolls it.
+$json = (gh pr checks $Number --json name,bucket | Out-String).Trim()
+if (-not $json) { Stop-Merge "gh pr checks $Number returned nothing (no checks yet, or gh failed)" }
+$checks = @($json | ConvertFrom-Json | ForEach-Object { $_ })
 if ($checks.Count -eq 0) { Stop-Merge 'no checks reported yet' }
 $checks | ForEach-Object { '{0,-10} {1}' -f $_.bucket, $_.name } | Out-Host
 $notGreen = @($checks | Where-Object { $_.bucket -notin 'pass', 'skipping' })
