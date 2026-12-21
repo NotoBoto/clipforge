@@ -12,6 +12,10 @@ BANNED = ("best", "source", "chunked", "worst", "audio")  # keywords of the tool
 NAME_RE = re.compile(r"\d{3,4}p\d{2,3}")  # the tool's ResolutionFramerateRegex
 MUTED_RE = re.compile(r"-muted-\w+\.m3u8$")  # the tool's MutedHighlightRegex
 MIN_AGE = timedelta(hours=24)  # the tool tries to unmute up to 24 h; the 48 h margin was dropped by the user on 21.12.2026
+# Measurement error, not a margin: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
+# createdAt + length; the two were compared on one recording only (3 s apart), and the PC clock can be off.
+TOLERANCE = timedelta(minutes=30)
+TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
 
@@ -133,10 +137,10 @@ def pick_quality(playlist: str):
 
 
 def age_ok(video: dict, now: datetime):
-    """More than 24 hours since createdAt + length (the latest the stream could have ended)."""
+    """More than 24 hours plus the measurement tolerance since createdAt + length."""
     created = datetime.fromisoformat(video["createdAt"].replace("Z", "+00:00"))
     age = now - (created + timedelta(seconds=video["lengthSeconds"]))
-    return age > MIN_AGE, age
+    return age > MIN_AGE + TOLERANCE, age
 
 
 def _selfcheck():
@@ -170,6 +174,11 @@ def _selfcheck():
     now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
     assert age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 3600}, now)[0]
     assert not age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 9 * 3600}, now)[0]
+    # the border: 24 h + 1 s is still refused (the tool may count the recording as younger), 24 h 30 min 1 s passes
+    assert not age_ok({"createdAt": "2026-12-20T10:59:59Z", "lengthSeconds": 3600}, now)[0]
+    assert not age_ok({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[0]
+    assert age_ok({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[0]
+    assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"
     print("frames: ok")

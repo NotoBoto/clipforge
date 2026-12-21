@@ -16,10 +16,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "check05_video"))
 from common.paths import DATA, labels  # noqa: E402
+from common.twitch_turn import twitch_turn  # noqa: E402
 from run import CLI, check_frames  # noqa: E402  (check05: the recording must be inside the frames)
 
 OUT = DATA / "check03"
 STAMP = re.compile(r"^\[(\d+):(\d\d):(\d\d)\]")
+CHAT_TIMEOUT = 3600  # seconds; a hang is a failure (chat frame 3): stop and report
 
 
 def chat_file(label: str, tag: str) -> Path:
@@ -42,7 +44,10 @@ def download(label: str, tag: str):
            "--temp-path", str(DATA / "tmp"), "--log-level", "Status,Info,Warning,Error,Verbose"]
     started = time.time()
     with open(log, "wb") as f:
-        code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
+        try:
+            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=CHAT_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            code = -1
     print(f"{label} chat {tag}: exit {code}, {time.time() - started:.0f} s")
     if code != 0:  # frame 3 of the chat frames: stop and report, change nothing
         sys.exit(f"{label}: chat download FAILED - see {log.name}; stop and tell the user")
@@ -84,7 +89,8 @@ if __name__ == "__main__":
     ap.add_argument("--tag", default="d1")
     a = ap.parse_args()
     if a.mode == "download":
-        download(a.label, a.tag)
+        with twitch_turn():
+            download(a.label, a.tag)
     elif a.mode == "stats":
         stats(a.label, a.tag)
     else:

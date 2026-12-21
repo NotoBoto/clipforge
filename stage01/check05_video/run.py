@@ -19,10 +19,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import frames  # noqa: E402
 from common.paths import DATA, TOOLS, labels  # noqa: E402
+from common.twitch_turn import twitch_turn  # noqa: E402
 
 CLI = TOOLS / "TwitchDownloaderCLI-1db4f1b" / "TwitchDownloaderCLI.exe"
 OUT = DATA / "check05"
 KEEP_FREE = 20 * 2**30  # bytes that must stay free after a download
+INFO_TIMEOUT = 120  # seconds
+VIDEO_TIMEOUT = 6 * 3600  # a hang is a failure: stop and report
 TDTG_MARK = OUT / "own_playlist_request.json"
 
 
@@ -42,7 +45,7 @@ def check_frames(label: str):
     if not tls_ok():
         sys.exit(f"{label}: REFUSED - TLS to usher.ttvnw.net fails (frame 4)")
     r = subprocess.run([str(CLI), "info", "-u", labels()[label], "--format", "raw", "--banner", "false",
-                        "--log-level", "Error"], capture_output=True)
+                        "--log-level", "Error"], capture_output=True, timeout=INFO_TIMEOUT)
     raw = r.stdout.decode("utf-8", "replace")
     (folder / f"info_{time.strftime('%Y%m%d_%H%M%S')}.txt").write_bytes(r.stdout)
     if r.returncode != 0 or "{" not in raw:
@@ -58,7 +61,7 @@ def check_frames(label: str):
               f"{s['height']}p fps={s['fps']:g} {s['bandwidth'] // 1000} kbps "
               f"muted-address={bool(frames.MUTED_RE.search(s['url'].split('?')[0]))}")
     if not fresh:
-        sys.exit(f"{label}: REFUSED - less than 24 h since the end of the stream (frame 2)")
+        sys.exit(f"{label}: REFUSED - less than 24 h 30 min since the end of the stream (frame 2 and its tolerance)")
     stream, why = frames.pick_quality(playlist)
     if not stream:
         sys.exit(f"{label}: REFUSED - {why} (frame 1)")
@@ -94,6 +97,9 @@ def probe(path: Path) -> dict:
 
 
 def video(label: str, begin: str, end: str, tag: str):
+    for t in (begin, end):  # before any request: a bad form costs four requests for nothing
+        if t and not frames.TIME_RE.fullmatch(t):
+            sys.exit(f"-b / -e must look like 01:10:00, got {t!r}")
     info, stream = check_frames(label)
     target = OUT / label / f"{label}_{tag}.mp4"
     if target.exists():
@@ -112,7 +118,10 @@ def video(label: str, begin: str, end: str, tag: str):
     log = OUT / label / f"{label}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.log"
     started = time.time()
     with open(log, "wb") as f:
-        code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
+        try:
+            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=VIDEO_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            code = -1
     seconds = time.time() - started
     text = log.read_text(encoding="utf-8", errors="replace")
     row = {"label": label, "tag": tag, "q": stream["sid"], "muted_address": stream["muted_address"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -126,10 +135,14 @@ def video(label: str, begin: str, end: str, tag: str):
         # after the fact only: by now the requests have already been made
         p["matches_order"] = p["height"] == stream["height"] and abs(p["fps"] - stream["fps"]) <= 2
         row.update(p)
+    good = code == 0 and row.get("matches_order") and not row["workaround_lines"] and not row["unmute_lines"]
+    if not good and target.exists():  # so that no later session picks the file up by its normal name
+        target.rename(target.with_suffix(".rejected.mp4"))
+        row["renamed_to"] = target.with_suffix(".rejected.mp4").name
     with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(json.dumps(row, ensure_ascii=False))
-    if code != 0 or not row.get("matches_order") or row["workaround_lines"] or row["unmute_lines"]:
+    if not good:
         sys.exit(f"{label}: FAILED or outside the frames - see the row above; the file must not be used")
 
 
@@ -141,9 +154,10 @@ if __name__ == "__main__":
     ap.add_argument("-e", default="")
     ap.add_argument("--tag", default="full")
     a = ap.parse_args()
-    if a.mode == "info":
-        check_frames(a.label)
-    elif a.mode == "tdtg":
-        tdtg(a.label)
-    else:
-        video(a.label, a.b, a.e, a.tag)
+    with twitch_turn():
+        if a.mode == "info":
+            check_frames(a.label)
+        elif a.mode == "tdtg":
+            tdtg(a.label)
+        else:
+            video(a.label, a.b, a.e, a.tag)
