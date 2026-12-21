@@ -1,9 +1,8 @@
 """Stage 1 paths and labels. Names, links and ids live only in labels.json, outside the repository."""
 import json
-import os
 from pathlib import Path
 
-DEV = Path(os.environ["LOCALAPPDATA"]) / "clipforge-dev"
+DEV = Path(r"C:\dev\clipforge-data")  # not %LOCALAPPDATA%: the Claude app redirects it into its package folder
 DATA = DEV / "data" / "stage01"
 TOOLS = DEV / "tools"
 
