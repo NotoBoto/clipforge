@@ -44,8 +44,11 @@ def check_frames(label: str):
     folder.mkdir(parents=True, exist_ok=True)
     if not tls_ok():
         sys.exit(f"{label}: REFUSED - TLS to usher.ttvnw.net fails (frame 4)")
-    r = subprocess.run([str(CLI), "info", "-u", labels()[label], "--format", "raw", "--banner", "false",
-                        "--log-level", "Error"], capture_output=True, timeout=INFO_TIMEOUT)
+    try:
+        r = subprocess.run([str(CLI), "info", "-u", labels()[label], "--format", "raw", "--banner", "false",
+                            "--log-level", "Error"], capture_output=True, timeout=INFO_TIMEOUT)
+    except subprocess.TimeoutExpired:  # caught so that no traceback prints the command with the link
+        sys.exit(f"{label}: REFUSED - info timed out")
     raw = r.stdout.decode("utf-8", "replace")
     (folder / f"info_{time.strftime('%Y%m%d_%H%M%S')}.txt").write_bytes(r.stdout)
     if r.returncode != 0 or "{" not in raw:
