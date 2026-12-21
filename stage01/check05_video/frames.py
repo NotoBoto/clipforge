@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 BANNED = ("best", "source", "chunked", "worst", "audio")  # keywords of the tool's -q parsing
 NAME_RE = re.compile(r"\d{3,4}p\d{2,3}")  # the tool's ResolutionFramerateRegex
 MUTED_RE = re.compile(r"-muted-\w+\.m3u8$")  # the tool's MutedHighlightRegex
-MIN_AGE = timedelta(hours=48)  # user decision of 21.12.2026
+MIN_AGE = timedelta(hours=24)  # the tool tries to unmute up to 24 h; the 48 h margin was dropped by the user on 21.12.2026
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
 
@@ -103,7 +103,10 @@ def final_names(all_streams: list) -> list:
 
 
 def pick_quality(playlist: str):
-    """-> (stream, None) or (None, reason). Conditions (а)-(в) of place 1 and frame 3."""
+    """-> (stream, None) or (None, reason). Conditions (а)-(в) of place 1.
+
+    A -muted- playlist address no longer refuses the recording (user decision of 21.12.2026): the stream
+    carries "muted_address", and a download whose log says "Attempting workaround" must not be used."""
     all_streams = streams(playlist)
     if not all_streams:
         return None, "no qualities in the playlist"
@@ -126,13 +129,11 @@ def pick_quality(playlist: str):
     if not ok:
         return None, "no quality meets conditions (а)-(в): quality names clash or have another form"
     best = max(ok, key=lambda s: (s["height"], s["fps"]))
-    if MUTED_RE.search(best["url"].split("?")[0]):
-        return None, "playlist address of the chosen quality ends with -muted-"
-    return best, None
+    return dict(best, muted_address=bool(MUTED_RE.search(best["url"].split("?")[0]))), None
 
 
 def age_ok(video: dict, now: datetime):
-    """More than 48 hours since createdAt + length (the latest the stream could have ended)."""
+    """More than 24 hours since createdAt + length (the latest the stream could have ended)."""
     created = datetime.fromisoformat(video["createdAt"].replace("Z", "+00:00"))
     age = now - (created + timedelta(seconds=video["lengthSeconds"]))
     return age > MIN_AGE, age
@@ -160,15 +161,15 @@ def _selfcheck():
     assert pick_quality(only_source)[0] is None
 
     muted = plain.replace("720p60/index-dvr.m3u8", "720p60/index-muted-ABC123.m3u8")
-    assert "muted" in pick_quality(muted)[1]
+    assert pick_quality(muted)[0]["muted_address"] and not s["muted_address"]
 
     # two real qualities given one name by the tool: both renamed, neither is safe
     twins = "#EXTM3U\n" + inf("720p60", "1280x720", "60.000", "a") + "\n" + inf("720p60", "1280x720", "60.000", "b")
     assert final_names(streams(twins)) == ["720p60-1", "720p60-2"] and pick_quality(twins)[0] is None
 
     now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
-    assert age_ok({"createdAt": "2026-12-19T03:00:00Z", "lengthSeconds": 3600}, now)[0]
-    assert not age_ok({"createdAt": "2026-12-19T03:00:00Z", "lengthSeconds": 9 * 3600}, now)[0]
+    assert age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 3600}, now)[0]
+    assert not age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 9 * 3600}, now)[0]
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"
     print("frames: ok")

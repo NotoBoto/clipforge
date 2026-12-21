@@ -4,7 +4,7 @@ docs/stage01/05_video.md. Everything goes to the data folder; names come from la
   python run.py info  К1-З1                     frames verdict only (4 requests of the tool)
   python run.py tdtg  К1-З4                     the ONE own playlist request allowed by the user
   python run.py video К1-З1                     whole recording
-  python run.py video К1-З1 -b 1h -e 1h10m --tag cut1    a piece by time
+  python run.py video К1-З1 -b 01:00:00 -e 01:10:00 --tag cut1    a piece by time
 """
 import argparse
 import json
@@ -58,11 +58,11 @@ def check_frames(label: str):
               f"{s['height']}p fps={s['fps']:g} {s['bandwidth'] // 1000} kbps "
               f"muted-address={bool(frames.MUTED_RE.search(s['url'].split('?')[0]))}")
     if not fresh:
-        sys.exit(f"{label}: REFUSED - less than 48 h since the end of the stream (frame 2)")
+        sys.exit(f"{label}: REFUSED - less than 24 h since the end of the stream (frame 2)")
     stream, why = frames.pick_quality(playlist)
     if not stream:
-        sys.exit(f"{label}: REFUSED - {why} (frames 1, 3)")
-    print(f"{label}: in frames, -q {stream['sid']}")
+        sys.exit(f"{label}: REFUSED - {why} (frame 1)")
+    print(f"{label}: in frames, -q {stream['sid']}, muted address: {stream['muted_address']}")
     return video, stream
 
 
@@ -115,7 +115,7 @@ def video(label: str, begin: str, end: str, tag: str):
         code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
     seconds = time.time() - started
     text = log.read_text(encoding="utf-8", errors="replace")
-    row = {"label": label, "tag": tag, "q": stream["sid"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    row = {"label": label, "tag": tag, "q": stream["sid"], "muted_address": stream["muted_address"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
            "seconds": round(seconds), "exit": code, "log": log.name,
            "workaround_lines": text.count("Attempting workaround"),
            "unmute_lines": text.count("when trying to unmute"),
