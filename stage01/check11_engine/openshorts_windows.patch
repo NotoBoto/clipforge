@@ -1,0 +1,67 @@
+OpenShorts Windows port (ClipForge stage 1, check 11).
+Base: github.com/mutonby/openshorts commit 96cc5ed8c652fd415ee3158818e1a8cfc82cf64d, license MIT (LICENSE); cloud/ untouched.
+Only ClipForge code here; apply with: git apply openshorts_windows.patch
+
+diff --git a/fcntl.py b/fcntl.py
+new file mode 100644
+index 0000000..13c3441
+--- /dev/null
++++ b/fcntl.py
+@@ -0,0 +1,43 @@
++"""Windows stand-in for the POSIX fcntl module: only flock(), via msvcrt.
++
++ClipForge port (stage 1, check 11): OpenShorts imports fcntl for advisory
++file locks. This copy of the engine runs on Windows only, where fcntl does not
++exist; on POSIX the real module must be used, so do not ship this file there.
++"""
++import errno
++import msvcrt
++import os
++import time
++
++LOCK_SH = 1
++LOCK_EX = 2
++LOCK_NB = 4
++LOCK_UN = 8
++
++
++def flock(fd, operation):
++    # shortcut: unlike POSIX flock, the lock is mandatory (byte 0), shared = exclusive and not re-entrant
++    # (a second lock on the same file in one process waits forever); enough for the render path, revisit in a fork
++    if not isinstance(fd, int):
++        fd = fd.fileno()
++    pos = os.lseek(fd, 0, os.SEEK_CUR)
++    os.lseek(fd, 0, os.SEEK_SET)
++    try:
++        if operation & LOCK_UN:
++            try:
++                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
++            except OSError:
++                pass
++            return
++        while True:
++            try:
++                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
++                return
++            except OSError as e:
++                if e.errno not in (errno.EACCES, errno.EDEADLK):
++                    raise  # a real error (bad fd...), not "locked by someone else"
++                if operation & LOCK_NB:
++                    raise BlockingIOError("file is locked")
++                time.sleep(0.05)
++    finally:
++        os.lseek(fd, pos, os.SEEK_SET)
+diff --git a/main.py b/main.py
+index 5d55a85..f768119 100644
+--- a/main.py
++++ b/main.py
+@@ -3882,7 +3882,8 @@ if __name__ == '__main__':
+         }), flush=True)
+ 
+     import atexit
+-    atexit.register(_report_job_cpu)
++    if os.name != "nt":  # ClipForge Windows port: no resource module on Windows
++        atexit.register(_report_job_cpu)
+ 
+     def _ensure_dir(path: str) -> str:
+         """Create directory if missing and return the same path."""
