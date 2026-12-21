@@ -50,7 +50,7 @@ Python 3.14 для движков не пробовался: Docker-образ O
 ```
 py -3.12 -m venv autoclip-venv
 autoclip-venv\Scripts\python -m pip install -e .\autoclip pytest
-autoclip-venv\Scripts\python -m pip install -r autoclip\packaging\requirements\requirements-test.txt
+autoclip-venv\Scripts\python -m pip install -r autoclip\packaging\requirements\requirements-test.txt pytest-timeout pytest-xdist
 ```
 
 Правок в коде нет.
@@ -97,7 +97,7 @@ openshorts-venv\Scripts\python -m pip install pytest-xdist sqlalchemy greenlet P
 | AutoClip: `autoclip render <проект> --plan plan.json` — два клипа: один отрезок 728,69–798,47 с (границы клипа 5 пробного прогона) и два отрезка 202,39–230,0 и 1100,0–1125,0 с | оба клипа: H.264 1080×1920, 60 к/с, 69,8 с и 52,6 с; субтитры вшиты; ~33 с на оба |
 | OpenShorts: `main.py -i <участок> -o <папка>` с локальной моделью | весь путь без Docker: распознавание речи (`faster-whisper` `small` на видеокарте), выбор моментов `qwen2.5:7b`, раскладка `reframe_v2`, субтитры; 6 клипов 1080×1920 по 57–60 с, к каждому `*.layout.json` и вариант с субтитрами; ~590 с, из них раскладка 101,5 с; кодирование `libx264` |
 | OpenShorts: `recut.perform_recut(...)` — те же два отрезка, `reframe=True`, без субтитров | клип собран, ~45 с, раскладка 29,9 с; ни распознавание, ни языковая модель не вызывались |
-| Тесты AutoClip (`backend/tests`, 502 файла) | см. «Что не измерено» |
+| Тесты AutoClip (`backend/tests`, 502 файла; `-n 4`, предел 180 с на тест) | 6795 прошло, 75 упало, 38 пропущено. Первый прогон без предела завис на 83 % и был остановлен; с пределом ни один тест по времени не оборвался |
 | Тесты OpenShorts (`tests/`, как в CI, `-n 4`) | 3212 прошло, 16 упало, 4 ошибки сборки, 82 пропущено |
 
 Упавшие тесты OpenShorts, по группам (разбирались по тексту ошибки, не по коду):
@@ -105,6 +105,15 @@ openshorts-venv\Scripts\python -m pip install pytest-xdist sqlalchemy greenlet P
 - сервис, очереди и сеть, которых наш путь рендера не касается: `test_remote_worker`, `test_source_archive`, `test_deploy_drain`, `test_delivery_outside_slot`, `test_spend_limits`, `test_generic_source_fetch` (5), `test_log_archive`, `test_restoring_static`, `test_mcp_stdio` (3 ошибки);
 - POSIX по смыслу теста: `test_fdlimit` (нет `resource`), `test_jsonfile::test_keeps_the_existing_file_mode` (права файла);
 - рядом с путём рендера — 2, оба про пути Windows: `test_gpu_burn::…ass_filter…` (тест ждёт путь с `\`, код отдаёт с `/`) и `test_clean_twin::…filter_is_built…` (имя файла с `'`, `:` и `=`, которое Windows не позволяет создать). Сам рендер в Windows при этом работал (выше).
+
+Упавшие тесты AutoClip, по группам (причина взята из текста ошибки одного теста группы; остальные тесты группы не разбирались):
+
+- настройки моделей и фронтенд: `test_ai_model_settings` (27; запускает `node` с модулями фронтенда, которые не ставились), `redline/test_bindings` (16; «red-line tests must not open network connections»);
+- рядом с путём рендера — 8: `test_render_ffmpeg_golden` (4; эталонные команды ffmpeg записаны с путями `/tmp/...`, на Windows — `\tmp\...`), `test_studio_framing` (1; ожидаемый путь `fontsdir` не совпал со сгенерированным), `test_burned_subtitles` (2) и `test_editorial_captions` (1) — ffmpeg с `drawtext` падает: «Fontconfig error: Cannot load default config file» (сборке ffmpeg на Windows нужен конфиг fontconfig для имени шрифта `Sans`);
+- права файлов POSIX: `test_studio::…mask_key…`, `test_cover::test_config_file_is_private`;
+- остальное (по одному-два) — публикация, диагностика, отмена проектов, Ollama, OBS, перезагрузка настроек, `test_windows_asyncio::test_windows_real_reset_and_subprocess` — не разбиралось.
+
+Наш путь рендера (`render --plan`) при этом отработал (выше).
 
 Занято места:
 
@@ -122,7 +131,7 @@ openshorts-venv\Scripts\python -m pip install pytest-xdist sqlalchemy greenlet P
 ## Что не измерено
 
 - **Время и скорость** — по плану это проверка 10 и итог 11 на записях пользователя; числа выше получены не в условиях замера.
-- **Тесты AutoClip** — <!-- AUTOCLIP_TESTS -->
+- **Причины упавших тестов** обоих движков разобраны по тексту одной ошибки на группу, не по коду; какой тест AutoClip завис в первом прогоне — не установлено.
 - **Путь `Draft` → экспорт у AutoClip** (шаг 11.3): `render --plan` не создаёт `metadata/studio.json`; перерендер через «студию» не запускался.
 - **Перерендер у OpenShorts через `app.py`** (`/api/clip/rerender`): веб-приложение OpenShorts на Windows не запускалось — оно тянет `cloud/`, базу и сокеты (`serve.py`, `front_proxy.py` по умолчанию слушают сокет `/tmp/...`). Для шага 11.3 хватает `recut.perform_recut`, которая работает.
 - **Субтитры в `perform_recut`** не проверены: вызов шёл без `captions_transcript`.
@@ -136,7 +145,7 @@ openshorts-venv\Scripts\python -m pip install pytest-xdist sqlalchemy greenlet P
 
 - **AutoClip:** исходники получены — тег `v1.8.0`, тот же код, что и в пакете пробного прогона, плюс тесты. На Windows ставится и работает без правок. Путь «наши границы → клип» (`ingest` + `render --plan`) работает на материале пробного прогона, в том числе клип из двух отрезков.
 - **OpenShorts:** на Windows без Docker **запускается весь путь** — распознавание речи на видеокарте, выбор моментов локальной моделью, раскладка, субтитры — и отдельно `recut.perform_recut` с нашими границами без анализа. Цена переноса для этого пути: 2 файла и 41 строка кода, одна замена версии (`mediapipe` 0.10.21) и выравнивание версий по lock-файлу движка. Не перенесены и не проверялись: веб-приложение, удалённый обработчик, ускоритель `osrender`.
-- Тесты OpenShorts на Windows: 3212 из 3232 запущенных прошли; упавшие — сервис, POSIX и два теста с путями Windows рядом с рендером.
+- Тесты на Windows: OpenShorts — 3212 из 3232 прошли; AutoClip — 6795 из 6870. Упавшие в основном — сервис, фронтенд и POSIX; рядом с рендером падают тесты с путями `/` против `\` и (у AutoClip) `drawtext` без конфига fontconfig — это стоит учесть, если форк будет опираться на эти тесты.
 - Обе копии готовы к шагу 11.2 (правка раскладки): патч можно привязывать к коммитам `9dc1a509…` (AutoClip) и `96cc5ed8…` (OpenShorts).
 
 ## Что осталось проверке 11 на записях пользователя
