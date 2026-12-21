@@ -14,7 +14,7 @@
 
 ### Где лежит
 
-Всё — вне репозитория и worktree (`plan/STAGE_01.md`, раздел 2.1). Пути — от `C:\dev\clipforge-data\` (перенесено 21.12.2026 из `%LOCALAPPDATA%\clipforge-dev\` по решению пользователя, `plan/DECISIONS.md`; окружения пересозданы на новом месте):
+Всё — вне репозитория и worktree (`plan/STAGE_01.md`, раздел 2.1). Пути — от `C:\dev\clipforge-data\` (перенесено 21.12.2026 из `%LOCALAPPDATA%\clipforge-dev\` по решению пользователя, `plan/DECISIONS.md`; окружения пересозданы на новом месте по `pip freeze` старых с `--no-deps`, состав пакетов совпал; оба движка с нового места собрали клип: AutoClip `render --plan` и OpenShorts `perform_recut`, 1080×1920; результат — `data\stage01\check11\verify-move`):
 
 | Что | Где |
 |---|---|
