@@ -1,6 +1,7 @@
 """Check 7: the blind rating sheet (plan/STAGE_01.md, 5.1). Clips never leave the data folder.
 
-  python sheet.py build      top clips of every run -> one shuffled list per recording, clips cut by ffmpeg
+  python sheet.py build К1-З2 К1-З3      top clips of every run -> one shuffled list per recording, clips cut
+                                         by ffmpeg; recordings go to the sheet in the order given
   python sheet.py serve      the sheet on http://127.0.0.1:8707 ; marks go to check07/ratings.json
   python sheet.py selftest
 
@@ -20,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA  # noqa: E402
-from run import OUT, TOP  # noqa: E402
+from run import OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 PORT = 8707
@@ -40,6 +41,8 @@ label{margin-right:1em;white-space:nowrap}input[type=text]{width:100%;font:inher
 <h1>Оценочный лист: моменты</h1>
 <p>У каждого клипа отметьте: годится ли он для публикации, верны ли границы и годится ли подпись
 с цепляющей строкой. Если не годится — коротко почему. Оценки сохраняются сразу.</p>
+<p>Записи идут по порядку важности: начните с первой. Оценивать можно частями — каждая запись
+считается отдельно, и запись, оценённая целиком, уже идёт в счёт.</p>
 <div id="bar" role="status" aria-live="polite"></div><main id="list"></main>
 <script>
 const R = (name, id, val, text, cur) => `<label><input type="radio" name="${name}-${id}"
@@ -48,7 +51,11 @@ const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&g
 let items, marks;
 function bar() {
   const n = items.filter(i => marks[i.id] && 'ok' in marks[i.id]).length;
-  document.getElementById('bar').textContent = `Оценено ${n} из ${items.length}`;
+  const recs = [...new Set(items.map(i => i.rec))].map(r => {
+    const of = items.filter(i => i.rec === r);
+    return `${r}: ${of.filter(i => marks[i.id] && 'ok' in marks[i.id]).length} из ${of.length}`;
+  });
+  document.getElementById('bar').textContent = `Оценено ${n} из ${items.length} (${recs.join(' · ')})`;
   for (const i of items) document.getElementById(i.id).classList.toggle('done', !!(marks[i.id] && 'ok' in marks[i.id]));
 }
 async function save(id) {
@@ -106,10 +113,10 @@ def merge(runs: list[dict]) -> list[dict]:
     return items
 
 
-def build(_a) -> None:
+def build(a) -> None:
     sheet = []
-    for folder in sorted(p for p in OUT.iterdir() if p.is_dir()):
-        rec = folder.name
+    for rec in a.recs:
+        folder = OUT / rec
         runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json")) if "first" not in p.name]
         items = merge(runs)
         random.Random(rec).shuffle(items)  # blind: the order says nothing about run or score
@@ -121,9 +128,11 @@ def build(_a) -> None:
             if not clip.exists():
                 clip.parent.mkdir(exist_ok=True)
                 # re-encoded, not stream copy: a copy starts at a key frame and the borders are what is rated
+                part = clip.with_suffix(".part.mp4")  # a clip cut halfway must not pass for a finished one
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(it["s"]), "-to", str(it["e"]),
                                 "-i", str(video), "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast",
-                                "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(clip)], check=True)
+                                "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
+                part.replace(clip)
         sheet += items
     SHEET.write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(sheet)} clips in the sheet")
@@ -200,5 +209,7 @@ if __name__ == "__main__":
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("build", build), ("serve", serve), ("selftest", selftest)):
         sub.add_parser(name).set_defaults(fn=fn)
+    sub.choices["build"].add_argument("recs", nargs="+")
     args = ap.parse_args()
+    low_priority()
     args.fn(args)
