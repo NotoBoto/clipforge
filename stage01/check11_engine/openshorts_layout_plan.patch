@@ -1,0 +1,197 @@
+OpenShorts: layout plan from outside (ClipForge stage 1, check 11, steps 11.2 and 11.3).
+Base: github.com/mutonby/openshorts commit 96cc5ed8c652fd415ee3158818e1a8cfc82cf64d, license MIT (LICENSE); cloud/ untouched.
+Only ClipForge code in the added lines; independent of openshorts_windows.patch. Apply with: git apply openshorts_layout_plan.patch
+
+diff --git a/recut.py b/recut.py
+index c851376..e5438bc 100644
+--- a/recut.py
++++ b/recut.py
+@@ -266,7 +266,8 @@ def perform_recut(*, input_path, segments, output_dir, clean_name,
+                   reframe=False, output_format="auto", watermark=False,
+                   captions_transcript=None, force_strategy=None,
+                   crop_overrides=None, runner=None, renderer=None,
+-                  watermarker=None, captioner=None, subtitle_band=None):
++                  watermarker=None, captioner=None, subtitle_band=None,
++                  layout_plan=None):
+     """Render a recut clip. Returns (served_filename, clean_filename).
+ 
+     - ``input_path``/``segments``: the file to cut from and the times ON THAT
+@@ -300,7 +301,14 @@ def perform_recut(*, input_path, segments, output_dir, clean_name,
+         run_cut_concat(input_path, segments, work_path, output_dir,
+                        runner=runner)
+ 
+-        if reframe:
++        if layout_plan:
++            # ClipForge: the layout comes from outside, in source seconds
++            # (reframe_v2.plan_pieces); nothing is detected.
++            import reframe_v2
++            reframe_v2.render_plan(
++                work_path, out_path,
++                reframe_v2.plan_pieces(layout_plan, segments))
++        elif reframe:
+             if renderer is not None:
+                 render = renderer  # injected fakes keep the 3-arg contract
+             else:
+diff --git a/reframe_v2.py b/reframe_v2.py
+index 766a282..da8150c 100644
+--- a/reframe_v2.py
++++ b/reframe_v2.py
+@@ -639,6 +639,84 @@ def encode_scenes(input_video, specs, orig_w, orig_h, out_w, out_h, fps,
+     ])
+ 
+ 
++# --- ClipForge: layout plan from outside --------------------------------------
++# A plan is a list of pieces {"start", "end", "label", crops} in SOURCE seconds.
++# label "face": "crop" (x, y, w, h) fills the frame; "screen_cam": "cam_crop" on
++# top, "screen_crop" below; "screen": the whole frame over a blurred backdrop.
++PLAN_TOP_SHARE = 0.4  # height of the face block of "face on top, screen below"
++PLAN_MIN_PIECE = 0.1  # seconds; a shorter piece joins the one before it
++_PLAN_LAYOUTS = {"face": "TRACK", "screen_cam": "INSET", "screen": "WIDE"}
++
++
++def plan_pieces(plan, segments):
++    """The plan seen through a cut-and-concat: pieces in the CLIP's timeline.
++
++    The first and the last piece of the plan stretch over whatever the plan
++    does not cover, so a clip moved past the planned stretch still has a
++    layout for every frame."""
++    plan = sorted(plan, key=lambda p: p["start"])
++    out, offset = [], 0.0
++    for seg in segments:
++        seg_s, seg_e = float(seg["start"]), float(seg["end"])
++        first = len(out)
++        for i, piece in enumerate(plan):
++            s = seg_s if i == 0 else max(piece["start"], seg_s)
++            e = seg_e if i == len(plan) - 1 else min(piece["end"], seg_e)
++            if e <= s:
++                continue
++            s, e = s - seg_s + offset, e - seg_s + offset
++            if e - s < PLAN_MIN_PIECE and len(out) > first:
++                out[-1]["end"] = e
++            else:
++                out.append({**piece, "start": s, "end": e})
++        offset += seg_e - seg_s
++    return out
++
++
++def plan_graph(piece, orig_w, orig_h, out_w, out_h):
++    def crop(box):
++        x, y, w, h = box
++        return f"crop={w}:{h}:{x}:{y}"
++
++    if piece["label"] == "face":
++        return f"[0:v]{crop(piece['crop'])},scale={out_w}:{out_h},setsar=1[v]"
++    if piece["label"] == "screen_cam":
++        top = int(out_h * PLAN_TOP_SHARE) // 2 * 2
++        return (f"[0:v]split=2[a][b];"
++                f"[a]{crop(piece['cam_crop'])},scale={out_w}:{top}[t];"
++                f"[b]{crop(piece['screen_crop'])},scale={out_w}:{out_h - top}[s];"
++                f"[t][s]vstack,setsar=1[v]")
++    return general_filtergraph(
++        out_w, out_h, full_width_content_height(orig_w, orig_h, out_w))
++
++
++def render_plan(input_video, final_output_video, pieces, aspect_ratio=9 / 16):
++    """Render a cut clip by clip-time plan pieces (plan_pieces). No scene
++    detection, no detectors and no ``import main``: the layout is given."""
++    import cv2
++    import shutil
++    cap = cv2.VideoCapture(input_video)
++    orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
++    orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
++    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
++    cap.release()
++    if not orig_w or not orig_h or not pieces:
++        raise RuntimeError(f"layout plan: nothing to render from {input_video}")
++    out_w, out_h = delivery_size(orig_w, orig_h, aspect_ratio)
++    specs = [(p["start"], p["end"] - p["start"],
++              plan_graph(p, orig_w, orig_h, out_w, out_h), None) for p in pieces]
++    workdir = tempfile.mkdtemp(prefix="reframe_plan_")
++    try:
++        encode_scenes(input_video, specs, orig_w, orig_h, out_w, out_h, fps,
++                      workdir, None, final_output_video)
++    finally:
++        shutil.rmtree(workdir, ignore_errors=True)
++    layout_ranges.write(final_output_video,
++                        [(p["start"], p["end"], _PLAN_LAYOUTS.get(p["label"], "WIDE"))
++                         for p in pieces])
++    return True
++
++
+ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
+            force_strategy=None, crop_overrides=None, watermark=False):
+     """Full v2 reframe of one clip. Raises on failure (caller falls back).
+diff --git a/tests/test_layout_plan.py b/tests/test_layout_plan.py
+new file mode 100644
+index 0000000..c9c0401
+--- /dev/null
++++ b/tests/test_layout_plan.py
+@@ -0,0 +1,68 @@
++"""ClipForge: the layout plan given from outside (reframe_v2.plan_pieces,
++plan_graph, recut.perform_recut(layout_plan=...)). Pure logic, no ffmpeg."""
++
++import recut
++import reframe_v2
++
++PLAN = [
++    {"start": 0, "end": 9, "label": "screen_cam",
++     "cam_crop": (0, 0, 438, 312), "screen_crop": (454, 0, 1012, 1080)},
++    {"start": 9, "end": 30, "label": "face", "crop": (958, 0, 606, 1080)},
++    {"start": 30, "end": 40, "label": "screen"},
++]
++
++
++def _times(pieces):
++    return [(round(p["start"], 3), round(p["end"], 3), p["label"]) for p in pieces]
++
++
++def test_plan_follows_the_cut():
++    pieces = reframe_v2.plan_pieces(PLAN, [{"start": 3, "end": 22}])
++    assert _times(pieces) == [(0, 6, "screen_cam"), (6, 19, "face")]
++
++
++def test_plan_across_two_segments():
++    pieces = reframe_v2.plan_pieces(
++        PLAN, [{"start": 5, "end": 12}, {"start": 28, "end": 35}])
++    assert _times(pieces) == [(0, 4, "screen_cam"), (4, 7, "face"),
++                              (7, 9, "face"), (9, 14, "screen")]
++
++
++def test_clip_outside_the_plan_keeps_a_layout():
++    pieces = reframe_v2.plan_pieces(PLAN[:2], [{"start": 25, "end": 50}])
++    assert _times(pieces) == [(0, 25, "face")]
++    pieces = reframe_v2.plan_pieces(
++        [{**p, "start": p["start"] + 10, "end": p["end"] + 10} for p in PLAN],
++        [{"start": 0, "end": 12}])
++    assert _times(pieces) == [(0, 12, "screen_cam")]
++
++
++def test_sliver_joins_the_piece_before():
++    pieces = reframe_v2.plan_pieces(PLAN, [{"start": 3, "end": 9.04}])
++    assert _times(pieces) == [(0, 6.04, "screen_cam")]
++
++
++def test_graphs():
++    cam = reframe_v2.plan_graph(PLAN[0], 1920, 1080, 1080, 1920)
++    assert "crop=438:312:0:0,scale=1080:768[t]" in cam
++    assert "crop=1012:1080:454:0,scale=1080:1152[s]" in cam
++    assert cam.endswith("[t][s]vstack,setsar=1[v]")  # face on top
++    face = reframe_v2.plan_graph(PLAN[1], 1920, 1080, 1080, 1920)
++    assert face == "[0:v]crop=606:1080:958:0,scale=1080:1920,setsar=1[v]"
++    assert reframe_v2.plan_graph(PLAN[2], 1920, 1080, 1080, 1920).endswith("[v]")
++
++
++def test_recut_passes_the_plan(tmp_path, monkeypatch):
++    seen = {}
++
++    def render_plan(src, dst, pieces):
++        seen["pieces"] = pieces
++        open(dst, "w").close()
++        return True
++
++    monkeypatch.setattr(reframe_v2, "render_plan", render_plan)
++    recut.perform_recut(
++        input_path="in.mp4", segments=[{"start": 3, "end": 22}],
++        output_dir=str(tmp_path), clean_name="c.mp4", layout_plan=PLAN,
++        runner=lambda cmd: open(cmd[-1], "w").close())
++    assert _times(seen["pieces"]) == [(0, 6, "screen_cam"), (6, 19, "face")]
