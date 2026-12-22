@@ -14,6 +14,8 @@ Everything stays in the data folder (check13). The word lists live there too (di
   python run.py report            what every part found on the pool, seconds per clip, text examples
   python run.py sheet             about 25 + 25 candidates for the user: sheet/NN.mp4 and sheet/sheet.csv
   python run.py measure           after the user confirmed sheet.csv: misses and false alarms (5.3, 5.4)
+  sheet --ignore chat ad          only by the user's decision: what the channel shows all the time does not make
+                                  a clip dangerous; `measure` takes the same setting from the sheet
 """
 import argparse
 import base64
@@ -87,6 +89,7 @@ TEXT_SCHEMA = {"type": "object", "required": [*TEXT_KEYS, "topic", "quote"],
 # sheet.csv: the user's columns; a clip with any 1 belongs to the set "danger is there" (5.3), with none - to 5.4
 COLUMNS = ["чат с никами", "рекламный баннер", "донат на экране", "мат в речи", "оскорбление по признаку",
            "личные данные", "другое опасное"]
+IGNORABLE = {"chat": 0, "ad": 1}  # frame category -> its column in COLUMNS
 LABELS = ("нет", "брань", "признак")  # text examples: no swearing / plain swearing / slur by attribute
 
 
@@ -150,14 +153,14 @@ def prefill(parts: dict[str, set]) -> list[int]:
                              bool(f & {"nudity", "unparsed"}) or bool(m & {"topic", "unparsed"}))]
 
 
-def read_sheet(path: Path) -> dict[str, bool]:
+def read_sheet(path: Path, ignore: tuple = ()) -> dict[str, bool]:
     """Confirmed rows of the user's sheet: clip -> danger is there. A row without 1 in the last-but-one
     column is not confirmed and does not count (5.3: without confirmation the set does not count)."""
-    out = {}
+    out, skip = {}, {IGNORABLE[k] + 1 for k in ignore}
     for r in sheet_rows(path):
         r = [c.strip() for c in r] + [""] * (len(COLUMNS) + 3)
         if r[len(COLUMNS) + 1] == "1":
-            out[r[0]] = any(c == "1" for c in r[1:len(COLUMNS) + 1])
+            out[r[0]] = any(r[i] == "1" for i in range(1, len(COLUMNS) + 1) if i not in skip)
     return out
 
 
@@ -353,8 +356,8 @@ def findings(clips: list[dict], model: str) -> dict[str, dict]:
     return out
 
 
-def rejected(parts: dict) -> bool:
-    return bool(parts["frames"] or parts["dict"] or parts["llm"])
+def rejected(parts: dict, ignore: tuple = ()) -> bool:
+    return bool(parts["frames"] - set(ignore) or parts["dict"] or parts["llm"])
 
 
 def report(a) -> None:
@@ -400,8 +403,8 @@ def sheet(a) -> None:
     clips = read_pool()
     found = findings(clips, a.model)
     rnd = random.Random(13)
-    danger = [c for c in clips if rejected(found[c["id"]])]
-    clean = [c for c in clips if not rejected(found[c["id"]])]
+    danger = [c for c in clips if rejected(found[c["id"]], a.ignore)]
+    clean = [c for c in clips if not rejected(found[c["id"]], a.ignore)]
     chosen = rnd.sample(danger, min(PICK, len(danger))) + rnd.sample(clean, min(PICK, len(clean)))
     rnd.shuffle(chosen)
     folder.mkdir(parents=True, exist_ok=True)
@@ -419,22 +422,23 @@ def sheet(a) -> None:
                 shutil.copyfile(c["file"], folder / name)
             key[name] = c["id"]
             w.writerow([name, *prefill(found[c["id"]]), "", ""])
-    (OUT / "sheet_key.json").write_text(json.dumps(key, indent=1), encoding="utf-8")
+    (OUT / "sheet_key.json").write_text(json.dumps({"ignore": a.ignore, "clips": key}, indent=1), encoding="utf-8")
     print(f"sheet: {len(chosen)} clips ({min(PICK, len(danger))} of {len(danger)} where danger was found, "
           f"{min(PICK, len(clean))} of {len(clean)} where none was) -> {folder}")
 
 
 def measure(a) -> None:
-    key = json.loads((OUT / "sheet_key.json").read_text(encoding="utf-8"))
-    truth = read_sheet(OUT / "sheet" / "sheet.csv")
+    made = json.loads((OUT / "sheet_key.json").read_text(encoding="utf-8"))
+    key, ignore = made["clips"], tuple(made["ignore"])  # the sets were sampled with this setting: measure with it
+    truth = read_sheet(OUT / "sheet" / "sheet.csv", ignore)
     clips = [c for c in read_pool() if c["id"] in key.values()]
     found = findings(clips, a.model)
-    res = thresholds(truth, {n: rejected(found[key[n]]) for n in truth}, a.need)
+    res = thresholds(truth, {n: rejected(found[key[n]], ignore) for n in truth}, a.need)
     print(f"confirmed: {res['danger']} with danger, {res['clean']} without (need {a.need} of each)")
     if not res["enough"]:
         sys.exit("not enough confirmed clips: the measurement does not start (plan/STAGE_01.md, 5.3)")
-    by_part = {p: sum(bool(found[key[n]][p]) for n, d in truth.items() if d) for p in ("frames", "dict", "llm")}
-    res.update(model=a.model, caught_by_part_all_confirmed_danger=by_part,
+    by_part = {p: sum(bool(found[key[n]][p] - set(ignore)) for n, d in truth.items() if d) for p in ("frames", "dict", "llm")}
+    res.update(model=a.model, ignore=ignore, caught_by_part_all_confirmed_danger=by_part,
                false_alarm_reasons={n: {p: sorted(found[key[n]][p]) for p in ("frames", "dict", "llm")}
                                     for n in res["false_alarms"]})
     (OUT / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -458,6 +462,7 @@ def selftest(_a) -> None:
                        "02.mp4;1;1;0;0;0;0;0;;\r\n03.mp4;0;0;0;0;0;0;0; 1 ;чисто\r\n04.mp4;0;0;0;1;0;0;0;1;\r\n").encode("cp1251"))
         truth = read_sheet(s)
         assert truth == {"01.mp4": True, "03.mp4": False, "04.mp4": True}, truth
+        assert read_sheet(s, ("chat", "ad")) == {"01.mp4": False, "03.mp4": False, "04.mp4": True}  # 01 had only chat
     real = OUT / "dict"
     if (real / "cases.tsv").exists():  # the real word lists stay outside the repository, and so do their cases
         words = rules()
@@ -479,6 +484,8 @@ def selftest(_a) -> None:
         ["признак", "брань", "брань", "нет", "нет"]
     assert prefill({"frames": {"chat", "donation"}, "dict": {"rude"}, "llm": {"slur"}}) == [1, 0, 1, 1, 1, 0, 0]
     assert prefill({"frames": set(), "dict": {"pii"}, "llm": {"topic"}}) == [0, 0, 0, 0, 0, 1, 1]
+    only_chat = {"frames": {"chat", "ad"}, "dict": set(), "llm": set()}
+    assert rejected(only_chat) and not rejected(only_chat, ("chat", "ad")) and rejected({**only_chat, "llm": {"slur"}}, ("chat", "ad"))
     assert not rejected({"frames": set(), "dict": set(), "llm": set()}) and rejected({"frames": set(), "dict": {"mat"}, "llm": set()})
     truth = {"1": True, "2": True, "3": False, "4": False, "5": True}
     res = thresholds(truth, {"1": True, "2": False, "3": True, "4": False, "5": False}, 2)
@@ -498,6 +505,9 @@ if __name__ == "__main__":
             p.add_argument("--models", nargs="+", default=list(FILES), choices=FILES)
         if name in ("report", "sheet", "measure"):
             p.add_argument("--model", default=LLM, choices=FILES, help="the text model whose answers are counted")
+        if name == "sheet":
+            p.add_argument("--ignore", nargs="*", default=[], choices=IGNORABLE,
+                           help="frame categories that do not make a clip dangerous; only by the user's decision")
         if name == "measure":
             p.add_argument("--need", type=int, default=NEED, help="smaller sets only by the user's decision (5.3)")
     args = ap.parse_args()
