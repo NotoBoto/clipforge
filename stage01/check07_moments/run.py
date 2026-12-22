@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -166,6 +167,8 @@ def fit(clip: dict, words: list[dict], lo: float, hi: float) -> dict | None:
         return None
     s = min(inside, key=lambda w: abs(w["s"] - clip["s"]))["s"]
     ends = [w["e"] for w in inside if w["e"] > s]
+    if not ends:
+        return None
     e = min(ends, key=lambda x: abs(x - clip["e"]))
     if e - s > MAX_LEN:
         e = max(x for x in ends if x - s <= MAX_LEN)
@@ -174,10 +177,16 @@ def fit(clip: dict, words: list[dict], lo: float, hi: float) -> dict | None:
     return {**clip, "s": round(s, 2), "e": round(e, 2)}
 
 
+def _tie(x) -> int:
+    """Order among equal scores: the models score in steps of 5, ties are many, and breaking them
+    by time would fill the shortlist and the top from the start of the recording."""
+    return zlib.crc32(str(x).encode())
+
+
 def no_overlaps(clips: list[dict]) -> list[dict]:
     """Best first; a clip that intersects a better one is removed."""
     kept = []
-    for c in sorted(clips, key=lambda c: -c["score"]):
+    for c in sorted(clips, key=lambda c: (-c["score"], _tie(c["s"]))):
         if all(c["e"] <= k["s"] or c["s"] >= k["e"] for k in kept):
             kept.append(c)
     return kept
@@ -186,7 +195,7 @@ def no_overlaps(clips: list[dict]) -> list[dict]:
 def shortlist(scored: list[dict]) -> list[dict]:
     """Best windows for pass 2; a neighbour of a chosen window is skipped: pass 2 sees it as context."""
     chosen = []
-    for w in sorted(scored, key=lambda w: -w["score"]):
+    for w in sorted(scored, key=lambda w: (-w["score"], _tie(w["i"]))):
         if len(chosen) < SHORTLIST and all(abs(w["i"] - c["i"]) > 1 for c in chosen):
             chosen.append(w)
     return chosen
@@ -215,6 +224,11 @@ def low_priority() -> None:
 
 def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
     OUT.mkdir(parents=True, exist_ok=True)
+    try:  # a server left by a killed run would answer for another model
+        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
+        sys.exit(f"port {PORT} is taken: stop the old llama-server first")
+    except OSError:
+        pass
     t = time.time()
     log = open(OUT / "llama-server.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(SERVER), "-m", str(DEV / "models" / "llm" / MODELS[model]),
@@ -279,7 +293,9 @@ def find(a) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     # every answered call is journaled at once: a rerun after a crash asks only what is missing
     journal = out.with_suffix(".calls.jsonl")
-    rows = [json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines()] if journal.exists() else []
+    # shortcut: the journal is trusted to belong to this transcript and these prompts; change them -> new --run letter
+    rows = ([json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines() if x.endswith("}")]
+            if journal.exists() else [])  # a line torn by a crash is asked again
     attempts = 1 + sum(r["k"] == "start" and r["pass"] == 1 for r in rows)
 
     def log(row: dict) -> None:
@@ -309,14 +325,18 @@ def find(a) -> None:
         gpu_peak = gpu_mib()
     finally:
         server.terminate()
-    p1, p2 = ([r for r in rows if r["k"] == k] for k in ("p1", "p2"))
+    short = {w["i"] for w in shortlist(wins)}
+    p1 = [r for r in rows if r["k"] == "p1"]
+    p2 = [r for r in rows if r["k"] == "p2" and r["i"] in short]
     bad = {"p1": sum(parse_pass1(r["reply"]) is None for r in p1), "p2": 0, "p2_clips_dropped": 0}
     clips = []
     for r in p2:
         w, got = wins[r["i"]], parse_pass2(r["reply"])
         bad["p2"] += got is None
         for c in got or []:
-            c = fit({**c, "window": w["i"]}, words, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD)
+            lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD
+            hi = max((g["e"] for g in segs if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
+            c = fit({**c, "window": w["i"]}, words, lo, hi)
             bad["p2_clips_dropped"] += c is None
             clips += [c] if c else []
     clips = no_overlaps(clips)
@@ -392,6 +412,9 @@ def selftest(_a) -> None:
     assert pass_seconds(rows) == {1: 12.0, 2: 3.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
     scored = [{"i": i, "score": s} for i, s in enumerate([90, 95, 10, 80, 85])]
     assert [w["i"] for w in shortlist(scored)] == [1, 4], shortlist(scored)  # 0 and 3 are neighbours
+    ties = [w["i"] for w in shortlist([{"i": i, "score": 85} for i in range(400)])]
+    assert len(ties) == SHORTLIST and max(ties) > 300 and ties != sorted(ties), ties  # ties are not taken by time
+    assert fit({"s": 458.0, "e": 470.0, "score": 80}, [{"s": 458.0, "e": 458.0, "w": "а"}], 400, 500) is None
     print("selftest ok")
 
 

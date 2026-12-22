@@ -16,6 +16,7 @@ import random
 import re
 import subprocess
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from run import OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 PORT = 8707
+WRITE = threading.Lock()  # requests come in threads; two marks at once must not lose one
 SAME = 2.0  # seconds: clips of different runs closer than this on both sides are one clip
 
 PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценочный лист — моменты</title>
@@ -59,8 +61,12 @@ function bar() {
   for (const i of items) document.getElementById(i.id).classList.toggle('done', !!(marks[i.id] && 'ok' in marks[i.id]));
 }
 async function save(id) {
-  const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id, mark: marks[id]})});
-  if (!r.ok) alert('Оценка не сохранилась: сервер ответил ' + r.status);
+  try {
+    const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id, mark: marks[id]})});
+    if (!r.ok) alert('Оценка не сохранилась: сервер ответил ' + r.status);
+  } catch (e) {
+    alert('Оценка не сохранилась: сервер листа не отвечает. Запустите его снова и поставьте отметку ещё раз.');
+  }
   bar();
 }
 (async () => {
@@ -174,11 +180,12 @@ class Handler(BaseHTTPRequestHandler):
         ids = {i["id"] for i in json.loads(SHEET.read_text(encoding="utf-8"))}
         if got.get("id") not in ids or not isinstance(got.get("mark"), dict):
             return self.send(400)
-        marks = json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
-        marks[got["id"]] = got["mark"]
-        tmp = RATINGS.with_suffix(".tmp")  # a crash in the middle must not lose the marks already given
-        tmp.write_text(json.dumps(marks, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(RATINGS)
+        with WRITE:
+            marks = json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
+            marks[got["id"]] = got["mark"]
+            tmp = RATINGS.with_suffix(".tmp")  # a crash in the middle must not lose the marks already given
+            tmp.write_text(json.dumps(marks, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(RATINGS)
         self.send(200, b"{}")
 
     def log_message(self, *_) -> None:
