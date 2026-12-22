@@ -26,7 +26,9 @@ failed = 0
 with (OUT / "run_all.log").open("a", encoding="utf-8") as log:
     for rec, (model, batch) in plan:
         code = subprocess.run([sys.executable, str(Path(__file__).with_name("run.py")), "--rec", rec,
-                               "--model", model, "--batch", str(batch)], stdout=log, stderr=log).returncode
+                               "--model", model, "--batch", str(batch)], stdout=log, stderr=log,
+                              # GPU runs go at lowered priority so the PC stays usable (user rule of 22.12.2026)
+                              creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS).returncode
         if code:
             failed += 1
             log.write(f"FAILED {rec} {model} {batch}: exit {code}\n")

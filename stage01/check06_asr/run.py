@@ -96,12 +96,12 @@ def main() -> None:
     load_s = time.perf_counter() - t
 
     kw = dict(language="ru", word_timestamps=True)
+    t = time.perf_counter()  # before transcribe(): it detects silence and computes features before returning
     if a.batch:
         segments, _ = BatchedInferencePipeline(model).transcribe(audio, batch_size=a.batch, **kw)
     else:
         segments, _ = model.transcribe(audio, vad_filter=True, **kw)
 
-    t = time.perf_counter()
     words = 0
     tmp = dst.with_suffix(".part")
     with tmp.open("w", encoding="utf-8") as f:
@@ -113,7 +113,6 @@ def main() -> None:
                                ensure_ascii=False) + "\n")
     run_s = time.perf_counter() - t
     peak.stop.set()
-    tmp.replace(dst)
 
     rec = {"rec": a.rec, "model": a.model, "mode": mode, "compute": a.compute, "limit_s": a.limit,
            "audio_s": round(audio_s, 1), "load_s": round(load_s, 1), "run_s": round(run_s, 1),
@@ -121,6 +120,7 @@ def main() -> None:
            "gpu_base_mib": base, "gpu_peak_mib": peak.peak, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
     with (OUT / "runs.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    tmp.replace(dst)  # last: a transcript without its line in runs.jsonl would be skipped on the next start
     print(json.dumps(rec, ensure_ascii=False))
 
 

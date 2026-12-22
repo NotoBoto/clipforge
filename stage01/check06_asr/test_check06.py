@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import compare, diff, norm  # noqa: E402
+from compare import STOCK, compare, diff, norm, repeat_words  # noqa: E402
 from samples import ass_events, ass_time, pick  # noqa: E402
 
 
@@ -22,6 +22,12 @@ assert diff([], ref)[0] == 4 and diff(ref, [])[0] == 4
 r = compare(ref + [w(301, "пять")], ref)  # second window is missing in the other variant
 assert r["disagree_pct"] == 20.0 and r["shift_median_s"] == 0
 assert compare([], [])["disagree_pct"] == 0.0
+
+assert repeat_words("а б в г".split()) == 0
+assert repeat_words("да да да".split()) == 0 and repeat_words("ну да да да да вот".split()) == 4
+assert repeat_words("и раз два три раз два три раз два три раз два три".split()) == 12
+assert repeat_words("раз два раз два раз два".split()) == 0  # three times is still speech
+assert STOCK.search("Продолжение следует...") and not STOCK.search("включи субтитры")
 
 assert ass_time(0) == "0:00:00.00" and ass_time(3723.456) == "1:02:03.46" and ass_time(-1) == "0:00:00.00"
 ev = ass_events([{"s": 10.0, "e": 10.4, "w": "раз"}, {"s": 10.5, "e": 13.0, "w": "два"}], t0=10.0)
