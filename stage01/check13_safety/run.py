@@ -313,7 +313,8 @@ def asked(clips: list[dict], texts: list[dict]) -> dict:
 def same_as_asked(kind: str, clips: list[dict], texts: list[dict]) -> None:
     was = json.loads((OUT / "asked.json").read_text(encoding="utf-8")) if (OUT / "asked.json").exists() else {}
     if was.get(kind) != asked(clips, texts)[kind]:
-        sys.exit(f"{kind}: the texts differ from those the models saw - delete the journals (*.jsonl) and run `gpu` again")
+        sys.exit(f"{kind}: the texts differ from those the models saw - delete asked.json and the journals "
+                 "speech__*.jsonl and texts__*.jsonl (nothing else), then run `gpu` again")
 
 
 def gpu(a) -> None:
@@ -412,7 +413,8 @@ def pinned(model: str, ignore) -> dict:
     marks exist nothing may be changed, or the settings would be fitted to the sets (plan/STAGE_01.md, 5.4)."""
     return {"ignore": sorted(ignore), "model": model, "vlm": vlm_journal()[0].name,
             "llm": llm_journal("speech", model)[0].name,
-            "words": hashlib.sha256((OUT / "dict" / "words.tsv").read_bytes()).hexdigest()[:8]}
+            "words": hashlib.sha256((OUT / "dict" / "words.tsv").read_bytes()).hexdigest()[:8],
+            "pool": asked(read_pool(), [])["pool"]}
 
 
 def sheet(a) -> None:
