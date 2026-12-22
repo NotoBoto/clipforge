@@ -73,6 +73,8 @@ def scan(rec):
     path = rec_path(rec)
     W, H, _ = probe(path)
     per = [faces(f) for f in frames(path, W, H, vf="fps=1/5", keyonly=True)]
+    if not per:
+        sys.exit(f"no frames read from {path}")
     sp = sc.spot(per, W, min_share=0.02)
     labs = [sc.label(f, sp, W) for f in per]
     res = {"rec": rec, "samples": len(labs), "spot": sp,
