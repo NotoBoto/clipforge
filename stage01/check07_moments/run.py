@@ -4,8 +4,10 @@ docs/CONCEPT.md, section 4). Run A only: transcript text, no chat, no viewer cli
   python run.py selftest                         windows, reply parsing, borders: no model needed
   python run.py find К1-З3 --model gemma4-12b    both passes on a recording -> data folder
   python run.py find К1-З3 --model qwen3.5-9b --limit 600 --ngl 0     a short piece on the CPU
+  python run.py find К1-З3 --model gemma4-12b --dry                    transcript and windows only
 
-Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w"}]}.
+Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
+only the words are used, the lines shown to the model are rebuilt from them.
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
 (start, end, score, hook, caption, reason), seconds and tokens per pass.
 """
@@ -23,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA, DEV, TOOLS  # noqa: E402
 
 OUT = DATA / "check07"
+ASR = "large-v3__b8"  # check 6 transcript taken by default: <recording>__<ASR>.jsonl
 SERVER = TOOLS / "llama-b13588" / "llama-server.exe"
 MODELS = {  # short name -> file in models\llm (version and source: docs/stage01/07_moments.md)
     "gemma4-12b": "gemma-4-12b-it-qat-q4_0.gguf",
@@ -75,6 +78,19 @@ SCHEMA2 = {"type": "object", "required": ["clips"], "properties": {"clips": {
 
 
 # ── scheme: pure functions, covered by selftest ──────────────────────────────
+
+def relines(words: list[dict]) -> list[dict]:
+    """Transcript lines rebuilt from words: the segments of batched recognition are about 30 s long,
+    too coarse for clip borders. A line ends at the end of a sentence, at a pause over 1 s or after 15 s."""
+    out = []
+    for w in words:
+        last = out[-1] if out else None
+        if (last is None or last["text"][-1:] in ".?!…" or w["s"] - last["e"] > 1 or w["e"] - last["s"] > 15):
+            out.append({"s": w["s"], "e": w["e"], "text": w["w"].strip()})
+        else:
+            last["e"], last["text"] = w["e"], f"{last['text']} {w['w'].strip()}"
+    return out
+
 
 def windows(segments: list[dict]) -> list[dict]:
     """Windows of WINDOW seconds every STEP seconds; a segment belongs to a window by its start."""
@@ -214,21 +230,24 @@ def gpu_mib() -> int | None:
 
 
 def transcript(rec: str, path: str | None) -> Path:
-    if path:
-        return Path(path)
-    found = [p for p in (DATA / "check06" / "transcripts").glob(f"{rec}__*.jsonl") if "first" not in p.name]
-    if len(found) != 1:
-        sys.exit(f"{len(found)} transcripts for the recording: name one with --transcript")
-    return found[0]
+    """The working choice of check 6 (large-v3, batched) unless another file is named."""
+    p = Path(path) if path else DATA / "check06" / "transcripts" / f"{rec}__{ASR}.jsonl"
+    if not p.exists():
+        sys.exit(f"no transcript {p.name}: name one with --transcript")
+    return p
 
 
 def find(a) -> None:
     src = transcript(a.rec, a.transcript)
     segs = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
-    if a.limit:
-        segs = [g for g in segs if g["e"] <= a.limit]
-    words = [w for g in segs for w in g["words"]]
+    words = [w for g in segs for w in g["words"] if not a.limit or w["e"] <= a.limit]
+    segs = relines(words)
     wins = windows(segs)
+    if a.dry:
+        chars = sum(len(lines(segs, w["s"], w["e"], False)) for w in wins)
+        print(json.dumps({"rec": a.rec, "transcript": src.name, "segments": len(segs), "words": len(words),
+                          "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars}, ensure_ascii=False))
+        return
     tokens = {"p1_in": 0, "p1_out": 0, "p2_in": 0, "p2_out": 0}
     bad = {"p1": 0, "p2": 0, "p2_clips_dropped": 0}
     gpu_base = gpu_mib()
@@ -304,6 +323,10 @@ def selftest(_a) -> None:
              "words": [{"s": float(t + k), "e": t + k + 0.8, "w": "слово"} for k in range(0, 9, 3)]}
             for t in list(range(0, 200, 10)) + list(range(400, 460, 10))]
     words = [w for g in segs for w in g["words"]]
+    said = [{"s": 0.0, "e": 0.5, "w": "Раз."}, {"s": 0.6, "e": 1.0, "w": " два"}, {"s": 1.1, "e": 1.5, "w": "три"},
+            {"s": 3.0, "e": 3.4, "w": "после"}, {"s": 3.5, "e": 19.0, "w": "долго"}, {"s": 19.1, "e": 19.5, "w": "ещё"}]
+    assert [(g["s"], g["e"], g["text"]) for g in relines(said)] == [
+        (0.0, 0.5, "Раз."), (0.6, 1.5, "два три"), (3.0, 3.4, "после"), (3.5, 19.0, "долго"), (19.1, 19.5, "ещё")]
     wins = windows(segs)
     assert [w["s"] for w in wins] == [0, 60, 120, 180, 360, 420], wins  # silence gives no windows
     assert lines(segs, 0, 20, False) == "[0] строка 0\n[10] строка 10"
@@ -338,6 +361,7 @@ if __name__ == "__main__":
     f.add_argument("--transcript", help="transcript file, if the recording has several")
     f.add_argument("--limit", type=int, default=0, help="first N seconds only")
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
+    f.add_argument("--dry", action="store_true", help="read the transcript and cut the windows, no model")
     f.set_defaults(fn=find)
     args = ap.parse_args()
     args.fn(args)
