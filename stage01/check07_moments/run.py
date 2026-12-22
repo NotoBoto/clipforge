@@ -5,6 +5,7 @@ docs/CONCEPT.md, section 4). Run A only: transcript text, no chat, no viewer cli
   python run.py find К1-З3 --model gemma4-12b    both passes on a recording -> data folder
   python run.py find К1-З3 --model qwen3.5-9b --limit 600 --ngl 0     a short piece on the CPU
   python run.py find К1-З3 --model gemma4-12b --dry                    transcript and windows only
+  python run.py batch К1-З2 К1-З3 К1-З4          run A, every candidate; a rerun continues where it stopped
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
 only the words are used, the lines shown to the model are rebuilt from them.
@@ -12,6 +13,7 @@ Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
 (start, end, score, hook, caption, reason), seconds and tokens per pass.
 """
 import argparse
+import ctypes
 import json
 import re
 import subprocess
@@ -204,6 +206,13 @@ def ask(system: str, user: str, schema: dict, max_tokens: int) -> tuple[str, dic
     return d["choices"][0]["message"].get("content") or "", d.get("usage", {})
 
 
+def low_priority() -> None:
+    """Below normal for this process; children inherit it. The user works on the same PC (decision of 22.12.2026)."""
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x4000)
+
+
 def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
     OUT.mkdir(parents=True, exist_ok=True)
     t = time.time()
@@ -212,7 +221,8 @@ def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
                           "-ngl", str(ngl), "-c", str(PARALLEL * SLOT_CTX), "-np", str(PARALLEL),
                           "--host", "127.0.0.1", "--port", str(PORT), "--no-webui", "--reasoning-budget", "0",
                           *(["--device", "none"] if ngl == 0 else [])],  # CPU run: leave the video card alone
-                         stdout=log, stderr=subprocess.STDOUT)
+                         stdout=log, stderr=subprocess.STDOUT,
+                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
     while True:
         if p.poll() is not None:
             sys.exit(f"llama-server exited with {p.returncode}: see {log.name}")
@@ -237,6 +247,19 @@ def transcript(rec: str, path: str | None) -> Path:
     return p
 
 
+def pass_seconds(rows: list[dict]) -> dict:
+    """Seconds per pass over all attempts of a run: from each "start" row to the last call logged after it."""
+    total, cur = {1: 0.0, 2: 0.0}, None
+    for r in rows + [{"k": "start"}]:
+        if r["k"] == "start":
+            if cur:
+                total[cur[0]] += cur[2] - cur[1]
+            cur = (r["pass"], r["t"], r["t"]) if "pass" in r else None
+        else:
+            cur = (cur[0], cur[1], r["t"])
+    return total
+
+
 def find(a) -> None:
     src = transcript(a.rec, a.transcript)
     segs = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -248,58 +271,77 @@ def find(a) -> None:
         print(json.dumps({"rec": a.rec, "transcript": src.name, "segments": len(segs), "words": len(words),
                           "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars}, ensure_ascii=False))
         return
-    tokens = {"p1_in": 0, "p1_out": 0, "p2_in": 0, "p2_out": 0}
-    bad = {"p1": 0, "p2": 0, "p2_clips_dropped": 0}
+    tag = f"{a.run}__{a.model}" + (f"__first{a.limit}s" if a.limit else "")
+    out = OUT / a.rec / f"{tag}.json"
+    if out.exists():
+        print(f"{a.rec} {tag}: done before, skipped", flush=True)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # every answered call is journaled at once: a rerun after a crash asks only what is missing
+    journal = out.with_suffix(".calls.jsonl")
+    rows = [json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines()] if journal.exists() else []
+    attempts = 1 + sum(r["k"] == "start" and r["pass"] == 1 for r in rows)
+
+    def log(row: dict) -> None:
+        rows.append({**row, "t": time.time()})
+        with open(journal, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
+
+    def one(w):
+        return w, *ask(PASS1, lines(segs, w["s"], w["e"], False), SCHEMA1, 200)
+
+    def two(w):
+        return w, *ask(PASS2, lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD, True), SCHEMA2, 900)
+
     gpu_base = gpu_mib()
     server, load_s = start_server(a.model, a.ngl)
     try:
-        def one(w):
-            reply, use = ask(PASS1, lines(segs, w["s"], w["e"], False), SCHEMA1, 200)
-            return w, parse_pass1(reply), use
-
-        def two(w):
-            lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD
-            reply, use = ask(PASS2, lines(segs, lo, hi, True), SCHEMA2, 900)
-            return w, parse_pass2(reply), use, lo, hi
-
-        t = time.time()
         with ThreadPoolExecutor(PARALLEL) as pool:
-            for w, got, use in pool.map(one, wins):
-                bad["p1"] += got is None
-                w.update(got or {"score": 0, "reason": "reply not parsed"})
-                tokens["p1_in"] += use.get("prompt_tokens", 0)
-                tokens["p1_out"] += use.get("completion_tokens", 0)
-            p1_s, t = time.time() - t, time.time()
-            clips = []
-            for w, got, use, lo, hi in pool.map(two, shortlist(wins)):
-                bad["p2"] += got is None
-                tokens["p2_in"] += use.get("prompt_tokens", 0)
-                tokens["p2_out"] += use.get("completion_tokens", 0)
-                for c in got or []:
-                    c = fit({**c, "window": w["i"]}, words, lo, hi)
-                    bad["p2_clips_dropped"] += c is None
-                    clips += [c] if c else []
-            p2_s = time.time() - t
+            for k, fn, todo in (("p1", one, lambda: wins), ("p2", two, lambda: shortlist(wins))):
+                done = {r["i"] for r in rows if r["k"] == k}
+                log({"k": "start", "pass": int(k[1])})
+                for w, reply, use in pool.map(fn, [w for w in todo() if w["i"] not in done]):
+                    log({"k": k, "i": w["i"], "reply": reply, "in": use.get("prompt_tokens", 0),
+                         "out": use.get("completion_tokens", 0)})
+                if k == "p1":
+                    for r in (r for r in rows if r["k"] == "p1"):
+                        wins[r["i"]].update(parse_pass1(r["reply"]) or {"score": 0, "reason": "reply not parsed"})
         gpu_peak = gpu_mib()
     finally:
         server.terminate()
+    p1, p2 = ([r for r in rows if r["k"] == k] for k in ("p1", "p2"))
+    bad = {"p1": sum(parse_pass1(r["reply"]) is None for r in p1), "p2": 0, "p2_clips_dropped": 0}
+    clips = []
+    for r in p2:
+        w, got = wins[r["i"]], parse_pass2(r["reply"])
+        bad["p2"] += got is None
+        for c in got or []:
+            c = fit({**c, "window": w["i"]}, words, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD)
+            bad["p2_clips_dropped"] += c is None
+            clips += [c] if c else []
     clips = no_overlaps(clips)
+    secs = pass_seconds(rows)
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
            "limit_s": a.limit, "ngl": a.ngl, "audio_s": audio_s, "windows": len(wins),
-           "shortlist": min(SHORTLIST, len(wins)), "clips": len(clips), "load_s": round(load_s, 1),
-           "p1_s": round(p1_s, 1), "p2_s": round(p2_s, 1),
-           "s_per_hour": round((p1_s + p2_s) / audio_s * 3600, 1) if audio_s else None,
-           **tokens, "unparsed": bad, "gpu_base_mib": gpu_base, "gpu_peak_mib": gpu_peak,
+           "shortlist": len(p2), "clips": len(clips), "attempts": attempts, "load_s": round(load_s, 1),
+           "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1),
+           "s_per_hour": round((secs[1] + secs[2]) / audio_s * 3600, 1) if audio_s else None,
+           "p1_in": sum(r["in"] for r in p1), "p1_out": sum(r["out"] for r in p1),
+           "p2_in": sum(r["in"] for r in p2), "p2_out": sum(r["out"] for r in p2),
+           "unparsed": bad, "gpu_base_mib": gpu_base, "gpu_peak_mib": gpu_peak, "priority": "below normal",
            "when": time.strftime("%Y-%m-%d %H:%M:%S")}
-    tag = f"{a.run}__{a.model}" + (f"__first{a.limit}s" if a.limit else "")
-    out = OUT / a.rec / f"{tag}.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"run": run, "windows": wins, "clips": clips}, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(run, ensure_ascii=False) + "\n")
-    print(json.dumps(run, ensure_ascii=False))
+    print(json.dumps(run, ensure_ascii=False), flush=True)
+
+
+def batch(a) -> None:
+    for rec in a.recs:
+        for model in MODELS:
+            find(argparse.Namespace(rec=rec, model=model, run="A", transcript=None, limit=0, ngl=99, dry=False))
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -345,6 +387,9 @@ def selftest(_a) -> None:
     assert fit({"s": 300.0, "e": 330.0, "score": 80}, words, 290, 340) is None  # no words in the context
     kept = no_overlaps([{"s": 0, "e": 30, "score": 50}, {"s": 20, "e": 60, "score": 90}, {"s": 60, "e": 80, "score": 10}])
     assert [k["score"] for k in kept] == [90, 10], kept
+    rows = [{"k": "start", "pass": 1, "t": 0}, {"k": "p1", "t": 5}, {"k": "start", "pass": 1, "t": 100},
+            {"k": "p1", "t": 107}, {"k": "start", "pass": 2, "t": 107}, {"k": "p2", "t": 110}]
+    assert pass_seconds(rows) == {1: 12.0, 2: 3.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
     scored = [{"i": i, "score": s} for i, s in enumerate([90, 95, 10, 80, 85])]
     assert [w["i"] for w in shortlist(scored)] == [1, 4], shortlist(scored)  # 0 and 3 are neighbours
     print("selftest ok")
@@ -363,5 +408,9 @@ if __name__ == "__main__":
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
     f.add_argument("--dry", action="store_true", help="read the transcript and cut the windows, no model")
     f.set_defaults(fn=find)
+    b = sub.add_parser("batch")
+    b.add_argument("recs", nargs="+")
+    b.set_defaults(fn=batch)
     args = ap.parse_args()
+    low_priority()
     args.fn(args)
