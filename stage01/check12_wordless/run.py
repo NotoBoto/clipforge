@@ -321,15 +321,23 @@ def mix(by_method: dict, seed: int = 12) -> list:
     return clips
 
 
-def read_marks(path: Path) -> dict:
-    """clip -> mark from the sheet; a sheet saved by Excel comes back in the Windows code page."""
+def sheet_rows(path: Path) -> list:
+    """Rows of the sheet without the header; a sheet saved by Excel comes back in the Windows code page."""
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp1251")
-    rows = list(csv.reader(text.splitlines(), delimiter=";"))[1:]
-    return {r[0]: (r[1].strip() if len(r) > 1 else "") for r in rows if r}
+    return [r for r in list(csv.reader(text.splitlines(), delimiter=";"))[1:] if r]
+
+
+def read_marks(path: Path) -> dict:
+    return {r[0]: (r[1].strip() if len(r) > 1 else "") for r in sheet_rows(path)}
+
+
+def touched(path: Path) -> bool:
+    """Anything in the sheet besides the clip names: a mark, a note, or another separator after a re-save."""
+    return any(not re.fullmatch(r"\d\d\.mp4", "".join(r).strip()) for r in sheet_rows(path))
 
 
 def blind(label: str):
@@ -340,8 +348,8 @@ def blind(label: str):
     clips = mix(by_method)
     folder = OUT / "blind" / label
     folder.mkdir(parents=True, exist_ok=True)
-    if (folder / "sheet.csv").exists() and any(read_marks(folder / "sheet.csv").values()):
-        sys.exit(f"{label}: sheet.csv already has marks - a rebuild would erase them; move the folder away first")
+    if (folder / "sheet.csv").exists() and touched(folder / "sheet.csv"):
+        sys.exit(f"{label}: sheet.csv is already filled in - a rebuild would erase it; move the folder away first")
     for old in folder.glob("*.mp4"):  # clips of an earlier build with other numbers
         old.unlink()
     for n, c in enumerate(clips, 1):
@@ -403,6 +411,11 @@ def selftest():
     sheet.parent.mkdir(parents=True, exist_ok=True)
     sheet.write_bytes("clip;good;note\r\n01.mp4;1;хорошо\r\n02.mp4\r\n\r\n03.mp4; 0 ;\r\n".encode("cp1251"))
     assert read_marks(sheet) == {"01.mp4": "1", "02.mp4": "", "03.mp4": "0"}, read_marks(sheet)
+    assert touched(sheet)
+    for text, changed in (("clip;good;note\n01.mp4;;\n02.mp4;;\n", False), ("clip;good;note\n01.mp4;;later\n", True),
+                          ("clip,good,note\n01.mp4,1,\n", True)):
+        sheet.write_text(text, encoding="utf-8")
+        assert touched(sheet) == changed, text
     sheet.unlink()
     assert gaps([], 9) == [] and gaps([], 10) == [(0.0, 10)]
     print("selftest ok")
