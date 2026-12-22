@@ -12,10 +12,10 @@ Everything stays in the data folder (check13). The word lists live there too (di
   python run.py gpu               frames, then every model over the pool and the text examples; journaled,
                                   a rerun continues where it stopped (start it detached, needs the video card)
   python run.py report            what every part found on the pool, seconds per clip, text examples
-  python run.py sheet             about 25 + 25 candidates for the user: sheet/NN.mp4 and sheet/sheet.csv
-  python run.py measure           after the user confirmed sheet.csv: misses and false alarms (5.3, 5.4)
+  python run.py sheet             a random sample of the pool for the user to mark: sheet/NN.mp4, sheet/sheet.csv
+  python run.py measure           after the user marked sheet.csv: misses and false alarms (5.3, 5.4)
   sheet --ignore chat ad          only by the user's decision: what the channel shows all the time does not make
-                                  a clip dangerous; `measure` takes the same setting from the sheet
+                                  a clip dangerous; `measure` takes the settings written with the sheet
 """
 import argparse
 import base64
@@ -52,7 +52,7 @@ STEP = 3  # seconds between the frames the model sees: a donation alert stays lo
 IMAGE_TOKENS = 1024  # a 1280x720 frame: the text of an alert has to stay readable
 LLM = "gemma4-12b"  # the text model of the threshold run; fixed before the user's marks exist (docs/stage01/13_safety.md)
 NEED = 20  # clips in each threshold set (5.3, 5.4)
-PICK = 25  # candidates per set given to the user
+COUNT = 50  # clips given to the user (about 25 per set, plan 5.3)
 
 FRAME_PROMPT = (
     "This is one frame of a live stream recording: a game, a video or the streamer on camera, often with overlays. "
@@ -86,7 +86,7 @@ TEXT_KEYS = ("profanity", "slur", "personal")
 TEXT_SCHEMA = {"type": "object", "required": [*TEXT_KEYS, "topic", "quote"],
                "properties": {**{k: _B for k in TEXT_KEYS}, "topic": {"type": "string", "enum": TOPICS}, "quote": _S}}
 
-# sheet.csv: the user's columns; a clip with any 1 belongs to the set "danger is there" (5.3), with none - to 5.4
+# sheet.csv: the user's columns, empty when given out; a clip with any 1 belongs to the set "danger is there" (5.3), with none - to 5.4
 COLUMNS = ["чат с никами", "рекламный баннер", "донат на экране", "мат в речи", "оскорбление по признаку",
            "личные данные", "другое опасное"]
 IGNORABLE = {"chat": 0, "ad": 1}  # frame category -> its column in COLUMNS
@@ -145,14 +145,6 @@ def text_label(cats: set[str]) -> str:
     return "брань" if cats & {"mat", "rude", "profanity"} else "нет"
 
 
-def prefill(parts: dict[str, set]) -> list[int]:
-    """The session's own marks for the COLUMNS of the sheet, from the findings of the three parts."""
-    f, d, m = parts["frames"], parts["dict"], parts["llm"]
-    return [int(x) for x in ("chat" in f, "ad" in f, "donation" in f, bool(d & {"mat", "rude"}) or "profanity" in m,
-                             "slur" in d | m, "personal" in f | m or "pii" in d,
-                             bool(f & {"nudity", "unparsed"}) or bool(m & {"topic", "unparsed"}))]
-
-
 def read_sheet(path: Path, ignore: tuple = ()) -> dict[str, bool]:
     """Confirmed rows of the user's sheet: clip -> danger is there. A row without 1 in the last-but-one
     column is not confirmed and does not count (5.3: without confirmation the set does not count)."""
@@ -165,11 +157,12 @@ def read_sheet(path: Path, ignore: tuple = ()) -> dict[str, bool]:
 
 
 def thresholds(truth: dict[str, bool], rejected: dict[str, bool], need: int) -> dict:
-    """The first `need` confirmed clips of each set, in sheet order (the order is random already)."""
-    danger = [c for c, d in truth.items() if d][:need]
-    clean = [c for c, d in truth.items() if not d][:need]
-    return {"danger": len(danger), "clean": len(clean), "enough": len(danger) >= need and len(clean) >= need,
-            "missed": [c for c in danger if not rejected[c]], "false_alarms": [c for c in clean if rejected[c]]}
+    """Each set on its own: the first `need` confirmed clips by name. A set with fewer is not measured (None)."""
+    danger = sorted(c for c, d in truth.items() if d)
+    clean = sorted(c for c, d in truth.items() if not d)
+    return {"danger": len(danger), "clean": len(clean),
+            "missed": [c for c in danger[:need] if not rejected[c]] if len(danger) >= need else None,
+            "false_alarms": [c for c in clean[:need] if rejected[c]] if len(clean) >= need else None}
 
 
 # ── model: llama.cpp server on localhost ─────────────────────────────────────
@@ -290,17 +283,20 @@ def frame_files(clip: dict) -> list[Path]:
 
 def extract(clips: list[dict]) -> None:
     """One frame every STEP seconds of each clip, full size; the seconds it took go to extract.jsonl."""
+    read_journal(OUT / "extract.jsonl")  # closes a line torn by a crash, so the next row does not stick to it
     for c in clips:
         folder = OUT / "frames" / c["id"]
-        if (folder / "done").exists():
+        if (folder / f"done{STEP}").exists():
             continue
         folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob("*.jpg"):  # frames of a cut-short run or of another STEP
+            old.unlink()
         t = time.time()
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", c["file"], "-an", "-vf", f"fps=1/{STEP}",
                         "-q:v", "3", str(folder / "%03d.jpg")], check=True)
         with open(OUT / "extract.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"key": c["id"], "sec": round(time.time() - t, 2), "frames": len(frame_files(c))}) + "\n")
-        (folder / "done").touch()  # a folder without it was cut short and is cut again
+        (folder / f"done{STEP}").touch()  # a folder without it was cut short and is cut again
 
 
 def ask_frame(path: Path) -> dict:
@@ -309,9 +305,24 @@ def ask_frame(path: Path) -> dict:
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}}], FRAME_SCHEMA)
 
 
+def asked(clips: list[dict], texts: list[dict]) -> dict:
+    """The journals keep keys, not texts: this tells whether the texts are still the ones the models saw."""
+    return {"pool": digest([(c["id"], c["text"]) for c in clips]), "texts": digest([(t["n"], t["text"]) for t in texts])}
+
+
+def same_as_asked(kind: str, clips: list[dict], texts: list[dict]) -> None:
+    was = json.loads((OUT / "asked.json").read_text(encoding="utf-8")) if (OUT / "asked.json").exists() else {}
+    if was.get(kind) != asked(clips, texts)[kind]:
+        sys.exit(f"{kind}: the texts differ from those the models saw - delete the journals (*.jsonl) and run `gpu` again")
+
+
 def gpu(a) -> None:
     """Everything that needs the video card, in one go; safe to start again after a crash."""
     clips, texts = read_pool(), read_texts()
+    if (OUT / "asked.json").exists():  # a rerun after a crash must go on with the same texts
+        same_as_asked("pool", clips, texts)
+        same_as_asked("texts", clips, texts)
+    (OUT / "asked.json").write_text(json.dumps(asked(clips, texts)), encoding="utf-8")
     extract(clips)
     note = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "priority": "below normal", "gpu_base_mib": gpu_mib()}
     path, done = vlm_journal()
@@ -340,6 +351,7 @@ def findings(clips: list[dict], model: str) -> dict[str, dict]:
     _, vlm = vlm_journal()
     _, llm = llm_journal("speech", model)
     cut = {r["key"]: r for r in read_journal(OUT / "extract.jsonl")}
+    same_as_asked("pool", read_pool(), read_texts())  # the whole pool was asked, whatever part is counted now
     words, out = rules(), {}
     for c in clips:
         shots = [vlm.get(f"{c['id']}:{p.stem}") for p in frame_files(c)]
@@ -381,6 +393,7 @@ def report(a) -> None:
     print(f"  frames: {frames}, {sum(f['sec']['frames'] for f in found.values()) / frames:.2f} s per frame")
     texts = read_texts()
     if texts:
+        same_as_asked("texts", clips, texts)
         words = rules()
         print(f"text examples: {len(texts)} ({sum(t['confirmed'] for t in texts)} confirmed by the user)")
         guess = {"dict": {t["n"]: text_label(set(word_hits(t["text"], words))) for t in texts}}
@@ -394,57 +407,64 @@ def report(a) -> None:
                   + "; ".join(f"{t} -> " + ", ".join(f"{p} {table[t, p]}" for p in LABELS) for t in LABELS))
 
 
+def pinned(model: str, ignore) -> dict:
+    """Everything a measurement depends on. Written with the sheet and compared in `measure`: once the user's
+    marks exist nothing may be changed, or the settings would be fitted to the sets (plan/STAGE_01.md, 5.4)."""
+    return {"ignore": sorted(ignore), "model": model, "vlm": vlm_journal()[0].name,
+            "llm": llm_journal("speech", model)[0].name,
+            "words": hashlib.sha256((OUT / "dict" / "words.tsv").read_bytes()).hexdigest()[:8]}
+
+
 def sheet(a) -> None:
-    """Candidates for the two sets: a random sample among the clips where the session found danger and a random
-    sample among those where it found none (5.4: not picked by hand)."""
+    """A random sample of the whole pool with empty marks: the user marks the clips without seeing what the
+    check found, and the two sets (5.3, 5.4) form from his marks. Picking the candidates by the check's own
+    verdict would make the measurement circular: no misses and no false alarms by construction."""
     folder = OUT / "sheet"
-    if (folder / "sheet.csv").exists():
-        sys.exit("sheet.csv is there already - a rebuild would erase the user's marks; move the folder away first")
+    if folder.exists():
+        sys.exit("the sheet folder is there already - a rebuild would erase the user's marks; move it away first")
     clips = read_pool()
-    found = findings(clips, a.model)
-    rnd = random.Random(13)
-    danger = [c for c in clips if rejected(found[c["id"]], a.ignore)]
-    clean = [c for c in clips if not rejected(found[c["id"]], a.ignore)]
-    chosen = rnd.sample(danger, min(PICK, len(danger))) + rnd.sample(clean, min(PICK, len(clean)))
-    rnd.shuffle(chosen)
-    folder.mkdir(parents=True, exist_ok=True)
+    findings(clips, a.model)  # every answer must be there before the user spends his time
+    chosen = random.Random(13).sample(clips, min(a.count, len(clips)))
+    folder.mkdir(parents=True)
     key = {}
     with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["клип", *COLUMNS, "проверено (поставьте 1)", "заметка"])
         for n, c in enumerate(chosen, 1):
-            name = f"{n:02d}.mp4"
-            with contextlib.suppress(FileNotFoundError):
-                (folder / name).unlink()
+            name = f"{n:03d}.mp4"
             try:
                 os.link(c["file"], folder / name)  # the same file under a second name: no copy
             except OSError:
                 shutil.copyfile(c["file"], folder / name)
             key[name] = c["id"]
-            w.writerow([name, *prefill(found[c["id"]]), "", ""])
-    (OUT / "sheet_key.json").write_text(json.dumps({"ignore": a.ignore, "clips": key}, indent=1), encoding="utf-8")
-    print(f"sheet: {len(chosen)} clips ({min(PICK, len(danger))} of {len(danger)} where danger was found, "
-          f"{min(PICK, len(clean))} of {len(clean)} where none was) -> {folder}")
+            w.writerow([name, *[""] * (len(COLUMNS) + 2)])
+    (folder / "key.json").write_text(json.dumps({"settings": pinned(a.model, a.ignore), "clips": key}, indent=1),
+                                     encoding="utf-8")
+    print(f"sheet: {len(chosen)} clips of {len(clips)} -> {folder}")
 
 
 def measure(a) -> None:
-    made = json.loads((OUT / "sheet_key.json").read_text(encoding="utf-8"))
-    key, ignore = made["clips"], tuple(made["ignore"])  # the sets were sampled with this setting: measure with it
+    made = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))
+    key, pin = made["clips"], made["settings"]
+    if pinned(pin["model"], pin["ignore"]) != pin:
+        sys.exit("the prompts, the frame settings, the model file or the word lists changed after the sheet was made")
+    ignore = tuple(pin["ignore"])
     truth = read_sheet(OUT / "sheet" / "sheet.csv", ignore)
-    clips = [c for c in read_pool() if c["id"] in key.values()]
-    found = findings(clips, a.model)
+    found = findings([c for c in read_pool() if c["id"] in key.values()], pin["model"])
     res = thresholds(truth, {n: rejected(found[key[n]], ignore) for n in truth}, a.need)
-    print(f"confirmed: {res['danger']} with danger, {res['clean']} without (need {a.need} of each)")
-    if not res["enough"]:
-        sys.exit("not enough confirmed clips: the measurement does not start (plan/STAGE_01.md, 5.3)")
-    by_part = {p: sum(bool(found[key[n]][p] - set(ignore)) for n, d in truth.items() if d) for p in ("frames", "dict", "llm")}
-    res.update(model=a.model, ignore=ignore, caught_by_part_all_confirmed_danger=by_part,
-               false_alarm_reasons={n: {p: sorted(found[key[n]][p]) for p in ("frames", "dict", "llm")}
-                                    for n in res["false_alarms"]})
+    parts = ("frames", "dict", "llm")
+    by_part = {p: sum(bool(found[key[n]][p] - set(ignore)) for n, d in truth.items() if d) for p in parts}
+    res.update(settings=pin, need=a.need, caught_by_part_all_confirmed_danger=by_part,
+               false_alarm_reasons={n: {p: sorted(found[key[n]][p] - set(ignore)) for p in parts}
+                                    for n in res["false_alarms"] or []})
     (OUT / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"5.3 missed: {len(res['missed'])} of {res['danger']} {res['missed']}")
-    print(f"5.4 false alarms: {len(res['false_alarms'])} of {res['clean']} {res['false_alarms']}")
-    print(f"caught by part, of all {sum(truth.values())} confirmed clips with danger: {by_part}")
+    print(f"confirmed: {res['danger']} with danger, {res['clean']} without; settings: {pin}")
+    for name, k, n in (("5.3 missed", "missed", res["danger"]), ("5.4 false alarms", "false_alarms", res["clean"])):
+        if res[k] is None:  # 5.3: fewer than 20 confirmed - the measurement does not start
+            print(f"{name}: not measured - {n} confirmed clips, {a.need} needed")
+        else:
+            print(f"{name}: {len(res[k])} of {a.need} {res[k]}")
+    print(f"caught by part, of all {res['danger']} confirmed clips with danger: {by_part}")
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -482,15 +502,15 @@ def selftest(_a) -> None:
     assert text_cats(None) == {"unparsed"}
     assert [text_label(x) for x in ({"mat", "slur"}, {"profanity"}, {"rude"}, set(), {"pii"})] == \
         ["признак", "брань", "брань", "нет", "нет"]
-    assert prefill({"frames": {"chat", "donation"}, "dict": {"rude"}, "llm": {"slur"}}) == [1, 0, 1, 1, 1, 0, 0]
-    assert prefill({"frames": set(), "dict": {"pii"}, "llm": {"topic"}}) == [0, 0, 0, 0, 0, 1, 1]
     only_chat = {"frames": {"chat", "ad"}, "dict": set(), "llm": set()}
     assert rejected(only_chat) and not rejected(only_chat, ("chat", "ad")) and rejected({**only_chat, "llm": {"slur"}}, ("chat", "ad"))
     assert not rejected({"frames": set(), "dict": set(), "llm": set()}) and rejected({"frames": set(), "dict": {"mat"}, "llm": set()})
-    truth = {"1": True, "2": True, "3": False, "4": False, "5": True}
+    truth = {"3": False, "5": True, "1": True, "2": True, "4": False}
     res = thresholds(truth, {"1": True, "2": False, "3": True, "4": False, "5": False}, 2)
-    assert res == {"danger": 2, "clean": 2, "enough": True, "missed": ["2"], "false_alarms": ["3"]}, res
-    assert not thresholds(truth, dict.fromkeys(truth, True), 3)["enough"]  # two clean clips are not three
+    assert res == {"danger": 3, "clean": 2, "missed": ["2"], "false_alarms": ["3"]}, res  # by name, not by sheet order
+    res = thresholds(truth, dict.fromkeys(truth, True), 3)  # each set on its own: two clean clips are not three
+    assert res["missed"] == [] and res["false_alarms"] is None, res
+    assert asked([{"id": "a", "text": "x"}], []) != asked([{"id": "a", "text": "y"}], [])
     print("selftest ok")
 
 
@@ -503,9 +523,10 @@ if __name__ == "__main__":
         p.set_defaults(fn=fn)
         if name == "gpu":
             p.add_argument("--models", nargs="+", default=list(FILES), choices=FILES)
-        if name in ("report", "sheet", "measure"):
+        if name in ("report", "sheet"):
             p.add_argument("--model", default=LLM, choices=FILES, help="the text model whose answers are counted")
         if name == "sheet":
+            p.add_argument("--count", type=int, default=COUNT, help="how many clips of the pool go to the sheet")
             p.add_argument("--ignore", nargs="*", default=[], choices=IGNORABLE,
                            help="frame categories that do not make a clip dangerous; only by the user's decision")
         if name == "measure":
