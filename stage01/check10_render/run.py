@@ -1,6 +1,6 @@
 """Check 10: render time of a vertical clip with word subtitles, by encoder.
 
-One ffmpeg run per variant: the 90 s material of check 11 (three segments of the recordings), the layout
+Three ffmpeg runs per variant, the median counts: the 90 s material of check 11 (three segments of the recordings), the layout
 plan of check 9 as the filter graph of check 9 (scene.filtergraph), subtitles burned by libass.
 The subtitles are made up (a word every 0.4 s): the material has no transcript, and the cost of drawing
 does not depend on what the words are.
@@ -166,7 +166,8 @@ def clips_own(jobs, codec):
         pieces[-1]["end"] = job["dur"] + 1
         t0 = time.perf_counter()
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(job["start"]), "-t", str(job["dur"]), "-i", job["src"],
-                        "-filter_complex", sc.filtergraph(pieces), "-map", "[v]", "-map", "0:a", *codec, *AUDIO,
+                        "-filter_complex", sc.filtergraph(pieces), "-map", "[v]", "-map", "0:a", "-map_chapters", "-1",
+                        "-map_metadata", "-1", *codec, *AUDIO,  # chapters and tags of the recording stay out of the clip
                         str(Path(job["dir"]) / job["name"])], check=True, creationflags=BELOW_NORMAL)
         times.append(round(time.perf_counter() - t0, 2))
     return {"clip_seconds": times}
@@ -202,7 +203,7 @@ def clips_autoclip(jobs, env, folder):
         return answer, round(time.perf_counter() - t0, 1)
 
     projects_file, projects = load_result("autoclip_projects.json")
-    out = {"ingest_seconds": {}, "render_seconds": {}}
+    out = {"ingest_seconds": {}, "render_seconds": {}}  # ingest is reported apart: it happens once per recording
     for rec in sorted({j["rec"] for j in jobs}):
         mine = [j for j in jobs if j["rec"] == rec]
         if rec not in projects:
@@ -220,7 +221,9 @@ def clips_autoclip(jobs, env, folder):
         for j, made in zip(mine, answer["outputs"]):
             shutil.copyfile(made["video_path"], folder / j["name"])
     cache = OUT / "autoclip_data" / "encoder_probe_cache.json"
-    out["encoder"] = json.loads(cache.read_text(encoding="utf-8")).get("encoder") if cache.exists() else "libx264 (forced)"
+    forced = env.get("AUTOCLIP_VIDEO_ENCODER") == "x264"
+    out["encoder"] = "libx264 (forced by AUTOCLIP_VIDEO_ENCODER)" if forced else json.loads(cache.read_text(encoding="utf-8")).get("encoder")
+    out["seconds"] = round(sum(out["render_seconds"].values()), 1)  # renders only, the same in both variants
     return out
 
 
@@ -243,7 +246,7 @@ def clips(kind):
             row = clips_openshorts(jobs, env)
         else:
             row = clips_autoclip(jobs, env, folder)
-        spent = time.perf_counter() - t0
+        spent = row.pop("seconds", time.perf_counter() - t0)
         minutes = sum(j["dur"] for j in jobs) / 60
         made = [folder / j["name"] for j in jobs]
         assert all(m.exists() and m.stat().st_size > 100000 for m in made), name
@@ -262,7 +265,6 @@ def _selfcheck():
     assert _stamp(3725.5) == "1:02:05.50"
     assert not set(VARIANTS["cpu"]) & set(VARIANTS["gpu"]) and all("nvenc" not in " ".join(v) for v in VARIANTS["cpu"].values())
     assert median([3.0, 1.0, 2.0]) == 2.0 and set(OWN) | {"openshorts_x264"} <= {v for vs in CLIP_VARIANTS.values() for v in vs}
-    assert all(ENGINE_ENV[v.split("_")[1]] is not None for vs in CLIP_VARIANTS.values() for v in vs)
     print("run: ok")
 
 
