@@ -222,7 +222,8 @@ def clips_autoclip(jobs, env, folder):
             shutil.copyfile(made["video_path"], folder / j["name"])
     cache = OUT / "autoclip_data" / "encoder_probe_cache.json"
     forced = env.get("AUTOCLIP_VIDEO_ENCODER") == "x264"
-    out["encoder"] = "libx264 (forced by AUTOCLIP_VIDEO_ENCODER)" if forced else json.loads(cache.read_text(encoding="utf-8")).get("encoder")
+    probed = json.loads(cache.read_text(encoding="utf-8")).get("encoder") if cache.exists() else "unknown: no probe file"
+    out["encoder"] = "libx264 (forced by AUTOCLIP_VIDEO_ENCODER)" if forced else probed
     out["seconds"] = round(sum(out["render_seconds"].values()), 1)  # renders only, the same in both variants
     return out
 
