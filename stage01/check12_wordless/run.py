@@ -4,13 +4,28 @@
   python run.py loudness К1-З3      per-second loudness of the recording -> candidates_loudness.json
   python run.py chat     К1-З3      chat messages per second             -> candidates_chat.json
   python run.py overlap  К1-З3      how many candidates the two methods share
+  python run.py spans    К1-З3      spans without speech by the transcript of check 6 -> speechless.json
+  add --speechless to loudness, chat and overlap: only bursts inside those spans (candidates_*_speechless.json)
+  python run.py frames   К1-З3      one small frame every 5 s of the recording (key frames only, CPU)
+  python run.py vlm      К1-З3      local frame model on the spans without speech -> candidates_vlm_speechless.json
+  python run.py blind    К1-З3      up to 10 best candidates of every method, mixed -> blind/К1-З3/NN.mp4, sheet.csv
+  python run.py count    К1-З3      after the user filled sheet.csv: how many are good, per method
   python run.py selftest            asserts on the burst picking, no data needed
+
+The frame model is served by llama.cpp, started by hand before `vlm` (the GPU is shared: one measurement at a time):
+  llama-server -m Qwen3.5-4B-Q8_0.gguf --mmproj mmproj-Qwen3.5-4B-BF16.gguf -ngl 99 -c 8192 -np 1
+               --reasoning off --image-max-tokens 400 --port 8080
 """
 import argparse
+import base64
+import csv
 import json
+import random
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 from statistics import median
 
@@ -26,6 +41,21 @@ GAP = 90          # seconds between two candidates of one method
 CLIP = (20, 10)   # candidate window: seconds before and after the burst
 # shortcut: chat lag is assumed, not measured; measure it on user-rated moments before the product uses it
 CHAT_LAG = 10
+SPAN = 10         # seconds without a single word that make a span without speech
+TRANSCRIPT = "large-v3__b8"  # the working transcript of check 6
+STEP = 5          # seconds between the frames the model sees
+WINDOW = sum(CLIP)  # the model looks at spans of the same length as a candidate
+SERVER = "http://127.0.0.1:8080/v1/chat/completions"
+VIEW = 10         # candidates of one method per recording in the blind viewing
+PROMPT = ("These are {n} frames, 5 seconds apart, from a live stream: a video game or the streamer on camera. "
+          "The streamer says nothing "
+          "during them. Rate from 0 to 100 how well this span would work as a short clip without any words: "
+          "something visibly happens (a fight, a kill, a fail, a scare, a funny or spectacular event). "
+          "0 means nothing happens: a menu, a loading screen, waiting, a static picture. "
+          "Describe what happens in a few words.")
+ANSWER = {"type": "json_schema", "json_schema": {"name": "rating", "strict": True, "schema": {
+    "type": "object", "properties": {"score": {"type": "integer", "minimum": 0, "maximum": 100},
+                                     "what": {"type": "string"}}, "required": ["score", "what"]}}}
 METHODS = {  # smoothing window and background window (seconds each side of the second)
     "loudness": {"smooth": 3, "background": 300},
     "chat": {"smooth": 20, "background": 600},
@@ -75,6 +105,109 @@ def chat_series(label: str) -> list:
     return series
 
 
+def gaps(words: list, end: float, min_len: float = SPAN) -> list:
+    """Spans of at least min_len seconds with no word in them; words are (start, end) pairs."""
+    spans, last = [], 0.0
+    for s, e in sorted(words) + [(end, end)]:
+        if s - last >= min_len:
+            spans.append((round(last, 1), round(s, 1)))
+        last = max(last, e)
+    return spans
+
+
+def speechless(label: str) -> list:
+    path = DATA / "check06" / "transcripts" / f"{label}__{TRANSCRIPT}.jsonl"
+    words = [(w["s"], w["e"]) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+             for w in json.loads(line)["words"]]
+    return gaps(words, len(loudness_series(label)))
+
+
+def spans(label: str):
+    found = speechless(label)
+    total, seconds = sum(e - s for s, e in found), len(loudness_series(label))
+    target = OUT / label / "speechless.json"
+    target.write_text(json.dumps({"label": label, "transcript": TRANSCRIPT, "min_len": SPAN, "spans": found}))
+    print(f"{label}: {len(found)} spans without speech of {SPAN} s or longer, {total / 3600:.2f} h, "
+          f"{total / seconds:.1%} of the recording -> {target.name}")
+
+
+def windows(spans: list) -> list:
+    """Spans without speech cut into pieces of at most WINDOW seconds; a tail shorter than SPAN is dropped."""
+    out = []
+    for s, e in spans:
+        t = s
+        while e - t >= SPAN:
+            out.append((t, min(t + WINDOW, e)))
+            t += WINDOW
+    return out
+
+
+def frame_file(label: str, t: int) -> Path:
+    return OUT / label / "frames" / f"{t // STEP + 1:05d}.jpg"  # ffmpeg numbers from 1; frame k shows second (k-1)*STEP
+
+
+def frames(label: str):
+    folder = OUT / label / "frames"
+    folder.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    # key frames only: Twitch puts one every 2 s, so a frame is at most ~1 s off its time and decoding is fast
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-skip_frame", "nokey", "-i", str(recording(label)), "-an",
+                    "-vf", f"fps=1/{STEP},scale=640:-2", "-q:v", "5", str(folder / "%05d.jpg")], check=True)
+    print(f"{label}: {len(list(folder.glob('*.jpg')))} frames, {time.time() - started:.0f} s")
+
+
+def ask(paths: list) -> dict:
+    content = [{"type": "text", "text": PROMPT.format(n=len(paths))}]
+    for p in paths:
+        data = base64.b64encode(p.read_bytes()).decode()
+        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}})
+    body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": 200,
+            "response_format": ANSWER}
+    req = urllib.request.Request(SERVER, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        reply = json.load(r)
+    return {**json.loads(reply["choices"][0]["message"]["content"]), "tokens": reply["usage"]["prompt_tokens"]}
+
+
+def vlm(label: str):
+    """Rates every window without speech; answers are kept, so a stopped run goes on from where it was."""
+    log = OUT / label / "vlm_windows.jsonl"
+    done = {}
+    if log.exists():
+        done = {r["start"]: r for r in map(json.loads, log.read_text(encoding="utf-8").splitlines())}
+    todo = [w for w in windows(speechless(label)) if w[0] not in done]
+    started = time.time()
+    with open(log, "a", encoding="utf-8") as f:
+        for s, e in todo:
+            shots = [p for t in range(-(-int(s) // STEP) * STEP, int(e), STEP) if (p := frame_file(label, t)).exists()]
+            if not shots:
+                continue
+            row = {"start": s, "end": e, "frames": len(shots), **ask(shots)}
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            f.flush()
+            done[s] = row
+    spent = time.time() - started
+    seconds = len(loudness_series(label))
+    middle = {min(seconds - 1, int((r["start"] + r["end"]) / 2)): r for r in done.values()}
+    scores = [middle[t]["score"] if t in middle else None for t in range(seconds)]
+    rows = []
+    for t in peaks(scores):
+        r = middle[t]
+        start = max(0, t - WINDOW // 2)
+        rows.append({"t": t, "hms": hms(t), "start": start, "end": start + WINDOW, "score": r["score"], "what": r["what"]})
+    result = {"label": label, "method": "vlm", "params": {"step": STEP, "window": WINDOW, "gap": GAP, "top": TOP,
+                                                         "speechless_min": SPAN, "prompt": PROMPT},
+              "seconds": seconds, "windows": len(done), "candidates": rows}
+    (OUT / label / "candidates_vlm_speechless.json").write_text(json.dumps(result, ensure_ascii=False, indent=1),
+                                                                encoding="utf-8")
+    print(f"{label} vlm: {len(done)} windows rated ({len(todo)} in this run, {spent:.0f} s, "
+          f"{sum(r['frames'] for r in done.values())} frames), {len(rows)} candidates")
+    if todo:
+        with open(OUT / "vlm_runs.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"label": label, "windows": len(todo), "seconds": round(spent, 1),
+                                "recording_seconds": seconds, "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+
+
 def smooth_mean(series: list, w: int) -> list:
     """Mean of the last w seconds; None while any of them is muted."""
     out = []
@@ -112,12 +245,15 @@ def peaks(scores: list, gap: int = GAP, top: int = TOP) -> list:
     return sorted(kept)
 
 
-def candidates(label: str, method: str):
+def candidates(label: str, method: str, only_speechless: bool = False):
     p = METHODS[method]
     loud = loudness_series(label)
     series = loud if method == "loudness" else chat_series(label)
     scores = burst_scores(series, p["smooth"], p["background"], poisson=method == "chat")
     lag = CHAT_LAG if method == "chat" else 0
+    if only_speechless:  # the background stays that of the whole recording; only the picking is narrowed
+        quiet = speechless(label)
+        scores = [v if any(s <= t - lag < e for s, e in quiet) else None for t, v in enumerate(scores)]
     rows = []
     for t in peaks(scores):
         start = max(0, t - lag - CLIP[0])
@@ -126,9 +262,10 @@ def candidates(label: str, method: str):
             row["muted_sound"] = t < len(loud) and loud[t] is None
         rows.append(row)
     muted = sum(v is None for v in loud) / len(loud)
-    result = {"label": label, "method": method, "params": {**p, "gap": GAP, "top": TOP, "clip": CLIP, "lag": lag},
+    result = {"label": label, "method": method, "params": {**p, "gap": GAP, "top": TOP, "clip": CLIP, "lag": lag,
+                                                  "speechless_min": SPAN if only_speechless else None},
               "seconds": len(series), "muted_share": round(muted, 4), "candidates": rows}
-    target = OUT / label / f"candidates_{method}.json"
+    target = OUT / label / f"candidates_{method}{'_speechless' if only_speechless else ''}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     top = sorted(rows, key=lambda r: -r["score"])[:5]
@@ -138,11 +275,59 @@ def candidates(label: str, method: str):
         print(f"  on muted sound: {sum(r['muted_sound'] for r in rows)} of {len(rows)}")
 
 
-def overlap(label: str):
-    a, b = (json.loads((OUT / label / f"candidates_{m}.json").read_text(encoding="utf-8"))["candidates"]
+def overlap(label: str, suffix: str = ""):
+    a, b = (json.loads((OUT / label / f"candidates_{m}{suffix}.json").read_text(encoding="utf-8"))["candidates"]
             for m in ("loudness", "chat"))
     shared = sum(any(x["start"] < y["end"] and y["start"] < x["end"] for y in b) for x in a)
     print(f"{label}: loudness {len(a)}, chat {len(b)}, loudness candidates overlapping a chat one: {shared}")
+
+
+def mix(by_method: dict, seed: int = 12) -> list:
+    """Up to VIEW best candidates of every method in one shuffled list; a span picked by several methods is
+    shown once and counts for each of them."""
+    clips = []
+    for method in sorted(by_method):
+        for c in sorted(by_method[method], key=lambda c: -c["score"])[:VIEW]:
+            same = next((x for x in clips if x["start"] < c["end"] and c["start"] < x["end"]), None)
+            if same:
+                same["methods"].append(method)
+            else:
+                clips.append({"start": c["start"], "end": c["end"], "methods": [method]})
+    random.Random(seed).shuffle(clips)
+    return clips
+
+
+def blind(label: str):
+    by_method = {}
+    for path in sorted((OUT / label).glob("candidates_*_speechless.json")):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        by_method[d["method"]] = d["candidates"]
+    clips = mix(by_method)
+    folder = OUT / "blind" / label
+    folder.mkdir(parents=True, exist_ok=True)
+    for n, c in enumerate(clips, 1):
+        c["clip"] = f"{n:02d}.mp4"
+        # -c copy: no re-encoding, so the cut starts on a key frame, up to 2 s before the asked second
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(c["start"]), "-i", str(recording(label)),
+                        "-t", str(c["end"] - c["start"]), "-c", "copy", str(folder / c["clip"])], check=True)
+    with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["clip", "good (1 = годится, 0 = не годится)", "note"])
+        w.writerows([c["clip"], "", ""] for c in clips)
+    # the key lies outside the folder the user opens
+    (OUT / "blind" / f"key_{label}.json").write_text(json.dumps(clips, indent=1), encoding="utf-8")
+    print(f"{label}: {len(clips)} clips for the blind viewing ({', '.join(f'{m} {min(VIEW, len(c))}' for m, c in sorted(by_method.items()))}) -> {folder}")
+
+
+def count(label: str):
+    key = json.loads((OUT / "blind" / f"key_{label}.json").read_text(encoding="utf-8"))
+    with open(OUT / "blind" / label / "sheet.csv", encoding="utf-8-sig", newline="") as f:
+        marks = {r[0]: r[1].strip() for r in list(csv.reader(f, delimiter=";"))[1:]}
+    if any(marks.get(c["clip"]) not in ("0", "1") for c in key):
+        sys.exit(f"{label}: sheet.csv is not filled in completely (1 or 0 for every clip)")
+    for method in sorted({m for c in key for m in c["methods"]}):
+        mine = [c for c in key if method in c["methods"]]
+        print(f"{label} {method}: good {sum(marks[c['clip']] == '1' for c in mine)} of {len(mine)}")
 
 
 def selftest():
@@ -163,19 +348,31 @@ def selftest():
     got = peaks(burst_scores(chat, 20, 600, poisson=True), gap=90, top=3)
     assert got == [1019], got
     assert hms(3725) == "1:02:05"
+    assert gaps([(5, 6), (30, 31), (31, 50), (40, 41), (55, 56)], 100) == [(6, 30), (56, 100)]
+    assert windows([(0, 12), (100, 170), (200, 235), (300, 309)]) == [(0, 12), (100, 130), (130, 160), (160, 170),
+                                                                      (200, 230)]
+    assert frame_file("x", 0).name == "00001.jpg" and frame_file("x", 14).name == "00003.jpg"
+    one = {"a": [{"start": 0, "end": 30, "score": 5}, {"start": 100, "end": 130, "score": 9}],
+           "b": [{"start": 110, "end": 140, "score": 1}, {"start": 500, "end": 530, "score": 2}]}
+    mixed = sorted(mix(one), key=lambda c: c["start"])
+    assert [c["methods"] for c in mixed] == [["a"], ["a", "b"], ["b"]], mixed
+    assert gaps([], 9) == [] and gaps([], 10) == [(0.0, 10)]
     print("selftest ok")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["loudness", "chat", "overlap", "selftest"])
+    ap.add_argument("mode", choices=["loudness", "chat", "overlap", "spans", "frames", "vlm", "blind", "count", "selftest"])
     ap.add_argument("label", nargs="?")
+    ap.add_argument("--speechless", action="store_true")
     a = ap.parse_args()
     if a.mode == "selftest":
         selftest()
     elif not a.label:
         ap.error("label is required")
     elif a.mode == "overlap":
-        overlap(a.label)
+        overlap(a.label, "_speechless" if a.speechless else "")
+    elif a.mode in ("spans", "frames", "vlm", "blind", "count"):
+        {"spans": spans, "frames": frames, "vlm": vlm, "blind": blind, "count": count}[a.mode](a.label)
     else:
-        candidates(a.label, a.mode)
+        candidates(a.label, a.mode, a.speechless)
