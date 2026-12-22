@@ -1,0 +1,199 @@
+AutoClip: layout plan from outside (ClipForge stage 1, check 11, steps 11.2 and 11.3).
+Base: github.com/zhouxiaoka/autoclip commit 9dc1a50966cce633acd13a97f8e6901d2c19a24d (tag v1.8.0), license MIT (LICENSE).
+Only ClipForge code in the added lines. Apply with: git apply autoclip_layout_plan.patch
+
+diff --git a/backend/services/studio/framing_parts/geometry.py b/backend/services/studio/framing_parts/geometry.py
+index 64922005..164fa9f2 100644
+--- a/backend/services/studio/framing_parts/geometry.py
++++ b/backend/services/studio/framing_parts/geometry.py
+@@ -134,9 +134,76 @@ def fit_spans(scene: Scene) -> list[tuple[float, float]]:
+     return spans
+ 
+ 
++PLAN_TOP_SHARE = 0.4  # ClipForge: height of the face block of "face on top, screen below"
++PLAN_MIN_PIECE = 0.1  # seconds; a shorter piece joins the one before it
++
++
++def plan_pieces(plan: list[dict], start: float, end: float) -> list[dict]:
++    """ClipForge: the plan (source seconds) inside one scene, in scene-relative seconds.
++
++    Every piece holds until the next one starts, the first also covers whatever comes before it and
++    the last whatever comes after: a gap or an overlap in the plan never leaves a frame without a
++    layout. A piece shorter than PLAN_MIN_PIECE joins its neighbour.
++    """
++    plan = sorted(plan, key=lambda p: p["start"])
++    out: list[dict] = []
++    at = start
++    for i, piece in enumerate(plan):
++        e = end if i == len(plan) - 1 else min(plan[i + 1]["start"], end)
++        if e <= at:
++            continue
++        if e - at < PLAN_MIN_PIECE and e < end:
++            continue  # a sliver: the next piece starts where it would have
++        if e - at < PLAN_MIN_PIECE and out:
++            out[-1]["end"] = e - start
++        else:
++            out.append({**piece, "start": at - start, "end": e - start})
++        at = e
++    return out
++
++
++def plan_filter(pieces: list[dict], w: int, h: int) -> str:
++    """ClipForge: the `[0:v]…[base]` chain for scene-relative plan pieces.
++
++    label "face": "crop" (x, y, w, h in source pixels) fills the frame; "screen_cam": "cam_crop" on
++    top, "screen_crop" below; "screen": the whole frame over a blurred backdrop.
++    """
++    from backend.services.publish_export import blurred_backdrop
++
++    def crop(box):
++        x, y, cw, ch = box
++        return f"crop={cw}:{ch}:{x}:{y}"
++
++    if not pieces:
++        raise ValueError("layout plan: no pieces for the scene")
++    top = int(h * PLAN_TOP_SHARE) // 2 * 2
++    n = len(pieces)
++    out = [f"[0:v]split={n}" + "".join(f"[pi{k}]" for k in range(n))]
++    for k, p in enumerate(pieces):
++        # The last piece has no end: the scene's own -t stops it, and no frame is lost to rounding.
++        span = f"{p['start']:.3f}" + (f":{p['end']:.3f}" if k < n - 1 else "")
++        head = f"[pi{k}]trim={span},setpts=PTS-STARTPTS"
++        if p["label"] == "face":
++            out.append(f"{head},{crop(p['crop'])},scale={w}:{h},setsar=1[po{k}]")
++        elif p["label"] == "screen_cam":
++            out.append(f"{head},split[pa{k}][pb{k}]")
++            out.append(f"[pa{k}]{crop(p['cam_crop'])},scale={w}:{top}[pt{k}]")
++            out.append(f"[pb{k}]{crop(p['screen_crop'])},scale={w}:{h - top}[ps{k}]")
++            out.append(f"[pt{k}][ps{k}]vstack,setsar=1[po{k}]")
++        else:
++            out.append(f"{head},split[pa{k}][pb{k}]")
++            out.append(f"[pa{k}]{blurred_backdrop(w, h)}[pg{k}]")
++            out.append(f"[pb{k}]scale={w}:{h}:force_original_aspect_ratio=decrease[pf{k}]")
++            out.append(f"[pg{k}][pf{k}]overlay=(W-w)/2:(H-h)/2,setsar=1[po{k}]")
++    out.append("".join(f"[po{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0[base]")
++    return ";".join(out)
++
++
+ def layout_filter(scene: Scene, fallback: float, w: int, h: int) -> str:
+     """The `[0:v]…[base]` chain for a cropped scene, switching to a blurred fit on `fit` shots."""
+     from backend.services.publish_export import blurred_backdrop
++    if scene.layout_plan is not None:
++        return plan_filter(plan_pieces(scene.layout_plan, scene.start, scene.end), w, h)
+     cropped = (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h}:x='(iw-ow)*{crop_expression(scene, fallback)}':y=(ih-oh)/2,setsar=1")
+     spans = fit_spans(scene)
+diff --git a/backend/services/studio/models.py b/backend/services/studio/models.py
+index cadfa1dc..d87222e7 100644
+--- a/backend/services/studio/models.py
++++ b/backend/services/studio/models.py
+@@ -105,6 +105,8 @@ class Scene(BaseModel):
+     crop_x: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+     # Speaker-following framing: piecewise-constant crop_x over the scene. Empty/None = static crop_x.
+     crop_track: list[CropPoint] | None = Field(default=None, max_length=400)
++    # ClipForge: layout given from outside, pieces in SOURCE seconds (framing_parts.geometry.plan_filter).
++    layout_plan: list[dict] | None = Field(default=None, max_length=100, exclude_if=lambda value: value is None)
+ 
+     @model_validator(mode='before')
+     @classmethod
+diff --git a/backend/services/zero_key_pipeline.py b/backend/services/zero_key_pipeline.py
+index 15bcd24f..cb6b06ae 100644
+--- a/backend/services/zero_key_pipeline.py
++++ b/backend/services/zero_key_pipeline.py
+@@ -65,6 +65,8 @@ class ExternalClipSpec(BaseModel):
+ 
+ class ExternalRenderPlan(BaseModel):
+     model_config = ConfigDict(extra="forbid")
++    # ClipForge: layout pieces in source seconds, applied to every scene of every clip (Scene.layout_plan).
++    layout_plan: Optional[list[dict]] = Field(default=None, max_length=100)
+     clips: list[ExternalClipSpec] = Field(min_length=1, max_length=20)
+     platforms: list[str] = Field(default_factory=lambda: ["douyin"], min_length=1, max_length=16)
+     template: Optional[str] = Field(default=None, max_length=80)
+@@ -410,7 +412,7 @@ def render_from_plan(
+     for idx, clip in enumerate(plan.clips, 1):
+         clip_id = clip.id or f"clip_{idx}"
+         scenes = [
+-            Scene(id=f"{clip_id}_s{s_idx}", label=sc.label, start=sc.start, end=sc.end)
++            Scene(id=f"{clip_id}_s{s_idx}", label=sc.label, start=sc.start, end=sc.end, layout_plan=plan.layout_plan)
+             for s_idx, sc in enumerate(clip.scenes or [], 1)
+         ]
+         if duration > 0:
+diff --git a/backend/tests/test_layout_plan.py b/backend/tests/test_layout_plan.py
+new file mode 100644
+index 00000000..2e638089
+--- /dev/null
++++ b/backend/tests/test_layout_plan.py
+@@ -0,0 +1,73 @@
++"""ClipForge: the layout plan given from outside (Scene.layout_plan, plan_pieces, plan_filter)."""
++import pytest
++
++from backend.services.studio.framing_parts.geometry import layout_filter, plan_filter, plan_pieces
++from backend.services.studio.models import Scene
++from backend.services.zero_key_pipeline import ExternalRenderPlan
++
++PLAN = [
++    {"start": 0, "end": 9, "label": "screen_cam", "cam_crop": [0, 0, 438, 312], "screen_crop": [454, 0, 1012, 1080]},
++    {"start": 9, "end": 30, "label": "face", "crop": [958, 0, 606, 1080]},
++    {"start": 30, "end": 40, "label": "screen"},
++]
++
++
++def _times(pieces):
++    return [(round(p["start"], 3), round(p["end"], 3), p["label"]) for p in pieces]
++
++
++def test_plan_follows_the_scene():
++    assert _times(plan_pieces(PLAN, 3, 22)) == [(0, 6, "screen_cam"), (6, 19, "face")]
++    assert _times(plan_pieces(PLAN, 28, 35)) == [(0, 2, "face"), (2, 7, "screen")]
++
++
++def test_scene_outside_the_plan_keeps_a_layout():
++    assert _times(plan_pieces(PLAN[:2], 25, 50)) == [(0, 25, "face")]
++    late = [{**p, "start": p["start"] + 10, "end": p["end"] + 10} for p in PLAN]
++    assert _times(plan_pieces(late, 0, 12)) == [(0, 12, "screen_cam")]
++
++
++def test_sliver_joins_the_piece_before():
++    assert _times(plan_pieces(PLAN, 3, 9.04)) == [(0, 6.04, "screen_cam")]
++
++
++def test_filter():
++    graph = plan_filter(plan_pieces(PLAN, 3, 35), 1080, 1920)
++    assert graph.startswith("[0:v]split=3[pi0][pi1][pi2];[pi0]trim=0.000:6.000,setpts=PTS-STARTPTS,split")
++    assert "crop=438:312:0:0,scale=1080:768[pt0]" in graph and "[pt0][ps0]vstack,setsar=1[po0]" in graph  # face on top
++    assert "[pi1]trim=6.000:27.000,setpts=PTS-STARTPTS,crop=606:1080:958:0,scale=1080:1920,setsar=1[po1]" in graph
++    assert "[pi2]trim=27.000,setpts" in graph  # the last piece runs to the end of the scene
++    assert graph.endswith("[po0][po1][po2]concat=n=3:v=1:a=0[base]")
++
++
++def test_scene_with_a_plan_uses_it_and_one_without_is_untouched():
++    plain = Scene(id="s1", start=3, end=22)
++    assert "layout_plan" not in plain.model_dump()
++    assert layout_filter(plain, 0.5, 1080, 1920).endswith("[base]") and "trim" not in layout_filter(plain, 0.5, 1080, 1920)
++    planned = Scene(id="s1", start=3, end=22, layout_plan=PLAN)
++    assert layout_filter(planned, 0.5, 1080, 1920) == plan_filter(plan_pieces(PLAN, 3, 22), 1080, 1920)
++
++
++def test_external_plan_accepts_the_layout():
++    plan = ExternalRenderPlan.model_validate({"clips": [{"title": "t", "start": 3, "end": 22}], "layout_plan": PLAN})
++    assert plan.layout_plan == PLAN
++
++HOLES = [
++    {"start": 0, "end": 5, "label": "face", "crop": [0, 0, 606, 1080]},
++    {"start": 10, "end": 12, "label": "screen"},  # a gap before it
++    {"start": 11, "end": 30, "label": "face", "crop": [0, 0, 606, 1080]},  # an overlap
++]
++
++
++def test_gaps_and_overlaps_leave_no_frame_without_a_layout():
++    assert _times(plan_pieces(HOLES, 0, 20)) == [(0, 10, "face"), (10, 11, "screen"), (11, 20, "face")]
++    assert _times(plan_pieces(HOLES, 6, 9)) == [(0, 3, "face")]
++
++
++def test_sliver_at_the_start_joins_the_next_piece():
++    assert _times(plan_pieces(PLAN, 8.996, 20)) == [(0, 11.004, "face")]
++
++
++def test_empty_plan_is_an_error_not_a_silent_default():
++    with pytest.raises(ValueError):
++        layout_filter(Scene(id="s1", start=3, end=22, layout_plan=[]), 0.5, 1080, 1920)
