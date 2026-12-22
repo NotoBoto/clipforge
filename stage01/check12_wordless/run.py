@@ -55,7 +55,7 @@ PROMPT = ("These are {n} frames, 5 seconds apart, from a live stream: a video ga
           "Describe what happens in a few words.")
 ANSWER = {"type": "json_schema", "json_schema": {"name": "rating", "strict": True, "schema": {
     "type": "object", "properties": {"score": {"type": "integer", "minimum": 0, "maximum": 100},
-                                     "what": {"type": "string"}}, "required": ["score", "what"]}}}
+                                     "what": {"type": "string", "maxLength": 200}}, "required": ["score", "what"]}}}
 METHODS = {  # smoothing window and background window (seconds each side of the second)
     "loudness": {"smooth": 3, "background": 300},
     "chat": {"smooth": 20, "background": 600},
@@ -161,7 +161,7 @@ def ask(paths: list) -> dict:
     for p in paths:
         data = base64.b64encode(p.read_bytes()).decode()
         content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}})
-    body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": 200,
+    body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": 400,
             "response_format": ANSWER}
     req = urllib.request.Request(SERVER, json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as r:
@@ -285,15 +285,17 @@ def overlap(label: str, suffix: str = ""):
 def mix(by_method: dict, seed: int = 12) -> list:
     """Up to VIEW best candidates of every method in one shuffled list; a span picked by several methods is
     shown once and counts for each of them."""
-    clips = []
+    clips, rnd = [], random.Random(seed)
     for method in sorted(by_method):
-        for c in sorted(by_method[method], key=lambda c: -c["score"])[:VIEW]:
+        pool = list(by_method[method])
+        rnd.shuffle(pool)  # equal scores (the frame model gives many) are taken at random, not the earliest first
+        for c in sorted(pool, key=lambda c: -c["score"])[:VIEW]:
             same = next((x for x in clips if x["start"] < c["end"] and c["start"] < x["end"]), None)
             if same:
                 same["methods"].append(method)
             else:
                 clips.append({"start": c["start"], "end": c["end"], "methods": [method]})
-    random.Random(seed).shuffle(clips)
+    rnd.shuffle(clips)
     return clips
 
 
