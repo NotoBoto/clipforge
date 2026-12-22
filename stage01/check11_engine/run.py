@@ -114,7 +114,8 @@ def autoclip():
         return answer, round(time.time() - t0, 1)
 
     ingest_file = out / "ingest.json"
-    if not ingest_file.exists():  # the source is brought in once; every render after that starts from the plan
+    # the source is brought in once (again only after a new `material`); every render after that starts from the plan
+    if not ingest_file.exists() or ingest_file.stat().st_mtime < MATERIAL.stat().st_mtime:
         answer, _ = call("ingest", str(MATERIAL), "--no-transcribe")
         ingest_file.write_text(json.dumps(answer, ensure_ascii=False, indent=1), encoding="utf-8")
     project = json.loads(ingest_file.read_text(encoding="utf-8"))["project_id"]
@@ -152,10 +153,9 @@ def check():
     for engine in ("openshorts", "autoclip"):
         for name, stretches in CLIPS.items():
             clip = OUT / f"{engine}_plan" / f"{engine}_{name}.mp4"
-            if not clip.exists():
-                continue
-            row = probe(clip)
+            row = probe(clip)  # a missing clip stops the check: every engine renders every clip
             row["expected_seconds"] = sum(b - a for a, b in stretches)
+            row["length_ok"] = abs(row["seconds"] - row["expected_seconds"]) <= 0.1
             reference = DATA / "check09" / "clips" / f"09_{name}.mp4"
             if reference.exists():  # only the whole segments have a clip of check 9 to compare with
                 row["ssim_to_check09"] = ssim(clip, reference)

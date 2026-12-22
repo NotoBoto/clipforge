@@ -3,7 +3,7 @@ Base: github.com/mutonby/openshorts commit 96cc5ed8c652fd415ee3158818e1a8cfc82cf
 Only ClipForge code in the added lines; independent of openshorts_windows.patch. Apply with: git apply openshorts_layout_plan.patch
 
 diff --git a/recut.py b/recut.py
-index c851376..e5438bc 100644
+index c851376..943cd3c 100644
 --- a/recut.py
 +++ b/recut.py
 @@ -266,7 +266,8 @@ def perform_recut(*, input_path, segments, output_dir, clean_name,
@@ -21,7 +21,7 @@ index c851376..e5438bc 100644
                         runner=runner)
  
 -        if reframe:
-+        if layout_plan:
++        if layout_plan is not None:
 +            # ClipForge: the layout comes from outside, in source seconds
 +            # (reframe_v2.plan_pieces); nothing is detected.
 +            import reframe_v2
@@ -33,10 +33,10 @@ index c851376..e5438bc 100644
                  render = renderer  # injected fakes keep the 3-arg contract
              else:
 diff --git a/reframe_v2.py b/reframe_v2.py
-index 766a282..da8150c 100644
+index 766a282..af5f7ee 100644
 --- a/reframe_v2.py
 +++ b/reframe_v2.py
-@@ -639,6 +639,84 @@ def encode_scenes(input_video, specs, orig_w, orig_h, out_w, out_h, fps,
+@@ -639,6 +639,87 @@ def encode_scenes(input_video, specs, orig_w, orig_h, out_w, out_h, fps,
      ])
  
  
@@ -52,24 +52,27 @@ index 766a282..da8150c 100644
 +def plan_pieces(plan, segments):
 +    """The plan seen through a cut-and-concat: pieces in the CLIP's timeline.
 +
-+    The first and the last piece of the plan stretch over whatever the plan
-+    does not cover, so a clip moved past the planned stretch still has a
-+    layout for every frame."""
++    Every piece holds until the next one starts, the first also covers
++    whatever comes before it and the last whatever comes after: a gap or an
++    overlap in the plan, or a clip moved past it, never leaves a frame without
++    a layout. A piece shorter than PLAN_MIN_PIECE joins its neighbour."""
 +    plan = sorted(plan, key=lambda p: p["start"])
 +    out, offset = [], 0.0
 +    for seg in segments:
 +        seg_s, seg_e = float(seg["start"]), float(seg["end"])
-+        first = len(out)
++        first, at = len(out), seg_s
 +        for i, piece in enumerate(plan):
-+            s = seg_s if i == 0 else max(piece["start"], seg_s)
-+            e = seg_e if i == len(plan) - 1 else min(piece["end"], seg_e)
-+            if e <= s:
++            e = seg_e if i == len(plan) - 1 else min(plan[i + 1]["start"], seg_e)
++            if e <= at:
 +                continue
-+            s, e = s - seg_s + offset, e - seg_s + offset
-+            if e - s < PLAN_MIN_PIECE and len(out) > first:
-+                out[-1]["end"] = e
++            if e - at < PLAN_MIN_PIECE and e < seg_e:
++                continue  # a sliver: the next piece starts where it would have
++            if e - at < PLAN_MIN_PIECE and len(out) > first:
++                out[-1]["end"] = e - seg_s + offset
 +            else:
-+                out.append({**piece, "start": s, "end": e})
++                out.append({**piece, "start": at - seg_s + offset,
++                            "end": e - seg_s + offset})
++            at = e
 +        offset += seg_e - seg_s
 +    return out
 +
@@ -123,12 +126,14 @@ index 766a282..da8150c 100644
      """Full v2 reframe of one clip. Raises on failure (caller falls back).
 diff --git a/tests/test_layout_plan.py b/tests/test_layout_plan.py
 new file mode 100644
-index 0000000..c9c0401
+index 0000000..d302749
 --- /dev/null
 +++ b/tests/test_layout_plan.py
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,95 @@
 +"""ClipForge: the layout plan given from outside (reframe_v2.plan_pieces,
 +plan_graph, recut.perform_recut(layout_plan=...)). Pure logic, no ffmpeg."""
++
++import pytest
 +
 +import recut
 +import reframe_v2
@@ -195,3 +200,28 @@ index 0000000..c9c0401
 +        output_dir=str(tmp_path), clean_name="c.mp4", layout_plan=PLAN,
 +        runner=lambda cmd: open(cmd[-1], "w").close())
 +    assert _times(seen["pieces"]) == [(0, 6, "screen_cam"), (6, 19, "face")]
++
++HOLES = [
++    {"start": 0, "end": 5, "label": "face", "crop": (0, 0, 606, 1080)},
++    {"start": 10, "end": 12, "label": "screen"},   # a gap before it
++    {"start": 11, "end": 30, "label": "face", "crop": (0, 0, 606, 1080)},  # an overlap
++]
++
++
++def test_gaps_and_overlaps_leave_no_frame_without_a_layout():
++    pieces = reframe_v2.plan_pieces(HOLES, [{"start": 0, "end": 20}])
++    assert _times(pieces) == [(0, 10, "face"), (10, 11, "screen"), (11, 20, "face")]
++    assert _times(reframe_v2.plan_pieces(HOLES, [{"start": 6, "end": 9}])) == [(0, 3, "face")]
++
++
++def test_sliver_at_the_start_joins_the_next_piece():
++    pieces = reframe_v2.plan_pieces(PLAN, [{"start": 8.996, "end": 20}])
++    assert _times(pieces) == [(0, 11.004, "face")]
++
++
++def test_empty_plan_is_an_error_not_a_silent_default(tmp_path):
++    with pytest.raises(RuntimeError):
++        recut.perform_recut(
++            input_path="in.mp4", segments=[{"start": 3, "end": 22}],
++            output_dir=str(tmp_path), clean_name="c.mp4", layout_plan=[],
++            runner=lambda cmd: open(cmd[-1], "w").close())

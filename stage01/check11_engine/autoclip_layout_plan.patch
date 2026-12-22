@@ -3,10 +3,10 @@ Base: github.com/zhouxiaoka/autoclip commit 9dc1a50966cce633acd13a97f8e6901d2c19
 Only ClipForge code in the added lines. Apply with: git apply autoclip_layout_plan.patch
 
 diff --git a/backend/services/studio/framing_parts/geometry.py b/backend/services/studio/framing_parts/geometry.py
-index 64922005..65290fcd 100644
+index 64922005..164fa9f2 100644
 --- a/backend/services/studio/framing_parts/geometry.py
 +++ b/backend/services/studio/framing_parts/geometry.py
-@@ -134,9 +134,69 @@ def fit_spans(scene: Scene) -> list[tuple[float, float]]:
+@@ -134,9 +134,76 @@ def fit_spans(scene: Scene) -> list[tuple[float, float]]:
      return spans
  
  
@@ -17,19 +17,24 @@ index 64922005..65290fcd 100644
 +def plan_pieces(plan: list[dict], start: float, end: float) -> list[dict]:
 +    """ClipForge: the plan (source seconds) inside one scene, in scene-relative seconds.
 +
-+    The first and the last piece of the plan stretch over whatever the plan does not cover.
++    Every piece holds until the next one starts, the first also covers whatever comes before it and
++    the last whatever comes after: a gap or an overlap in the plan never leaves a frame without a
++    layout. A piece shorter than PLAN_MIN_PIECE joins its neighbour.
 +    """
 +    plan = sorted(plan, key=lambda p: p["start"])
 +    out: list[dict] = []
++    at = start
 +    for i, piece in enumerate(plan):
-+        s = start if i == 0 else max(piece["start"], start)
-+        e = end if i == len(plan) - 1 else min(piece["end"], end)
-+        if e <= s:
++        e = end if i == len(plan) - 1 else min(plan[i + 1]["start"], end)
++        if e <= at:
 +            continue
-+        if e - s < PLAN_MIN_PIECE and out:
++        if e - at < PLAN_MIN_PIECE and e < end:
++            continue  # a sliver: the next piece starts where it would have
++        if e - at < PLAN_MIN_PIECE and out:
 +            out[-1]["end"] = e - start
 +        else:
-+            out.append({**piece, "start": s - start, "end": e - start})
++            out.append({**piece, "start": at - start, "end": e - start})
++        at = e
 +    return out
 +
 +
@@ -45,6 +50,8 @@ index 64922005..65290fcd 100644
 +        x, y, cw, ch = box
 +        return f"crop={cw}:{ch}:{x}:{y}"
 +
++    if not pieces:
++        raise ValueError("layout plan: no pieces for the scene")
 +    top = int(h * PLAN_TOP_SHARE) // 2 * 2
 +    n = len(pieces)
 +    out = [f"[0:v]split={n}" + "".join(f"[pi{k}]" for k in range(n))]
@@ -71,7 +78,7 @@ index 64922005..65290fcd 100644
  def layout_filter(scene: Scene, fallback: float, w: int, h: int) -> str:
      """The `[0:v]…[base]` chain for a cropped scene, switching to a blurred fit on `fit` shots."""
      from backend.services.publish_export import blurred_backdrop
-+    if scene.layout_plan:
++    if scene.layout_plan is not None:
 +        return plan_filter(plan_pieces(scene.layout_plan, scene.start, scene.end), w, h)
      cropped = (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
                 f"crop={w}:{h}:x='(iw-ow)*{crop_expression(scene, fallback)}':y=(ih-oh)/2,setsar=1")
@@ -113,11 +120,13 @@ index 15bcd24f..cb6b06ae 100644
          if duration > 0:
 diff --git a/backend/tests/test_layout_plan.py b/backend/tests/test_layout_plan.py
 new file mode 100644
-index 00000000..c236a2e9
+index 00000000..2e638089
 --- /dev/null
 +++ b/backend/tests/test_layout_plan.py
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,73 @@
 +"""ClipForge: the layout plan given from outside (Scene.layout_plan, plan_pieces, plan_filter)."""
++import pytest
++
 +from backend.services.studio.framing_parts.geometry import layout_filter, plan_filter, plan_pieces
 +from backend.services.studio.models import Scene
 +from backend.services.zero_key_pipeline import ExternalRenderPlan
@@ -168,3 +177,23 @@ index 00000000..c236a2e9
 +def test_external_plan_accepts_the_layout():
 +    plan = ExternalRenderPlan.model_validate({"clips": [{"title": "t", "start": 3, "end": 22}], "layout_plan": PLAN})
 +    assert plan.layout_plan == PLAN
++
++HOLES = [
++    {"start": 0, "end": 5, "label": "face", "crop": [0, 0, 606, 1080]},
++    {"start": 10, "end": 12, "label": "screen"},  # a gap before it
++    {"start": 11, "end": 30, "label": "face", "crop": [0, 0, 606, 1080]},  # an overlap
++]
++
++
++def test_gaps_and_overlaps_leave_no_frame_without_a_layout():
++    assert _times(plan_pieces(HOLES, 0, 20)) == [(0, 10, "face"), (10, 11, "screen"), (11, 20, "face")]
++    assert _times(plan_pieces(HOLES, 6, 9)) == [(0, 3, "face")]
++
++
++def test_sliver_at_the_start_joins_the_next_piece():
++    assert _times(plan_pieces(PLAN, 8.996, 20)) == [(0, 11.004, "face")]
++
++
++def test_empty_plan_is_an_error_not_a_silent_default():
++    with pytest.raises(ValueError):
++        layout_filter(Scene(id="s1", start=3, end=22, layout_plan=[]), 0.5, 1080, 1920)
