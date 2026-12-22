@@ -150,7 +150,7 @@ def frames(label: str):
     folder = OUT / label / "frames"
     folder.mkdir(parents=True, exist_ok=True)
     started = time.time()
-    # key frames only: Twitch puts one every 2 s, so a frame is at most ~1 s off its time and decoding is fast
+    # key frames only (Twitch puts one every 2 s): decoding is fast; a frame can be a few seconds off its time
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-skip_frame", "nokey", "-i", str(recording(label)), "-an",
                     "-vf", f"fps=1/{STEP},scale=640:-2", "-q:v", "5", str(folder / "%05d.jpg")], check=True)
     print(f"{label}: {len(list(folder.glob('*.jpg')))} frames, {time.time() - started:.0f} s")
@@ -170,7 +170,8 @@ def ask(paths: list) -> dict:
 
 
 def vlm(label: str):
-    """Rates every window without speech; answers are kept, so a stopped run goes on from where it was."""
+    """Rates every window without speech; answers are kept, so a stopped run goes on from where it was.
+    After a change of the transcript, the frames or the prompt delete vlm_windows.jsonl: old answers would be reused."""
     log = OUT / label / "vlm_windows.jsonl"
     done = {}
     if log.exists():
@@ -191,10 +192,9 @@ def vlm(label: str):
     middle = {min(seconds - 1, int((r["start"] + r["end"]) / 2)): r for r in done.values()}
     scores = [middle[t]["score"] if t in middle else None for t in range(seconds)]
     rows = []
-    for t in peaks(scores):
-        r = middle[t]
-        start = max(0, t - WINDOW // 2)
-        rows.append({"t": t, "hms": hms(t), "start": start, "end": start + WINDOW, "score": r["score"], "what": r["what"]})
+    for t in peaks(scores, seed=12):
+        r = middle[t]  # the clip is exactly the piece the model saw
+        rows.append({"t": t, "hms": hms(t), "start": r["start"], "end": r["end"], "score": r["score"], "what": r["what"]})
     result = {"label": label, "method": "vlm", "params": {"step": STEP, "window": WINDOW, "gap": GAP, "top": TOP,
                                                          "speechless_min": SPAN, "prompt": PROMPT},
               "seconds": seconds, "windows": len(done), "candidates": rows}
@@ -206,6 +206,15 @@ def vlm(label: str):
         with open(OUT / "vlm_runs.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"label": label, "windows": len(todo), "seconds": round(spent, 1),
                                 "recording_seconds": seconds, "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+
+
+def fit(event: float, span: tuple) -> tuple:
+    """The candidate window inside its span without speech: as long as the span allows, WINDOW at most,
+    and around the event."""
+    s, e = span
+    length = min(WINDOW, e - s)
+    start = min(max(event - CLIP[0], s), e - length)
+    return round(start, 1), round(start + length, 1)
 
 
 def smooth_mean(series: list, w: int) -> list:
@@ -232,10 +241,13 @@ def burst_scores(series: list, smooth: int, background: int, poisson: bool) -> l
     return scores
 
 
-def peaks(scores: list, gap: int = GAP, top: int = TOP) -> list:
-    """Highest positive scores first, no two closer than gap seconds; returned in time order."""
-    order = sorted((i for i, v in enumerate(scores) if v is not None and v > 0),
-                   key=lambda i: (-scores[i], i))
+def peaks(scores: list, gap: int = GAP, top: int = TOP, seed: int = None) -> list:
+    """Highest positive scores first, no two closer than gap seconds; returned in time order.
+    Equal scores: the earliest first, or in random order when a seed is given (the frame model gives many)."""
+    order = [i for i, v in enumerate(scores) if v is not None and v > 0]
+    if seed is not None:
+        random.Random(seed).shuffle(order)
+    order.sort(key=lambda i: -scores[i])
     kept = []
     for i in order:
         if all(abs(i - k) >= gap for k in kept):
@@ -251,13 +263,16 @@ def candidates(label: str, method: str, only_speechless: bool = False):
     series = loud if method == "loudness" else chat_series(label)
     scores = burst_scores(series, p["smooth"], p["background"], poisson=method == "chat")
     lag = CHAT_LAG if method == "chat" else 0
+    home = {}  # second -> its span without speech
     if only_speechless:  # the background stays that of the whole recording; only the picking is narrowed
-        quiet = speechless(label)
-        scores = [v if any(s <= t - lag < e for s, e in quiet) else None for t, v in enumerate(scores)]
+        for span in speechless(label):
+            home.update((t + lag, span) for t in range(-int(-span[0] // 1), int(span[1])))
+        scores = [v if t in home else None for t, v in enumerate(scores)]
     rows = []
     for t in peaks(scores):
-        start = max(0, t - lag - CLIP[0])
-        row = {"t": t, "hms": hms(t), "start": start, "end": t - lag + CLIP[1], "score": round(scores[t], 2)}
+        # with words allowed the window is fixed; without them it must not leave the span, or the clip has speech
+        start, end = fit(t - lag, home[t]) if only_speechless else (max(0, t - lag - CLIP[0]), t - lag + CLIP[1])
+        row = {"t": t, "hms": hms(t), "start": start, "end": end, "score": round(scores[t], 2)}
         if method == "chat":  # there the loudness method is blind
             row["muted_sound"] = t < len(loud) and loud[t] is None
         rows.append(row)
@@ -276,10 +291,17 @@ def candidates(label: str, method: str, only_speechless: bool = False):
 
 
 def overlap(label: str, suffix: str = ""):
-    a, b = (json.loads((OUT / label / f"candidates_{m}{suffix}.json").read_text(encoding="utf-8"))["candidates"]
-            for m in ("loudness", "chat"))
-    shared = sum(any(x["start"] < y["end"] and y["start"] < x["end"] for y in b) for x in a)
-    print(f"{label}: loudness {len(a)}, chat {len(b)}, loudness candidates overlapping a chat one: {shared}")
+    found = {}
+    for path in sorted((OUT / label).glob(f"candidates_*{suffix}.json")):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if bool(d["params"].get("speechless_min")) == bool(suffix):
+            found[d["method"]] = d["candidates"]
+    print(f"{label}: " + ", ".join(f"{m} {len(c)}" for m, c in found.items()))
+    for a in found:
+        for b in found:
+            if a < b:
+                shared = sum(any(x["start"] < y["end"] and y["start"] < x["end"] for y in found[b]) for x in found[a])
+                print(f"  {a} candidates overlapping a {b} one: {shared}")
 
 
 def mix(by_method: dict, seed: int = 12) -> list:
@@ -299,6 +321,17 @@ def mix(by_method: dict, seed: int = 12) -> list:
     return clips
 
 
+def read_marks(path: Path) -> dict:
+    """clip -> mark from the sheet; a sheet saved by Excel comes back in the Windows code page."""
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1251")
+    rows = list(csv.reader(text.splitlines(), delimiter=";"))[1:]
+    return {r[0]: (r[1].strip() if len(r) > 1 else "") for r in rows if r}
+
+
 def blind(label: str):
     by_method = {}
     for path in sorted((OUT / label).glob("candidates_*_speechless.json")):
@@ -307,6 +340,10 @@ def blind(label: str):
     clips = mix(by_method)
     folder = OUT / "blind" / label
     folder.mkdir(parents=True, exist_ok=True)
+    if (folder / "sheet.csv").exists() and any(read_marks(folder / "sheet.csv").values()):
+        sys.exit(f"{label}: sheet.csv already has marks - a rebuild would erase them; move the folder away first")
+    for old in folder.glob("*.mp4"):  # clips of an earlier build with other numbers
+        old.unlink()
     for n, c in enumerate(clips, 1):
         c["clip"] = f"{n:02d}.mp4"
         # -c copy: no re-encoding, so the cut starts on a key frame, up to 2 s before the asked second
@@ -323,8 +360,7 @@ def blind(label: str):
 
 def count(label: str):
     key = json.loads((OUT / "blind" / f"key_{label}.json").read_text(encoding="utf-8"))
-    with open(OUT / "blind" / label / "sheet.csv", encoding="utf-8-sig", newline="") as f:
-        marks = {r[0]: r[1].strip() for r in list(csv.reader(f, delimiter=";"))[1:]}
+    marks = read_marks(OUT / "blind" / label / "sheet.csv")
     if any(marks.get(c["clip"]) not in ("0", "1") for c in key):
         sys.exit(f"{label}: sheet.csv is not filled in completely (1 or 0 for every clip)")
     for method in sorted({m for c in key for m in c["methods"]}):
@@ -358,6 +394,16 @@ def selftest():
            "b": [{"start": 110, "end": 140, "score": 1}, {"start": 500, "end": 530, "score": 2}]}
     mixed = sorted(mix(one), key=lambda c: c["start"])
     assert [c["methods"] for c in mixed] == [["a"], ["a", "b"], ["b"]], mixed
+    assert fit(50, (0, 100)) == (30, 60) and fit(5, (0, 100)) == (0, 30) and fit(99, (0, 100)) == (70, 100)
+    assert fit(112, (100.5, 115.5)) == (100.5, 115.5)  # a short span is the whole window
+    ties = [None, 5, 5, 5, 5, 5, 5, 5, 5]
+    assert peaks(ties, gap=1, top=3) == [1, 2, 3] and peaks(ties, gap=1, top=3, seed=12) != [1, 2, 3]
+    assert peaks([0, 1, 9, 1], gap=1, top=1, seed=12) == [2]
+    sheet = OUT / "selftest_sheet.csv"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    sheet.write_bytes("clip;good;note\r\n01.mp4;1;хорошо\r\n02.mp4\r\n\r\n03.mp4; 0 ;\r\n".encode("cp1251"))
+    assert read_marks(sheet) == {"01.mp4": "1", "02.mp4": "", "03.mp4": "0"}, read_marks(sheet)
+    sheet.unlink()
     assert gaps([], 9) == [] and gaps([], 10) == [(0.0, 10)]
     print("selftest ok")
 
