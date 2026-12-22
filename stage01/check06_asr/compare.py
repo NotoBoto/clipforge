@@ -9,8 +9,11 @@ import json
 import re
 import statistics
 import sys
+import wave
 from difflib import SequenceMatcher
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA  # noqa: E402
@@ -33,6 +36,30 @@ def load_words(rec: str, variant: str) -> list[tuple[float, float, str]]:
                 if n := norm(w["w"]):
                     words.append((w["s"], w["e"], n))
     return words
+
+
+def loudness_db(rec: str) -> np.ndarray:
+    """RMS level of every second of the recording, dB relative to full scale."""
+    with wave.open(str(OUT / "audio" / f"{rec}.wav")) as w:
+        rate = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    x = x[: len(x) // rate * rate].reshape(-1, rate).astype(np.float32) / 32768.0
+    return 20 * np.log10(np.sqrt((x ** 2).mean(axis=1)) + 1e-6)
+
+
+def invented(rec: str, variant: str, db: np.ndarray) -> dict:
+    """Signs of invented text: words that start in a silent second (below -60 dB: nobody can be speaking)
+    and words of segments that repeat the previous segment word for word (a decoding loop)."""
+    silent = loops = 0
+    prev = None
+    with (OUT / "transcripts" / f"{rec}__{variant}.jsonl").open(encoding="utf-8") as f:
+        for line in f:
+            seg = json.loads(line)
+            silent += sum(int(w["s"]) < len(db) and db[int(w["s"])] < -60 for w in seg["words"])
+            if seg["text"] == prev:
+                loops += len(seg["words"])
+            prev = seg["text"]
+    return {"silent_words": int(silent), "loop_words": loops}
 
 
 def diff(ref: list, other: list) -> tuple[int, list[float]]:
@@ -79,17 +106,20 @@ def main() -> None:
         if "__first" not in variant:
             found.setdefault(rec, []).append(variant)
     result = {}
-    print("| Запись | Вариант | Слов | Расхождение с эталоном, % | Сдвиг меток: медиана, с | 90 %, с | ≤ 0,2 с, % |")
-    print("|---|---|---|---|---|---|---|")
+    print("| Запись | Вариант | Слов | Расхождение с эталоном, % | Сдвиг меток: медиана, с | 90 %, с | ≤ 0,2 с, % "
+          "| Слов на тишине | Слов в повторах |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for rec, variants in found.items():
-        ref = load_words(rec, REF)
+        ref, db = load_words(rec, REF), loudness_db(rec)
+        print(f"<!-- {rec}: silent seconds {int((db < -60).sum())} of {len(db)} -->")
         for v in variants:
+            r = result[f"{rec}__{v}"] = invented(rec, v, db)
             if v == REF:
+                print(f"| {rec} | {v} (эталон) | {len(ref)} | — | — | — | — | {r['silent_words']} | {r['loop_words']} |")
                 continue
-            r = result[f"{rec}__{v}"] = compare(ref, load_words(rec, v))
+            r.update(compare(ref, load_words(rec, v)))
             print(f"| {rec} | {v} | {r['words']} | {r['disagree_pct']} | {r['shift_median_s']} | "
-                  f"{r['shift_p90_s']} | {r['shift_le_02_pct']} |")
-        print(f"| {rec} | {REF} (эталон) | {len(ref)} | — | — | — | — |")
+                  f"{r['shift_p90_s']} | {r['shift_le_02_pct']} | {r['silent_words']} | {r['loop_words']} |")
     (OUT / "compare.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

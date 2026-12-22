@@ -12,29 +12,19 @@ import shutil
 import statistics
 import subprocess
 import sys
-import wave
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA  # noqa: E402
-from compare import OUT, REF, diff, load_words, windows  # noqa: E402
+from compare import OUT, REF, diff, load_words, loudness_db, windows  # noqa: E402
 
 FRAG = 30.0
-SHEET_VARIANTS = ["large-v3__seq", "large-v3-turbo__seq", "medium__seq"]
-SUBS_VARIANTS = ["large-v3__seq", "large-v3-turbo__seq"]
+SHEET_VARIANTS = ["large-v3__b8", "large-v3-turbo__b8", "medium__seq"]  # the two fastest and the small one
+SUBS_VARIANTS = ["large-v3__b8", "large-v3-turbo__b8"]
 SUBS_LEN = 45.0
 KINDS = [("разговор", 4), ("игра с громким звуком", 3), ("крик", 3)]
-
-
-def loudness_db(rec: str) -> np.ndarray:
-    """RMS level of every second of the recording, dB relative to full scale."""
-    with wave.open(str(OUT / "audio" / f"{rec}.wav")) as w:
-        rate = w.getframerate()
-        x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
-    x = x[: len(x) // rate * rate].reshape(-1, rate).astype(np.float32) / 32768.0
-    return 20 * np.log10(np.sqrt((x ** 2).mean(axis=1)) + 1e-6)
 
 
 def candidates(rec: str) -> list[dict]:
