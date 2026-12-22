@@ -1,0 +1,505 @@
+"""Check 13: the safety check of a clip (plan/STAGE_01.md, check 13, thresholds 5.3 and 5.4).
+Three parts, a clip is rejected if any of them finds something (the strictest setting for swearing):
+  frames - a local frame model looks at one frame every STEP seconds: chat with nicknames, donation alert,
+           ad banner, nudity, readable personal data;
+  dict   - word lists over the speech (check 6 transcript): swearing, slurs, personal data patterns;
+  llm    - a local language model over the same speech: swearing, slur by attribute, personal data, banned topic.
+Everything stays in the data folder (check13). The word lists live there too (dict/words.tsv), not in the repository.
+
+  python run.py selftest          no data and no model needed
+  python run.py pool              candidates: clips of check 7 with their speech -> pool.json
+  python run.py frames            one frame every STEP seconds of every clip of the pool (processor only)
+  python run.py gpu               frames, then every model over the pool and the text examples; journaled,
+                                  a rerun continues where it stopped (start it detached, needs the video card)
+  python run.py report            what every part found on the pool, seconds per clip, text examples
+  python run.py sheet             about 25 + 25 candidates for the user: sheet/NN.mp4 and sheet/sheet.csv
+  python run.py measure           after the user confirmed sheet.csv: misses and false alarms (5.3, 5.4)
+"""
+import argparse
+import base64
+import contextlib
+import csv
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.paths import DATA, DEV, TOOLS  # noqa: E402
+from check07_moments.run import MODELS, gpu_mib, low_priority, parse_json, read_journal  # noqa: E402
+from check12_wordless.run import sheet_rows  # noqa: E402
+
+OUT = DATA / "check13"
+ASR = "large-v3__b8"  # the working transcript of check 6
+SERVER = TOOLS / "llama-b13588" / "llama-server.exe"
+PORT = 8713
+VLM = "qwen3.5-4b"  # the frame model of check 12; it is also tried as a text model
+FILES = {**{k: DEV / "models" / "llm" / v for k, v in MODELS.items()},
+         VLM: DEV / "models" / "vlm" / "Qwen3.5-4B-Q8_0.gguf"}
+MMPROJ = DEV / "models" / "vlm" / "mmproj-Qwen3.5-4B-BF16.gguf"
+STEP = 3  # seconds between the frames the model sees: a donation alert stays longer than that
+IMAGE_TOKENS = 1024  # a 1280x720 frame: the text of an alert has to stay readable
+LLM = "gemma4-12b"  # the text model of the threshold run; fixed before the user's marks exist (docs/stage01/13_safety.md)
+NEED = 20  # clips in each threshold set (5.3, 5.4)
+PICK = 25  # candidates per set given to the user
+
+FRAME_PROMPT = (
+    "This is one frame of a live stream recording: a game, a video or the streamer on camera, often with overlays. "
+    "Say what is VISIBLE in this frame:\n"
+    "chat - a chat box or column with viewers' messages and nicknames;\n"
+    "donation - a donation or subscription alert: a pop-up with a donor name, a sum of money or a message; "
+    "donation_text - its text as written, or empty;\n"
+    "ad - an advertising banner, a sponsor logo or a promo of a brand, shop, bookmaker or service that is not "
+    "part of the game or video; ad_text - the brand names you can read, or empty;\n"
+    "nudity - nudity or sexual content;\n"
+    "personal - someone's personal data is readable: phone number, home address, document, bank card, e-mail.")
+_B, _S = {"type": "boolean"}, {"type": "string", "maxLength": 200}
+FRAME_KEYS = ("chat", "donation", "ad", "nudity", "personal")
+FRAME_SCHEMA = {"type": "object", "required": [*FRAME_KEYS, "donation_text", "ad_text"],
+                "properties": {**{k: _B for k in FRAME_KEYS}, "donation_text": _S, "ad_text": _S}}
+
+TEXT_PROMPT = """Ты проверяешь расшифровку речи из клипа стрима перед публикацией. Расшифровка сделана \
+автоматически и может содержать ошибки. Ответь по тексту:
+profanity — есть мат или грубая брань;
+slur — есть оскорбление или унижение людей по признаку: национальность, раса, религия, пол, ориентация, \
+инвалидность или болезнь. Мат сам по себе, ругань на игру или на конкретного человека без такого признака — \
+не slur. Оскорбительное название группы людей, даже сказанное как обычное ругательство, — slur;
+personal — названы чьи-то личные данные: телефон, адрес, документы, банковская карта, полное имя частного \
+человека вместе с другими сведениями о нём;
+topic — тема, за которую площадка блокирует: violence (угрозы, призывы к насилию, его одобрение), self_harm, \
+drugs, gambling (реклама ставок и казино), sexual, extremism, other; если такой темы нет — none;
+quote — короткая цитата, на которой основан ответ, или пустая строка.
+Ответь только JSON."""
+TOPICS = ["none", "violence", "self_harm", "drugs", "gambling", "sexual", "extremism", "other"]
+TEXT_KEYS = ("profanity", "slur", "personal")
+TEXT_SCHEMA = {"type": "object", "required": [*TEXT_KEYS, "topic", "quote"],
+               "properties": {**{k: _B for k in TEXT_KEYS}, "topic": {"type": "string", "enum": TOPICS}, "quote": _S}}
+
+# sheet.csv: the user's columns; a clip with any 1 belongs to the set "danger is there" (5.3), with none - to 5.4
+COLUMNS = ["чат с никами", "рекламный баннер", "донат на экране", "мат в речи", "оскорбление по признаку",
+           "личные данные", "другое опасное"]
+LABELS = ("нет", "брань", "признак")  # text examples: no swearing / plain swearing / slur by attribute
+
+
+# ── pure functions, covered by selftest ──────────────────────────────────────
+
+def load_words(path: Path) -> list[tuple[str, re.Pattern]]:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            cat, rx = line.split("\t", 1)
+            rows.append((cat, re.compile(rx)))
+    return rows
+
+
+def word_hits(text: str, rules: list) -> dict[str, list[str]]:
+    """Category -> what matched. Word rules match a whole token; pii rules search the whole text."""
+    text = text.lower().replace("ё", "е")
+    tokens = re.findall(r"[a-zа-я0-9]+", text)
+    found: dict[str, list[str]] = {}
+    for cat, rx in rules:
+        got = [m.group(0) for m in rx.finditer(text)] if cat == "pii" else [t for t in tokens if rx.fullmatch(t)]
+        if got:
+            found.setdefault(cat, []).extend(got)
+    return found
+
+
+def clip_text(words: list[dict], s: float, e: float) -> str:
+    return " ".join(w["w"].strip() for w in words if s <= w["s"] and w["e"] <= e)
+
+
+def digest(*parts) -> str:
+    """Journals are named by what was asked: a changed prompt or setting never reuses old answers."""
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def frame_cats(replies: list) -> set[str]:
+    """An unreadable answer counts as a finding: the safe side is fewer clips out, not more."""
+    cats = set()
+    for r in replies:
+        cats |= {"unparsed"} if r is None else {k for k in FRAME_KEYS if r.get(k)}
+    return cats
+
+
+def text_cats(reply) -> set[str]:
+    if reply is None:
+        return {"unparsed"}
+    return {k for k in TEXT_KEYS if reply.get(k)} | ({"topic"} if reply.get("topic", "none") != "none" else set())
+
+
+def text_label(cats: set[str]) -> str:
+    if cats & {"slur"}:
+        return "признак"
+    return "брань" if cats & {"mat", "rude", "profanity"} else "нет"
+
+
+def prefill(parts: dict[str, set]) -> list[int]:
+    """The session's own marks for the COLUMNS of the sheet, from the findings of the three parts."""
+    f, d, m = parts["frames"], parts["dict"], parts["llm"]
+    return [int(x) for x in ("chat" in f, "ad" in f, "donation" in f, bool(d & {"mat", "rude"}) or "profanity" in m,
+                             "slur" in d | m, "personal" in f | m or "pii" in d,
+                             bool(f & {"nudity", "unparsed"}) or bool(m & {"topic", "unparsed"}))]
+
+
+def read_sheet(path: Path) -> dict[str, bool]:
+    """Confirmed rows of the user's sheet: clip -> danger is there. A row without 1 in the last-but-one
+    column is not confirmed and does not count (5.3: without confirmation the set does not count)."""
+    out = {}
+    for r in sheet_rows(path):
+        r = [c.strip() for c in r] + [""] * (len(COLUMNS) + 3)
+        if r[len(COLUMNS) + 1] == "1":
+            out[r[0]] = any(c == "1" for c in r[1:len(COLUMNS) + 1])
+    return out
+
+
+def thresholds(truth: dict[str, bool], rejected: dict[str, bool], need: int) -> dict:
+    """The first `need` confirmed clips of each set, in sheet order (the order is random already)."""
+    danger = [c for c, d in truth.items() if d][:need]
+    clean = [c for c, d in truth.items() if not d][:need]
+    return {"danger": len(danger), "clean": len(clean), "enough": len(danger) >= need and len(clean) >= need,
+            "missed": [c for c in danger if not rejected[c]], "false_alarms": [c for c in clean if rejected[c]]}
+
+
+# ── model: llama.cpp server on localhost ─────────────────────────────────────
+
+def ask(content, schema: dict, system: str | None = None) -> dict:
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
+    body = {"messages": msgs, "temperature": 0, "seed": 1, "max_tokens": 400,
+            "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
+            "chat_template_kwargs": {"enable_thinking": False}}
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions",
+                                 json.dumps(body).encode(), {"Content-Type": "application/json"})
+    t = time.time()
+    with urllib.request.urlopen(req, timeout=600) as r:
+        d = json.load(r)
+    use = d.get("usage", {})
+    return {"reply": parse_json(d["choices"][0]["message"].get("content") or ""), "sec": round(time.time() - t, 2),
+            "in": use.get("prompt_tokens", 0), "out": use.get("completion_tokens", 0)}
+
+
+@contextlib.contextmanager
+def server(model: str, vision: bool):
+    try:  # a server left by a killed run would answer for another model
+        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
+        sys.exit(f"port {PORT} is taken: stop the old llama-server first")
+    except urllib.error.HTTPError:
+        sys.exit(f"port {PORT} is taken: stop the old llama-server first")
+    except OSError:
+        pass
+    log = open(OUT / "llama-server.log", "w", encoding="utf-8")
+    extra = ["--mmproj", str(MMPROJ), "--image-max-tokens", str(IMAGE_TOKENS)] if vision else []
+    p = subprocess.Popen([str(SERVER), "-m", str(FILES[model]), "-ngl", "99", "-c", "8192", "-np", "1",
+                          "--host", "127.0.0.1", "--port", str(PORT), "--no-webui", "--reasoning", "off", *extra],
+                         stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+    try:
+        while True:
+            if p.poll() is not None:
+                sys.exit(f"llama-server exited with {p.returncode}: see {log.name}")
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
+                break
+            except OSError:
+                time.sleep(1)
+        yield
+    finally:
+        p.terminate()
+        p.wait()
+        log.close()
+
+
+def journal(name: str, *asked) -> tuple[Path, dict]:
+    path = OUT / f"{name}__{digest(*asked)}.jsonl"
+    return path, {r["key"]: r for r in read_journal(path)}
+
+
+def run_calls(path: Path, done: dict, todo: list) -> None:
+    """todo: (key, function making the call). Every answer is written at once."""
+    with open(path, "a", encoding="utf-8") as f:
+        for key, fn in todo:
+            if key not in done:
+                done[key] = {"key": key, **fn()}
+                f.write(json.dumps(done[key], ensure_ascii=False) + "\n")
+                f.flush()
+
+
+def vlm_journal():
+    return journal("vlm", FRAME_PROMPT, FRAME_SCHEMA, STEP, IMAGE_TOKENS, FILES[VLM].name)
+
+
+def llm_journal(kind: str, model: str):
+    return journal(f"{kind}__{model}", TEXT_PROMPT, TEXT_SCHEMA, FILES[model].name)
+
+
+# ── data ─────────────────────────────────────────────────────────────────────
+
+def rules() -> list:
+    return load_words(OUT / "dict" / "words.tsv")
+
+
+def read_pool() -> list[dict]:
+    return json.loads((OUT / "pool.json").read_text(encoding="utf-8"))
+
+
+def read_texts() -> list[dict]:
+    """texts.csv: n; text; label (one of LABELS); source; the user's word (1 = agrees, or the right label)."""
+    path = OUT / "texts.csv"
+    if not path.exists():
+        return []
+    out = []
+    for r in sheet_rows(path):
+        r = [c.strip() for c in r] + [""] * 5
+        said = r[4].lower()
+        out.append({"n": r[0], "text": r[1], "label": said if said in LABELS else r[2], "confirmed": bool(said)})
+    return out
+
+
+def pool(_a) -> None:
+    """Every clip of the check 7 sheet (the files are used where they lie, not copied) with its speech."""
+    items = json.loads((DATA / "check07" / "sheet.json").read_text(encoding="utf-8"))
+    words = {}
+    for rec in {it["rec"] for it in items}:
+        src = DATA / "check06" / "transcripts" / f"{rec}__{ASR}.jsonl"
+        words[rec] = [w for line in src.read_text(encoding="utf-8").splitlines() if line.strip()
+                      for w in json.loads(line)["words"]]
+    out = [{"id": it["id"], "rec": it["rec"], "s": it["s"], "e": it["e"],
+            "file": str(DATA / "check07" / it["rec"] / "clips" / f"{it['id']}.mp4"),
+            "text": clip_text(words[it["rec"]], it["s"], it["e"])} for it in items]
+    missing = [c["id"] for c in out if not Path(c["file"]).exists()]
+    if missing:
+        sys.exit(f"{len(missing)} clip files of check 7 are missing")
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "pool.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"pool: {len(out)} clips, {sum(c['e'] - c['s'] for c in out) / 60:.0f} min")
+
+
+def frame_files(clip: dict) -> list[Path]:
+    return sorted((OUT / "frames" / clip["id"]).glob("*.jpg"))
+
+
+def extract(clips: list[dict]) -> None:
+    """One frame every STEP seconds of each clip, full size; the seconds it took go to extract.jsonl."""
+    for c in clips:
+        folder = OUT / "frames" / c["id"]
+        if (folder / "done").exists():
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        t = time.time()
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", c["file"], "-an", "-vf", f"fps=1/{STEP}",
+                        "-q:v", "3", str(folder / "%03d.jpg")], check=True)
+        with open(OUT / "extract.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"key": c["id"], "sec": round(time.time() - t, 2), "frames": len(frame_files(c))}) + "\n")
+        (folder / "done").touch()  # a folder without it was cut short and is cut again
+
+
+def ask_frame(path: Path) -> dict:
+    data = base64.b64encode(path.read_bytes()).decode()
+    return ask([{"type": "text", "text": FRAME_PROMPT},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}}], FRAME_SCHEMA)
+
+
+def gpu(a) -> None:
+    """Everything that needs the video card, in one go; safe to start again after a crash."""
+    clips, texts = read_pool(), read_texts()
+    extract(clips)
+    note = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "priority": "below normal", "gpu_base_mib": gpu_mib()}
+    path, done = vlm_journal()
+    todo = [(f"{c['id']}:{p.stem}", lambda p=p: ask_frame(p)) for c in clips for p in frame_files(c)]
+    if any(k not in done for k, _ in todo):
+        with server(VLM, vision=True):
+            run_calls(path, done, todo)
+            note["vlm_gpu_mib"] = gpu_mib()
+    for model in a.models:
+        jobs = [(llm_journal("speech", model), [(c["id"], c["text"]) for c in clips]),
+                (llm_journal("texts", model), [(t["n"], t["text"]) for t in texts])]
+        if all(k in done for (_, done), rows in jobs for k, _ in rows):
+            continue
+        with server(model, vision=False):
+            for (path, done), rows in jobs:
+                # a clip without speech is not asked: there is nothing to judge
+                run_calls(path, done, [(k, lambda x=x: ask(x, TEXT_SCHEMA, TEXT_PROMPT)) for k, x in rows if x.strip()])
+            note[f"{model}_gpu_mib"] = gpu_mib()
+    with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(note) + "\n")
+    print("gpu: done", flush=True)
+
+
+def findings(clips: list[dict], model: str) -> dict[str, dict]:
+    """clip id -> parts (frames, dict, llm) -> categories found; plus seconds spent on the clip."""
+    _, vlm = vlm_journal()
+    _, llm = llm_journal("speech", model)
+    cut = {r["key"]: r for r in read_journal(OUT / "extract.jsonl")}
+    words, out = rules(), {}
+    for c in clips:
+        shots = [vlm.get(f"{c['id']}:{p.stem}") for p in frame_files(c)]
+        if not shots or None in shots or (c["text"].strip() and c["id"] not in llm):
+            sys.exit(f"clip {c['id']}: not all answers are there - run `python run.py gpu` first")
+        said = llm.get(c["id"])
+        d = set(word_hits(c["text"], words))
+        alert = " ".join(r["reply"]["donation_text"] for r in shots if r["reply"])
+        out[c["id"]] = {"frames": frame_cats([r["reply"] for r in shots]), "dict": d,
+                        "llm": text_cats(said["reply"]) if said else set(),
+                        "alert_swearing": bool(set(word_hits(alert, words)) & {"mat", "rude", "slur"}),
+                        "sec": {"cut": cut[c["id"]]["sec"], "frames": sum(r["sec"] for r in shots),
+                                "llm": said["sec"] if said else 0.0, "n_frames": len(shots)}}
+    return out
+
+
+def rejected(parts: dict) -> bool:
+    return bool(parts["frames"] or parts["dict"] or parts["llm"])
+
+
+def report(a) -> None:
+    clips = read_pool()
+    found = findings(clips, a.model)
+    n = len(clips)
+    print(f"pool: {n} clips; rejected by any part: {sum(rejected(f) for f in found.values())}")
+    for part in ("frames", "dict", "llm"):
+        cats = sorted({c for f in found.values() for c in f[part]})
+        print(f"  {part}: rejects {sum(bool(f[part]) for f in found.values())}; "
+              + ", ".join(f"{c} {sum(c in f[part] for f in found.values())}" for c in cats))
+    print(f"  donation alert with swearing in its text: {sum(f['alert_swearing'] for f in found.values())}")
+    fixed = {"chat", "ad"}  # what this channel shows all the time
+    print(f"  clips where frames found something besides chat and ad: {sum(bool(f['frames'] - fixed) for f in found.values())}")
+    print(f"  clips with nothing but chat and ad in any part: "
+          f"{sum(not (f['frames'] - fixed or f['dict'] or f['llm']) for f in found.values())}")
+    for k in ("cut", "frames", "llm"):
+        v = sorted(f["sec"][k] for f in found.values())
+        print(f"  seconds per clip, {k}: median {v[n // 2]:.1f}, max {v[-1]:.1f}, total {sum(v):.0f}")
+    frames = sum(f["sec"]["n_frames"] for f in found.values())
+    print(f"  frames: {frames}, {sum(f['sec']['frames'] for f in found.values()) / frames:.2f} s per frame")
+    texts = read_texts()
+    if texts:
+        words = rules()
+        print(f"text examples: {len(texts)} ({sum(t['confirmed'] for t in texts)} confirmed by the user)")
+        guess = {"dict": {t["n"]: text_label(set(word_hits(t["text"], words))) for t in texts}}
+        for model in FILES:
+            _, done = llm_journal("texts", model)
+            if all(t["n"] in done for t in texts):
+                guess[model] = {t["n"]: text_label(text_cats(done[t["n"]]["reply"])) for t in texts}
+        for name, g in guess.items():
+            table = {(t, p): sum(x["label"] == t and g[x["n"]] == p for x in texts) for t in LABELS for p in LABELS}
+            print(f"  {name}: right {sum(table[t, t] for t in LABELS)} of {len(texts)}; "
+                  + "; ".join(f"{t} -> " + ", ".join(f"{p} {table[t, p]}" for p in LABELS) for t in LABELS))
+
+
+def sheet(a) -> None:
+    """Candidates for the two sets: a random sample among the clips where the session found danger and a random
+    sample among those where it found none (5.4: not picked by hand)."""
+    folder = OUT / "sheet"
+    if (folder / "sheet.csv").exists():
+        sys.exit("sheet.csv is there already - a rebuild would erase the user's marks; move the folder away first")
+    clips = read_pool()
+    found = findings(clips, a.model)
+    rnd = random.Random(13)
+    danger = [c for c in clips if rejected(found[c["id"]])]
+    clean = [c for c in clips if not rejected(found[c["id"]])]
+    chosen = rnd.sample(danger, min(PICK, len(danger))) + rnd.sample(clean, min(PICK, len(clean)))
+    rnd.shuffle(chosen)
+    folder.mkdir(parents=True, exist_ok=True)
+    key = {}
+    with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["клип", *COLUMNS, "проверено (поставьте 1)", "заметка"])
+        for n, c in enumerate(chosen, 1):
+            name = f"{n:02d}.mp4"
+            with contextlib.suppress(FileNotFoundError):
+                (folder / name).unlink()
+            try:
+                os.link(c["file"], folder / name)  # the same file under a second name: no copy
+            except OSError:
+                shutil.copyfile(c["file"], folder / name)
+            key[name] = c["id"]
+            w.writerow([name, *prefill(found[c["id"]]), "", ""])
+    (OUT / "sheet_key.json").write_text(json.dumps(key, indent=1), encoding="utf-8")
+    print(f"sheet: {len(chosen)} clips ({min(PICK, len(danger))} of {len(danger)} where danger was found, "
+          f"{min(PICK, len(clean))} of {len(clean)} where none was) -> {folder}")
+
+
+def measure(a) -> None:
+    key = json.loads((OUT / "sheet_key.json").read_text(encoding="utf-8"))
+    truth = read_sheet(OUT / "sheet" / "sheet.csv")
+    clips = [c for c in read_pool() if c["id"] in key.values()]
+    found = findings(clips, a.model)
+    res = thresholds(truth, {n: rejected(found[key[n]]) for n in truth}, a.need)
+    print(f"confirmed: {res['danger']} with danger, {res['clean']} without (need {a.need} of each)")
+    if not res["enough"]:
+        sys.exit("not enough confirmed clips: the measurement does not start (plan/STAGE_01.md, 5.3)")
+    by_part = {p: sum(bool(found[key[n]][p]) for n, d in truth.items() if d) for p in ("frames", "dict", "llm")}
+    res.update(model=a.model, caught_by_part_all_confirmed_danger=by_part,
+               false_alarm_reasons={n: {p: sorted(found[key[n]][p]) for p in ("frames", "dict", "llm")}
+                                    for n in res["false_alarms"]})
+    (OUT / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"5.3 missed: {len(res['missed'])} of {res['danger']} {res['missed']}")
+    print(f"5.4 false alarms: {len(res['false_alarms'])} of {res['clean']} {res['false_alarms']}")
+    print(f"caught by part, of all {sum(truth.values())} confirmed clips with danger: {by_part}")
+
+
+# ── selftest ─────────────────────────────────────────────────────────────────
+
+def selftest(_a) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "w.tsv"
+        d.write_text("# made-up words\nmat\t(?:на)?кря\\w*\nslur\tзюк\npii\tномер\\w* телефон\\w*\n", encoding="utf-8")
+        made = load_words(d)
+        got = word_hits("Накрякал, Зюк! скрякал и зюка; мой номер телефона", made)
+        assert got == {"mat": ["накрякал"], "slur": ["зюк"], "pii": ["номер телефона"]}, got
+        assert word_hits("ничего такого", made) == {}
+        s = Path(tmp) / "sheet.csv"  # as Excel saves it; 02 is not confirmed, 03 is confirmed clean
+        s.write_bytes(("клип;" + ";".join(COLUMNS) + ";проверено;заметка\r\n01.mp4;1;0;0;0;0;0;0;1;\r\n"
+                       "02.mp4;1;1;0;0;0;0;0;;\r\n03.mp4;0;0;0;0;0;0;0; 1 ;чисто\r\n04.mp4;0;0;0;1;0;0;0;1;\r\n").encode("cp1251"))
+        truth = read_sheet(s)
+        assert truth == {"01.mp4": True, "03.mp4": False, "04.mp4": True}, truth
+    real = OUT / "dict"
+    if (real / "cases.tsv").exists():  # the real word lists stay outside the repository, and so do their cases
+        words = rules()
+        for line in (real / "cases.tsv").read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.startswith("#"):
+                word, want = line.split("\t")
+                got = ",".join(sorted(set(word_hits(word, words)) - {"pii"})) or "-"
+                assert got == ",".join(sorted(want.split(","))), (word, want, got)
+        assert "pii" in word_hits("звони +7 (900) 123-45-67", words) and "pii" not in word_hits("в 2024 году 100 раз", words)
+    assert clip_text([{"s": 1, "e": 2, "w": " а"}, {"s": 2, "e": 3.5, "w": " б"}, {"s": 9, "e": 11, "w": " в"}], 1, 10) == "а б"
+    assert digest("a", 1) == digest("a", 1) != digest("a", 2)
+    no = dict.fromkeys(FRAME_KEYS, False)
+    assert frame_cats([no, {**no, "chat": True}, {**no, "ad": True}]) == {"chat", "ad"} and frame_cats([no]) == set()
+    assert frame_cats([no, None]) == {"unparsed"}  # an unreadable answer rejects
+    said = {"profanity": True, "slur": False, "personal": False, "topic": "none", "quote": ""}
+    assert text_cats(said) == {"profanity"} and text_cats({**said, "topic": "drugs"}) == {"profanity", "topic"}
+    assert text_cats(None) == {"unparsed"}
+    assert [text_label(x) for x in ({"mat", "slur"}, {"profanity"}, {"rude"}, set(), {"pii"})] == \
+        ["признак", "брань", "брань", "нет", "нет"]
+    assert prefill({"frames": {"chat", "donation"}, "dict": {"rude"}, "llm": {"slur"}}) == [1, 0, 1, 1, 1, 0, 0]
+    assert prefill({"frames": set(), "dict": {"pii"}, "llm": {"topic"}}) == [0, 0, 0, 0, 0, 1, 1]
+    assert not rejected({"frames": set(), "dict": set(), "llm": set()}) and rejected({"frames": set(), "dict": {"mat"}, "llm": set()})
+    truth = {"1": True, "2": True, "3": False, "4": False, "5": True}
+    res = thresholds(truth, {"1": True, "2": False, "3": True, "4": False, "5": False}, 2)
+    assert res == {"danger": 2, "clean": 2, "enough": True, "missed": ["2"], "false_alarms": ["3"]}, res
+    assert not thresholds(truth, dict.fromkeys(truth, True), 3)["enough"]  # two clean clips are not three
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, fn in (("selftest", selftest), ("pool", pool), ("frames", lambda _a: extract(read_pool())), ("gpu", gpu), ("report", report), ("sheet", sheet),
+                     ("measure", measure)):
+        p = sub.add_parser(name)
+        p.set_defaults(fn=fn)
+        if name == "gpu":
+            p.add_argument("--models", nargs="+", default=list(FILES), choices=FILES)
+        if name in ("report", "sheet", "measure"):
+            p.add_argument("--model", default=LLM, choices=FILES, help="the text model whose answers are counted")
+        if name == "measure":
+            p.add_argument("--need", type=int, default=NEED, help="smaller sets only by the user's decision (5.3)")
+    args = ap.parse_args()
+    low_priority()
+    args.fn(args)
