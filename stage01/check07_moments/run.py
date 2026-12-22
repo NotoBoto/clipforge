@@ -19,6 +19,8 @@ import re
 import subprocess
 import sys
 import time
+import tempfile
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -226,9 +228,13 @@ def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
     OUT.mkdir(parents=True, exist_ok=True)
     try:  # a server left by a killed run would answer for another model
         urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
-        sys.exit(f"port {PORT} is taken: stop the old llama-server first")
+        taken = True
+    except urllib.error.HTTPError:  # a server that is still loading answers 503
+        taken = True
     except OSError:
-        pass
+        taken = False
+    if taken:
+        sys.exit(f"port {PORT} is taken: stop the old llama-server first")
     t = time.time()
     log = open(OUT / "llama-server.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(SERVER), "-m", str(DEV / "models" / "llm" / MODELS[model]),
@@ -259,6 +265,23 @@ def transcript(rec: str, path: str | None) -> Path:
     if not p.exists():
         sys.exit(f"no transcript {p.name}: name one with --transcript")
     return p
+
+
+def read_journal(journal: Path) -> list[dict]:
+    """Rows of a call journal; a line torn by a crash is dropped (the call is asked again) and closed
+    with a line break, so the next row does not stick to it."""
+    if not journal.exists():
+        return []
+    text, rows = journal.read_text(encoding="utf-8"), []
+    for line in text.splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    if text and not text.endswith("\n"):
+        with open(journal, "a", encoding="utf-8") as f:
+            f.write("\n")
+    return rows
 
 
 def pass_seconds(rows: list[dict]) -> dict:
@@ -294,8 +317,7 @@ def find(a) -> None:
     # every answered call is journaled at once: a rerun after a crash asks only what is missing
     journal = out.with_suffix(".calls.jsonl")
     # shortcut: the journal is trusted to belong to this transcript and these prompts; change them -> new --run letter
-    rows = ([json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines() if x.endswith("}")]
-            if journal.exists() else [])  # a line torn by a crash is asked again
+    rows = read_journal(journal)
     attempts = 1 + sum(r["k"] == "start" and r["pass"] == 1 for r in rows)
 
     def log(row: dict) -> None:
@@ -410,6 +432,13 @@ def selftest(_a) -> None:
     rows = [{"k": "start", "pass": 1, "t": 0}, {"k": "p1", "t": 5}, {"k": "start", "pass": 1, "t": 100},
             {"k": "p1", "t": 107}, {"k": "start", "pass": 2, "t": 107}, {"k": "p2", "t": 110}]
     assert pass_seconds(rows) == {1: 12.0, 2: 3.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
+    with tempfile.TemporaryDirectory() as tmp:
+        j = Path(tmp) / "j.jsonl"
+        j.write_text('{"k": "p1", "i": 0}\n{"k": "p1", "i": 1, "rep', encoding="utf-8")
+        assert [r["i"] for r in read_journal(j)] == [0] and j.read_text(encoding="utf-8").endswith("\n")
+        with open(j, "a", encoding="utf-8") as f:
+            f.write('{"k": "p1", "i": 2}\n')
+        assert [r["i"] for r in read_journal(j)] == [0, 2]  # the torn call is asked again, the next row survives
     scored = [{"i": i, "score": s} for i, s in enumerate([90, 95, 10, 80, 85])]
     assert [w["i"] for w in shortlist(scored)] == [1, 4], shortlist(scored)  # 0 and 3 are neighbours
     ties = [w["i"] for w in shortlist([{"i": i, "score": 85} for i in range(400)])]
