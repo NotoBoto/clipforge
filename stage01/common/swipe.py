@@ -183,7 +183,10 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();  // a held key must not run through cards
   const k = e.key, go = k === 'Enter' || k === ' ';
-  if (e.target === speed) return;  // the open list of speeds takes its own keys
+  if (e.target === speed) {  // the list of speeds keeps the keys that move in it; any other key is for the card again
+    if (['ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'].includes(k)) return;
+    speed.blur();
+  }
   if (e.shiftKey && (e.code === 'Period' || e.code === 'Comma') && e.target !== other) {  // by the key, not the letter: any layout
     const s = SPEEDS[SPEEDS.indexOf(+speed.value) + (e.code === 'Period' ? 1 : -1)];
     if (s) setSpeed(s);
