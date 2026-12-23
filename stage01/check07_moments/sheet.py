@@ -9,7 +9,7 @@
 
 Clips of different runs with the same borders (2 s each side) are one item; run, model and score
 are not shown. ratings.json: {item id: {"ok": true|false, "bounds": one of BOUNDS or the older "both",
-"captions": {"0": true|false, ...}, "tags": [codes of GOOD or BAD], "why": "text"}}; captions are
+"captions": {"0": true|false, ...}, "tags": [codes of GOOD and BAD], "why": "text"}}; captions are
 numbered as in sheet.json. Marks given before the tags have no "tags".
 """
 import argparse
@@ -45,8 +45,8 @@ BOUNDS = [["ok", "в порядке"], ["start_early", "начало раньш�
           ["end", "конец обрезан (нужно дольше)"], ["end_late", "конец затянут"]]
 FORM = {"title": "Оценка моментов", "group": "Запись", "right": "Годится", "left": "Не годится",
         "closed": "Запись {g} закрыта, можно остановиться", "more": "Следующая запись",
-        "groups": [{"key": "good", "title": "Что понравилось", "multi": True, "when": True, "options": GOOD},
-                   {"key": "bad", "title": "Что не так", "multi": True, "when": False, "options": BAD},
+        "groups": [{"key": "good", "title": "Что понравилось", "multi": True, "options": GOOD},
+                   {"key": "bad", "title": "Что не понравилось", "multi": True, "options": BAD},
                    {"key": "bounds", "title": "Границы", "multi": False, "options": BOUNDS},
                    {"key": "cap", "title": "Подпись", "multi": False,
                     "options": [[True, "подходит"], [False, "не подходит"]]}]}
@@ -117,7 +117,7 @@ def to_answer(mark: dict, shown: list[int]) -> dict:
 
 def to_mark(old: dict, a: dict, shown: list[int]) -> dict:
     """An answer of the page over the mark already there: what the page did not ask stays as it was."""
-    mark = {**old, "ok": bool(a["ok"]), "tags": [str(t) for t in a.get("good" if a["ok"] else "bad", [])]}
+    mark = {**old, "ok": bool(a["ok"]), "tags": [str(t) for t in a.get("good", []) + a.get("bad", [])]}
     if a.get("bounds") in [b[0] for b in BOUNDS] + ["both"]:
         mark["bounds"] = a["bounds"]
     if isinstance(a.get("cap"), bool):  # one answer for every caption shown: 116 of 118 clips have one
@@ -208,7 +208,9 @@ def selftest_marks() -> None:
         assert post({"id": "zz", "answer": {"ok": True}}) == 400 and post({"id": "d", "answer": {"ok": True}}, **{"Sec-Fetch-Site": "cross-site"}) == 403
         now = json.loads(RATINGS.read_text(encoding="utf-8"))
         assert now["a"] == old["a"] and now["b"] == old["b"], "marks of other clips are not rewritten"
-        assert now["c"] == {"why": "no verdict yet", "ok": False, "tags": ["no_end"], "bounds": "end_late", "captions": {"0": True, "1": True}}
+        assert now["c"] == {"why": "no verdict yet", "ok": False, "tags": ["funny", "no_end"], "bounds": "end_late", "captions": {"0": True, "1": True}}
+        back = json.loads(urllib.request.urlopen(url + "/items").read())["marks"]["c"]  # both groups come back
+        assert (back["good"], back["bad"]) == (["funny"], ["no_end"]) and not any("when" in g for g in FORM["groups"])
         backup = RATINGS.with_name("ratings.before_swipe.json")
         assert post({"id": "d", "answer": {"ok": True}}, Host="evil.example:80") == 403
         assert json.loads(backup.read_text(encoding="utf-8")) == old and not RATINGS.with_suffix(".tmp").exists()
