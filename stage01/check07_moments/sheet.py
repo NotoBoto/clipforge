@@ -136,7 +136,7 @@ def save(cid: str, answer: dict) -> None:
     if not isinstance(answer.get("ok"), bool):
         raise ValueError("no verdict")
     marks = json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
-    before = RATINGS.with_name("ratings.before_swipe.json")
+    before = RATINGS.with_name(RATINGS.stem + ".before_swipe.json")  # by the file: a trial copy has its own
     if RATINGS.exists() and not before.exists():
         shutil.copy2(RATINGS, before)  # the marks of the first sheet, as they were
     shown = next(c["shown"] for c in cards() if c["id"] == cid)
@@ -210,10 +210,16 @@ def selftest_marks() -> None:
         assert now["a"] == old["a"] and now["b"] == old["b"], "marks of other clips are not rewritten"
         assert now["c"] == {"why": "no verdict yet", "ok": False, "tags": ["no_end"], "bounds": "end_late", "captions": {"0": True, "1": True}}
         backup = RATINGS.with_name("ratings.before_swipe.json")
+        assert post({"id": "d", "answer": {"ok": True}}, Host="evil.example:80") == 403
         assert json.loads(backup.read_text(encoding="utf-8")) == old and not RATINGS.with_suffix(".tmp").exists()
         # back to an old mark, only the verdict changed: bounds, captions and why stay, the older "both" is kept
         assert to_mark({"ok": True, "bounds": "both", "captions": {"0": False}, "why": "w"}, {"ok": False, "bounds": "both"}, [0]) == \
             {"ok": False, "bounds": "both", "captions": {"0": False}, "why": "w", "tags": []}
+        RATINGS = RATINGS.with_name("trial.json")  # serve --ratings: the backup goes by the file's name
+        swipe.write_json(RATINGS, old)
+        save("a", {"ok": False})
+        assert RATINGS.with_name("trial.before_swipe.json").exists() and json.loads(backup.read_text(encoding="utf-8")) == old
+        RATINGS = RATINGS.with_name("ratings.json")
         MODEL = "m2"  # only the clips of this model, and only its caption gets the answer
         assert [(c["id"], c["lines"]) for c in page_cards()] == [("c", [["h1", "c"]]), ("d", [["h1", "c"]])]
         assert post({"id": "d", "answer": {"ok": True, "cap": False}}) == 200 and post({"id": "a", "answer": {"ok": True}}) == 400

@@ -59,7 +59,7 @@ kbd{font:inherit;color:#9cf;margin-right:4px}
 <div id="ask" hidden><div id="qs"></div>
 <details><summary>Другое (необязательно)</summary><input id="other" type="text" aria-label="Другое, одной строкой"></details>
 <button id="next" type="button">Дальше (Enter)</button>
-<p class="hint">← → — оценка · цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад</p></div>
+<p class="hint" id="keys">цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад</p></div>
 </main>
 <section id="done" hidden><h1 id="donetext"></h1><button id="more" type="button"></button> <button id="back2" type="button">Назад (Backspace)</button></section>
 <p id="err" role="alert"></p>
@@ -90,6 +90,7 @@ function load(p) {
   const it = items[pos];
   m = structuredClone(marks[it.id] || {});
   other.value = m.other || '';
+  other.blur();  // or the keys of the next card would go into the text field
   other.parentNode.open = !!m.other;
   $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
   v.hidden = $('seek').hidden = !it.video;
@@ -138,6 +139,7 @@ function toggle() { $('hint').hidden = true; v.paused ? v.play() : v.pause(); }
 
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
+  if (e.target.closest('summary')) setTimeout(() => other.focus());  // opened by mouse: type at once
   if (!b || busy) return;
   if (e.detail) b.blur();  // after a mouse click Enter must mean "next", not this button again
   if (b.id === 'left' || b.id === 'right') rate(b.id === 'right');
@@ -148,7 +150,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  if (busy) return e.preventDefault();
+  if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();  // a held key must not run through cards
   const k = e.key, go = k === 'Enter' || k === ' ';
   if (e.target === other) { if (k === 'Enter') next(); return; }
   if (go && e.target.closest('button, summary')) return;  // a focused button does its own job
@@ -181,7 +183,8 @@ $('seek').addEventListener('change', () => $('seek').blur());
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
   $('left').textContent = '← ' + (form.left || ''); $('right').textContent = (form.right || '') + ' →';
-  $('verdict').hidden = !form.right;
+  $('left').hidden = $('right').hidden = !form.right;
+  $('keys').textContent = (form.right ? '← → — оценка · ' : '') + $('keys').textContent;
   $('more').textContent = form.more || 'Дальше';
   if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
   free = firstFree(items, marks);
@@ -193,7 +196,10 @@ $('seek').addEventListener('change', () => $('seek').blur());
 def write_json(path: Path, data) -> None:
     """Through a temporary file: a crash in the middle must not spoil what is already there."""
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=1))
+        f.flush()
+        os.fsync(f.fileno())  # or a power cut after the rename could leave the file empty
     os.replace(tmp, path)
 
 
@@ -211,6 +217,8 @@ def server(port: int, form: dict, cards, answers, save, media=None) -> Threading
             self.wfile.write(body)
 
         def do_GET(self) -> None:
+            if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
+                return self.send(403)  # a foreign name pointed at this computer (DNS rebinding)
             if self.path == "/":
                 return self.send(200, PAGE.encode(), "text/html; charset=utf-8")
             if self.path == "/items":
@@ -226,7 +234,8 @@ def server(port: int, form: dict, cards, answers, save, media=None) -> Threading
             self.send(206, data[a:b + 1], "video/mp4", {"Content-Range": f"bytes {a}-{b}/{len(data)}"})
 
         def do_POST(self) -> None:
-            if self.path != "/rate" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            if self.path != "/rate" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin" \
+                    or self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
                 return self.send(403)  # only the page itself may write answers
             got = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if got.get("id") not in {c["id"] for c in cards()} or not isinstance(got.get("answer"), dict):
