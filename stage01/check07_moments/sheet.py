@@ -31,15 +31,11 @@ from common.paths import DATA  # noqa: E402
 from run import MODELS, OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
-PORT = 8707
+PORT = swipe.PORTS["moments"]
 SAME = 2.0  # seconds: clips of different runs closer than this on both sides are one clip
 MODEL = None  # serve --model: only the clips of this model
 
-GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
-        ["game", "игровой момент"], ["complete", "законченный эпизод"]]
-BAD = [["boring", "скучно / ничего не происходит"], ["context", "непонятно без контекста"],
-       ["no_end", "нет завершения"], ["short", "слишком коротко"], ["long", "слишком длинно"],
-       ["quality", "плохо слышно / видно"]]
+GOOD, BAD = swipe.GOOD, swipe.BAD
 # "start" and "end" keep the meaning of the first sheet (the start / the end is cut off)
 BOUNDS = [["ok", "в порядке"], ["start_early", "начало раньше нужного"], ["start", "начало позже нужного"],
           ["end", "конец обрезан (нужно дольше)"], ["end_late", "конец затянут"]]

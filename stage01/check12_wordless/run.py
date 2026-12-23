@@ -9,7 +9,9 @@
   python run.py frames   К1-З3      one small frame every 5 s of the recording (key frames only, CPU)
   python run.py vlm      К1-З3      local frame model on the spans without speech -> candidates_vlm_speechless.json
   python run.py blind    К1-З3      up to 10 best candidates of every method, mixed -> blind/К1-З3/NN.mp4, sheet.csv
-  python run.py count    К1-З3      after the user filled sheet.csv: how many are good, per method
+  python run.py rate                the user rates the clips of every recording on a page (common/swipe.py);
+                                    the answers go to blind/<recording>/sheet.csv
+  python run.py count    К1-З3      after the user rated the clips: how many are good, per method
   python run.py selftest            asserts on the burst picking, no data needed
 
 The frame model is served by llama.cpp, started by hand before `vlm` (the GPU is shared: one measurement at a time):
@@ -24,15 +26,23 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import swipe  # noqa: E402
 from common.paths import DATA  # noqa: E402
 
 OUT = DATA / "check12"
+BLIND = OUT / "blind"  # <recording>/sheet.csv: what the user marks; `--sheets` gives a trial copy
+# both questions after any verdict (the user, 23.12.2026): a good clip can have a flaw, a bad one a good side
+FORM = {"title": "Моменты без слов", "group": "Запись", "right": "Годится", "left": "Не годится",
+        "closed": "Запись {g} закрыта, можно остановиться", "more": "Следующая запись",
+        "groups": [{"key": "good", "title": "Что понравилось", "multi": True, "options": swipe.GOOD},
+                   {"key": "bad", "title": "Что не понравилось", "multi": True, "options": swipe.BAD}]}
 STAMP = re.compile(r"^\[(\d+):(\d\d):(\d\d)\]")
 RMS = re.compile(r"RMS_level=(\S+)")
 MUTED_DB = -80.0  # a muted block is digital silence; a quiet scene of a stream stays far above this
@@ -366,14 +376,95 @@ def blind(label: str):
     print(f"{label}: {len(clips)} clips for the blind viewing ({', '.join(f'{m} {min(VIEW, len(c))}' for m, c in sorted(by_method.items()))}) -> {folder}")
 
 
+def rate_rows() -> dict:
+    """Card id -> (recording, its sheet, the row). The id is latin: it goes into the address of the clip."""
+    out = {}
+    for k, folder in enumerate(sorted(p.parent for p in BLIND.glob("*/sheet.csv"))):
+        for r in swipe.read_csv(folder / "sheet.csv")[1:]:
+            out[f"{k}-{r[0].strip()[:-4]}"] = (folder.name, folder / "sheet.csv", (r + ["", ""])[:3])
+    return out
+
+
+def rate_answers() -> dict:
+    """The note column keeps the ready answers and the free line as "codes | text"; a note written by hand is the text."""
+    out = {}
+    for cid, (_, _, r) in rate_rows().items():
+        if r[1].strip() in ("0", "1"):
+            codes, bar, text = r[2].partition("|")
+            codes = codes.split() if bar else []
+            out[cid] = {"ok": r[1].strip() == "1", "good": [c for c in codes if c in dict(swipe.GOOD)],
+                        "bad": [c for c in codes if c in dict(swipe.BAD)], "other": (text if bar else r[2]).strip()}
+    return out
+
+
+def rate_save(cid: str, a: dict) -> None:
+    if not isinstance(a.get("ok"), bool):
+        raise ValueError("no verdict")
+    _, path, row = rate_rows()[cid]
+    rows = swipe.read_csv(path)
+    codes = [c for k, known in (("good", swipe.GOOD), ("bad", swipe.BAD)) for c in a.get(k, []) if c in dict(known)]
+    note = " ".join(codes) + " | " + str(a.get("other", "")).replace("|", "/")
+    rows[[r[0] for r in rows].index(row[0])] = [row[0], str(int(a["ok"])), note if note != " | " else ""]
+    swipe.backup(path)
+    swipe.write_csv(path, rows)
+
+
+def by_hand() -> list:
+    """Rows the page would show as not rated although something is written in them: an answer would erase it."""
+    return [c for c, (_, _, r) in rate_rows().items() if r[1].strip() not in ("0", "1") and "".join(r[1:]).strip()]
+
+
+def rate(a):
+    global BLIND
+    BLIND = Path(a.sheets) if a.sheets else BLIND
+    rows = rate_rows
+    if left := by_hand():
+        sys.exit(f"marks or notes made by hand in rows without 1 or 0, the page would erase them: {left}")
+    swipe.serve(a.port, FORM, lambda: [{"id": c, "group": rec, "video": True} for c, (rec, _, _) in rows().items()],
+                rate_answers, rate_save, lambda cid: OUT / "blind" / rows()[cid][0] / (cid.split("-")[1] + ".mp4"))
+
+
 def count(label: str):
     key = json.loads((OUT / "blind" / f"key_{label}.json").read_text(encoding="utf-8"))
-    marks = read_marks(OUT / "blind" / label / "sheet.csv")
+    marks = read_marks(BLIND / label / "sheet.csv")
     if any(marks.get(c["clip"]) not in ("0", "1") for c in key):
         sys.exit(f"{label}: sheet.csv is not filled in completely (1 or 0 for every clip)")
     for method in sorted({m for c in key for m in c["methods"]}):
         mine = [c for c in key if method in c["methods"]]
         print(f"{label} {method}: good {sum(marks[c['clip']] == '1' for c in mine)} of {len(mine)}")
+
+
+def selftest_rate():
+    """The page's answers land in sheet.csv and `count` reads them as before; marks made by hand stay."""
+    global BLIND
+    real = BLIND
+    assert not any("when" in g for g in FORM["groups"])  # both questions after any verdict
+    with tempfile.TemporaryDirectory() as tmp:
+        BLIND = Path(tmp)
+        try:
+            for rec, rows in (("К1-З1", [["01.mp4", "1", "сам"], ["02.mp4", "", ""]]), ("К1-З2", [["01.mp4"], ["02.mp4", "", ""]])):
+                (BLIND / rec).mkdir()
+                swipe.write_csv(BLIND / rec / "sheet.csv", [["clip", "good", "note"], *rows])
+            assert list(rate_rows()) == ["0-01", "0-02", "1-01", "1-02"] and all(c.isascii() for c in rate_rows())
+            assert rate_answers() == {"0-01": {"ok": True, "good": [], "bad": [], "other": "сам"}} and by_hand() == []
+            swipe.write_csv(BLIND / "К1-З2" / "sheet.csv", [["clip", "good", "note"], ["01.mp4", "да"], ["02.mp4", "", "позже"]])
+            assert by_hand() == ["1-01", "1-02"]  # the page refuses to start on these
+            swipe.write_csv(BLIND / "К1-З2" / "sheet.csv", [["clip", "good", "note"], ["01.mp4"], ["02.mp4", "", ""]])
+            rate_save("0-02", {"ok": False, "bad": ["boring", "long", "zz"], "good": ["funny"], "other": "a|b"})
+            rate_save("1-01", {"ok": True, "good": ["funny"]})
+            rate_save("1-02", {"ok": False})
+            assert read_marks(BLIND / "К1-З1" / "sheet.csv") == {"01.mp4": "1", "02.mp4": "0"}  # what `count` reads
+            assert swipe.read_csv(BLIND / "К1-З1" / "sheet.csv")[1:] == [["01.mp4", "1", "сам"], ["02.mp4", "0", "funny boring long | a/b"]]
+            assert swipe.read_csv(BLIND / "К1-З2" / "sheet.csv")[1:] == [["01.mp4", "1", "funny | "], ["02.mp4", "0", ""]]
+            assert rate_answers()["0-02"] == {"ok": False, "good": ["funny"], "bad": ["boring", "long"], "other": "a/b"}
+            assert swipe.read_csv(BLIND / "К1-З2" / "sheet.before_swipe.csv")[1:] == [["01.mp4"], ["02.mp4", "", ""]]
+            try:
+                rate_save("1-02", {})
+                raise AssertionError("no verdict must not be saved")
+            except ValueError:
+                pass
+        finally:
+            BLIND = real
 
 
 def selftest():
@@ -417,23 +508,31 @@ def selftest():
         sheet.write_text(text, encoding="utf-8")
         assert touched(sheet) == changed, text
     sheet.unlink()
+    selftest_rate()
     assert gaps([], 9) == [] and gaps([], 10) == [(0.0, 10)]
     print("selftest ok")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["loudness", "chat", "overlap", "spans", "frames", "vlm", "blind", "count", "selftest"])
+    ap.add_argument("mode", choices=["loudness", "chat", "overlap", "spans", "frames", "vlm", "blind", "rate", "count", "selftest"])
     ap.add_argument("label", nargs="?")
     ap.add_argument("--speechless", action="store_true")
+    ap.add_argument("--port", type=int, default=swipe.PORTS["wordless"])
+    ap.add_argument("--sheets", help="rate, count: another folder with <recording>/sheet.csv (trying the page on a copy)")
     a = ap.parse_args()
     if a.mode == "selftest":
         selftest()
+    elif a.mode == "rate":
+        rate(a)
     elif not a.label:
         ap.error("label is required")
     elif a.mode == "overlap":
         overlap(a.label, "_speechless" if a.speechless else "")
-    elif a.mode in ("spans", "frames", "vlm", "blind", "count"):
-        {"spans": spans, "frames": frames, "vlm": vlm, "blind": blind, "count": count}[a.mode](a.label)
+    elif a.mode == "count":
+        BLIND = Path(a.sheets) if a.sheets else BLIND
+        count(a.label)
+    elif a.mode in ("spans", "frames", "vlm", "blind"):
+        {"spans": spans, "frames": frames, "vlm": vlm, "blind": blind}[a.mode](a.label)
     else:
         candidates(a.label, a.mode, a.speechless)

@@ -9,20 +9,36 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            done ("{g}" is the group name), "more": text of the button to the next group,
            "groups": [{"key", "title", "multi": true|false,
                        "when": true (after right) | false (after left) | absent (always),
+                       "need": true (no "next" without an answer),
+                       "none": code of the option of a "multi" group that excludes the others,
                        "options": [[code, text], ...]}]}
-  cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...]}]
-          in the order to show; whatever is put here is all the page can see
+  cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...],
+                  "right", "left": texts of the moves of this card, if not those of the form}]
+          in the order to show; whatever is put here is all the page can see; "id" goes into
+          an address: latin letters, digits, "-" and "_" only
   answers () -> {id: answer} of the cards already rated: they are skipped
   save    (id, answer); answer = {"ok": true|false (only with a verdict),
           <key of a group>: code, or a list of codes for "multi", "other": one line of text}
   media   (id) -> Path of the card's video (only for cards with "video")
 """
+import csv
+import io
 import json
 import os
 import re
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+# every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
+PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "safety": 8723}
+# ready answers about a clip, shared by the sheets that ask "is this moment good"
+GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
+        ["game", "игровой момент"], ["complete", "законченный эпизод"]]
+BAD = [["boring", "скучно / ничего не происходит"], ["context", "непонятно без контекста"],
+       ["no_end", "нет завершения"], ["short", "слишком коротко"], ["long", "слишком длинно"],
+       ["quality", "плохо слышно / видно"]]
 
 PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценка</title>
 <style>
@@ -31,12 +47,14 @@ body{font:17px/1.35 system-ui;max-width:1000px;margin:0 auto;padding:8px 16px;ba
 #card{touch-action:none;user-select:none;cursor:grab;text-align:center}
 video{width:100%;max-height:52vh;background:#000;border-radius:10px;display:block}
 body.ask video{max-height:32vh}
-#seek{width:100%;margin:2px 0}
+#ctl{display:flex;gap:8px;align-items:center}
+#seek{flex:1;margin:2px 0}
+#speed{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:2px 6px}
 #lines{font-size:1.1em;margin:6px 0;text-align:left}
 #lines.big{font-size:1.5em;padding:6vh 0}
 #hint,.hint{color:#bbb;font-size:.85em;margin:4px 0}
 button{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:6px 12px;margin:3px;cursor:pointer}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #6cf}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #6cf}
 #verdict{display:flex;gap:8px}
 #verdict button{flex:1;font-size:1.3em;padding:14px}#verdict #back{flex:0 0 auto;font-size:1em}
 #left[aria-pressed=true]{background:#a33;border-color:#f88}#right[aria-pressed=true]{background:#283;border-color:#8f8}
@@ -53,13 +71,13 @@ kbd{font:inherit;color:#9cf;margin-right:4px}
 <div id="bar" role="status" aria-live="polite"></div>
 <main id="main">
 <div id="card"><video id="v" loop playsinline></video><div id="lines"></div></div>
-<input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка клипа">
+<div id="ctl"><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка клипа"><select id="speed" aria-label="Скорость клипа"></select></div>
 <p id="hint" hidden>Звук запускается только после нажатия: нажмите пробел или щёлкните по видео.</p>
 <div id="verdict"><button id="left" type="button"></button><button id="back" type="button">Назад (Backspace)</button><button id="right" type="button"></button></div>
 <div id="ask" hidden><div id="qs"></div>
 <details><summary>Другое (необязательно)</summary><input id="other" type="text" aria-label="Другое, одной строкой"></details>
 <button id="next" type="button">Дальше (Enter)</button>
-<p class="hint" id="keys">цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад</p></div>
+<p class="hint" id="keys">цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад · &gt; и &lt; (Shift + . и ,) — скорость клипа</p></div>
 </main>
 <section id="done" hidden><h1 id="donetext"></h1><button id="more" type="button"></button> <button id="back2" type="button">Назад (Backspace)</button></section>
 <p id="err" role="alert"></p>
@@ -68,7 +86,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const firstFree = (items, marks) => items.findIndex(i => !(i.id in marks));
 let form, items, marks, pos, m, step, free, busy = false;  // busy: an answer is on its way to the server
-const v = $('v'), other = $('other');
+const v = $('v'), other = $('other'), speed = $('speed'), SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+speed.innerHTML = SPEEDS.map(s => `<option value="${s}">×${String(s).replace('.', ',')}</option>`).join('');
+function setSpeed(s) {  // kept for the next clips and the next visit; the pitch of the sound stays (the browser's default)
+  speed.value = SPEEDS.includes(+s) ? +s : 1;
+  v.defaultPlaybackRate = v.playbackRate = +speed.value;  // the default one too: a new clip starts with it
+  try { localStorage.swipeSpeed = speed.value; } catch (e) {}
+}
+try { setSpeed(localStorage.swipeSpeed); } catch (e) { setSpeed(1); }
+speed.addEventListener('change', () => { setSpeed(speed.value); speed.blur(); });
 const groups = () => form.groups.filter(g => !('when' in g) || g.when === m.ok);
 const asking = () => !form.right || 'ok' in m;
 
@@ -79,7 +105,7 @@ function draw() {
   $('left').setAttribute('aria-pressed', m.ok === false);
   $('right').setAttribute('aria-pressed', m.ok === true);
   $('ask').hidden = !asking();
-  document.body.classList.toggle('ask', asking());
+  document.body.classList.toggle('ask', asking() && groups().length > 1);  // one question: the video stays big
   step = Math.min(step, groups().length - 1);
   $('qs').innerHTML = groups().map((g, n) => `<fieldset class="${n === step ? 'act' : ''}"><legend>${esc(g.title)}${g.multi ? ' (можно несколько)' : ''}</legend>` +
     g.options.map(([code, text], k) => `<button type="button" data-g="${n}" data-k="${k}" aria-pressed="${g.multi ? (m[g.key] || []).includes(code) : m[g.key] === code}">` +
@@ -93,10 +119,11 @@ function load(p) {
   other.blur();  // or the keys of the next card would go into the text field
   other.parentNode.open = !!m.other;
   $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
-  v.hidden = $('seek').hidden = !it.video;
+  v.hidden = $('ctl').hidden = !it.video;
   $('lines').className = it.video ? '' : 'big';
   $('lines').innerHTML = (it.lines || []).map(([b, t]) => `<div><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
   $('hint').hidden = true;
+  $('left').textContent = '← ' + (it.left || form.left || ''); $('right').textContent = (it.right || form.right || '') + ' →';
   if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
   draw();
 }
@@ -104,14 +131,18 @@ function rate(ok) { if (form.right && $('done').hidden) { m.ok = ok; step = 0; d
 function pick(n, k, key) {
   const g = groups()[n];
   if (!g || !g.options[k]) return;
+  $('err').textContent = '';
   const code = g.options[k][0];
-  if (g.multi) m[g.key] = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
-  else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
+  if (g.multi) {
+    const a = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
+    m[g.key] = 'none' in g ? a.filter(c => (c === g.none) === (code === g.none)) : a;  // "nothing" and the rest exclude each other
+  } else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
   step = n; draw();
 }
 async function next() {
   if (!asking() || !$('done').hidden) return;
-  const it = items[pos];
+  const it = items[pos], miss = groups().find(g => g.need && ![].concat(m[g.key] ?? []).length);
+  if (miss) return void ($('err').textContent = 'Выберите вариант: ' + miss.title);
   if (other.value || 'other' in m) m.other = other.value;
   for (const g of form.groups) if ('when' in g && g.when !== m.ok) delete m[g.key];
   busy = true;
@@ -152,12 +183,22 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();  // a held key must not run through cards
   const k = e.key, go = k === 'Enter' || k === ' ';
+  if (e.target === speed) {  // the list of speeds keeps the keys that move in it; any other key is for the card again
+    if (['ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'].includes(k)) return;
+    speed.blur();
+  }
+  if (e.shiftKey && (e.code === 'Period' || e.code === 'Comma') && e.target !== other) {  // by the key, not the letter: any layout
+    const s = SPEEDS[SPEEDS.indexOf(+speed.value) + (e.code === 'Period' ? 1 : -1)];
+    if (s) setSpeed(s);
+    return e.preventDefault();
+  }
   if (e.target === other) { if (k === 'Enter') next(); return; }
   if (go && e.target.closest('button, summary')) return;  // a focused button does its own job
   if (k === 'Backspace') back();
   else if (!$('done').hidden) { if (go && free !== -1) load(free); else return; }
   else if (k === 'ArrowRight' || k === 'ArrowLeft') rate(k === 'ArrowRight');
   else if (!asking()) { if (k === ' ' && items[pos].video) toggle(); else return; }
+  else if (k === ' ' && !form.right && items[pos].video) toggle();  // no verdict: the questions are open at once, space still plays
   else if (go) next();
   else if (k === 'ArrowDown' || k === 'ArrowUp') { step = Math.max(0, Math.min(groups().length - 1, step + (k === 'ArrowDown' ? 1 : -1))); draw(); }
   else if (k >= '1' && k <= '9' && k.length === 1) pick(step, k - 1, true);
@@ -182,9 +223,8 @@ $('seek').addEventListener('change', () => $('seek').blur());
 (async () => {
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
-  $('left').textContent = '← ' + (form.left || ''); $('right').textContent = (form.right || '') + ' →';
   $('left').hidden = $('right').hidden = !form.right;
-  $('keys').textContent = (form.right ? '← → — оценка · ' : '') + $('keys').textContent;
+  $('keys').textContent = form.right ? '← → — оценка · ' + $('keys').textContent : $('keys').textContent.replace('Enter или пробел', 'Enter');
   $('more').textContent = form.more || 'Дальше';
   if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
   free = firstFree(items, marks);
@@ -200,6 +240,33 @@ def write_json(path: Path, data) -> None:
         f.write(json.dumps(data, ensure_ascii=False, indent=1))
         f.flush()
         os.fsync(f.fileno())  # or a power cut after the rename could leave the file empty
+    os.replace(tmp, path)
+
+
+def backup(path: Path) -> None:
+    """Before the first answer of the page: the file as it was, next to it."""
+    before = path.with_name(path.stem + ".before_swipe" + path.suffix)
+    if path.exists() and not before.exists():
+        shutil.copy2(path, before)
+
+
+def read_csv(path: Path) -> list[list[str]]:
+    """All rows of a sheet, the header too; a sheet saved by Excel comes back in the Windows code page."""
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1251")
+    return [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=";") if r]
+
+
+def write_csv(path: Path, rows: list[list[str]]) -> None:
+    """Like write_json: through a temporary file."""
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f, delimiter=";").writerows(rows)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
