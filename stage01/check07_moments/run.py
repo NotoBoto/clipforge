@@ -6,11 +6,16 @@ docs/CONCEPT.md, section 4). Run A only: transcript text, no chat, no viewer cli
   python run.py find К1-З3 --model qwen3.5-9b --limit 600 --ngl 0     a short piece on the CPU
   python run.py find К1-З3 --model gemma4-12b --dry                    transcript and windows only
   python run.py batch К1-З2 К1-З3 К1-З4          run A, every candidate; a rerun continues where it stopped
+  python run.py find К1-З2 --model qwen3.5-9b --run A2 --card <file> --out <folder>
+                                                 the selection of 23.12.2026: the channel card in pass 2,
+                                                 results in a folder of their own; --min-len: the lower limit
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
-only the words are used, the lines shown to the model are rebuilt from them.
+only the words are used, the lines shown to the model are rebuilt from them. A segment or a word may carry
+"speaker": "donation" (a transcript marked by the donation probe, named with --transcript): such lines go to
+the model with a label and the prompts explain them.
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
-(start, end, score, hook, caption, reason), seconds and tokens per pass.
+(start, end, score, caption, reason), seconds and tokens per pass.
 """
 import argparse
 import ctypes
@@ -39,11 +44,13 @@ MODELS = {  # short name -> file in models\llm (version and source: docs/stage01
 }
 PORT = 8706
 WINDOW, STEP = 90, 60  # seconds: about a minute and a half, 30 s overlap
-CONTEXT_PAD = 60  # seconds of transcript added on each side of a window for pass 2
+CONTEXT_PAD = 60  # seconds of transcript added before a window for pass 2
+CONTEXT_AFTER = 120  # and after it: a clip that starts late in the window needs room to reach its ending
 SHORTLIST = 24  # windows that go to pass 2
-MIN_LEN, MAX_LEN = 10, 180  # clip length, seconds (decision of 20.12.2026)
+MIN_LEN, MAX_LEN = 20, 180  # clip length, seconds (decisions of 20.12.2026 and, the lower limit, 23.12.2026)
 TOP = 10  # clips per recording that go to the user (threshold 5.1)
-PARALLEL, SLOT_CTX = 4, 4096  # server slots and tokens per slot
+PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500
+CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to a model
 
 PASS1 = """Ты отбираешь моменты из записи стрима для коротких вертикальных клипов.
 Тебе дают отрывок расшифровки речи длиной около полутора минут. В начале каждой строки — время \
@@ -52,34 +59,62 @@ PASS1 = """Ты отбираешь моменты из записи стрима
 стримера и не видел стрим. Главный критерий — заставят ли первые секунды смотреть дальше.
 Высокая оценка: смешная или неожиданная реплика, яркая эмоция, законченная история, спор, \
 острое мнение, развязка.
-Низкая оценка: непонятно без контекста, чтение чата и донатов, приветствия, технические паузы, \
+Низкая оценка: непонятно без контекста, чтение чата и донатов без реакции стримера, приветствия, \
+технические паузы, \
 обычный комментарий к игре, «вода».
 Ответь только JSON: {"score": число, "reason": "одно короткое предложение"}"""
 
+# the rules of a caption: the same for pass 2 and for "sheet.py recaption" (decisions of 23.12.2026)
+CAPTION_RULES = """- Шаблона нет: «[стример] про [тему]» — лишь один из возможных видов. Имя или прозвище стримера в подписи \
+необязательно: чаще достаточно назвать саму тему.
+- Образцы подписей из карточки показывают только форму: не переписывай их, если клип о другом.
+- Не от первого лица.
+- Без фамилии стримера.
+- Без мата и без его пересказа.
+- Донаты, которые стример зачитывает, — слова зрителей: не приписывай их стримеру.
+- Не выдумывай факты и цифры, которых нет в расшифровке.
+- Подпись необязательна: если удачного заголовка нет — верни пустую строку."""
+
 PASS2 = """Ты выбираешь клипы из записи стрима для коротких вертикальных роликов.
 Тебе дают отрывок расшифровки речи. В начале каждой строки — [начало–конец] строки в секундах \
-от начала записи. Расшифровка сделана автоматически и может содержать ошибки.
+от начала записи. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах. \
+Если перед расшифровкой дана карточка канала (кто стример, что на стримах, словарик) — по ней пойми, \
+о чём речь; сама карточка — не материал для клипа.
 Найди в отрывке от 0 до 2 моментов. Клип должен быть понятен случайному зрителю сам по себе: \
-начинается с начала мысли, первые секунды цепляют, заканчивается после развязки, не обрывается \
-на полуслове. Длина — от 10 секунд до 3 минут: столько, сколько нужно смыслу. \
-Если достойного момента нет — верни пустой список.
+начинается с начала мысли, первые секунды цепляют.
+Конец клипа важнее всего. Клип заканчивается только тогда, когда мысль, история или шутка завершена \
+и прозвучала реакция на неё или итог. Не обрывай на полуслове и перед развязкой: прочитай строки после \
+выбранного конца — если там продолжается та же мысль, сдвинь конец дальше. Лучше на 5–10 секунд длиннее, \
+чем обрыв. Если развязки в отрывке нет — не бери этот момент.
+Длина — от {min_len} секунд до 3 минут: столько, сколько нужно законченному эпизоду. Момент короче \
+{min_len} секунд расширь до законченного эпизода: подводка в начале, реакция в конце. Если расширять \
+нечем — не бери его. Если достойного момента нет — верни пустой список.
 Для каждого клипа:
 - start — начало первой строки клипа, end — конец последней строки клипа (числа из меток);
 - score — от 0 до 100, насколько клип удержит случайного зрителя;
-- hook — цепляющая строка на экран в первые секунды, до 8 слов;
-- caption — подпись к ролику, одно предложение, без хэштегов;
+- caption — подпись к ролику: пара слов (примерно от 2 до 5), которые озаглавливают тему клипа, \
+без хэштегов; правила подписи — ниже;
 - reason — почему это момент, одно короткое предложение.
-Ответь только JSON: {"clips": [{"start": число, "end": число, "score": число, "hook": "...", \
-"caption": "...", "reason": "..."}]}"""
+Правила подписи:
+""" + CAPTION_RULES + """
+Ответь только JSON: {{"clips": [{{"start": число, "end": число, "score": число, \
+"caption": "...", "reason": "..."}}]}}"""
+
+DONATION_LABEL = "ДОНАТ (текст зрителя, зачитан синтезатором): "
+# added to both prompts only when the transcript has marked lines
+DONATION = """
+Строки с пометкой «ДОНАТ (текст зрителя, зачитан синтезатором):» — не слова стримера: текст написал \
+зритель, его зачитал синтезатор речи. Клип с донатом и реакцией стримера на него годится. Приписывать \
+стримеру слова доната нельзя — ни в подписи, ни в причине."""
 
 _STR = {"type": "string"}
 SCHEMA1 = {"type": "object", "required": ["score", "reason"],
            "properties": {"score": {"type": "integer"}, "reason": _STR}}
 SCHEMA2 = {"type": "object", "required": ["clips"], "properties": {"clips": {
     "type": "array", "maxItems": 2, "items": {
-        "type": "object", "required": ["start", "end", "score", "hook", "caption", "reason"],
+        "type": "object", "required": ["start", "end", "score", "caption", "reason"],
         "properties": {"start": {"type": "number"}, "end": {"type": "number"},
-                       "score": {"type": "integer"}, "hook": _STR, "caption": _STR, "reason": _STR}}}}}
+                       "score": {"type": "integer"}, "caption": _STR, "reason": _STR}}}}}
 
 
 # ── scheme: pure functions, covered by selftest ──────────────────────────────
@@ -90,8 +125,9 @@ def relines(words: list[dict]) -> list[dict]:
     out = []
     for w in words:
         last = out[-1] if out else None
-        if (last is None or last["text"][-1:] in ".?!…" or w["s"] - last["e"] > 1 or w["e"] - last["s"] > 15):
-            out.append({"s": w["s"], "e": w["e"], "text": w["w"].strip()})
+        if (last is None or last["text"][-1:] in ".?!…" or w["s"] - last["e"] > 1 or w["e"] - last["s"] > 15
+                or last["speaker"] != w.get("speaker")):  # a donation and the streamer never share a line
+            out.append({"s": w["s"], "e": w["e"], "text": w["w"].strip(), "speaker": w.get("speaker")})
         else:
             last["e"], last["text"] = w["e"], f"{last['text']} {w['w'].strip()}"
     return out
@@ -110,10 +146,33 @@ def windows(segments: list[dict]) -> list[dict]:
 
 
 def lines(segments: list[dict], s: float, e: float, with_end: bool) -> str:
-    rows = [g for g in segments if s <= g["s"] < e]
+    rows = [{**g, "text": (DONATION_LABEL if g.get("speaker") == "donation" else "") + g["text"].strip()}
+            for g in segments if s <= g["s"] < e]
     if with_end:
-        return "\n".join(f"[{g['s']:.0f}–{g['e']:.0f}] {g['text'].strip()}" for g in rows)
-    return "\n".join(f"[{g['s']:.0f}] {g['text'].strip()}" for g in rows)
+        return "\n".join(f"[{g['s']:.0f}–{g['e']:.0f}] {g['text']}" for g in rows)
+    return "\n".join(f"[{g['s']:.0f}] {g['text']}" for g in rows)
+
+
+def read_words(src: Path, limit: int = 0) -> list[dict]:
+    """Words of a transcript; "speaker" of a word or of its segment stays on the word (the donation marks)."""
+    segs = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return [{**w, "speaker": w.get("speaker", g.get("speaker"))} for g in segs for w in g["words"]
+            if not limit or w["e"] <= limit]
+
+
+def card_top(path) -> str:
+    """The part of the channel card that goes to a model: above the "---" line. Its text stays out of the repository."""
+    return Path(path).read_text(encoding="utf-8").split("\n---")[0].strip()
+
+
+def prompts(min_len: float, donations: bool) -> tuple[str, str]:
+    """System prompts of pass 1 and pass 2."""
+    note = DONATION if donations else ""
+    return PASS1 + note, PASS2.format(min_len=f"{min_len:g}") + note
+
+
+def pass2_user(card: str, text: str) -> str:
+    return f"Карточка канала:\n{card}\n\nРасшифровка:\n{text}" if card else text
 
 
 def parse_json(reply: str) -> dict | None:
@@ -156,14 +215,17 @@ def parse_pass2(reply: str) -> list[dict] | None:
         s, e = c.get("start"), c.get("end")
         if score is None or _score(s) is None or _score(e) is None:
             continue
-        out.append({"s": float(s), "e": float(e), "score": score,
-                    **{k: str(c.get(k, "")).strip() for k in ("hook", "caption", "reason")}})
+        out.append({"s": float(s), "e": float(e), "score": score, "reason": str(c.get("reason", "")).strip(),
+                    "caption": str(c.get("caption", "")).strip(' ."«»“”„')})  # as "recaption" tidies its captions
     return out
 
 
-def fit(clip: dict, words: list[dict], lo: float, hi: float) -> dict | None:
-    """Borders to words: start to the nearest word start, end to the nearest word end, inside the
-    context [lo, hi] the model has seen. Longer than MAX_LEN is cut at a word; shorter than MIN_LEN is dropped."""
+def fit(clip: dict, words: list[dict], lo: float, hi: float, min_len: float = MIN_LEN) -> dict | None:
+    """Borders to "words" - the lines shown to the model: start to the nearest line start, end to the nearest
+    line end, inside the context [lo, hi] the model has seen. Lines, not single words: the labels are whole
+    seconds, and the word nearest to a rounded label was often the second of the line or the one before its last.
+    Longer than MAX_LEN is cut at a border; shorter than min_len is dropped (the model is told to widen a short
+    moment itself: the code does not guess where an episode ends)."""
     inside = [w for w in words if lo <= w["s"] and w["e"] <= hi]
     if not inside:
         return None
@@ -174,7 +236,7 @@ def fit(clip: dict, words: list[dict], lo: float, hi: float) -> dict | None:
     e = min(ends, key=lambda x: abs(x - clip["e"]))
     if e - s > MAX_LEN:
         e = max(x for x in ends if x - s <= MAX_LEN)
-    if e - s < MIN_LEN:
+    if e - s < min_len:
         return None
     return {**clip, "s": round(s, 2), "e": round(e, 2)}
 
@@ -299,9 +361,11 @@ def pass_seconds(rows: list[dict]) -> dict:
 
 def find(a) -> None:
     src = transcript(a.rec, a.transcript)
-    segs = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
-    words = [w for g in segs for w in g["words"] if not a.limit or w["e"] <= a.limit]
+    words = read_words(src, a.limit)
     segs = relines(words)
+    marked = sum(g["speaker"] == "donation" for g in segs)
+    card = card_top(a.card) if a.card else ""
+    pass1, pass2 = prompts(a.min_len, bool(marked))
     wins = windows(segs)
     if a.dry:
         chars = sum(len(lines(segs, w["s"], w["e"], False)) for w in wins)
@@ -326,10 +390,11 @@ def find(a) -> None:
             f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
 
     def one(w):
-        return w, *ask(PASS1, lines(segs, w["s"], w["e"], False), SCHEMA1, 200)
+        return w, *ask(pass1, lines(segs, w["s"], w["e"], False), SCHEMA1, 200)
 
     def two(w):
-        return w, *ask(PASS2, lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD, True), SCHEMA2, 900)
+        return w, *ask(pass2, pass2_user(card, lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER, True)),
+                       SCHEMA2, 900)
 
     gpu_base = gpu_mib()
     server, load_s = start_server(a.model, a.ngl)
@@ -356,9 +421,9 @@ def find(a) -> None:
         w, got = wins[r["i"]], parse_pass2(r["reply"])
         bad["p2"] += got is None
         for c in got or []:
-            lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_PAD
+            lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
             hi = max((g["e"] for g in segs if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
-            c = fit({**c, "window": w["i"]}, words, lo, hi)
+            c = fit({**c, "window": w["i"]}, segs, lo, hi, a.min_len)
             bad["p2_clips_dropped"] += c is None
             clips += [c] if c else []
     clips = no_overlaps(clips)
@@ -366,6 +431,7 @@ def find(a) -> None:
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
            "limit_s": a.limit, "ngl": a.ngl, "audio_s": audio_s, "windows": len(wins),
+           "min_len": a.min_len, "card": bool(card), "donation_lines": marked, "context_after_s": CONTEXT_AFTER,
            "shortlist": len(p2), "clips": len(clips), "attempts": attempts, "load_s": round(load_s, 1),
            "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1),
            "s_per_hour": round((secs[1] + secs[2]) / audio_s * 3600, 1) if audio_s else None,
@@ -383,7 +449,8 @@ def find(a) -> None:
 def batch(a) -> None:
     for rec in a.recs:
         for model in MODELS:
-            find(argparse.Namespace(rec=rec, model=model, run="A", transcript=None, limit=0, ngl=99, dry=False))
+            find(argparse.Namespace(rec=rec, model=model, run="A", transcript=None, limit=0, ngl=99, dry=False,
+                                    min_len=MIN_LEN, card=None))
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -397,9 +464,9 @@ RECORDED1 = [
     ('{"score": "высокая"}', None),
     ('{"score": 70, "reason": "оборвано', None),
 ]
-RECORDED2 = ('{"clips": [{"start": 100, "end": 131, "score": 80, "hook": "Он не ожидал такого", '
-             '"caption": "Стример проигрывает спор за десять секунд.", "reason": "Неожиданная развязка."}, '
-             '{"start": "?", "end": 150, "score": 50, "hook": "", "caption": "", "reason": ""}]}')
+RECORDED2 = ('{"clips": [{"start": 100, "end": 131, "score": 80, "hook": "строка прежних ответов", '
+             '"caption": " «Спор за десять секунд». ", "reason": "Неожиданная развязка."}, '
+             '{"start": "?", "end": 150, "score": 50, "caption": "", "reason": ""}]}')
 
 
 def selftest(_a) -> None:
@@ -419,11 +486,39 @@ def selftest(_a) -> None:
         got = parse_pass1(reply)
         assert (got and got["score"]) == want, (reply, got)
     clips = parse_pass2(RECORDED2)
-    assert len(clips) == 1 and clips[0]["s"] == 100 and clips[0]["hook"], clips
+    assert len(clips) == 1 and clips[0]["s"] == 100 and clips[0]["caption"] == "Спор за десять секунд", clips
+    # the hook line is gone (decision of 23.12.2026): not asked, not required, not kept from an old reply
+    assert "hook" not in clips[0] and "hook" not in PASS2 and "hook" not in json.dumps(SCHEMA2)
     assert parse_pass2("нет клипов") is None and parse_pass2('{"clips": []}') == []
     c = fit({"s": 101.0, "e": 131.0, "score": 80}, words, 60, 240)
     assert (c["s"], c["e"]) == (100.0, 130.8), c  # nearest word start and nearest word end
-    assert fit({"s": 100.0, "e": 104.0, "score": 80}, words, 60, 240) is None  # shorter than 10 s
+    # a line [10.6-34.4] is shown as [11–34]: the borders go to the line, not to the words nearest to 11 and 34
+    told = [{"s": 10.6, "e": 34.4}, {"s": 35.0, "e": 36.0}]
+    inner = [{"s": 10.6, "e": 10.9}, {"s": 11.1, "e": 33.9}, {"s": 34.0, "e": 34.4}, {"s": 35.0, "e": 36.0}]
+    assert [(c["s"], c["e"]) for c in (fit({"s": 11, "e": 34}, x, 0, 60) for x in (told, inner))] == [(10.6, 34.4), (11.1, 33.9)]
+    assert fit({"s": 100.0, "e": 116.0, "score": 80}, words, 60, 240) is None  # shorter than 20 s
+    assert fit({"s": 100.0, "e": 116.0, "score": 80}, words, 60, 240, 10)["e"] == 116.8  # the lower limit is a parameter
+    assert fit({"s": 100.0, "e": 104.0, "score": 80}, words, 60, 240, 10) is None
+    p1, p2 = prompts(20, False)
+    assert "от 20 секунд" in p2 and "{" not in p2.split("Ответь только JSON")[0] and '{"clips": [{"start"' in p2
+    assert DONATION not in p1 + p2 and p1 == PASS1  # no marks in the transcript: no word about them
+    assert all(DONATION in p for p in prompts(10, True))
+    # a marked transcript: the mark of a segment or a word reaches the line, and the line never mixes speakers
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "t.jsonl"
+        src.write_text("\n".join(json.dumps(g) for g in (
+            {"words": [{"s": 0.0, "e": 0.4, "w": "привет"}, {"s": 0.5, "e": 0.9, "w": "стример", "speaker": "donation"}]},
+            {"speaker": "donation", "words": [{"s": 1.0, "e": 1.4, "w": "как"}, {"s": 1.5, "e": 1.9, "w": "дела."}]},
+            {"words": [{"s": 2.0, "e": 2.4, "w": "Нормально."}]})), encoding="utf-8")
+        marked = relines(read_words(src))
+        assert [(g["text"], g["speaker"]) for g in marked] == [
+            ("привет", None), ("стример как дела.", "donation"), ("Нормально.", None)], marked
+        assert lines(marked, 0, 9, True) == f"[0–0] привет\n[0–2] {DONATION_LABEL}стример как дела.\n[2–2] Нормально."
+        assert DONATION_LABEL.strip() in DONATION and len(read_words(src, 1)) == 2
+        (Path(tmp) / "card.md").write_text("Кто стример\nсловарик\n---\nзаметки не для модели", encoding="utf-8")
+        card = card_top(Path(tmp) / "card.md")
+        assert card == "Кто стример\nсловарик" and pass2_user("", "t") == "t"
+        assert pass2_user(card, "[0–1] т") == "Карточка канала:\nКто стример\nсловарик\n\nРасшифровка:\n[0–1] т"
     long = fit({"s": 0.0, "e": 900.0, "score": 80}, words, 0, 500)
     assert long["e"] - long["s"] <= MAX_LEN and long["e"] == 176.8, long
     assert fit({"s": 300.0, "e": 330.0, "score": 80}, words, 290, 340) is None  # no words in the context
@@ -459,10 +554,15 @@ if __name__ == "__main__":
     f.add_argument("--limit", type=int, default=0, help="first N seconds only")
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
     f.add_argument("--dry", action="store_true", help="read the transcript and cut the windows, no model")
+    f.add_argument("--min-len", type=float, default=MIN_LEN, help="lower limit of a clip, seconds")
+    f.add_argument("--card", help=f"the channel card for pass 2 (its text stays out of the repository), e.g. {CARD}")
+    f.add_argument("--out", help="folder for results, the journal and the server log instead of check07")
     f.set_defaults(fn=find)
     b = sub.add_parser("batch")
     b.add_argument("recs", nargs="+")
     b.set_defaults(fn=batch)
     args = ap.parse_args()
+    if getattr(args, "out", None):
+        OUT = Path(args.out)
     low_priority()
     args.fn(args)
