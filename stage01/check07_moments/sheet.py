@@ -176,7 +176,8 @@ def save(cid: str, answer: dict) -> None:
 
 def page_cards() -> list[dict]:
     return [{"id": c["id"], "group": c["rec"], "video": True, "note": f"{round(c['e'] - c['s'])} с",
-             "lines": [[c["sources"][k]["hook"], c["sources"][k]["caption"] or NO_CAPTION] for k in c["shown"]]}
+             # the hook line stays in the data but is not shown (decision of 23.12.2026)
+             "lines": [["", c["sources"][k]["caption"] or NO_CAPTION] for k in c["shown"]]}
             for c in cards()]
 
 
@@ -375,7 +376,7 @@ def selftest_recaption() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         SHEET = Path(tmp) / "sheet.json"
         SHEET.write_text(json.dumps(sheet), encoding="utf-8")
-        assert [c["lines"] for c in page_cards()] == [[["h", NO_CAPTION]], [["h", "new b0"], ["h", "new b1"]]]
+        assert [c["lines"] for c in page_cards()] == [[["", NO_CAPTION]], [["", "new b0"], ["", "new b1"]]]
     SHEET = real
     selftest_clean()
     selftest_paths()
@@ -503,7 +504,7 @@ def selftest_marks() -> None:
         assert RATINGS.with_name("trial.before_swipe.json").exists() and json.loads(backup.read_text(encoding="utf-8")) == old
         RATINGS = RATINGS.with_name("ratings.json")
         MODEL = "m2"  # only the clips of this model, and only its caption gets the answer
-        assert [(c["id"], c["lines"]) for c in page_cards()] == [("c", [["h1", "c"]]), ("d", [["h1", "c"]])]
+        assert [(c["id"], c["lines"]) for c in page_cards()] == [("c", [["", "c"]]), ("d", [["", "c"]])]
         assert post({"id": "d", "answer": {"ok": True, "cap": False}}) == 200 and post({"id": "a", "answer": {"ok": True}}) == 400
         now = json.loads(RATINGS.read_text(encoding="utf-8"))
         assert now["d"] == {"ok": True, "tags": [], "captions": {"1": False}} and json.loads(backup.read_text(encoding="utf-8")) == old
