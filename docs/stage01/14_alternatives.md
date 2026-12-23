@@ -151,3 +151,86 @@ Intel Unison снят с распространения.
 Рекомендация автора (предложение): пункты 1 и 4 — делать в любом случае, они ничего не стоят и ни от кого не зависят; пункт 2 — заодно с практической частью проверки 1, когда появится тестовый аккаунт; пункт 3 — отложить до итога проверки 1 и вернуться к нему, только если черновики через своё приложение не заработают.
 
 Не предлагается: IFTTT и Buffer (способ не установлен), Accounts API (вход тяжелее выбранного пути и нужен публичный адрес для видео), свой мобильный клиент с Share Kit (вне состава первой версии), всё из раздела 2 (обходы).
+
+## Дополнение 23–24.12.2026
+
+Статус: **по страницам, вызовом не проверено.** Ни одной регистрации, входа, вызова API, ключа, установки или запуска. Написано после отмены правила 1 (23.12.2026) и решений пользователя 23–24.12.2026 (`plan/DECISIONS.md`: «попробуй найти альтернативы этой программе», «Посредника», «Давай Zernio»). Выводы и предложения выше не переписаны; где дополнение расходится с ними, верна более поздняя дата чтения.
+
+Кто читал: разделы А, Б и Г — агенты диспетчера публикации 23–24.12.2026 (автор дополнения эти страницы не перечитывала; адреса даны там, где их передал диспетчер); раздел В — автор дополнения 24.12.2026, инструментом, который пересказывает страницу: цитаты могут быть неточны в словах, длинные страницы справочника прочитаны не до конца.
+
+### А. Посредники с бесплатным API: что видел пользователь
+
+| Сервис | Бесплатно | Приватность и черновик (слова сервиса) | Замечание |
+|---|---|---|---|
+| [Zernio](https://zernio.com/pricing) | первые 2 подключённых аккаунта, без карты; посты без месячного предела; до 15 видео TikTok за 24 часа на аккаунт | видео напрямую — только публично; непубличный путь один — черновик во входящие (`draft: true`) | подробно — раздел В; выбран пользователем для первой пробы |
+| [bundle.social](https://bundle.social/pricing) | 20 постов в месяц | `privacy: "SELF_ONLY"`; `uploadToDraft` | цены — раздел Б |
+| UniPost | 100 постов в месяц, бессрочно | `privacy_level: "SELF_ONLY"` | не сказано, прошло ли общее приложение аудит TikTok; цены — раздел Б |
+| Lime Social | «unlimited API posts», 5 аккаунтов | не записано | условия запрещают использование API «in a mass or automated way beyond personal use» |
+| [Postproxy](https://postproxy.dev/platforms/tiktok) | 10 постов в месяц | видео — только публично или `upload_as_draft` | — |
+| ShortSync | 5 в месяц | — | — |
+| Publora | 15 в месяц; файл до 50 МБ | — | — |
+| PostPeer | 20 кредитов | — | — |
+| Socialync | 3 в месяц | — | — |
+| Upload-Post | TikTok на бесплатном уровне нет | — | `14_upload_post.md` |
+
+Ни один сервис не пишет прямо, что его приложение прошло аудит TikTok.
+
+### Б. Цены bundle.social и UniPost
+
+| Сервис | Бесплатно | Платно |
+|---|---|---|
+| bundle.social | 20 постов в месяц | Pro — 100 $ в месяц: 10 000 постов, 10 роликов TikTok в сутки на аккаунт |
+| UniPost | 100 постов в месяц | Basic — 19 $ в месяц: 2 500 постов |
+
+Платные тарифы не решены: бюджет ноль (`plan/DECISIONS.md`, 21.12.2026: «Я не хочу платить…»).
+
+### В. Zernio по документации (24.12.2026)
+
+Оператор — ZERNIO SOFTWARE SL, Паламос (провинция Жирона), Испания; политика конфиденциальности от 06.12.2026, условия от 22.12.2026.
+
+| Вопрос | Ответ | Источник |
+|---|---|---|
+| Бесплатный уровень | «The first 2 accounts are free, no credit card required»; «full API access, and unlimited posts»; карта нужна перед третьим аккаунтом (с третьего — 6 $ за аккаунт в месяц). Что TikTok входит в бесплатные аккаунты, прямо не сказано; аккаунт TikTok считается обычным аккаунтом для публикации | [цены](https://zernio.com/pricing), [цены, документация](https://docs.zernio.com/pricing/social.md) |
+| Регистрация | «Continue with Google», «Continue with GitHub», «Sign up with email»; флажка нет: «By continuing, you agree to our Terms of Service and Privacy Policy». Поля формы по почте страница не показала | [регистрация](https://zernio.com/signup) |
+| Ключ API | создаётся в кабинете; показывается один раз (сервис хранит хэш); начинается с `sk_`, 67 знаков; передаётся заголовком `Authorization: Bearer` | [быстрый старт](https://docs.zernio.com/quickstart.md) |
+| Как подключается TikTok | «TikTok connections now go through the TikTok for Business app»; «TikTok connects through TikTok's Accounts API». Подключённые раньше остаются на прежнем приложении разработчика | [TikTok](https://docs.zernio.com/platforms/tiktok.md) |
+| Права TikTok при подключении | без параметра `scopes` (так делает кабинет) запрашивается всё. По областям: публикация — `video.publish`, `video.upload`; аналитика — `user.info.stats`, `user.insights`, `video.list`, `video.insights`; комментарии — `comment.list`, `comment.list.manage`, `video.list`; сообщения — `message.list.read`, `message.list.send`, `message.list.manage`; всегда — `user.info.basic`, `user.info.username`, `user.info.profile`, `user.account.type`, `video.list`. Ссылкой подключения области можно сузить; `video.publish` от `video.upload` не отделяется; без видео-прав TikTok подключение не принимает. Неполное согласие — ошибка `missing_tiktok_permissions`, ничего не меняется | [ссылка подключения](https://docs.zernio.com/connect/get-connect-url.md), [подключение аккаунтов](https://docs.zernio.com/guides/connecting-accounts.md) |
+| Нужен ли бизнес-аккаунт TikTok; совместим ли приватный аккаунт | **Документация не отвечает.** Бизнес-аккаунт назван только для личных сообщений («a Verified Business Account»); о приватных аккаунтах — ни слова. Право `user.account.type` запрашивается всегда | [TikTok](https://docs.zernio.com/platforms/tiktok.md), [ошибки](https://docs.zernio.com/platforms/tiktok/reference.md) |
+| Видимость при прямой публикации видео | при бизнес-подключении: «a video direct post is public and any other level is rejected» | [TikTok](https://docs.zernio.com/platforms/tiktok.md) |
+| Черновик | `draft: true` (v1 — в `tiktokSettings`, v2 — в `platformOptions`; по умолчанию `false`): «Zernio uploads the media to the creator's TikTok inbox instead of publishing it»; «Nothing is public until the creator posts it». При бизнес-подключении черновик лежит в мобильном приложении: «Входящие → Системные уведомления», не в «Черновиках» профиля и не в Studio на ПК. Подпись, обложка, видимость и нажатие «Опубликовать» — в редакторе TikTok. Нужны право `video.upload` и приложение TikTok версии 31.8 или новее | [посты](https://docs.zernio.com/platforms/tiktok/posts.md), [поля](https://docs.zernio.com/platforms/tiktok/fields.md) |
+| Доходит ли описание до черновика | **Не сказано.** Нужен ли `privacy_level` черновику и какое значение — не сказано; поле помечено обязательным | [посты](https://docs.zernio.com/platforms/tiktok/posts.md), [поля](https://docs.zernio.com/platforms/tiktok/fields.md) |
+| Поля запроса | обязательны `privacy_level`, `allow_comment`, для видео `allow_duet` и `allow_stitch`, `content_preview_confirmed: true`, `express_consent_given: true`; необязательны `draft`, `video_made_with_ai` и другие | [поля](https://docs.zernio.com/platforms/tiktok/fields.md) |
+| Запрос | `POST https://zernio.com/api/v1/posts` (v2 — `POST /v2/posts`), `Authorization: Bearer`. Без `publishNow`, `scheduledFor` и очереди запись сохраняется как черновик самого Zernio и в TikTok не уходит; `isDraft` Zernio и `draft` TikTok — разные поля | [посты](https://docs.zernio.com/platforms/tiktok/posts.md), [создание поста](https://docs.zernio.com/posts/create-post.md) |
+| Версии API | v1 поддерживается «until March 7 2027», новое с 07.12.2026 — только в v2; SDK для Node.js и Python работают с v2, остальные (в том числе .NET) — с v1 | [переход с v1](https://docs.zernio.com/resources/migrations/migrating-from-v1.md), [быстрый старт](https://docs.zernio.com/quickstart.md) |
+| Как загружается файл | не multipart: `POST /v1/media/presign` (имя, тип, размер) → `uploadUrl` на 1 час → один `PUT` в хранилище → `publicUrl` передаётся в `mediaItems`. Либо своя ссылка: «must be public HTTPS and return the file itself». Предел — 5 ГБ. `publicUrl` — публичный адрес | [загрузка медиа](https://docs.zernio.com/guides/media-uploads.md) |
+| Сколько хранится файл | загрузка без поста — 7 дней; при создании поста файл копируется в постоянное хранилище, срок не назван. Есть режим «zero content retention»: файл удаляется после использования | [загрузка медиа](https://docs.zernio.com/guides/media-uploads.md) |
+| Что возвращает запрос | `201`: `post._id`, `post.status`, `post.platforms[]` со `status` и `platformPostUrl`. У черновика — `platformSpecificData.isDraft: true` и нет `platformPostUrl` (он появляется, когда автор опубликует публично; вебхук `post.tiktok.url_resolved`). «Zernio marks the platform entry `published` as soon as TikTok accepts the upload»; сбой показа черновика (файл больше 1080×1920 или без fast-start) сервис не видит, запись остаётся `published`. Идентификатора ролика или `publish_id` TikTok в ответе не найдено | [посты](https://docs.zernio.com/platforms/tiktok/posts.md) |
+| Защита от дубля | заголовок `Idempotency-Key` (необязателен; до 255 знаков; окно 24 часа): повтор возвращает `200` с прежней записью, «no new post is created», сравнивается только ключ; пока первый запрос идёт — `409 idempotency_conflict`. Без ключа — отпечаток (площадка, аккаунт, текст и адреса медиа): дубль за 24 часа — `409` с `existingPostId` | [создание поста](https://docs.zernio.com/posts/create-post.md) |
+| Лимиты | 60 запросов в минуту при 0–2 аккаунтах; «25 posts per hour per account»; TikTok — 15 видео и 15 фото за 24 часа на аккаунт при бизнес-подключении; сверх — пост придерживается, не отклоняется. Черновики: 5 неопубликованных на аккаунт за 24 часа (предел TikTok), шестой падает; место освобождает только публикация или удаление черновика в приложении; повторы тоже считаются. Переполнение — `429` и `Retry-After` | [лимиты](https://docs.zernio.com/guides/rate-limits.md), [посты](https://docs.zernio.com/platforms/tiktok/posts.md) |
+| Режим без хранения содержимого | настройка команды или профиля (`contentRetention: "none"`; кабинет или API): «store identifiers and operational metadata only»; загруженный файл удаляется после использования постом или через сутки, медиа отправленного поста — через сутки, текст — примерно через 10 минут. **О тарифах страница не говорит** — доступен ли режим на бесплатном уровне, не установлено | [режим без хранения](https://docs.zernio.com/security/zero-content-retention.md) |
+| API v2: запрос поста | `POST /v2/posts`; назначения — `platforms[]`, настройки TikTok — `platforms[].platformOptions` (флаг черновика — `platformOptions.draft`); `platformSpecificData` и корневой `tiktokSettings` отклоняются; `Idempotency-Key` обязателен (24 часа; тот же ключ с другим телом — `422`); ответ `201` или, при `publishNow`, `202`; идентификатор — `id`; статусы назначения — `pending`, `processing`, `uploading`, `published`, `failed`, `cancelled`. Как в ответе v2 помечен черновик — не найдено. Есть проверка без создания поста: «It creates nothing and reserves no TikTok slot» (адреса медиа при этом скачиваются) | [создание поста, v2](https://docs.zernio.com/v2/posts/create-post.md), [проверка поста](https://docs.zernio.com/v2/posts/validate-post.md) |
+| Удаление поста | запись удаляется «in any status except published»; опубликованную можно скрыть в Zernio. Черновик TikTok получает статус `published` — значит, по документации не удаляется; ручного удаления загруженного файла не найдено | [указатель страниц постов, v2](https://docs.zernio.com/llms/api-v2/posts.txt) |
+| Отключение аккаунта | `DELETE /v1/accounts/{accountId}`; час можно вернуть, с `purge=true` — сразу. Что происходит с токеном и отзывается ли доступ на стороне TikTok — не сказано | [удаление аккаунта](https://docs.zernio.com/accounts/delete-account.md) |
+| Удаление учётной записи и хранение | удаление в настройках кабинета — каналы, токены и содержимое удаляются в течение 30 дней; хранятся «access tokens and basic profile information»; срок хранения медиа не назван («for as long as necessary»); где размещены данные — не названо, список подрядчиков — на отдельной странице (не прочитана). О данных TikTok политика отдельно не говорит | [политика](https://zernio.com/privacy) |
+| Условия: чужой контент и автоматизация | отдельных пунктов о чужом контенте, авторских правах, автоматизации и условиях TikTok не найдено; есть «only for lawful purposes», запрет обходить лимиты, право закрыть учётную запись без предупреждения; о бесплатном уровне условия не говорят | [условия](https://zernio.com/terms) |
+
+Расхождения с тем, что передал диспетчер: адрес оператора — Паламос, а не город Жирона; цифры «15 видео за 24 часа» на страницах цен нет, она на страницах лимитов и постов; слова «Creator Inbox drafts are the only route to a non-public video» есть на странице TikTok, а не на странице постов; о .NET — SDK есть, но только для v1.
+
+Не прочитано: концы страниц «создание поста» и «переход с v1» (схема ответа целиком, описание `draft` в схеме); страница подрядчиков; форма регистрации по почте; страницы медиа-требований и вебхуков TikTok.
+
+### Г. Загрузчики через браузер и закрытые адреса: состояние на 23.12.2026
+
+| Проект | Состояние |
+|---|---|
+| [makiisthenes/TiktokAutoUploader](https://github.com/makiisthenes/TiktokAutoUploader) 2.1.0 | жалоба #141 открыта (текущая версия отклоняет публикацию); PR #145 с исправлением не слит; по умолчанию публикует публично; не показывает, какой аккаунт вошёл; сессия хранится открытым текстом; файлы подписи обфусцированы |
+| [haziq-exe/TikTokAutoUploader](https://github.com/haziq-exe/TikTokAutoUploader) | последний push 06.07.2026; #40 открыт; по умолчанию публично; капча уходит на сторонний сервис |
+| [wkaisertexas/tiktok-uploader](https://github.com/wkaisertexas/tiktok-uploader) | автор молчит с 12.02.2026; #238 открыт; форк (PR #242) не подтверждён |
+| [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload) | код TikTok не менялся с 06.11.2025 |
+
+Готового инструмента «опубликовать уже лежащий черновик с подстановкой описания» не найдено. Проба загрузчиков отложена, не отменена и не разрешена (`plan/DECISIONS.md`, 23.12.2026).
+
+### Что из дополнения следует (факт, не решение)
+
+- У Zernio единственный путь, совместимый с правилом 12, — черновик; прямая публикация видео там только публичная. План пробы — `plan/STAGE_01.md`, проверка 16 (предложение до утверждения пользователем).
+- Черновик у Zernio при бизнес-подключении лежит в системных уведомлениях приложения, а не в разделе «Черновики»; публикует его человек на телефоне; предел — 5 неопубликованных за 24 часа на аккаунт.
+- Тип аккаунта и приватный режим, судьба токена после отключения, описание в черновике — документацией не закрыты; это вопросы пробы.
