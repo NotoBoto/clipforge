@@ -5,12 +5,16 @@
   python sheet.py serve [--model NAME]   the sheet on http://127.0.0.1:8707 (the page: common/swipe.py);
                                          marks go to check07/ratings.json; --model: only the clips this
                                          model picked (the page does not name it)
+  python sheet.py recaption [--card F]   new captions for every clip of the sheet, each by the model that
+                                         picked the clip, with the channel card (a file outside the
+                                         repository); moments and borders stay; a rerun continues
   python sheet.py selftest
 
 Clips of different runs with the same borders (2 s each side) are one item; run, model and score
 are not shown. ratings.json: {item id: {"ok": true|false, "bounds": one of BOUNDS or the older "both",
 "captions": {"0": true|false, ...}, "tags": [codes of GOOD and BAD], "why": "text"}}; captions are
-numbered as in sheet.json. Marks given before the tags have no "tags".
+numbered as in sheet.json. Marks given before the tags have no "tags". After recaption: "captions" are
+answers about the new captions, "captions_old" - about the ones before it ("caption_old" in sheet.json).
 """
 import argparse
 import hashlib
@@ -21,13 +25,16 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import swipe  # noqa: E402
 from common.paths import DATA  # noqa: E402
+import run  # noqa: E402
 from run import MODELS, OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
@@ -46,6 +53,26 @@ FORM = {"title": "Оценка моментов", "group": "Запись", "righ
                    {"key": "bounds", "title": "Границы", "multi": False, "options": BOUNDS},
                    {"key": "cap", "title": "Подпись", "multi": False,
                     "options": [[True, "подходит"], [False, "не подходит"]]}]}
+# a caption is optional (decision of 23.12.2026); the question about it keeps a meaning for an empty one
+NO_CAPTION = "без подписи («подходит» — она и не нужна, «не подходит» — нужна)"
+CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to the model
+JOURNAL = OUT / "recaption.calls.jsonl"
+COMPARE = DATA / "check08" / "captions_compare.md"
+RECAP = """Ты озаглавливаешь короткий вертикальный клип из записи стрима.
+Тебе дают карточку канала (кто стример, что на стримах, словарик, какой должна быть подпись) и \
+расшифровку речи клипа. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах.
+Верни одну подпись: пара слов (примерно от 2 до 5), которые озаглавливают тему клипа.
+- Шаблона нет: «[стример] про [тему]» — лишь один из возможных видов. Имя или прозвище стримера в подписи \
+необязательно: чаще достаточно назвать саму тему.
+- Образцы подписей из карточки показывают только форму: не переписывай их, если клип о другом.
+- Не от первого лица.
+- Без фамилии стримера.
+- Без мата и без его пересказа.
+- Донаты, которые стример зачитывает, — слова зрителей: не приписывай их стримеру.
+- Не выдумывай факты и цифры, которых нет в расшифровке.
+- Подпись необязательна: если удачного заголовка нет — верни пустую строку.
+Ответь только JSON: {"caption": "..."}"""
+RECAP_SCHEMA = {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
 
 
 def merge(runs: list[dict]) -> list[dict]:
@@ -142,7 +169,8 @@ def save(cid: str, answer: dict) -> None:
 
 def page_cards() -> list[dict]:
     return [{"id": c["id"], "group": c["rec"], "video": True, "note": f"{round(c['e'] - c['s'])} с",
-             "lines": [[c["sources"][k]["hook"], c["sources"][k]["caption"]] for k in c["shown"]]} for c in cards()]
+             "lines": [[c["sources"][k]["hook"], c["sources"][k]["caption"] or NO_CAPTION] for k in c["shown"]]}
+            for c in cards()]
 
 
 def media(cid: str) -> Path:
@@ -154,6 +182,143 @@ def serve(a) -> None:
     global MODEL, RATINGS
     MODEL, RATINGS = a.model, Path(a.ratings) if a.ratings else RATINGS
     swipe.serve(a.port, FORM, page_cards, answers, save, media)
+
+
+# ── recaption: new captions with the channel card, the moments stay ──────────
+
+def recap_caption(reply: str) -> str:
+    """The caption of a model reply, without quotes around it and a full stop; a reply that is not JSON gives none."""
+    return str((run.parse_json(reply) or {}).get("caption", "")).strip(' ."«»“”„')
+
+
+def recap_todo(sheet: list[dict], rows: list[dict]) -> list[tuple[dict, int]]:
+    """(clip, number of its source) still without an answer in the journal."""
+    done = {(r["id"], r["k"]) for r in rows}
+    return [(i, k) for i in sheet for k in range(len(i["sources"])) if (i["id"], k) not in done]
+
+
+def recap_sheet(sheet: list[dict], rows: list[dict]) -> None:
+    """New captions where the page reads them; the old ones stay next to them."""
+    new = {(r["id"], r["k"]): recap_caption(r["reply"]) for r in rows}
+    for i in sheet:
+        for k, s in enumerate(i["sources"]):
+            s["caption_old"], s["caption"] = s["caption"], new[i["id"], k]
+
+
+def recap_marks(marks: dict) -> bool:
+    """Answers about the old captions move to "captions_old": they must not count for the new ones.
+    True if anything moved; the rest of a mark is not touched."""
+    moved = False
+    for m in marks.values():
+        if "captions" in m:
+            m["captions_old"] = {**m.get("captions_old", {}), **m.pop("captions")}
+            moved = True
+    return moved
+
+
+def recap_compare(sheet: list[dict], marks: dict) -> str:
+    """For the clips rated before: the page skips them, so old and new captions go to a file. No models."""
+    said = {True: "подходит", False: "не подходит", None: "нет ответа"}
+    out = ["| Клип | Старая подпись | Ответ о старой | Новая подпись |", "|---|---|---|---|"]
+    for i in sheet:
+        of = [x["id"] for x in sheet if x["rec"] == i["rec"]]
+        for k, s in enumerate(i["sources"] if "ok" in marks.get(i["id"], {}) else []):
+            out.append(f"| {i['rec']}, {of.index(i['id']) + 1} из {len(of)} | {s['caption_old']} | "
+                       f"{said[marks[i['id']].get('captions_old', {}).get(str(k))]} | {s['caption'] or 'без подписи'} |")
+    return "\n".join(out) + "\n"
+
+
+def clip_text(rec: str, s: float, e: float, cache: dict = {}) -> str:
+    if rec not in cache:
+        src = run.transcript(rec, None).read_text(encoding="utf-8")
+        cache[rec] = [w for x in src.splitlines() if x.strip() for w in json.loads(x)["words"]]
+    return "\n".join(g["text"] for g in run.relines([w for w in cache[rec] if s - 0.01 <= w["s"] and w["e"] <= e + 0.01]))
+
+
+def recap_user(card: str, i: dict) -> str:
+    # the reminder goes last: without it the models copied the sample captions of the card word for word
+    return (f"Карточка канала:\n{card}\n\nРасшифровка клипа:\n{clip_text(i['rec'], i['s'], i['e'])}\n\n"
+            "Озаглавь этот клип парой слов по его расшифровке. Образцы подписей из карточки не переписывай. "
+            "Без мата, не от первого лица. Нет удачного заголовка — пустая строка.")
+
+
+def recaption(a) -> None:
+    sheet = json.loads(SHEET.read_text(encoding="utf-8"))
+    if any("caption_old" in s for i in sheet for s in i["sources"]):
+        sys.exit("the sheet has the new captions already")
+    card = Path(a.card).read_text(encoding="utf-8").split("\n---")[0].strip()
+    run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of the 4096 of a slot
+    rows = run.read_journal(JOURNAL)  # every reply is journaled at once: a rerun asks only what is missing
+
+    def one(job):
+        return job, run.ask(RECAP, recap_user(card, job[0]), RECAP_SCHEMA, 80)[0]
+
+    for model in MODELS:  # each clip by the model that picked it: the comparison of the models stays fair
+        todo = [(i, k) for i, k in recap_todo(sheet, rows) if i["sources"][k]["model"] == model]
+        if not todo:
+            continue
+        t = time.time()
+        server, _load = run.start_server(model, 99)
+        try:
+            with ThreadPoolExecutor(run.PARALLEL) as pool:
+                for (i, k), reply in pool.map(one, todo):
+                    rows.append({"id": i["id"], "k": k, "model": model, "reply": reply})
+                    with open(JOURNAL, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
+        finally:
+            server.terminate()
+            server.wait()
+        print(f"{model}: {len(todo)} captions, {time.time() - t:.0f} s with the model load", flush=True)
+
+    def before(p: Path) -> Path:
+        return p.with_name(p.stem + ".before_recaption.json")
+
+    if RATINGS.exists() and not before(RATINGS).exists():
+        shutil.copy2(RATINGS, before(RATINGS))
+    while True:  # the page may be saving a mark this very moment: look again until nothing is left to move
+        marks = json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
+        if not recap_marks(marks):
+            break
+        swipe.write_json(RATINGS, marks)
+        time.sleep(0.5)
+    shutil.copy2(SHEET, before(SHEET))
+    recap_sheet(sheet, rows)
+    swipe.write_json(SHEET, sheet)  # the marks first: a crash between the two is mended by a rerun
+    COMPARE.write_text(recap_compare(sheet, marks), encoding="utf-8")
+    caps = [s["caption"] for i in sheet for s in i["sources"]]
+    print(f"{len(caps)} captions, {caps.count('')} empty; rated clips: {COMPARE}")
+
+
+def selftest_recaption() -> None:
+    assert [recap_caption(r) for r in ('{"caption": " «Завоз года». "}', '{"caption": ""}', "не JSON")] == ["Завоз года", "", ""]
+    src = {"run": "A", "score": 90, "hook": "h", "reason": "r"}
+    sheet = [{"id": "a", "rec": "К1-З2", "s": 0.0, "e": 30.0, "sources": [{**src, "model": "m1", "caption": "old a"}]},
+             {"id": "b", "rec": "К1-З2", "s": 40.0, "e": 70.0, "sources": [{**src, "model": "m1", "caption": "old b0"},
+                                                                         {**src, "model": "m2", "caption": "old b1"}]}]
+    rows = [{"id": "b", "k": 1, "model": "m2", "reply": '{"caption": "new b1"}'}]  # the run stopped after one reply
+    assert [(i["id"], k) for i, k in recap_todo(sheet, rows)] == [("a", 0), ("b", 0)]  # a rerun asks only the rest
+    rows += [{"id": "a", "k": 0, "model": "m1", "reply": '{"caption": ""}'}, {"id": "b", "k": 0, "model": "m1", "reply": '{"caption": "new b0"}'}]
+    assert recap_todo(sheet, rows) == []
+    recap_sheet(sheet, rows)
+    assert [(s["caption_old"], s["caption"]) for i in sheet for s in i["sources"]] == \
+        [("old a", ""), ("old b0", "new b0"), ("old b1", "new b1")]
+    assert {k: v for k, v in sheet[1]["sources"][1].items() if "caption" not in k} == {**src, "model": "m2"} and sheet[1]["s"] == 40.0
+    marks = {"a": {"ok": True, "bounds": "end", "captions": {"0": False}, "tags": ["funny"], "why": "w"},
+             "b": {"ok": False, "why": "x"}, "c": {"ok": True, "captions": {"1": True}, "captions_old": {"0": False}}}
+    assert recap_marks(marks) and not recap_marks(marks)  # the second look finds nothing to move
+    assert marks == {"a": {"ok": True, "bounds": "end", "tags": ["funny"], "why": "w", "captions_old": {"0": False}},
+                     "b": {"ok": False, "why": "x"}, "c": {"ok": True, "captions_old": {"0": False, "1": True}}}
+    assert to_answer(marks["a"], [0]) == {"ok": True, "bounds": "end", "good": ["funny"], "bad": [], "other": "w"}  # no "cap"
+    table = recap_compare(sheet, marks)
+    assert "| К1-З2, 1 из 2 | old a | не подходит | без подписи |" in table and "| old b1 | нет ответа | new b1 |" in table
+    assert not any(w in table for w in ("m1", "m2"))  # blind
+    global SHEET
+    real = SHEET
+    with tempfile.TemporaryDirectory() as tmp:
+        SHEET = Path(tmp) / "sheet.json"
+        SHEET.write_text(json.dumps(sheet), encoding="utf-8")
+        assert [c["lines"] for c in page_cards()] == [[["h", NO_CAPTION]], [["h", "new b0"], ["h", "new b1"]]]
+    SHEET = real
 
 
 def selftest(_a) -> None:
@@ -168,8 +333,8 @@ def selftest(_a) -> None:
     assert len(items) == TOP + 1, len(items)  # 10 best of the first run, one shared, one new
     assert [len(i["sources"]) for i in items if i["s"] == 1100.0] == [2]
 
-
     selftest_marks()
+    selftest_recaption()
     print("selftest ok")
 
 
@@ -236,12 +401,14 @@ def selftest_marks() -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("build", build), ("serve", serve), ("selftest", selftest)):
+    for name, fn in (("build", build), ("serve", serve), ("recaption", recaption), ("selftest", selftest)):
         sub.add_parser(name).set_defaults(fn=fn)
     sub.choices["build"].add_argument("recs", nargs="+")
     sub.choices["serve"].add_argument("--model", choices=list(MODELS))
     sub.choices["serve"].add_argument("--ratings", help="another marks file (trying the page on a copy)")
     sub.choices["serve"].add_argument("--port", type=int, default=PORT)
+    sub.choices["recaption"].add_argument("--card", default=str(CARD), help="the channel card; its text stays out of the repository")
+    sub.choices["recaption"].add_argument("--port", type=int, default=run.PORT, help="port of the model server")
     args = ap.parse_args()
     low_priority()
     args.fn(args)
