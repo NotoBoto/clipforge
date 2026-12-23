@@ -40,7 +40,7 @@ WHITE = 200  # the line is white: a pixel counts when its darkest channel is bri
 HIT = 0.6  # template score from which a frame shows an alert (docs: "Порог шаблона")
 BEFORE, AFTER = 4, 30  # seconds around the time an alert is on the screen where its words are looked for
 MIN_BLOCK = 4  # letters: shorter common pieces of the two texts are chance
-GAP = 4  # words of the speech between two common pieces of one reading
+GAP = 4  # word index distance between two common pieces of one reading: up to 3 words between them
 MIN_LETTERS = 8  # common letters below which nothing is marked: a short word alone is chance
 MIN_SHARE, LONG = 0.5, 10  # marked when half of the alert text is found or one common piece is this long
 VOICE = ["голосовое", "сообщение"]  # what the alert shows instead of a text when the donor sent a recording
@@ -291,7 +291,7 @@ def mark(a) -> None:
 
 
 def check(_a) -> None:
-    """control.json: [{"rec", "s", "e", "truth": "donation" | "streamer"}], marked by a person (docs: "Сверка").
+    """control.json: [{"rec", "s", "e", "truth": "donation" | "streamer"}], marked by the session from the frames (docs: "Сверка").
     A line counts as marked when more than half of its words are."""
     control, journal = read_json(OUT / "control.json"), texts()
     by_rec = {rec: marked(rec, journal) for rec in {c["rec"] for c in control}}
