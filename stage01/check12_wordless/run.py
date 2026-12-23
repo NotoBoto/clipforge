@@ -409,10 +409,17 @@ def rate_save(cid: str, a: dict) -> None:
     swipe.write_csv(path, rows)
 
 
+def by_hand() -> list:
+    """Rows the page would show as not rated although something is written in them: an answer would erase it."""
+    return [c for c, (_, _, r) in rate_rows().items() if r[1].strip() not in ("0", "1") and "".join(r[1:]).strip()]
+
+
 def rate(a):
     global BLIND
     BLIND = Path(a.sheets) if a.sheets else BLIND
     rows = rate_rows
+    if left := by_hand():
+        sys.exit(f"marks or notes made by hand in rows without 1 or 0, the page would erase them: {left}")
     swipe.serve(a.port, FORM, lambda: [{"id": c, "group": rec, "video": True} for c, (rec, _, _) in rows().items()],
                 rate_answers, rate_save, lambda cid: OUT / "blind" / rows()[cid][0] / (cid.split("-")[1] + ".mp4"))
 
@@ -439,7 +446,10 @@ def selftest_rate():
                 (BLIND / rec).mkdir()
                 swipe.write_csv(BLIND / rec / "sheet.csv", [["clip", "good", "note"], *rows])
             assert list(rate_rows()) == ["0-01", "0-02", "1-01", "1-02"] and all(c.isascii() for c in rate_rows())
-            assert rate_answers() == {"0-01": {"ok": True, "good": [], "bad": [], "other": "сам"}}
+            assert rate_answers() == {"0-01": {"ok": True, "good": [], "bad": [], "other": "сам"}} and by_hand() == []
+            swipe.write_csv(BLIND / "К1-З2" / "sheet.csv", [["clip", "good", "note"], ["01.mp4", "да"], ["02.mp4", "", "позже"]])
+            assert by_hand() == ["1-01", "1-02"]  # the page refuses to start on these
+            swipe.write_csv(BLIND / "К1-З2" / "sheet.csv", [["clip", "good", "note"], ["01.mp4"], ["02.mp4", "", ""]])
             rate_save("0-02", {"ok": False, "bad": ["boring", "long", "zz"], "good": ["funny"], "other": "a|b"})
             rate_save("1-01", {"ok": True, "good": ["funny"]})
             rate_save("1-02", {"ok": False})

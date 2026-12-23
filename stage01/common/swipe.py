@@ -33,8 +33,7 @@ from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
 PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "safety": 8723}
-# ready answers about a clip for the sheets that ask "is this moment good"; check07_moments/sheet.py has
-# its own copy of the same lists (its module cannot be imported from another check)
+# ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
         ["game", "игровой момент"], ["complete", "законченный эпизод"]]
 BAD = [["boring", "скучно / ничего не происходит"], ["context", "непонятно без контекста"],
@@ -180,6 +179,7 @@ document.addEventListener('keydown', e => {
   else if (!$('done').hidden) { if (go && free !== -1) load(free); else return; }
   else if (k === 'ArrowRight' || k === 'ArrowLeft') rate(k === 'ArrowRight');
   else if (!asking()) { if (k === ' ' && items[pos].video) toggle(); else return; }
+  else if (k === ' ' && !form.right && items[pos].video) toggle();  // no verdict: the questions are open at once, space still plays
   else if (go) next();
   else if (k === 'ArrowDown' || k === 'ArrowUp') { step = Math.max(0, Math.min(groups().length - 1, step + (k === 'ArrowDown' ? 1 : -1))); draw(); }
   else if (k >= '1' && k <= '9' && k.length === 1) pick(step, k - 1, true);
@@ -205,7 +205,7 @@ $('seek').addEventListener('change', () => $('seek').blur());
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
   $('left').hidden = $('right').hidden = !form.right;
-  $('keys').textContent = (form.right ? '← → — оценка · ' : '') + $('keys').textContent;
+  $('keys').textContent = form.right ? '← → — оценка · ' + $('keys').textContent : $('keys').textContent.replace('Enter или пробел', 'Enter');
   $('more').textContent = form.more || 'Дальше';
   if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
   free = firstFree(items, marks);

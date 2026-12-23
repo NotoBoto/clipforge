@@ -507,6 +507,11 @@ def clip_answers() -> dict:
             for r in sheet_table(SHEET, 10)[1:] if r[8].strip() == "1"}
 
 
+def by_hand(rows: list[list[str]], done) -> list[str]:
+    """Rows the page would show as not rated although something is written in them: an answer would erase it."""
+    return [r[0] for r in rows[1:] if not done(r) and any(c.strip() for c in r[1:])]
+
+
 def clip_save(cid: str, a: dict) -> None:
     got = a.get("danger")
     if not got or not set(got) <= {0, *ASKED} or (0 in got and len(got) > 1):
@@ -520,6 +525,8 @@ def rate(a) -> None:
     if set(IGNORABLE) - set(pin["ignore"]):  # the page does not ask about chat and ad: they must not count
         sys.exit("this sheet counts chat or ad as danger, the page does not ask about them")
     SHEET = Path(a.file) if a.file else SHEET
+    if left := by_hand(sheet_table(SHEET, 10), lambda r: r[8].strip() == "1"):
+        sys.exit(f"marks made by hand without 1 in the confirmed column, the page would erase them: {left}")
     swipe.serve(a.port, CLIP_FORM, clip_cards, clip_answers, clip_save, lambda cid: OUT / "sheet" / f"{cid}.mp4")
 
 
@@ -565,6 +572,9 @@ def selftest_rate(tmp: Path) -> None:
         assert read_sheet(SHEET, ("chat", "ad")) == {"001.mp4": False, "002.mp4": True, "003.mp4": False}
         assert swipe.read_csv(SHEET)[2] == ["002.mp4", "", "", "0", "1", "0", "0", "1", "1", "x"]
         assert clip_answers()["002"] == {"danger": [4, 7], "other": "x"}
+        assert by_hand(sheet_table(SHEET, 10), lambda r: r[8].strip() == "1") == []
+        assert by_hand([head, ["1.mp4", "", "", "1"], ["2.mp4", "", "", "1", "", "", "", "", "1"], ["3.mp4"], ["4.mp4", *[""] * 8, "x"]],
+                       lambda r: len(r) > 8 and r[8] == "1") == ["1.mp4", "4.mp4"]
         assert swipe.read_csv(tmp / "sheet.before_swipe.csv")[2] == ["002.mp4"] and not (tmp / "sheet.tmp").exists()
 
         rows = [["n", "текст", "разметка сессии", "источник", "ваше слово"], ["01", " кря; \"кря\" ", "брань", "пример", "1"],

@@ -1,7 +1,7 @@
 """Check 9: the user's marks of the trial vertical clips on a page (common/swipe.py) instead of the csv sheet.
 
   python rate.py serve [--port N] [--ratings FILE]   15 clips: right - the layout is good, left - it is not;
-                                                     then ready answers: what is good, what is wrong
+                                                     then ready answers: what is liked, what is not
   python rate.py count [--ratings FILE]
   python rate.py selftest
 
@@ -28,8 +28,8 @@ BAD = [["face_cut", "лицо обрезано или не в кадре"], ["sc
        ["switch_bad", "смена раскладки не вовремя"], ["jump", "вырез прыгает"]]
 # both questions after any verdict (the user, 23.12.2026)
 FORM = {"title": "Раскладка кадра", "group": "Запись", "right": "Раскладка годится", "left": "Не годится",
-        "groups": [{"key": "good", "title": "Что хорошо", "multi": True, "options": GOOD},
-                   {"key": "bad", "title": "Что не так", "multi": True, "options": BAD}]}
+        "groups": [{"key": "good", "title": "Что понравилось", "multi": True, "options": GOOD},
+                   {"key": "bad", "title": "Что не понравилось", "multi": True, "options": BAD}]}
 
 
 def cards() -> list[dict]:
