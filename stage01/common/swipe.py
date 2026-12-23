@@ -9,20 +9,37 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            done ("{g}" is the group name), "more": text of the button to the next group,
            "groups": [{"key", "title", "multi": true|false,
                        "when": true (after right) | false (after left) | absent (always),
+                       "need": true (no "next" without an answer),
+                       "none": code of the option of a "multi" group that excludes the others,
                        "options": [[code, text], ...]}]}
-  cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...]}]
-          in the order to show; whatever is put here is all the page can see
+  cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...],
+                  "right", "left": texts of the moves of this card, if not those of the form}]
+          in the order to show; whatever is put here is all the page can see; "id" goes into
+          an address: latin letters, digits, "-" and "_" only
   answers () -> {id: answer} of the cards already rated: they are skipped
   save    (id, answer); answer = {"ok": true|false (only with a verdict),
           <key of a group>: code, or a list of codes for "multi", "other": one line of text}
   media   (id) -> Path of the card's video (only for cards with "video")
 """
+import csv
+import io
 import json
 import os
 import re
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+# every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
+PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "safety": 8723}
+# ready answers about a clip for the sheets that ask "is this moment good"; check07_moments/sheet.py has
+# its own copy of the same lists (its module cannot be imported from another check)
+GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
+        ["game", "игровой момент"], ["complete", "законченный эпизод"]]
+BAD = [["boring", "скучно / ничего не происходит"], ["context", "непонятно без контекста"],
+       ["no_end", "нет завершения"], ["short", "слишком коротко"], ["long", "слишком длинно"],
+       ["quality", "плохо слышно / видно"]]
 
 PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценка</title>
 <style>
@@ -79,7 +96,7 @@ function draw() {
   $('left').setAttribute('aria-pressed', m.ok === false);
   $('right').setAttribute('aria-pressed', m.ok === true);
   $('ask').hidden = !asking();
-  document.body.classList.toggle('ask', asking());
+  document.body.classList.toggle('ask', asking() && groups().length > 1);  // one question: the video stays big
   step = Math.min(step, groups().length - 1);
   $('qs').innerHTML = groups().map((g, n) => `<fieldset class="${n === step ? 'act' : ''}"><legend>${esc(g.title)}${g.multi ? ' (можно несколько)' : ''}</legend>` +
     g.options.map(([code, text], k) => `<button type="button" data-g="${n}" data-k="${k}" aria-pressed="${g.multi ? (m[g.key] || []).includes(code) : m[g.key] === code}">` +
@@ -97,6 +114,7 @@ function load(p) {
   $('lines').className = it.video ? '' : 'big';
   $('lines').innerHTML = (it.lines || []).map(([b, t]) => `<div><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
   $('hint').hidden = true;
+  $('left').textContent = '← ' + (it.left || form.left || ''); $('right').textContent = (it.right || form.right || '') + ' →';
   if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
   draw();
 }
@@ -104,14 +122,18 @@ function rate(ok) { if (form.right && $('done').hidden) { m.ok = ok; step = 0; d
 function pick(n, k, key) {
   const g = groups()[n];
   if (!g || !g.options[k]) return;
+  $('err').textContent = '';
   const code = g.options[k][0];
-  if (g.multi) m[g.key] = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
-  else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
+  if (g.multi) {
+    const a = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
+    m[g.key] = 'none' in g ? a.filter(c => (c === g.none) === (code === g.none)) : a;  // "nothing" and the rest exclude each other
+  } else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
   step = n; draw();
 }
 async function next() {
   if (!asking() || !$('done').hidden) return;
-  const it = items[pos];
+  const it = items[pos], miss = groups().find(g => g.need && ![].concat(m[g.key] ?? []).length);
+  if (miss) return void ($('err').textContent = 'Выберите вариант: ' + miss.title);
   if (other.value || 'other' in m) m.other = other.value;
   for (const g of form.groups) if ('when' in g && g.when !== m.ok) delete m[g.key];
   busy = true;
@@ -182,7 +204,6 @@ $('seek').addEventListener('change', () => $('seek').blur());
 (async () => {
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
-  $('left').textContent = '← ' + (form.left || ''); $('right').textContent = (form.right || '') + ' →';
   $('left').hidden = $('right').hidden = !form.right;
   $('keys').textContent = (form.right ? '← → — оценка · ' : '') + $('keys').textContent;
   $('more').textContent = form.more || 'Дальше';
@@ -200,6 +221,33 @@ def write_json(path: Path, data) -> None:
         f.write(json.dumps(data, ensure_ascii=False, indent=1))
         f.flush()
         os.fsync(f.fileno())  # or a power cut after the rename could leave the file empty
+    os.replace(tmp, path)
+
+
+def backup(path: Path) -> None:
+    """Before the first answer of the page: the file as it was, next to it."""
+    before = path.with_name(path.stem + ".before_swipe" + path.suffix)
+    if path.exists() and not before.exists():
+        shutil.copy2(path, before)
+
+
+def read_csv(path: Path) -> list[list[str]]:
+    """All rows of a sheet, the header too; a sheet saved by Excel comes back in the Windows code page."""
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1251")
+    return [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=";") if r]
+
+
+def write_csv(path: Path, rows: list[list[str]]) -> None:
+    """Like write_json: through a temporary file."""
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f, delimiter=";").writerows(rows)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
