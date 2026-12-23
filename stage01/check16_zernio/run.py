@@ -5,7 +5,8 @@ Every network command only lists its calls; it makes them with --confirm, and ea
 own "yes" for that step of the plan. The key, links, ids and the account name never reach the output.
 
   python run.py video                 artificial video (bars and a frame counter) -> data folder, no network
-  python run.py connect [--confirm]   step 16.5: profile without content retention, login link in a private window
+  python run.py connect [--confirm]   step 16.5: profile without content retention, login link (the one call of
+                                      API v1, scopes=posting) in a private window
   python run.py check   [--confirm]   step 16.6: the connected account is the expected one; what it may publish
   python run.py send    [--confirm --account-private-confirmed]
                                       step 16.7: upload, check without creating, ONE draft post, one read
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -36,19 +38,26 @@ OUT = DATA / "check16"
 SECRETS_DIR = Path(os.environ.get("CLIPFORGE_SECRETS") or DEV / "secrets")
 ACCOUNT_LABEL = "тестовый аккаунт"  # key of labels.json: the name of the test TikTok account
 W, H = 720, 1280  # condition 2: not larger than 1080x1920
-# 16.1: the v2 documentation names no body field that narrows the TikTok permissions to "posting" (v1 has the
-# query parameter scopes=posting). A question to the user; until it is answered `connect` makes no call.
-CONNECT_SCOPES_FIELD: dict | None = None
+# The one call of API v1 (the user's decision of 24.12.2026, "Старым вызовом v1"): the login link with the
+# permissions narrowed to "posting" — v2 documents no field for that. GET only, this path only, scopes=posting only.
+API_V1 = "https://zernio.com/api/v1"
+V1_CONNECT = "/connect/tiktok"
+# What TikTok may show on the consent screen for scopes=posting (16.1); anything else granted stops `check`.
+PERMISSIONS = {"video.publish", "video.upload", "user.info.basic", "user.info.username", "user.info.profile",
+               "user.account.type", "video.list"}
 
 ID = r"[A-Za-z0-9_-]+"
-ALLOWED = [("POST", "/profiles"), ("POST", "/connections"), ("GET", f"/connections/{ID}"),
-           ("GET", f"/accounts/{ID}"), ("GET", f"/accounts/{ID}/publishing-limits"),
+ALLOWED = [("POST", "/profiles"), ("GET", "/accounts"), ("GET", f"/accounts/{ID}/publishing-limits"),
            ("POST", "/media/uploads"), ("POST", f"/media/uploads/{ID}/complete"),
            ("POST", "/posts/validations"), ("POST", "/posts"), ("GET", f"/posts/{ID}"),
            ("POST", f"/posts/{ID}/hide"), ("DELETE", f"/posts/{ID}"), ("DELETE", f"/accounts/{ID}")]
 POST_PATHS = ("/posts", "/posts/validations")  # the only two addresses a post body may go to
-# Fields never shown or stored; by the case of the name: "valid" and "hidden" are not ids.
-HIDE = re.compile(r"(^id|Ids?|^ur[li]|Ur[li]|[nN]ame|[pP]icture|createdBy|[tT]oken|[kK]ey)$")
+# Fields never shown or stored, by the last word of the name in snake_case ("valid" and "hidden" are not ids).
+HIDE = re.compile(r"(^|_)(ids?|ur[li]|[a-z]*name|picture|avatar|token|key|email|phone|handle|by)$")
+
+
+def hidden(key: str) -> bool:
+    return bool(HIDE.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower()))
 LIMIT_HEADERS = ("x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after")
 
 SECRET_VALUES: set[str] = set()  # the key, ids, addresses, the account name: replaced in everything printed
@@ -75,7 +84,7 @@ def remember(obj) -> None:
     if isinstance(obj, dict):
         for k, v in obj.items():
             for s in (v if isinstance(v, list) else [v]):
-                if HIDE.search(k) and isinstance(s, str) and len(s) >= 4:
+                if hidden(k) and isinstance(s, str) and len(s) >= 4:
                     SECRET_VALUES.add(s)
             remember(v)
     elif isinstance(obj, list):
@@ -86,7 +95,7 @@ def remember(obj) -> None:
 def clean(obj, key: str = ""):
     """An answer as it may be written to the disk: no ids, names or addresses; empty stays empty (a null
     platformPostUrl must stay visible)."""
-    if HIDE.search(key) and obj:
+    if hidden(key) and obj:
         return "<скрыто>"
     if isinstance(obj, dict):
         return {k: clean(v, k) for k, v in obj.items()}
@@ -170,10 +179,16 @@ def post_refusals(path: str, body, headers: dict) -> list[str]:
     return r
 
 
-def check_call(method: str, path: str, body, headers: dict) -> None:
+def check_call(method: str, path: str, body, headers: dict, query: str = "", base: str = API) -> None:
     """The one gate every call to the service passes."""
     r = []
-    if not any(m == method and re.fullmatch(p, path) for m, p in ALLOWED):
+    if base != API:  # API v1: nothing but the login link with scopes=posting
+        asked = urllib.parse.parse_qs(query.lstrip("?"), keep_blank_values=True)
+        if (base, method, path, body) != (API_V1, "GET", V1_CONNECT, None) or set(asked) != {"profileId", "scopes"}:
+            r.append("по v1 разрешён один вызов: GET /v1/connect/tiktok с profileId и scopes")
+        elif asked["scopes"] != ["posting"]:
+            r.append("scopes не равен posting")
+    elif not any(m == method and re.fullmatch(p, path) for m, p in ALLOWED):
         r.append(f"вызов {method} {path} не из списка шагов плана")
     if path in POST_PATHS or (isinstance(body, dict) and "platforms" in body):
         r += post_refusals(path, body, headers)
@@ -190,6 +205,9 @@ def answer_refusals(ans) -> list[str]:
         return ["в ответе нет назначений (platforms)"]
     r = []
     for leg in legs:
+        if not isinstance(leg, dict):
+            r.append("в ответе нет признака черновика (назначение — не объект)")
+            continue
         if leg.get("platformPostUrl"):
             r.append("в ответе есть публичный адрес поста (platformPostUrl)")
         if not ((leg.get("platformOptions") or {}).get("draft") is True
@@ -236,10 +254,11 @@ def record(name: str, data: dict) -> None:
     write_json(folder / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}.json", data)
 
 
-def call(name: str, method: str, path: str, body=None, headers: dict | None = None, query: str = ""):
+def call(name: str, method: str, path: str, body=None, headers: dict | None = None, query: str = "",
+         base: str = API):
     """One call to the service. Returns (status, answer). The answer is on the disk already cleaned."""
     headers = dict(headers or {})
-    check_call(method, path, body, headers)
+    check_call(method, path, body, headers, query, base)
     key = api_key()
     if method != "GET":
         headers.setdefault("Idempotency-Key", str(uuid.uuid4()))
@@ -250,7 +269,7 @@ def call(name: str, method: str, path: str, body=None, headers: dict | None = No
         headers["Content-Type"] = "application/json"
     started = time.monotonic()
     try:
-        status, resp_headers, raw = TRANSPORT(method, API + path + query, headers, data)
+        status, resp_headers, raw = TRANSPORT(method, base + path + query, headers, data)
     except Exception as e:  # the text of a network error can hold the address: only its kind is shown
         record(name, {"call": name, "error": type(e).__name__})
         raise Stop(f"{name}: ответа нет ({type(e).__name__}). {NO_RETRY}") from None
@@ -263,7 +282,7 @@ def call(name: str, method: str, path: str, body=None, headers: dict | None = No
     limits = {k.lower(): v for k, v in resp_headers.items() if k.lower() in LIMIT_HEADERS}
     record(name, {"call": name, "status": status, "ms": ms, "limits": limits, "answer": clean(ans)})
     say(f"  {name}: {status}, {ms} мс")
-    if status >= 400:
+    if not 200 <= status < 300:  # a redirect is not followed and is not a success
         err = ans.get("error") if isinstance(ans, dict) else None
         err = err if isinstance(err, dict) else {}
         raise Stop(f"{name}: ответ {status} {err.get('code', '')} — {err.get('message', '')}. "
@@ -275,6 +294,27 @@ def field(ans, *path):
     for p in path:
         ans = ans.get(p) if isinstance(ans, dict) else None
     return ans
+
+
+def need_id(ans, what: str) -> str:
+    """An answer without an id is not saved: the next run would create the thing a second time."""
+    value = field(ans, "id")
+    if not isinstance(value, str) or not value:
+        raise Stop(f"в ответе нет идентификатора ({what}) — остановка; повторный запуск создал бы второй. "
+                   "Что создано у сервиса, смотрит пользователь в кабинете.")
+    return value
+
+
+def hide_account_name() -> str:
+    """The expected name of the test account; from here on it is replaced in everything printed, however short."""
+    try:
+        name = str(labels()[ACCOUNT_LABEL]).lstrip("@")
+    except Exception:
+        raise Stop(f"в labels.json нет ключа «{ACCOUNT_LABEL}» с именем тестового аккаунта") from None
+    if not name:
+        raise Stop("имя тестового аккаунта в labels.json пустое")
+    SECRET_VALUES.update({name, name.lower(), name.upper()})
+    return name
 
 
 # ── commands ─────────────────────────────────────────────────────────────────
@@ -331,57 +371,65 @@ def newest_video() -> Path:
 def cmd_connect(a) -> None:
     if not planned(a, "Шаг 16.5. В TikTok эти вызовы ничего не отправляют:", [
             'POST /v2/profiles — профиль пробы сразу с contentRetention: "none" (отдельного вызова включения нет)',
-            "POST /v2/connections — подключение tiktok с правами только «публикация»; ссылка входа "
-            "открывается в приватном окне и не печатается"]):
+            "GET /v1/connect/tiktok?profileId=…&scopes=posting — единственный вызов v1: ссылка входа с правами "
+            "только «публикация»; открывается в приватном окне и не печатается"]):
         return
-    if CONNECT_SCOPES_FIELD is None:
-        raise Stop("в документации v2 нет поля, которое сужает права до «публикация» (docs/stage01/16_zernio.md, "
-                   "«Вопрос пользователю», 1). До ответа пользователя подключение не начинается; вызовов не было.")
-    expected = str(labels()[ACCOUNT_LABEL]).lstrip("@")
-    SECRET_VALUES.add(expected)
+    hide_account_name()
     st = load_state()
     if not st.get("profileId"):
         _, ans = call("profile", "POST", "/profiles", {"name": f"probe-{uuid.uuid4().hex[:8]}",
                                                         "contentRetention": "none"})
-        st["profileId"] = field(ans, "id")
+        st["profileId"] = need_id(ans, "профиль")
         save_state(st)
         if field(ans, "effectiveContentRetention") != "none":
             raise Stop("режим без хранения содержимого не включился (условие 7): остановка и вопрос пользователю")
-    _, ans = call("connection", "POST", "/connections", {"platform": "tiktok", "profileId": st["profileId"],
-                                                         "expectedUsername": expected, **CONNECT_SCOPES_FIELD})
-    st["connectionId"] = field(ans, "id")
-    save_state(st)
+    query = "?" + urllib.parse.urlencode({"profileId": st["profileId"], "scopes": "posting"})
+    _, ans = call("connect_link", "GET", V1_CONNECT, query=query, base=API_V1)
     open_private(field(ans, "authUrl"))
     say("Открыто приватное окно. До согласия: сверьте имя аккаунта на экране TikTok, назовите сессии приложение "
         "и права (без имени аккаунта). Соглашаться — только после своего «да на согласие». Экран не TikTok, "
         "аккаунт не тот, прав больше, нужен бизнес-аккаунт или отключение приватного режима — закройте окно.")
 
 
+def profile_accounts(st: dict) -> list[dict]:
+    """The accounts connected to the trial profile, with the permissions the service says were granted."""
+    if not st.get("profileId"):
+        raise Stop("профиля пробы в состоянии нет: шаг 16.5 не начинался")
+    query = "?" + urllib.parse.urlencode({"profileId": st["profileId"], "include": "permissions"})
+    _, ans = call("accounts", "GET", "/accounts", query=query)
+    return [x for x in field(ans, "data") or [] if isinstance(x, dict)]
+
+
 def cmd_check(a) -> None:
     if not planned(a, "Шаг 16.6. Только чтение:", [
-            "GET /v2/connections/{id} — состояние подключения",
-            "GET /v2/accounts/{id} — имя подключённого аккаунта и запрошенные области прав",
+            "GET /v2/accounts?profileId=…&include=permissions — аккаунт профиля пробы: имя, запрошенные области "
+            "прав, выданные права",
             "GET /v2/accounts/{id}/publishing-limits — уровни видимости; сервис читает их в TikTok"]):
         return
-    expected = str(labels()[ACCOUNT_LABEL]).lstrip("@")
-    SECRET_VALUES.add(expected)
+    expected = hide_account_name()
     st = load_state()
-    if not st.get("connectionId"):
-        raise Stop("нет подключения: сначала шаг 16.5")
-    _, conn = call("connection_state", "GET", f"/connections/{st['connectionId']}")
-    ids = field(conn, "accountIds") or []
-    if field(conn, "status") != "connected" or len(ids) != 1:
-        raise Stop(f"подключение в состоянии «{field(conn, 'status')}», аккаунтов: {len(ids)} — остановка")
-    st["accountId"] = ids[0]
-    save_state(st)
-    _, acc = call("account", "GET", f"/accounts/{ids[0]}")
+    accounts = profile_accounts(st)
+    if len(accounts) != 1:
+        raise Stop(f"аккаунтов у профиля пробы: {len(accounts)}, нужен ровно один — остановка")
+    acc = accounts[0]
     same = str(field(acc, "username") or "").lstrip("@").lower() == expected.lower()
     say("аккаунт:", "совпал" if same else "не совпал")
-    if not same or field(acc, "platform") != "tiktok":
-        raise Stop("подключён не ожидаемый тестовый аккаунт — остановка; дальше только шаг 16.11")
+    if not same or field(acc, "platform") != "tiktok" or field(acc, "status") != "connected":
+        raise Stop("подключён не ожидаемый тестовый аккаунт или он не в состоянии connected — остановка; "
+                   "дальше только шаг 16.11")
     if field(acc, "requestedScopeAreas") != ["posting"]:
-        raise Stop("запрошенные области прав — не только «публикация» — остановка")
-    _, lim = call("publishing_limits", "GET", f"/accounts/{ids[0]}/publishing-limits", query="?mediaType=video")
+        raise Stop("запрошенные области прав — не только «публикация» — остановка; дальше только шаг 16.11")
+    granted = field(acc, "permissions")
+    if isinstance(granted, list):
+        extra = sorted(str(x) for x in granted if x not in PERMISSIONS)
+        say("выданные права:", ", ".join(map(str, granted)))
+        if extra:
+            raise Stop("выданы права шире «публикации»: " + ", ".join(extra) + " — остановка; дальше только шаг 16.11")
+    else:
+        say("Выданные права ответ не показывает: сверены только запрошенные области.")
+    st["accountId"] = need_id(acc, "аккаунт")
+    save_state(st)
+    _, lim = call("publishing_limits", "GET", f"/accounts/{st['accountId']}/publishing-limits", query="?mediaType=video")
     levels = [x.get("value") for x in field(lim, "privacyLevels") or [] if isinstance(x, dict)]
     say("уровни видимости:", ", ".join(map(str, levels)))
     if "SELF_ONLY" not in levels:
@@ -406,12 +454,13 @@ def cmd_send(a) -> None:
             "POST /v2/media/uploads/{id}/complete — подтверждение загрузки (в v2 обязательно; в плане не названо)",
             "POST /v2/posts/validations — проверка того же тела без создания поста",
             "POST /v2/posts — ОДИН раз: platformOptions.draft true, privacyLevel SELF_ONLY, publishNow true, "
-            "contentPreviewConfirmed и expressConsentGiven true, Idempotency-Key",
+            "contentPreviewConfirmed и expressConsentGiven true (отметки согласия от имени пользователя), Idempotency-Key",
             "GET /v2/posts/{id}?include=platformOptions — одно чтение через минуту"]):
         return
     if not a.account_private_confirmed:
         raise Stop("нужен --account-private-confirmed: пользователь подтвердил по экрану приложения, что аккаунт "
                    "приватный, без подписчиков и без принятых заявок (условие 1в)")
+    hide_account_name()
     st = load_state()
     if not st.get("accountId"):
         raise Stop("нет проверенного аккаунта: сначала шаг 16.6")
@@ -430,9 +479,9 @@ def cmd_send(a) -> None:
         except Exception as e:
             raise Stop(f"PUT файла: ответа нет ({type(e).__name__}). Ничего не повторяется.") from None
         say(f"  upload_put: {status}")
-        if status >= 300:
+        if not 200 <= status < 300:
             raise Stop(f"PUT файла: ответ {status} — остановка")
-        _, done = call("upload_complete", "POST", f"/media/uploads/{field(up, 'id')}/complete")
+        _, done = call("upload_complete", "POST", f"/media/uploads/{need_id(up, 'загрузка')}/complete")
         st["mediaUrl"] = field(done, "url") or field(up, "url")
         save_state(st)
     body = {"content": f"test {counter}", "mediaItems": [{"type": "video", "url": st["mediaUrl"]}],
@@ -459,6 +508,7 @@ def cmd_read(a) -> None:
     if not planned(a, "Одно чтение записи (если send остановился до своего чтения):",
                    ["GET /v2/posts/{id}?include=platformOptions"]):
         return
+    hide_account_name()
     st = load_state()
     if not field(st, "post", "id"):
         raise Stop("идентификатора записи нет: чтение невозможно, смотрите телефон")
@@ -470,6 +520,7 @@ def cmd_repeat(a) -> None:
             "POST /v2/posts — то же тело и тот же Idempotency-Key, что в шаге 16.7",
             "GET /v2/posts/{id}?include=platformOptions — одно чтение"]):
         return
+    hide_account_name()
     st = load_state()
     if not field(st, "post", "sent") or not field(st, "post", "id"):
         raise Stop("первой отправки с известной записью нет: повторять нечего")
@@ -484,25 +535,35 @@ def cmd_repeat(a) -> None:
 def cmd_revoke(a) -> None:
     st = load_state()
     post = st.get("post") or {}
-    hide = post.get("status") == "published"  # a published record cannot be deleted, only hidden
-    calls = ([("POST /v2/posts/{id}/hide — скрыть запись (опубликованная не удаляется; скрытие необратимо)" if hide
-               else "DELETE /v2/posts/{id} — удалить запись поста")] if post.get("id") else [])
-    calls.append("DELETE /v2/accounts/{id}?purge=true — отключить аккаунт с немедленным удалением: "
-                 "вернуть подключение можно только новым согласием")
+    calls = ["DELETE /v2/posts/{id} — удалить запись поста; опубликованная не удаляется — тогда "
+             "POST /v2/posts/{id}/hide, скрыть (необратимо). Сбой этого шага отключение не отменяет"] * bool(post.get("id"))
+    if not st.get("accountId"):
+        calls.append("GET /v2/accounts?profileId=… — найти подключённый аккаунт (шаг 16.6 его не сохранил)")
+    calls += ["DELETE /v2/accounts/{id}?purge=true — отключить аккаунт с немедленным удалением: "
+              "вернуть подключение можно только новым согласием",
+              "локально: удалить файл состояния zernio_state.json в папке секретов (вызова нет)"]
     if not planned(a, "Шаг 16.11. Отзыв доступа:", calls):
         return
-    if not st.get("accountId"):
-        raise Stop("подключённого аккаунта в состоянии нет: вызывать нечего")
+    hide_account_name()
     if post.get("id"):
-        if hide:
-            _, ans = call("post_hide", "POST", f"/posts/{post['id']}/hide")
-            say("запись скрыта:", field(ans, "hidden"))
-        else:
+        try:
+            if post.get("status") == "published":  # known to be published: cannot be deleted, only hidden
+                raise Stop("")
             _, ans = call("post_delete", "DELETE", f"/posts/{post['id']}")
             say("запись удалена:", field(ans, "deleted"))
-    status, ans = call("account_disconnect", "DELETE", f"/accounts/{st['accountId']}", query="?purge=true")
-    say(f"отключение: ответ {status}, задание «{field(ans, 'status')}», purged: {field(ans, 'result', 'purged')}")
-    state_path().unlink()
+        except Stop:
+            try:
+                _, ans = call("post_hide", "POST", f"/posts/{post['id']}/hide")
+                say("запись скрыта:", field(ans, "hidden"))
+            except Stop as e:
+                say("Запись поста не удалена и не скрыта —", e, "Отключение аккаунта всё равно выполняется.")
+    ids = [st["accountId"]] if st.get("accountId") else [need_id(x, "аккаунт") for x in profile_accounts(st)]
+    if not ids:
+        say("У профиля пробы подключённых аккаунтов нет: отключать нечего.")
+    for account_id in ids:
+        status, ans = call("account_disconnect", "DELETE", f"/accounts/{account_id}", query="?purge=true")
+        say(f"отключение: ответ {status}, задание «{field(ans, 'status')}», purged: {field(ans, 'result', 'purged')}")
+    state_path().unlink(missing_ok=True)
     say("Файл состояния удалён. Дальше пользователь: отозвать доступ приложения в настройках TikTok, удалить "
         "черновики, отозвать ключ в кабинете и удалить zernio.json (шаг 16.11). Профиль пробы остаётся у сервиса.")
 

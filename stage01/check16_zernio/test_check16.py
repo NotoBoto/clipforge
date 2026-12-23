@@ -32,7 +32,7 @@ replies = {}  # (method, path without the query) -> (status, answer) or an excep
 
 def transport(method, url, headers, data, timeout=None):
     sent.append((method, url, dict(headers), data))
-    reply = replies.get((method, url.split("?")[0].removeprefix(run.API)), (200, {}))
+    reply = replies.get((method, url.split("?")[0].removeprefix(run.API)), (200, {"id": "some_id_1"}))
     if isinstance(reply, Exception):
         raise reply
     return reply[0], {"X-RateLimit-Remaining": "59", "Server": "x"}, json.dumps(reply[1]).encode()
@@ -115,7 +115,7 @@ assert "адрес не из двух" in refused(lambda b: None, path="/profile
 assert "draft не равен true" in refused(lambda b: options(b).pop("draft"), path="/posts/validations",
                                         headers={})  # «тело проверки без флага черновика»
 for method, path in (("GET", "/posts"), ("PUT", "/posts/abc"), ("POST", "/posts/abc/platform-deletions"),
-                     ("PATCH", "/profiles/abc"), ("GET", "/../v1/posts")):
+                     ("PATCH", "/profiles/abc"), ("GET", "/../v1/posts"), ("POST", "/connections")):
     try:
         run.call("t", method, path)
         raise AssertionError("not refused")
@@ -134,65 +134,123 @@ assert "публичный адрес" in run.answer_refusals({"platforms": [{**
 assert "нет признака черновика" in run.answer_refusals({"platforms": [{**leg, "platformOptions": {}}]})[0]
 assert "нет признака черновика" in run.answer_refusals({"platforms": [{**leg, "platformOptions": {"draft": "true"}}]})[0]
 assert run.answer_refusals({}) and run.answer_refusals({"platforms": []}) and run.answer_refusals(None)
+assert "нет признака черновика" in run.answer_refusals({"platforms": ["published"]})[0]  # a leg that is not an object
 assert any("tiktok.com" in r for r in run.answer_refusals({"platforms": [leg], "x": "https://www.tiktok.com/@a/video/1"}))
+
+# ── API v1: one call only ────────────────────────────────────────────────────
+V1_LINK = run.API_V1 + "/connect/tiktok"
+run.check_call("GET", "/connect/tiktok", None, {}, "?profileId=p1&scopes=posting", run.API_V1)
+for method, path, body, query in (
+        ("GET", "/connect/tiktok", None, "?profileId=p1"),  # «без scopes=posting — отказ»
+        ("GET", "/connect/tiktok", None, "?profileId=p1&scopes=posting,messaging"),
+        ("GET", "/connect/tiktok", None, "?profileId=p1&scopes=posting&scopes=analytics"),
+        ("GET", "/connect/tiktok", None, "?profileId=p1&scopes="),
+        ("GET", "/connect/tiktok", None, "?profileId=p1&scopes=posting&headless=true"),
+        ("GET", "/connect/instagram", None, "?profileId=p1&scopes=posting"),  # «любой другой адрес v1 — отказ»
+        ("GET", "/accounts", None, ""), ("GET", "/posts/abc", None, ""), ("GET", "/profiles", None, ""),
+        ("POST", "/connect/tiktok", None, "?profileId=p1&scopes=posting"),
+        ("POST", "/posts", GOOD, ""), ("POST", "/posts", {"tiktokSettings": {"draft": True}}, ""),
+        ("POST", "/media/presign", {"filename": "a"}, "")):
+    try:
+        run.call("t", method, path, body, HEAD, query, run.API_V1)
+        raise AssertionError("not refused: " + path + query)
+    except run.Stop as e:
+        assert "по v1 разрешён один вызов" in str(e) or "scopes не равен posting" in str(e)
+try:
+    run.call("t", "GET", "/connect/tiktok", None, {}, "?profileId=p1&scopes=posting", "https://example.invalid/api/v1")
+    raise AssertionError("another host was not refused")
+except run.Stop:
+    pass
+assert sent == []
+
+# ── what is hidden ───────────────────────────────────────────────────────────
+dirty = {"open_id": "o-1", "union_id": "u-1", "publish_id": "p-1", "email": "a@b.invalid", "accountIds": ["a-1"],
+         "displayName": "D N", "display_name": "D N", "avatar_url": "x", "createdBy": "c-1", "id": "i-1",
+         "valid": True, "hidden": True, "status": "published", "platformPostUrl": None, "nested": [{"userId": "n-1"}]}
+assert run.clean(dirty) == {**{k: "<скрыто>" for k in dirty}, "valid": True, "hidden": True, "status": "published",
+                            "platformPostUrl": None, "nested": [{"userId": "<скрыто>"}]}
 
 # ── commands: nothing without --confirm ──────────────────────────────────────
 for cmd in ("connect", "check", "send", "read", "repeat", "revoke"):
     code, out = cli(cmd)
     assert code == 0 and "ничего не отправлено" in out and sent == [], cmd
-code, out = cli("connect", "--confirm")  # 16.1: no documented way to narrow the permissions -> no call at all
-assert code == 1 and "вызовов не было" in out and sent == []
 
-# ── 16.5 and 16.6 with a scopes field the user would have chosen ─────────────
-run.CONNECT_SCOPES_FIELD = {"scopes": ["posting"]}
+# ── 16.5: the profile, then the login link by the one v1 call ────────────────
 LINK = "https://login.invalid/auth?state=" + uuid.uuid4().hex
+state_file = run.state_path()
+replies[("POST", "/profiles")] = (201, {"name": "probe", "effectiveContentRetention": "none"})
+code, out = cli("connect", "--confirm")  # an answer without an id: nothing is saved, no second profile later
+assert code == 1 and "нет идентификатора" in out and len(sent) == 1 and not state_file.exists()
+sent.clear()
 replies[("POST", "/profiles")] = (201, {"id": "prof_778899", "name": "probe", "effectiveContentRetention": "none"})
-replies[("POST", "/connections")] = (201, {"id": "conn_445566", "status": "awaiting_authorization", "authUrl": LINK})
+replies[("GET", run.API_V1 + "/connect/tiktok")] = (200, {"authUrl": LINK, "state": "st_" + uuid.uuid4().hex})
 code, out = cli("connect", "--confirm")
 assert code == 0, out
-assert [s[1] for s in sent] == [run.API + "/profiles", run.API + "/connections"]
-assert json.loads(sent[0][3])["contentRetention"] == "none"
-conn = json.loads(sent[1][3])
-assert conn["platform"] == "tiktok" and conn["scopes"] == ["posting"] and conn["expectedUsername"] == NAME
+assert [(s[0], s[1]) for s in sent] == [("POST", run.API + "/profiles"),
+                                        ("GET", V1_LINK + "?profileId=prof_778899&scopes=posting")]  # exactly this address
+assert json.loads(sent[0][3]) == {"name": json.loads(sent[0][3])["name"], "contentRetention": "none"}
+assert sent[1][3] is None and sent[1][2]["Authorization"] == "Bearer " + KEY and NAME not in sent[1][1]
 assert opened == [[sys.executable, "--inprivate", LINK]]
+assert LINK not in out and "login.invalid" not in out and LINK not in on_disk()  # the link is not printed or stored
+assert "prof_778899" not in out and "prof_778899" not in on_disk()
 run.BROWSERS = []
 n = len(sent)
 code, out = cli("connect", "--confirm")  # no private window: the link is neither opened nor printed
 assert code == 1 and "не найден браузер" in out and LINK not in out and len(opened) == 1
-assert [s[1] for s in sent[n:]] == [run.API + "/connections"]  # the profile is not created twice
-assert LINK not in out and "login.invalid" not in out and LINK not in on_disk()  # the link is not printed or stored
+assert [s[1].split("?")[0] for s in sent[n:]] == [V1_LINK]  # the profile is not created twice
+replies[("GET", run.API_V1 + "/connect/tiktok")] = (302, {})
+code, out = cli("connect", "--confirm")  # a redirect is not a success
+assert code == 1 and "ответ 302" in out and len(opened) == 1
+replies[("GET", run.API_V1 + "/connect/tiktok")] = (200, {"authUrl": LINK})
 
 replies[("POST", "/profiles")] = (201, {"id": "prof_000001", "effectiveContentRetention": "standard"})
-state_file = run.state_path()
 saved = state_file.read_text(encoding="utf-8")
 state_file.unlink()
 n = len(sent)
-code, out = cli("connect", "--confirm")  # condition 7: the mode did not switch on -> stop before the connection
+code, out = cli("connect", "--confirm")  # condition 7: the mode did not switch on -> stop before the link
 assert code == 1 and "не включился" in out and len(sent) == n + 1
 state_file.write_text(saved, encoding="utf-8")
 
-replies[("GET", "/connections/conn_445566")] = (200, {"id": "conn_445566", "status": "connected", "accountIds": ["acc_112233"]})
-account = {"id": "acc_112233", "platform": "tiktok", "username": NAME.upper(), "displayName": "Some Name",
-           "requestedScopeAreas": ["posting"], "profileUrl": "https://www.tiktok.com/@" + NAME}
-replies[("GET", "/accounts/acc_112233")] = (200, account)
+# ── 16.6 ─────────────────────────────────────────────────────────────────────
+GRANTED = ["user.info.basic", "video.upload", "video.publish", "video.list"]
+account = {"id": "acc_112233", "platform": "tiktok", "status": "connected", "username": NAME.upper(),
+           "displayName": "Some Name", "requestedScopeAreas": ["posting"], "permissions": GRANTED,
+           "profileUrl": "https://www.tiktok.com/@" + NAME}
+replies[("GET", "/accounts")] = (200, {"data": [account], "pagination": {"nextCursor": None}})
 replies[("GET", "/accounts/acc_112233/publishing-limits")] = (200, {"platform": "tiktok", "creator": {"nickname": "Nick Name"},
                                                                      "privacyLevels": [{"value": "SELF_ONLY"}]})
 n = len(sent)
 code, out = cli("check", "--confirm")
-assert code == 0 and "аккаунт: совпал" in out and len(sent) == n + 3, out
-for secret in (NAME, NAME.upper(), "acc_112233", "conn_445566", "prof_778899", "Some Name", "Nick Name", KEY):
+assert code == 0 and "аккаунт: совпал" in out and "video.publish" in out and len(sent) == n + 2, out
+assert sent[n][1] == run.API + "/accounts?profileId=prof_778899&include=permissions"
+for secret in (NAME, NAME.upper(), "acc_112233", "prof_778899", "Some Name", "Nick Name", KEY):
     assert secret not in out and secret not in on_disk(), secret
 assert "tiktok.com" not in on_disk() and "X-RateLimit" not in on_disk() and '"x-ratelimit-remaining": "59"' in on_disk()
 
-replies[("GET", "/accounts/acc_112233")] = (200, {**account, "username": "another_one"})
+
+def check_stops(change: dict, text: str) -> str:
+    """`check` on the account after `change` stops with `text` and does not keep the account for `send`."""
+    st = json.loads(state_file.read_text(encoding="utf-8"))
+    st.pop("accountId", None)
+    run.write_json(state_file, st)
+    replies[("GET", "/accounts")] = (200, {"data": [{**account, **change}]})
+    code, out = cli("check", "--confirm")
+    assert code == 1 and text in out and "accountId" not in state_file.read_text(encoding="utf-8"), out
+    return out
+
+
+assert "another_one" not in check_stops({"username": "another_one"}, "аккаунт: не совпал")
+check_stops({"requestedScopeAreas": None}, "не только «публикация»")  # null = every area was asked for
+check_stops({"requestedScopeAreas": ["posting", "messaging"]}, "не только «публикация»")
+check_stops({"permissions": GRANTED + ["message.list.send"]}, "шире «публикации»: message.list.send")
+check_stops({"status": "disconnected"}, "не в состоянии connected")
+replies[("GET", "/accounts")] = (200, {"data": [account, {**account, "id": "acc_999999"}]})
 code, out = cli("check", "--confirm")
-assert code == 1 and "аккаунт: не совпал" in out and "another_one" not in out
-replies[("GET", "/accounts/acc_112233")] = (200, {**account, "requestedScopeAreas": None})  # null = every area
-assert cli("check", "--confirm")[0] == 1
-replies[("GET", "/accounts/acc_112233")] = (200, account)
+assert code == 1 and "нужен ровно один" in out
+replies[("GET", "/accounts")] = (200, {"data": [{k: v for k, v in account.items() if k != "permissions"}]})
 replies[("GET", "/accounts/acc_112233/publishing-limits")] = (200, {"privacyLevels": [{"value": "PUBLIC_TO_EVERYONE"}]})
-code, out = cli("check", "--confirm")
-assert code == 1 and "SELF_ONLY среди уровней видимости нет" in out
+code, out = cli("check", "--confirm")  # the service shows no granted permissions: said, not a stop
+assert code == 1 and "ответ не показывает" in out and "SELF_ONLY среди уровней видимости нет" in out
 
 # ── 16.7: timeout and 5xx never cause a second POST ──────────────────────────
 MEDIA = "https://media.invalid/files/" + uuid.uuid4().hex + ".mp4"
@@ -205,7 +263,7 @@ assert code == 1 and "--account-private-confirmed" in out and not any("/media" i
 
 
 def fresh_state():
-    run.write_json(state_file, {"profileId": "prof_778899", "connectionId": "conn_445566", "accountId": "acc_112233"})
+    run.write_json(state_file, {"profileId": "prof_778899", "accountId": "acc_112233"})
 
 
 for failure in (TimeoutError("timed out at " + run.API + " with Bearer " + KEY), ConnectionResetError("reset"),
@@ -271,14 +329,62 @@ replies[("GET", "/posts/post_334455")] = (200, {**created, "platforms": [{**crea
 code, out = cli("read", "--confirm")
 assert code == 1 and "публичный адрес" in out and PUBLIC not in out and PUBLIC not in on_disk()
 
+# ── 16.11: the disconnect does not depend on the post step ───────────────────
+GONE = (202, {"id": "job_1", "status": "queued", "result": {"purged": True}})
+REFUSED = (400, {"error": {"code": "invalid_resource_state", "message": "published"}})
+replies[("DELETE", "/accounts/acc_112233")] = GONE
+
+
+def revoke(state: dict, expect: list) -> str:
+    run.write_json(state_file, state)
+    n = len(sent)
+    code, out = cli("revoke", "--confirm")
+    assert [(s[0], s[1].removeprefix(run.API)) for s in sent[n:]] == expect, (out, sent[n:])
+    assert sent[-1][2].get("Idempotency-Key") and "acc_112233" not in out and NAME not in out
+    return out
+
+
+BASE = {"profileId": "prof_778899", "accountId": "acc_112233"}
+DISCONNECT = ("DELETE", "/accounts/acc_112233?purge=true")
+out = cli("revoke")[1]
+assert "zernio_state.json" in out  # the deletion of the local file is named in the list of the step
+# the stored status is old ("processing"), the record has become published: delete is refused -> hide -> disconnect
+replies[("DELETE", "/posts/post_334455")] = REFUSED
 replies[("POST", "/posts/post_334455/hide")] = (200, {"id": "post_334455", "hidden": True})
-replies[("DELETE", "/accounts/acc_112233")] = (202, {"id": "job_1", "status": "queued", "result": {"purged": True}})
-n = len(sent)
-code, out = cli("revoke", "--confirm")
-assert code == 0 and not state_file.exists(), out
-assert [(s[0], s[1]) for s in sent[n:]] == [("POST", run.API + "/posts/post_334455/hide"),
-                                           ("DELETE", run.API + "/accounts/acc_112233?purge=true")]
-assert sent[-1][2].get("Idempotency-Key")
+out = revoke({**BASE, "post": {"id": "post_334455", "status": "processing", "sent": True}},
+             [("DELETE", "/posts/post_334455"), ("POST", "/posts/post_334455/hide"), DISCONNECT])
+assert "запись скрыта: True" in out and not state_file.exists()
+# both post calls fail: the account is disconnected all the same
+replies[("POST", "/posts/post_334455/hide")] = TimeoutError("t")
+out = revoke({**BASE, "post": {"id": "post_334455", "status": "processing", "sent": True}},
+             [("DELETE", "/posts/post_334455"), ("POST", "/posts/post_334455/hide"), DISCONNECT])
+assert "не удалена и не скрыта" in out and "отключение: ответ 202" in out and not state_file.exists()
+replies[("POST", "/posts/post_334455/hide")] = (200, {"id": "post_334455", "hidden": True})
+revoke({**BASE, "post": {"id": "post_334455", "status": "published", "sent": True}},
+       [("POST", "/posts/post_334455/hide"), DISCONNECT])
+replies[("DELETE", "/posts/post_334455")] = (200, {"id": "post_334455", "deleted": True})
+revoke({**BASE, "post": {"id": "post_334455", "status": "failed", "sent": True}},
+       [("DELETE", "/posts/post_334455"), DISCONNECT])
+# the user consented, `check` never ran: the account is found through the profile and disconnected
+replies[("GET", "/accounts")] = (200, {"data": [account]})
+out = revoke({"profileId": "prof_778899"}, [("GET", "/accounts?profileId=prof_778899&include=permissions"), DISCONNECT])
+assert not state_file.exists()
+# the disconnect itself failed: the state stays for a rerun
+replies[("DELETE", "/accounts/acc_112233")] = (503, {"error": {"code": "temporarily_unavailable", "message": "x"}})
+revoke(BASE, [DISCONNECT])
+assert state_file.exists()
+replies[("DELETE", "/accounts/acc_112233")] = GONE
+
+# ── the account name is hidden in every command, however short ───────────────
+run.labels = lambda: {run.ACCOUNT_LABEL: "@zq"}
+replies[("GET", "/posts/post_334455")] = (404, {"error": {"code": "post_not_found", "message": "no post of zq here"}})
+run.write_json(state_file, {**BASE, "post": {"id": "post_334455", "sent": True}})
+code, out = cli("read", "--confirm")
+assert code == 1 and "post_not_found" in out and "zq" not in out, out
+run.labels = lambda: {}
+code, out = cli("read", "--confirm")
+assert code == 1 and "labels.json" in out
+run.labels = lambda: {run.ACCOUNT_LABEL: "@" + NAME}
 
 # ── the key and the traceback ────────────────────────────────────────────────
 replies[("GET", "/posts/post_334455")] = RuntimeError("boom " + KEY + " " + LINK)
