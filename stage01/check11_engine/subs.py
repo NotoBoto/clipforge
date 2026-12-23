@@ -13,11 +13,12 @@
 Every clip is rendered twice: from the material and from a black copy of it. The black one shows only the
 subtitles, so their place in the frame is measured the same way for every way (ffmpeg bbox).
 Processor only, software encoding, 30 frames a second, below normal priority. A clip that exists is not
-rendered again: delete it to render anew.
+rendered again: delete it to render anew. After a new `material` delete the clips and work/autoclip_*.
 Needs numpy and fontTools: use the python of the OpenShorts environment, as checks 9 and 10 do.
 """
 import itertools
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -200,11 +201,12 @@ def burn(way, seg, ass_name):
     for src, out in ((MATERIAL, OUT / f"{way}_{seg}.mp4"), (BLACK, WORK / f"black_{way}_{seg}.mp4")):
         if out.exists():
             continue
-        t0 = time.perf_counter()
+        t0, part = time.perf_counter(), WORK / f"part_{out.name}"  # a killed run leaves no half clip under the final name
         run(["ffmpeg", "-v", "error", "-y", "-ss", k * SEG_LEN, "-t", SEG_LEN, "-i", src, "-filter_complex", graph,
-             "-map", "[vs]", "-map", "0:a", *CODEC, out], cwd=WORK, check=True)
+             "-map", "[vs]", "-map", "0:a", *CODEC, part], cwd=WORK, check=True)
         if src == MATERIAL:
             save("times.json", {**load("times.json"), out.name: round(time.perf_counter() - t0, 1)})
+        os.replace(part, out)
         print(out.name, flush=True)
 
 
@@ -294,10 +296,11 @@ def autoclip():
             else:
                 save("autoclip_job.json", {"project": projects[kind], "plan": plan, "cues": phrases})
                 answer, seconds = call([TOOLS / "autoclip-venv" / "Scripts" / "python.exe", "-c", AUTOCLIP_WORDS, WORK / "autoclip_job.json"])
-            for m, output in zip(made, answer["outputs"]):
-                shutil.copyfile(output["video_path"], m)
             if kind == "clip":
                 save("times.json", {**load("times.json"), f"{way}_all": seconds})
+            for m, output in zip(made, answer["outputs"]):
+                shutil.copyfile(output["video_path"], WORK / f"part_{m.name}")
+                os.replace(WORK / f"part_{m.name}", m)
             print(way, kind, seconds, flush=True)
 
 
@@ -324,7 +327,11 @@ def ass_stats(text):
     Events one after another with the same words are one line: they differ only in the highlighted word."""
     fields = text[text.index("[Events]"):].split("\n")[1].count(",")
     bodies = [e.split(",", fields)[fields] for e in re.findall(r"^Dialogue: (.*)$", text, re.M)]
-    lines = [(plain, list(group)) for plain, group in itertools.groupby(bodies, key=lambda b: re.sub(r"\{[^}]*\}", "", b))]
+    lines = []
+    for plain, group in itertools.groupby(bodies, key=lambda b: re.sub(r"\{[^}]*\}", "", b)):
+        group = list(group)
+        # a line of one word has one event: the same word said again is a new line
+        lines += [(plain, [b]) for b in group] if len(plain.split()) == 1 else [(plain, group)]
     return {"lines": len(lines), "one_word_lines": sum(len(plain.split()) == 1 for plain, _ in lines),
             "narrowed_words": sum(any(re.search(r"\\fscx(\d+)\\fscy\1\}", b) for b in group) for _, group in lines)}
 
@@ -374,6 +381,8 @@ def _selfcheck():
     crossing = own_ass([{"s": 0.0, "e": 1.0, "w": "а" * 10}, {"s": 0.9, "e": 1.5, "w": "б" * 10}], width)  # two lines, the words overlap
     assert "0:00:00.00,0:00:00.90,W," in crossing and "0:00:00.90,0:00:01.50,W," in crossing, crossing
     assert ass_stats(text) == {"lines": 3, "one_word_lines": 2, "narrowed_words": 1}
+    again = own_ass([{"s": 0.0, "e": 0.4, "w": "да"}, {"s": 2.0, "e": 2.4, "w": "да"}], width)  # the same word after a pause
+    assert ass_stats(again)["lines"] == 2
 
     plan = [{"start": 0, "end": 38.9, "label": "face"}, {"start": 38.9, "end": 60, "label": "screen_cam"}, {"start": 60, "end": 90, "label": "face"}]
     p = clip_pieces(plan, 1)
