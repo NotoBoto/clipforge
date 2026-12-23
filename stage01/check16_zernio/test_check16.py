@@ -244,6 +244,8 @@ check_stops({"requestedScopeAreas": None}, "не только «публикац
 check_stops({"requestedScopeAreas": ["posting", "messaging"]}, "не только «публикация»")
 check_stops({"permissions": GRANTED + ["message.list.send"]}, "шире «публикации»: message.list.send")
 check_stops({"status": "disconnected"}, "не в состоянии connected")
+for shape in ([{"name": "video.upload"}], "video.upload,video.publish", {"video.upload": True}, [1], 0):
+    check_stops({"permissions": shape}, "не списком строк")  # a shape nobody can compare is a stop, not a remark
 replies[("GET", "/accounts")] = (200, {"data": [account, {**account, "id": "acc_999999"}]})
 code, out = cli("check", "--confirm")
 assert code == 1 and "нужен ровно один" in out

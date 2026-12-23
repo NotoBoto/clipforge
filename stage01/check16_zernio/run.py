@@ -420,13 +420,16 @@ def cmd_check(a) -> None:
     if field(acc, "requestedScopeAreas") != ["posting"]:
         raise Stop("запрошенные области прав — не только «публикация» — остановка; дальше только шаг 16.11")
     granted = field(acc, "permissions")
-    if isinstance(granted, list):
-        extra = sorted(str(x) for x in granted if x not in PERMISSIONS)
+    if granted is None:
+        say("Выданные права ответ не показывает: сверены только запрошенные области.")
+    elif not isinstance(granted, list) or not all(isinstance(x, str) for x in granted):
+        raise Stop("выданные права пришли не списком строк — сверить их с «публикацией» нечем: остановка и "
+                   "вопрос пользователю; дальше только шаг 16.11")
+    else:
+        extra = sorted(x for x in granted if x not in PERMISSIONS)
         say("выданные права:", ", ".join(map(str, granted)))
         if extra:
             raise Stop("выданы права шире «публикации»: " + ", ".join(extra) + " — остановка; дальше только шаг 16.11")
-    else:
-        say("Выданные права ответ не показывает: сверены только запрошенные области.")
     st["accountId"] = need_id(acc, "аккаунт")
     save_state(st)
     _, lim = call("publishing_limits", "GET", f"/accounts/{st['accountId']}/publishing-limits", query="?mediaType=video")
