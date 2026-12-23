@@ -161,6 +161,8 @@ def read_words(src: Path, limit: int = 0, marked=None) -> list[dict]:
     words = [w for g in segs for w in g["words"] if not limit or w["e"] <= limit]
     rows = [json.loads(x) for x in Path(marked).read_text(encoding="utf-8").splitlines() if x.strip()] if marked else []
     spans = sorted((r["s"], r["e"]) for r in rows if r["speaker"] == "donation")
+    # shortcut: by time, so a zero-length word of the streamer on the very border of a donation line gets the
+    # mark too (0-13 words a recording); if that matters - take the words in the order of the probe's lines
     for w in words:
         k = bisect.bisect_right(spans, (w["s"] + 0.01, float("inf"))) - 1
         if k >= 0 and w["e"] <= spans[k][1] + 0.01:
