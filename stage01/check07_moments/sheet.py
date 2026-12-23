@@ -96,6 +96,7 @@ def merge(runs: list[dict]) -> list[dict]:
 
 
 def build(a) -> None:
+    rules = swear_rules()  # the captions of the first pass are checked like the new ones
     sheet = []
     for rec in a.recs:
         folder = OUT / rec
@@ -116,6 +117,7 @@ def build(a) -> None:
                                 "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
                 part.replace(clip)
         sheet += items
+    drop_swearing(sheet, rules)
     SHEET.write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(sheet)} clips in the sheet")
 
@@ -376,6 +378,37 @@ def selftest_recaption() -> None:
         assert [c["lines"] for c in page_cards()] == [[["h", NO_CAPTION]], [["h", "new b0"], ["h", "new b1"]]]
     SHEET = real
     selftest_clean()
+    selftest_paths()
+
+
+def selftest_paths() -> None:
+    """build and recaption themselves check the words. Clips and replies are ready: no ffmpeg, no model."""
+    global OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
+    real = OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
+    clip = {"s": 0.0, "e": 30.0, "score": 90, "hook": "h", "reason": "r", "caption": "кряк"}
+    iid = hashlib.sha1("К1-З2|0.0|30.0".encode()).hexdigest()[:10]
+    with tempfile.TemporaryDirectory() as tmp:
+        OUT = Path(tmp)
+        SHEET, RATINGS, JOURNAL, COMPARE, WORDS = (OUT / n for n in ("sheet.json", "ratings.json", "j.jsonl", "c.md", "w.tsv"))
+        (OUT / "К1-З2" / "clips").mkdir(parents=True)
+        (OUT / "К1-З2" / "clips" / f"{iid}.mp4").touch()
+        (OUT / "К1-З2" / "A.json").write_text(json.dumps({"run": {"run": "A", "model": "m1"}, "clips": [clip]}), encoding="utf-8")
+        (OUT / "card.md").write_text("card", encoding="utf-8")
+        JOURNAL.write_text(json.dumps({"id": iid, "k": 0, "reply": '{"caption": "кряк два"}'}) + "\n", encoding="utf-8")
+        steps = ((build, argparse.Namespace(recs=["К1-З2"])),
+                 (recaption, argparse.Namespace(clean=False, card=str(OUT / "card.md"), port=run.PORT)))
+        for fn, args in steps:  # no word list: nothing is written
+            try:
+                fn(args)
+                raise AssertionError("no word list must be a refusal")
+            except SystemExit:
+                assert not COMPARE.exists() and (fn is build) == (not SHEET.exists())
+            WORDS.write_text("mat\tкряк\\w*\n", encoding="utf-8")
+            fn(args)
+            got = json.loads(SHEET.read_text(encoding="utf-8"))[0]["sources"][0]
+            assert got["caption"] == "" and got["caption_dirty"] in ("кряк", "кряк два"), got
+            WORDS.unlink()
+    OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS = real
 
 
 def selftest_clean() -> None:
