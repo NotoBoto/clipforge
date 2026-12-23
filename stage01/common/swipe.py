@@ -47,12 +47,14 @@ body{font:17px/1.35 system-ui;max-width:1000px;margin:0 auto;padding:8px 16px;ba
 #card{touch-action:none;user-select:none;cursor:grab;text-align:center}
 video{width:100%;max-height:52vh;background:#000;border-radius:10px;display:block}
 body.ask video{max-height:32vh}
-#seek{width:100%;margin:2px 0}
+#ctl{display:flex;gap:8px;align-items:center}
+#seek{flex:1;margin:2px 0}
+#speed{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:2px 6px}
 #lines{font-size:1.1em;margin:6px 0;text-align:left}
 #lines.big{font-size:1.5em;padding:6vh 0}
 #hint,.hint{color:#bbb;font-size:.85em;margin:4px 0}
 button{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:6px 12px;margin:3px;cursor:pointer}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #6cf}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #6cf}
 #verdict{display:flex;gap:8px}
 #verdict button{flex:1;font-size:1.3em;padding:14px}#verdict #back{flex:0 0 auto;font-size:1em}
 #left[aria-pressed=true]{background:#a33;border-color:#f88}#right[aria-pressed=true]{background:#283;border-color:#8f8}
@@ -69,13 +71,13 @@ kbd{font:inherit;color:#9cf;margin-right:4px}
 <div id="bar" role="status" aria-live="polite"></div>
 <main id="main">
 <div id="card"><video id="v" loop playsinline></video><div id="lines"></div></div>
-<input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка клипа">
+<div id="ctl"><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка клипа"><select id="speed" aria-label="Скорость клипа"></select></div>
 <p id="hint" hidden>Звук запускается только после нажатия: нажмите пробел или щёлкните по видео.</p>
 <div id="verdict"><button id="left" type="button"></button><button id="back" type="button">Назад (Backspace)</button><button id="right" type="button"></button></div>
 <div id="ask" hidden><div id="qs"></div>
 <details><summary>Другое (необязательно)</summary><input id="other" type="text" aria-label="Другое, одной строкой"></details>
 <button id="next" type="button">Дальше (Enter)</button>
-<p class="hint" id="keys">цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад</p></div>
+<p class="hint" id="keys">цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад · &gt; и &lt; (Shift + . и ,) — скорость клипа</p></div>
 </main>
 <section id="done" hidden><h1 id="donetext"></h1><button id="more" type="button"></button> <button id="back2" type="button">Назад (Backspace)</button></section>
 <p id="err" role="alert"></p>
@@ -84,7 +86,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const firstFree = (items, marks) => items.findIndex(i => !(i.id in marks));
 let form, items, marks, pos, m, step, free, busy = false;  // busy: an answer is on its way to the server
-const v = $('v'), other = $('other');
+const v = $('v'), other = $('other'), speed = $('speed'), SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+speed.innerHTML = SPEEDS.map(s => `<option value="${s}">×${String(s).replace('.', ',')}</option>`).join('');
+function setSpeed(s) {  // kept for the next clips and the next visit; the pitch of the sound stays (the browser's default)
+  speed.value = SPEEDS.includes(+s) ? +s : 1;
+  v.defaultPlaybackRate = v.playbackRate = +speed.value;  // the default one too: a new clip starts with it
+  try { localStorage.swipeSpeed = speed.value; } catch (e) {}
+}
+try { setSpeed(localStorage.swipeSpeed); } catch (e) { setSpeed(1); }
+speed.addEventListener('change', () => { setSpeed(speed.value); speed.blur(); });
 const groups = () => form.groups.filter(g => !('when' in g) || g.when === m.ok);
 const asking = () => !form.right || 'ok' in m;
 
@@ -109,7 +119,7 @@ function load(p) {
   other.blur();  // or the keys of the next card would go into the text field
   other.parentNode.open = !!m.other;
   $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
-  v.hidden = $('seek').hidden = !it.video;
+  v.hidden = $('ctl').hidden = !it.video;
   $('lines').className = it.video ? '' : 'big';
   $('lines').innerHTML = (it.lines || []).map(([b, t]) => `<div><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
   $('hint').hidden = true;
@@ -173,6 +183,12 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();  // a held key must not run through cards
   const k = e.key, go = k === 'Enter' || k === ' ';
+  if (e.target === speed) return;  // the open list of speeds takes its own keys
+  if (e.shiftKey && (e.code === 'Period' || e.code === 'Comma') && e.target !== other) {  // by the key, not the letter: any layout
+    const s = SPEEDS[SPEEDS.indexOf(+speed.value) + (e.code === 'Period' ? 1 : -1)];
+    if (s) setSpeed(s);
+    return e.preventDefault();
+  }
   if (e.target === other) { if (k === 'Enter') next(); return; }
   if (go && e.target.closest('button, summary')) return;  // a focused button does its own job
   if (k === 'Backspace') back();
