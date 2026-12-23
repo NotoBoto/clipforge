@@ -43,6 +43,7 @@ MIN_BLOCK = 4  # letters: shorter common pieces of the two texts are chance
 GAP = 4  # words of the speech between two common pieces of one reading
 MIN_LETTERS = 8  # common letters below which nothing is marked: a short word alone is chance
 MIN_SHARE, LONG = 0.5, 10  # marked when half of the alert text is found or one common piece is this long
+VOICE = ["голосовое", "сообщение"]  # what the alert shows instead of a text when the donor sent a recording
 PORT = 8715
 PROMPT = ("Это полоса из кадра стрима с оповещением о донате. Перепиши дословно: header — строка "
           "«имя - сумма RUB», text — весь текст сообщения под ней, без переносов строк. Текста нет — пустая строка. "
@@ -210,6 +211,7 @@ def scan(a) -> None:
             while len(buf := p.stdout.read(w * h * 3)) == w * h * 3:
                 res = cv2.matchTemplate(white(np.frombuffer(buf, np.uint8).reshape(h, w, 3)), tpl, cv2.TM_CCOEFF_NORMED)
                 scores.append(round(float(np.nan_to_num(res).max()), 3))
+            assert p.wait() == 0, f"ffmpeg failed on {rec}: a part of a recording is not a scan"
         assert scores, f"no frames read from {rec}"
         write_json(dst, {"rec": rec, "step": STEP, "sec": round(time.time() - t, 1), "scores": scores})
         print(rec, len(scores), "frames", f"{time.time() - t:.0f} s", len(alerts(scores)), "alerts", flush=True)
@@ -224,7 +226,7 @@ def crop_file(rec: str, al: dict) -> Path:
 
 
 def read(a) -> None:
-    """One crop per alert (its middle frame), then the frame model copies the text. Journaled by crop."""
+    """One crop per alert (its last key frame but one), then the frame model copies the text. Journaled by crop."""
     from check13_safety import run as safety
     safety.OUT, safety.PORT = OUT, PORT  # its server and journal helpers write where the module's OUT points
     x, y, w, h = TEXT
@@ -236,8 +238,10 @@ def read(a) -> None:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 # the last key frame of the alert but one: the text is fully shown by then
                 at = max(al["s"], al["e"] - 2 * STEP)
+                tmp = dst.with_suffix(".tmp.jpg")  # a crop cut short by a crash must not pass for a finished one
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(rec_path(rec)),
-                                "-frames:v", "1", "-vf", f"crop={w}:{h}:{x}:{y}", "-q:v", "2", str(dst)], check=True)
+                                "-frames:v", "1", "-vf", f"crop={w}:{h}:{x}:{y}", "-q:v", "2", str(tmp)], check=True)
+                tmp.replace(dst)
             todo.append((f"{rec}:{dst.stem}", dst))
     path, done = safety.journal("read", PROMPT, SCHEMA, TEXT, safety.FILES[safety.VLM].name)
 
@@ -249,7 +253,8 @@ def read(a) -> None:
     if any(k not in done for k, _ in todo):
         with safety.server(safety.VLM, vision=True):
             safety.run_calls(path, done, [(k, lambda p=p: ask(p)) for k, p in todo])
-    print("read: done,", len(todo), "alerts,", f"{sum(done[k]['sec'] for k, _ in todo):.0f} s of model calls", flush=True)
+    print("read: done,", len(todo), "alerts,", f"{sum(done[k]['sec'] for k, _ in todo):.0f} s of model calls,",
+          sum(done[k]["reply"] is None for k, _ in todo), "answers not parsed (such an alert marks nothing)", flush=True)
 
 
 def texts() -> dict:
@@ -277,7 +282,9 @@ def mark(a) -> None:
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         write_json(OUT / f"alerts_{rec}.json", found)
         with_text = [al for al in found if tokens(al["text"])]
-        print(rec, f"alerts {len(found)}, with text {len(with_text)}, read out and found "
+        voice = sum(tokens(al["text"]) == VOICE for al in found)
+        print(rec, f"alerts {len(found)} ({sum(al['e'] - al['s'] > 12 for al in found)} longer than 12 s), with text "
+              f"{len(with_text)}, voice messages {voice}, read out and found "
               f"{sum(al['words'] is not None for al in found)}; donation words {sum(flags)} of {len(words)} "
               f"({sum(flags) / len(words):.1%}); lines {sum(r['speaker'] == 'donation' for r in rows)} of {len(rows)}; "
               f"{time.time() - t:.1f} s")
@@ -289,6 +296,9 @@ def check(_a) -> None:
     control, journal = read_json(OUT / "control.json"), texts()
     by_rec = {rec: marked(rec, journal) for rec in {c["rec"] for c in control}}
     truth = [c["truth"] for c in control]
+    assert set(truth) <= {"donation", "streamer"}, set(truth)
+    for c in control:  # a line without words would count as "not marked" and flatter the result
+        assert share(by_rec[c["rec"]][0], by_rec[c["rec"]][2], c["s"], c["e"]) is not None, c
     for name, flags_of in (("text match", lambda w, f, fl: fl), ("alert on screen", lambda w, f, fl: window_words(w, f))):
         flags = {rec: flags_of(*m) for rec, m in by_rec.items()}
         guess = [(share(by_rec[c["rec"]][0], flags[c["rec"]], c["s"], c["e"]) or 0) > 0.5 for c in control]
