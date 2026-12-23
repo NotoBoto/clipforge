@@ -7,7 +7,9 @@
                                          model picked (the page does not name it)
   python sheet.py recaption [--card F]   new captions for every clip of the sheet, each by the model that
                                          picked the clip, with the channel card (a file outside the
-                                         repository); moments and borders stay; a rerun continues
+                                         repository); moments and borders stay; a rerun continues; a caption
+                                         with swearing (the word list of check 13) becomes empty
+  python sheet.py recaption --clean      the same word check over the captions already in the sheet, no model
   python sheet.py selftest
 
 Clips of different runs with the same borders (2 s each side) are one item; run, model and score
@@ -35,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import swipe  # noqa: E402
 from common.paths import DATA  # noqa: E402
 import run  # noqa: E402
+from check13_safety.run import OUT as SAFETY, load_words, word_hits  # noqa: E402
 from run import MODELS, OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
@@ -58,6 +61,8 @@ NO_CAPTION = "без подписи («подходит» — она и не н�
 CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to the model
 JOURNAL = OUT / "recaption.calls.jsonl"
 COMPARE = DATA / "check08" / "captions_compare.md"
+WORDS = SAFETY / "dict" / "words.tsv"  # outside the repository, as for check 13
+SWEAR = ("mat", "rude", "slur")  # not "pii": the question here is only swearing
 RECAP = """Ты озаглавливаешь короткий вертикальный клип из записи стрима.
 Тебе дают карточку канала (кто стример, что на стримах, словарик, какой должна быть подпись) и \
 расшифровку речи клипа. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах.
@@ -91,6 +96,7 @@ def merge(runs: list[dict]) -> list[dict]:
 
 
 def build(a) -> None:
+    rules = swear_rules()  # the captions of the first pass are checked like the new ones
     sheet = []
     for rec in a.recs:
         folder = OUT / rec
@@ -111,6 +117,7 @@ def build(a) -> None:
                                 "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
                 part.replace(clip)
         sheet += items
+    drop_swearing(sheet, rules)
     SHEET.write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(sheet)} clips in the sheet")
 
@@ -228,6 +235,47 @@ def recap_compare(sheet: list[dict], marks: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def swear_rules() -> list:
+    """No list - no captions: the check must never pass by being absent."""
+    rules = [r for r in load_words(WORDS) if r[0] in SWEAR] if WORDS.exists() else []
+    if not rules:
+        sys.exit(f"no swearing word list at {WORDS}: captions are not written or accepted without this check")
+    return rules
+
+
+def drop_swearing(sheet: list[dict], rules: list) -> list[tuple[str, str]]:
+    """A caption with a word of the list becomes empty, its text stays in "caption_dirty" -> [(clip, text)]."""
+    dropped = []
+    for i in sheet:
+        of = [x["id"] for x in sheet if x["rec"] == i["rec"]]
+        for s in i["sources"]:
+            if word_hits(s["caption"], rules):
+                s["caption_dirty"], s["caption"] = s["caption"], ""
+                dropped.append((f"{i['rec']}, {of.index(i['id']) + 1} из {len(of)}", s["caption_dirty"]))
+    return dropped
+
+
+def clean() -> None:
+    """The word check over a finished sheet; ratings.json is not touched."""
+    rules = swear_rules()
+    sheet = json.loads(SHEET.read_text(encoding="utf-8"))
+    dropped = drop_swearing(sheet, rules)
+    if dropped:
+        before = SHEET.with_name(SHEET.stem + ".before_clean.json")
+        if not before.exists():
+            shutil.copy2(SHEET, before)
+        if COMPARE.exists():  # only the new caption, the last cell of a row: the answers there stay as written
+            table = COMPARE.read_text(encoding="utf-8")
+            for _, text in dropped:
+                table = table.replace(f"| {text} |\n", "| без подписи |\n")
+            COMPARE.write_text(table, encoding="utf-8")
+        swipe.write_json(SHEET, sheet)  # last: a crash before it is mended by a rerun
+    src = [s for i in sheet for s in i["sources"]]
+    print(f"{len(src)} captions, {len(dropped)} with swearing made empty: {[clip for clip, _ in dropped]}")
+    for key in ("hook", "reason", "caption_old"):  # reported only, not changed
+        print(f"  {key}: {sum(bool(word_hits(s.get(key, ''), rules)) for s in src)} with swearing")
+
+
 def clip_text(rec: str, s: float, e: float, cache: dict = {}) -> str:
     if rec not in cache:
         src = run.transcript(rec, None).read_text(encoding="utf-8")
@@ -243,6 +291,9 @@ def recap_user(card: str, i: dict) -> str:
 
 
 def recaption(a) -> None:
+    if a.clean:
+        return clean()
+    rules = swear_rules()  # before the models: without the list nothing is started
     sheet = json.loads(SHEET.read_text(encoding="utf-8"))
     if any("caption_old" in s for i in sheet for s in i["sources"]):
         sys.exit("the sheet has the new captions already")
@@ -288,11 +339,12 @@ def recaption(a) -> None:
         time.sleep(0.5)
     shutil.copy2(SHEET, before(SHEET))
     recap_sheet(sheet, rows)
+    dropped = drop_swearing(sheet, rules)
     COMPARE.write_text(recap_compare(sheet, marks), encoding="utf-8")
     swipe.write_json(SHEET, sheet)  # the last step: a crash anywhere before it is mended by a rerun
     caps = [s["caption"] for i in sheet for s in i["sources"]]
     bad = sum(run.parse_json(r["reply"]) is None for r in rows)  # such a reply gives an empty caption
-    print(f"{len(caps)} captions, {caps.count('')} empty, {bad} replies not parsed; rated clips: {COMPARE}")
+    print(f"{len(caps)} captions, {caps.count('')} empty, {bad} replies not parsed, {len(dropped)} made empty for swearing; rated clips: {COMPARE}")
 
 
 def selftest_recaption() -> None:
@@ -325,6 +377,67 @@ def selftest_recaption() -> None:
         SHEET.write_text(json.dumps(sheet), encoding="utf-8")
         assert [c["lines"] for c in page_cards()] == [[["h", NO_CAPTION]], [["h", "new b0"], ["h", "new b1"]]]
     SHEET = real
+    selftest_clean()
+    selftest_paths()
+
+
+def selftest_paths() -> None:
+    """build and recaption themselves check the words. Clips and replies are ready: no ffmpeg, no model."""
+    global OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
+    real = OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
+    clip = {"s": 0.0, "e": 30.0, "score": 90, "hook": "h", "reason": "r", "caption": "кряк"}
+    iid = hashlib.sha1("К1-З2|0.0|30.0".encode()).hexdigest()[:10]
+    with tempfile.TemporaryDirectory() as tmp:
+        OUT = Path(tmp)
+        SHEET, RATINGS, JOURNAL, COMPARE, WORDS = (OUT / n for n in ("sheet.json", "ratings.json", "j.jsonl", "c.md", "w.tsv"))
+        (OUT / "К1-З2" / "clips").mkdir(parents=True)
+        (OUT / "К1-З2" / "clips" / f"{iid}.mp4").touch()
+        (OUT / "К1-З2" / "A.json").write_text(json.dumps({"run": {"run": "A", "model": "m1"}, "clips": [clip]}), encoding="utf-8")
+        (OUT / "card.md").write_text("card", encoding="utf-8")
+        JOURNAL.write_text(json.dumps({"id": iid, "k": 0, "reply": '{"caption": "кряк два"}'}) + "\n", encoding="utf-8")
+        steps = ((build, argparse.Namespace(recs=["К1-З2"])),
+                 (recaption, argparse.Namespace(clean=False, card=str(OUT / "card.md"), port=run.PORT)))
+        for fn, args in steps:  # no word list: nothing is written
+            try:
+                fn(args)
+                raise AssertionError("no word list must be a refusal")
+            except SystemExit:
+                assert not COMPARE.exists() and (fn is build) == (not SHEET.exists())
+            WORDS.write_text("mat\tкряк\\w*\n", encoding="utf-8")
+            fn(args)
+            got = json.loads(SHEET.read_text(encoding="utf-8"))[0]["sources"][0]
+            assert got["caption"] == "" and got["caption_dirty"] in ("кряк", "кряк два"), got
+            WORDS.unlink()
+    OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS = real
+
+
+def selftest_clean() -> None:
+    """Made-up words in a temporary list: a hit empties the caption, a clean one stays, no list - a refusal."""
+    global SHEET, COMPARE, WORDS
+    src = [{"model": "m", "hook": "кряк", "reason": "r", "caption": c, "caption_old": "кряк"} for c in ("Ну, Кряк!", "чисто")]
+    real = SHEET, COMPARE, WORDS
+    with tempfile.TemporaryDirectory() as tmp:
+        SHEET, COMPARE, WORDS = (Path(tmp) / n for n in ("sheet.json", "compare.md", "words.tsv"))
+        SHEET.write_text(json.dumps([{"id": "a", "rec": "К1-З2", "sources": src}]), encoding="utf-8")
+        COMPARE.write_text("| 1 | Ну, Кряк! | нет | Ну, Кряк! |\n", encoding="utf-8")
+        for text in (None, "pii\tкряк\n"):  # no file; a file without swearing rules
+            if text:
+                WORDS.write_text(text, encoding="utf-8")
+            try:
+                clean()
+                raise AssertionError("no word list must be a refusal")
+            except SystemExit:
+                pass
+        WORDS.write_text("mat\tкряк\\w*\n", encoding="utf-8")
+        clean()
+        clean()  # a second run changes nothing
+        got = json.loads(SHEET.read_text(encoding="utf-8"))[0]["sources"]
+        assert [(s["caption"], s.get("caption_dirty"), s["caption_old"]) for s in got] == \
+            [("", "Ну, Кряк!", "кряк"), ("чисто", None, "кряк")]
+        assert COMPARE.read_text(encoding="utf-8") == "| 1 | Ну, Кряк! | нет | без подписи |\n"
+        before = json.loads(SHEET.with_name("sheet.before_clean.json").read_text(encoding="utf-8"))
+        assert before[0]["sources"] == src
+    SHEET, COMPARE, WORDS = real
 
 
 def selftest(_a) -> None:
@@ -414,6 +527,7 @@ if __name__ == "__main__":
     sub.choices["serve"].add_argument("--ratings", help="another marks file (trying the page on a copy)")
     sub.choices["serve"].add_argument("--port", type=int, default=PORT)
     sub.choices["recaption"].add_argument("--card", default=str(CARD), help="the channel card; its text stays out of the repository")
+    sub.choices["recaption"].add_argument("--clean", action="store_true", help="only check the captions already there, no model")
     sub.choices["recaption"].add_argument("--port", type=int, default=run.PORT, help="port of the model server")
     args = ap.parse_args()
     low_priority()
