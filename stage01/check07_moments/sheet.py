@@ -248,7 +248,9 @@ def recaption(a) -> None:
         sys.exit("the sheet has the new captions already")
     card = Path(a.card).read_text(encoding="utf-8").split("\n---")[0].strip()
     run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of the 4096 of a slot
-    rows = run.read_journal(JOURNAL)  # every reply is journaled at once: a rerun asks only what is missing
+    # every reply is journaled at once: a rerun asks only what is missing
+    # shortcut: the journal is trusted to belong to this sheet, card and prompt; change one of them -> a new journal file
+    rows = run.read_journal(JOURNAL)
 
     def one(job):
         return job, run.ask(RECAP, recap_user(card, job[0]), RECAP_SCHEMA, 80)[0]
@@ -275,7 +277,10 @@ def recaption(a) -> None:
 
     if RATINGS.exists() and not before(RATINGS).exists():
         shutil.copy2(RATINGS, before(RATINGS))
-    while True:  # the page may be saving a mark this very moment: look again until nothing is left to move
+    # shortcut: no lock against a running "serve" (it rewrites the same file and its open page still shows the
+    # old captions): the second look only mends a mark the page wrote over the move; for a sheet in daily use -
+    # refuse to work while the page's port answers
+    while True:
         marks = json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
         if not recap_marks(marks):
             break
@@ -283,14 +288,15 @@ def recaption(a) -> None:
         time.sleep(0.5)
     shutil.copy2(SHEET, before(SHEET))
     recap_sheet(sheet, rows)
-    swipe.write_json(SHEET, sheet)  # the marks first: a crash between the two is mended by a rerun
     COMPARE.write_text(recap_compare(sheet, marks), encoding="utf-8")
+    swipe.write_json(SHEET, sheet)  # the last step: a crash anywhere before it is mended by a rerun
     caps = [s["caption"] for i in sheet for s in i["sources"]]
-    print(f"{len(caps)} captions, {caps.count('')} empty; rated clips: {COMPARE}")
+    bad = sum(run.parse_json(r["reply"]) is None for r in rows)  # such a reply gives an empty caption
+    print(f"{len(caps)} captions, {caps.count('')} empty, {bad} replies not parsed; rated clips: {COMPARE}")
 
 
 def selftest_recaption() -> None:
-    assert [recap_caption(r) for r in ('{"caption": " «Завоз года». "}', '{"caption": ""}', "не JSON")] == ["Завоз года", "", ""]
+    assert [recap_caption(r) for r in ('{"caption": " «Два слова». "}', '{"caption": ""}', "не JSON")] == ["Два слова", "", ""]
     src = {"run": "A", "score": 90, "hook": "h", "reason": "r"}
     sheet = [{"id": "a", "rec": "К1-З2", "s": 0.0, "e": 30.0, "sources": [{**src, "model": "m1", "caption": "old a"}]},
              {"id": "b", "rec": "К1-З2", "s": 40.0, "e": 70.0, "sources": [{**src, "model": "m1", "caption": "old b0"},
