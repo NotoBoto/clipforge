@@ -13,7 +13,7 @@
   python sheet.py selftest
 
 Clips of different runs with the same borders (2 s each side) are one item; run, model and score
-are not shown. ratings.json: {item id: {"ok": true|false, "bounds": one of BOUNDS or the older "both",
+are not shown. ratings.json: {item id: {"ok": true|false, "bounds": [codes of BOUNDS] (older marks: one code or "both"),
 "captions": {"0": true|false, ...}, "tags": [codes of GOOD and BAD], "why": "text"}}; captions are
 numbered as in sheet.json. Marks given before the tags have no "tags". After recaption: "captions" are
 answers about the new captions, "captions_old" - about the ones before it ("caption_old" in sheet.json).
@@ -47,13 +47,14 @@ MODEL = None  # serve --model: only the clips of this model
 
 GOOD, BAD = swipe.GOOD, swipe.BAD
 # "start" and "end" keep the meaning of the first sheet (the start / the end is cut off)
-BOUNDS = [["ok", "в порядке"], ["start_early", "начало раньше нужного"], ["start", "начало позже нужного"],
-          ["end", "конец обрезан (нужно дольше)"], ["end_late", "конец затянут"]]
+BOUNDS = [["ok", "в порядке"], ["start_early", "в начале лишнее (начать позже)"], ["start", "начало обрезано (начать раньше)"],
+          ["end", "конец обрезан (закончить позже)"], ["end_late", "в конце лишнее (закончить раньше)"]]
 FORM = {"title": "Оценка моментов", "group": "Запись", "right": "Годится", "left": "Не годится",
         "closed": "Запись {g} закрыта, можно остановиться", "more": "Следующая запись",
         "groups": [{"key": "good", "title": "Что понравилось", "multi": True, "options": GOOD},
                    {"key": "bad", "title": "Что не понравилось", "multi": True, "options": BAD},
-                   {"key": "bounds", "title": "Границы", "multi": False, "options": BOUNDS},
+                   {"key": "bounds", "title": "Границы", "multi": True, "none": "ok", "options": BOUNDS,
+                    "either": [["start_early", "start"], ["end", "end_late"]]},
                    {"key": "cap", "title": "Подпись", "multi": False,
                     "options": [[True, "подходит"], [False, "не подходит"]]}]}
 # a caption is optional (decision of 23.12.2026); the question about it keeps a meaning for an empty one
@@ -132,9 +133,18 @@ def cards() -> list[dict]:
     return out
 
 
+def bounds_list(value) -> list[str]:
+    """"bounds" of a mark or an answer -> codes; before 23.12.2026 it was one string, "both" = start and end."""
+    if isinstance(value, str):
+        value = ["start", "end"] if value == "both" else [value]
+    return [code for code, _ in BOUNDS if isinstance(value, list) and code in value]
+
+
 def to_answer(mark: dict, shown: list[int]) -> dict:
     """A mark of ratings.json -> an answer of the page (common/swipe.py)."""
-    a = {k: mark[k] for k in ("ok", "bounds") if k in mark}
+    a = {k: mark[k] for k in ("ok",) if k in mark}
+    if "bounds" in mark:
+        a["bounds"] = bounds_list(mark["bounds"])
     a["good"] = [t for t in mark.get("tags", []) if [t, dict(GOOD).get(t)] in GOOD]
     a["bad"] = [t for t in mark.get("tags", []) if [t, dict(BAD).get(t)] in BAD]
     caps = {mark.get("captions", {}).get(str(k)) for k in shown}
@@ -148,8 +158,10 @@ def to_answer(mark: dict, shown: list[int]) -> dict:
 def to_mark(old: dict, a: dict, shown: list[int]) -> dict:
     """An answer of the page over the mark already there: what the page did not ask stays as it was."""
     mark = {**old, "ok": bool(a["ok"]), "tags": [str(t) for t in a.get("good", []) + a.get("bad", [])]}
-    if a.get("bounds") in [b[0] for b in BOUNDS] + ["both"]:
-        mark["bounds"] = a["bounds"]
+    if bounds_list(a.get("bounds")):
+        mark["bounds"] = bounds_list(a["bounds"])
+    elif a.get("bounds") == []:  # every choice taken back: the question is skipped
+        mark.pop("bounds", None)
     if isinstance(a.get("cap"), bool):  # one answer for every caption shown: 116 of 118 clips have one
         mark["captions"] = {**old.get("captions", {}), **{str(k): a["cap"] for k in shown}}
     if "other" in a:
@@ -367,7 +379,7 @@ def selftest_recaption() -> None:
     assert recap_marks(marks) and not recap_marks(marks)  # the second look finds nothing to move
     assert marks == {"a": {"ok": True, "bounds": "end", "tags": ["funny"], "why": "w", "captions_old": {"0": False}},
                      "b": {"ok": False, "why": "x"}, "c": {"ok": True, "captions_old": {"0": False, "1": True}}}
-    assert to_answer(marks["a"], [0]) == {"ok": True, "bounds": "end", "good": ["funny"], "bad": [], "other": "w"}  # no "cap"
+    assert to_answer(marks["a"], [0]) == {"ok": True, "bounds": ["end"], "good": ["funny"], "bad": [], "other": "w"}  # no "cap"
     table = recap_compare(sheet, marks)
     assert "| К1-З2, 1 из 2 | old a | не подходит | без подписи |" in table and "| old b1 | нет ответа | new b1 |" in table
     assert not any(w in table for w in ("m1", "m2"))  # blind
@@ -484,20 +496,25 @@ def selftest_marks() -> None:
         got = json.loads(raw)
         assert not any(w in raw for w in ("model", "score", "reason", "m1", '"run"')), "the page must stay blind"
         assert [i["id"] for i in got["items"]] == list("abcd") and set(got["marks"]) == {"a", "b"}  # "c": no verdict
-        assert got["marks"]["a"] == {"ok": True, "bounds": "end", "good": [], "bad": [], "cap": False, "other": "w"}
-        assert post({"id": "c", "answer": {"ok": False, "bad": ["no_end"], "good": ["funny"], "bounds": "end_late", "cap": True}}) == 200
+        assert got["marks"]["a"] == {"ok": True, "bounds": ["end"], "good": [], "bad": [], "cap": False, "other": "w"}
+        assert post({"id": "c", "answer": {"ok": False, "bad": ["no_end"], "good": ["funny"], "bounds": ["end", "start_early"], "cap": True}}) == 200
         assert post({"id": "zz", "answer": {"ok": True}}) == 400 and post({"id": "d", "answer": {"ok": True}}, **{"Sec-Fetch-Site": "cross-site"}) == 403
         now = json.loads(RATINGS.read_text(encoding="utf-8"))
         assert now["a"] == old["a"] and now["b"] == old["b"], "marks of other clips are not rewritten"
-        assert now["c"] == {"why": "no verdict yet", "ok": False, "tags": ["funny", "no_end"], "bounds": "end_late", "captions": {"0": True, "1": True}}
+        assert now["c"] == {"why": "no verdict yet", "ok": False, "tags": ["funny", "no_end"], "bounds": ["start_early", "end"], "captions": {"0": True, "1": True}}
         back = json.loads(urllib.request.urlopen(url + "/items").read())["marks"]["c"]  # both groups come back
+        assert back["bounds"] == ["start_early", "end"]
         assert (back["good"], back["bad"]) == (["funny"], ["no_end"]) and not any("when" in g for g in FORM["groups"])
         backup = RATINGS.with_name("ratings.before_swipe.json")
         assert post({"id": "d", "answer": {"ok": True}}, Host="evil.example:80") == 403
         assert json.loads(backup.read_text(encoding="utf-8")) == old and not RATINGS.with_suffix(".tmp").exists()
-        # back to an old mark, only the verdict changed: bounds, captions and why stay, the older "both" is kept
-        assert to_mark({"ok": True, "bounds": "both", "captions": {"0": False}, "why": "w"}, {"ok": False, "bounds": "both"}, [0]) == \
-            {"ok": False, "bounds": "both", "captions": {"0": False}, "why": "w", "tags": []}
+        # back to an old mark, only the verdict changed: captions and why stay, the old string becomes a list
+        old_mark = {"ok": True, "bounds": "both", "captions": {"0": False}, "why": "w"}
+        assert to_answer(old_mark, [0])["bounds"] == ["start", "end"]
+        assert to_mark(old_mark, {"ok": False, "bounds": ["start", "end"]}, [0]) == \
+            {"ok": False, "bounds": ["start", "end"], "captions": {"0": False}, "why": "w", "tags": []}
+        assert to_mark(old_mark, {"ok": True}, [0])["bounds"] == "both"  # not asked: stays as it was
+        assert "bounds" not in to_mark(old_mark, {"ok": True, "bounds": []}, [0])
         RATINGS = RATINGS.with_name("trial.json")  # serve --ratings: the backup goes by the file's name
         swipe.write_json(RATINGS, old)
         save("a", {"ok": False})

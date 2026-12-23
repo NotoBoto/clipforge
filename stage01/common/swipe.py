@@ -11,6 +11,7 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
                        "when": true (after right) | false (after left) | absent (always),
                        "need": true (no "next" without an answer),
                        "none": code of the option of a "multi" group that excludes the others,
+                       "either": [[code, code], ...] of a "multi" group: one of each list at most,
                        "options": [[code, text], ...]}]}
   cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...],
                   "right", "left": texts of the moves of this card, if not those of the form}]
@@ -134,7 +135,8 @@ function pick(n, k, key) {
   $('err').textContent = '';
   const code = g.options[k][0];
   if (g.multi) {
-    const a = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
+    const pair = (g.either || []).find(p => p.includes(code)) || [];
+    const a = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []).filter(c => !pair.includes(c)), code];
     m[g.key] = 'none' in g ? a.filter(c => (c === g.none) === (code === g.none)) : a;  // "nothing" and the rest exclude each other
   } else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
   step = n; draw();
