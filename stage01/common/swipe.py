@@ -1,0 +1,246 @@
+"""One rating page for every stage 1 sheet: a card, one move (right or left), a few ready answers.
+
+The page is one HTML with plain JS, nothing is loaded from the network; the server listens on
+127.0.0.1 only. A sheet gives:
+
+  form    {"title": page title, "group": word before the group name in the counter,
+           "right": text of the right move, "left": text of the left move (no "right": no
+           verdict, the questions are shown at once), "closed": text shown when a group is
+           done ("{g}" is the group name), "more": text of the button to the next group,
+           "groups": [{"key", "title", "multi": true|false,
+                       "when": true (after right) | false (after left) | absent (always),
+                       "options": [[code, text], ...]}]}
+  cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...]}]
+          in the order to show; whatever is put here is all the page can see
+  answers () -> {id: answer} of the cards already rated: they are skipped
+  save    (id, answer); answer = {"ok": true|false (only with a verdict),
+          <key of a group>: code, or a list of codes for "multi", "other": one line of text}
+  media   (id) -> Path of the card's video (only for cards with "video")
+"""
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценка</title>
+<style>
+body{font:17px/1.35 system-ui;max-width:1000px;margin:0 auto;padding:8px 16px;background:#15171a;color:#eee}
+#bar{padding:4px 0;color:#bbb}
+#card{touch-action:none;user-select:none;cursor:grab;text-align:center}
+video{width:100%;max-height:52vh;background:#000;border-radius:10px;display:block}
+body.ask video{max-height:32vh}
+#seek{width:100%;margin:2px 0}
+#lines{font-size:1.1em;margin:6px 0;text-align:left}
+#lines.big{font-size:1.5em;padding:6vh 0}
+#hint,.hint{color:#bbb;font-size:.85em;margin:4px 0}
+button{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:6px 12px;margin:3px;cursor:pointer}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #6cf}
+#verdict{display:flex;gap:8px}
+#verdict button{flex:1;font-size:1.3em;padding:14px}#verdict #back{flex:0 0 auto;font-size:1em}
+#left[aria-pressed=true]{background:#a33;border-color:#f88}#right[aria-pressed=true]{background:#283;border-color:#8f8}
+fieldset{border:0;border-left:4px solid transparent;margin:4px 0;padding:0 0 0 8px}
+fieldset.act{border-left-color:#6cf}legend{padding:0;color:#bbb}
+fieldset button{padding:4px 9px;font-size:.92em}
+fieldset button[aria-pressed=true]{background:#246;border-color:#6cf}
+kbd{font:inherit;color:#9cf;margin-right:4px}
+#other{width:100%;font:inherit;box-sizing:border-box}
+#next,#more{font-size:1.2em;padding:10px 28px;background:#246;border-color:#6cf}
+#err{color:#f88;font-weight:600}
+[hidden]{display:none!important}
+</style>
+<div id="bar" role="status" aria-live="polite"></div>
+<main id="main">
+<div id="card"><video id="v" loop playsinline></video><div id="lines"></div></div>
+<input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка клипа">
+<p id="hint" hidden>Звук запускается только после нажатия: нажмите пробел или щёлкните по видео.</p>
+<div id="verdict"><button id="left" type="button"></button><button id="back" type="button">Назад (Backspace)</button><button id="right" type="button"></button></div>
+<div id="ask" hidden><div id="qs"></div>
+<details><summary>Другое (необязательно)</summary><input id="other" type="text" aria-label="Другое, одной строкой"></details>
+<button id="next" type="button">Дальше (Enter)</button>
+<p class="hint">← → — оценка · цифры — варианты · ↓ ↑ — другой вопрос · Enter или пробел — дальше · Backspace — назад</p></div>
+</main>
+<section id="done" hidden><h1 id="donetext"></h1><button id="more" type="button"></button> <button id="back2" type="button">Назад (Backspace)</button></section>
+<p id="err" role="alert"></p>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const firstFree = (items, marks) => items.findIndex(i => !(i.id in marks));
+let form, items, marks, pos, m, step, free, busy = false;  // busy: an answer is on its way to the server
+const v = $('v'), other = $('other');
+const groups = () => form.groups.filter(g => !('when' in g) || g.when === m.ok);
+const asking = () => !form.right || 'ok' in m;
+
+function draw() {
+  const it = items[pos], of = items.filter(i => i.group === it.group);
+  $('bar').textContent = `${form.group || ''} ${it.group}: ${of.indexOf(it) + 1} из ${of.length} · оценено ${of.filter(i => i.id in marks).length}` +
+    ` · всего ${items.filter(i => i.id in marks).length} из ${items.length}` + (it.note ? ` · ${it.note}` : '');
+  $('left').setAttribute('aria-pressed', m.ok === false);
+  $('right').setAttribute('aria-pressed', m.ok === true);
+  $('ask').hidden = !asking();
+  document.body.classList.toggle('ask', asking());
+  step = Math.min(step, groups().length - 1);
+  $('qs').innerHTML = groups().map((g, n) => `<fieldset class="${n === step ? 'act' : ''}"><legend>${esc(g.title)}${g.multi ? ' (можно несколько)' : ''}</legend>` +
+    g.options.map(([code, text], k) => `<button type="button" data-g="${n}" data-k="${k}" aria-pressed="${g.multi ? (m[g.key] || []).includes(code) : m[g.key] === code}">` +
+      `<kbd>${k + 1}</kbd>${esc(text)}</button>`).join('') + '</fieldset>').join('');
+}
+function load(p) {
+  pos = p; step = 0;
+  const it = items[pos];
+  m = structuredClone(marks[it.id] || {});
+  other.value = m.other || '';
+  other.parentNode.open = !!m.other;
+  $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
+  v.hidden = $('seek').hidden = !it.video;
+  $('lines').className = it.video ? '' : 'big';
+  $('lines').innerHTML = (it.lines || []).map(([b, t]) => `<div><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
+  $('hint').hidden = true;
+  if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
+  draw();
+}
+function rate(ok) { if (form.right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
+function pick(n, k, key) {
+  const g = groups()[n];
+  if (!g || !g.options[k]) return;
+  const code = g.options[k][0];
+  if (g.multi) m[g.key] = (m[g.key] || []).includes(code) ? m[g.key].filter(c => c !== code) : [...(m[g.key] || []), code];
+  else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
+  step = n; draw();
+}
+async function next() {
+  if (!asking() || !$('done').hidden) return;
+  const it = items[pos];
+  if (other.value || 'other' in m) m.other = other.value;
+  for (const g of form.groups) if ('when' in g && g.when !== m.ok) delete m[g.key];
+  busy = true;
+  try {
+    const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id: it.id, answer: m})});
+    if (!r.ok) throw r.status;
+  } catch (e) {
+    $('err').textContent = 'Оценка не сохранилась (' + e + '). Проверьте, что сервер запущен, и нажмите «Дальше» ещё раз.';
+    return;
+  } finally { busy = false; }
+  marks[it.id] = m;
+  free = firstFree(items, marks);
+  const p = items.findIndex(i => i.group === it.group && !(i.id in marks));
+  if (p !== -1) load(p); else finish(it.group);  // a group done: a place to stop
+}
+function finish(group) {
+  v.pause();
+  $('main').hidden = true; $('done').hidden = false;
+  $('donetext').textContent = free === -1 ? 'Всё оценено. Спасибо!' : (form.closed || '{g}: всё оценено, можно остановиться').replace('{g}', group);
+  $('more').hidden = free === -1;
+  $('bar').textContent = `Всего оценено ${items.filter(i => i.id in marks).length} из ${items.length}`;
+}
+function back() { if (!$('done').hidden) load(pos); else if (pos > 0) load(pos - 1); }
+function toggle() { $('hint').hidden = true; v.paused ? v.play() : v.pause(); }
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || busy) return;
+  if (e.detail) b.blur();  // after a mouse click Enter must mean "next", not this button again
+  if (b.id === 'left' || b.id === 'right') rate(b.id === 'right');
+  else if (b.id === 'back' || b.id === 'back2') back();
+  else if (b.id === 'next') next();
+  else if (b.id === 'more') load(free);
+  else if (b.dataset.g) pick(+b.dataset.g, +b.dataset.k, false);
+});
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (busy) return e.preventDefault();
+  const k = e.key, go = k === 'Enter' || k === ' ';
+  if (e.target === other) { if (k === 'Enter') next(); return; }
+  if (go && e.target.closest('button, summary')) return;  // a focused button does its own job
+  if (k === 'Backspace') back();
+  else if (!$('done').hidden) { if (go && free !== -1) load(free); else return; }
+  else if (k === 'ArrowRight' || k === 'ArrowLeft') rate(k === 'ArrowRight');
+  else if (!asking()) { if (k === ' ' && items[pos].video) toggle(); else return; }
+  else if (go) next();
+  else if (k === 'ArrowDown' || k === 'ArrowUp') { step = Math.max(0, Math.min(groups().length - 1, step + (k === 'ArrowDown' ? 1 : -1))); draw(); }
+  else if (k >= '1' && k <= '9' && k.length === 1) pick(step, k - 1, true);
+  else return;
+  e.preventDefault();
+});
+let x0 = null;
+const card = $('card');
+card.addEventListener('pointerdown', e => { if (busy) return; x0 = e.clientX; card.setPointerCapture(e.pointerId); });
+card.addEventListener('pointermove', e => { if (x0 !== null) card.style.transform = `translateX(${e.clientX - x0}px) rotate(${(e.clientX - x0) / 40}deg)`; });
+card.addEventListener('pointerup', e => {
+  if (x0 === null) return;
+  const dx = e.clientX - x0;
+  x0 = null; card.style.transform = '';
+  if (Math.abs(dx) > 80) rate(dx > 0); else if (Math.abs(dx) < 5 && items[pos].video) toggle();
+});
+card.addEventListener('pointercancel', () => { x0 = null; card.style.transform = ''; });
+v.addEventListener('timeupdate', () => { if (v.duration) $('seek').value = 1000 * v.currentTime / v.duration; });
+$('seek').addEventListener('input', () => { if (v.duration) v.currentTime = $('seek').value / 1000 * v.duration; });
+$('seek').addEventListener('change', () => $('seek').blur());
+
+(async () => {
+  ({form, items, marks} = await (await fetch('/items')).json());
+  document.title = form.title || document.title;
+  $('left').textContent = '← ' + (form.left || ''); $('right').textContent = (form.right || '') + ' →';
+  $('verdict').hidden = !form.right;
+  $('more').textContent = form.more || 'Дальше';
+  if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
+  free = firstFree(items, marks);
+  if (free === -1) { pos = items.length - 1; m = {}; finish(''); } else load(free);
+})();
+</script></html>"""
+
+
+def write_json(path: Path, data) -> None:
+    """Through a temporary file: a crash in the middle must not spoil what is already there."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def server(port: int, form: dict, cards, answers, save, media=None) -> ThreadingHTTPServer:
+    write = threading.Lock()  # requests come in threads; two answers at once must not lose one
+
+    class Handler(BaseHTTPRequestHandler):
+        def send(self, code: int, body: bytes = b"", ctype: str = "application/json", extra: dict | None = None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path == "/":
+                return self.send(200, PAGE.encode(), "text/html; charset=utf-8")
+            if self.path == "/items":
+                return self.send(200, json.dumps({"form": form, "items": cards(), "marks": answers()}).encode())
+            card = next((c for c in cards() if self.path == f"/clip/{c['id']}"), None)  # only cards of the sheet
+            if not card or not card.get("video") or not media:
+                return self.send(404)
+            data = media(card["id"]).read_bytes()
+            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))  # the player seeks with ranges
+            if not m:
+                return self.send(200, data, "video/mp4", {"Accept-Ranges": "bytes"})
+            a, b = int(m[1]), min(int(m[2] or len(data) - 1), len(data) - 1)
+            self.send(206, data[a:b + 1], "video/mp4", {"Content-Range": f"bytes {a}-{b}/{len(data)}"})
+
+        def do_POST(self) -> None:
+            if self.path != "/rate" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                return self.send(403)  # only the page itself may write answers
+            got = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if got.get("id") not in {c["id"] for c in cards()} or not isinstance(got.get("answer"), dict):
+                return self.send(400)
+            with write:
+                save(got["id"], got["answer"])
+            self.send(200, b"{}")
+
+        def log_message(self, *_) -> None:
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)  # localhost only
+
+
+def serve(port: int, form: dict, cards, answers, save, media=None) -> None:
+    print(f"http://127.0.0.1:{port}  (Ctrl+C to stop)")
+    server(port, form, cards, answers, save, media).serve_forever()
