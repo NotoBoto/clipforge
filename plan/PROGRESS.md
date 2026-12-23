@@ -10,7 +10,8 @@
 
 | # | Что проверить | Как | Что разблокирует |
 |---|---|---|---|
-| 1 | Моменты: 118 карточек, оценено 15, 1,5–2 ч | `python stage01\check07_moments\sheet.py serve`, http://127.0.0.1:8707 | порог 5.1, проверка 8, шаг 3.4 |
+| 1 | Моменты: 118 карточек, оценено 30, 1,5–2 ч | `python stage01\check07_moments\sheet.py serve`, http://127.0.0.1:8707 | порог 5.1, проверка 8, шаг 3.4 |
+| 1а | Пробный отбор после правок: 10 клипов, 12 мин; смотреть концы и донаты | `python stage01\check07_moments\sheet.py --dir C:\dev\clipforge-data\data\stage01\check07\trial_2312_marked serve`, тот же адрес (прежнюю страницу остановить) | полный перезапуск отбора |
 | 2 | Безопасность клипов: 118 | `python stage01\check13_safety\run.py rate`, http://127.0.0.1:8723; счёт `run.py measure` | пороги 5.3 и 5.4 |
 | 3 | Моменты без слов: 106, ~30 мин | `python stage01\check12_wordless\run.py rate`, http://127.0.0.1:8712; счёт `run.py count <запись>` | шаг 12.4 |
 | 4 | Речь: 30 текстов и 4 ролика | `python stage01\check06_asr\rate.py serve`, http://127.0.0.1:8716; счёт `rate.py count` | выбор модели распознавания |

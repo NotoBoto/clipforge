@@ -11,6 +11,8 @@
                                          with swearing (the word list of check 13) becomes empty
   python sheet.py recaption --clean      the same word check over the captions already in the sheet, no model
   python sheet.py selftest
+  python sheet.py --dir FOLDER build|serve ...   a sheet of its own (results of "run.py find --out FOLDER"):
+                                         sheet.json, ratings.json and the clips live in FOLDER
 
 Clips of different runs with the same borders (2 s each side) are one item; run, model and score
 are not shown. ratings.json: {item id: {"ok": true|false, "bounds": [codes of BOUNDS] (older marks: one code or "both"),
@@ -38,7 +40,7 @@ from common import swipe  # noqa: E402
 from common.paths import DATA  # noqa: E402
 import run  # noqa: E402
 from check13_safety.run import OUT as SAFETY, load_words, word_hits  # noqa: E402
-from run import MODELS, OUT, TOP, low_priority  # noqa: E402
+from run import CARD, MODELS, OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 PORT = swipe.PORTS["moments"]
@@ -59,7 +61,6 @@ FORM = {"title": "Оценка моментов", "group": "Запись", "righ
                     "options": [[True, "подходит"], [False, "не подходит"]]}]}
 # a caption is optional (decision of 23.12.2026); the question about it keeps a meaning for an empty one
 NO_CAPTION = "без подписи («подходит» — она и не нужна, «не подходит» — нужна)"
-CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to the model
 JOURNAL = OUT / "recaption.calls.jsonl"
 COMPARE = DATA / "check08" / "captions_compare.md"
 WORDS = SAFETY / "dict" / "words.tsv"  # outside the repository, as for check 13
@@ -68,15 +69,7 @@ RECAP = """Ты озаглавливаешь короткий вертикаль
 Тебе дают карточку канала (кто стример, что на стримах, словарик, какой должна быть подпись) и \
 расшифровку речи клипа. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах.
 Верни одну подпись: пара слов (примерно от 2 до 5), которые озаглавливают тему клипа.
-- Шаблона нет: «[стример] про [тему]» — лишь один из возможных видов. Имя или прозвище стримера в подписи \
-необязательно: чаще достаточно назвать саму тему.
-- Образцы подписей из карточки показывают только форму: не переписывай их, если клип о другом.
-- Не от первого лица.
-- Без фамилии стримера.
-- Без мата и без его пересказа.
-- Донаты, которые стример зачитывает, — слова зрителей: не приписывай их стримеру.
-- Не выдумывай факты и цифры, которых нет в расшифровке.
-- Подпись необязательна: если удачного заголовка нет — верни пустую строку.
+""" + run.CAPTION_RULES + """
 Ответь только JSON: {"caption": "..."}"""
 RECAP_SCHEMA = {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
 
@@ -87,7 +80,7 @@ def merge(runs: list[dict]) -> list[dict]:
     for run in runs:
         for c in sorted(run["clips"], key=lambda c: -c["score"])[:TOP]:
             src = {"run": run["run"]["run"], "model": run["run"]["model"], "score": c["score"],
-                   "hook": c["hook"], "caption": c["caption"], "reason": c["reason"]}
+                   "caption": c["caption"], "reason": c["reason"]}
             same = next((i for i in items if abs(i["s"] - c["s"]) <= SAME and abs(i["e"] - c["e"]) <= SAME), None)
             if same:
                 same["sources"].append(src)
@@ -188,7 +181,7 @@ def save(cid: str, answer: dict) -> None:
 
 def page_cards() -> list[dict]:
     return [{"id": c["id"], "group": c["rec"], "video": True, "note": f"{round(c['e'] - c['s'])} с",
-             # the hook line stays in the data but is not shown (decision of 23.12.2026)
+             # no hook line (decision of 23.12.2026): sheets built before it keep the field, it is not shown
              "lines": [["", c["sources"][k]["caption"] or NO_CAPTION] for k in c["shown"]]}
             for c in cards()]
 
@@ -310,8 +303,8 @@ def recaption(a) -> None:
     sheet = json.loads(SHEET.read_text(encoding="utf-8"))
     if any("caption_old" in s for i in sheet for s in i["sources"]):
         sys.exit("the sheet has the new captions already")
-    card = Path(a.card).read_text(encoding="utf-8").split("\n---")[0].strip()
-    run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of the 4096 of a slot
+    card = run.card_top(a.card)
+    run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of a slot
     # every reply is journaled at once: a rerun asks only what is missing
     # shortcut: the journal is trusted to belong to this sheet, card and prompt; change one of them -> a new journal file
     rows = run.read_journal(JOURNAL)
@@ -398,7 +391,7 @@ def selftest_paths() -> None:
     """build and recaption themselves check the words. Clips and replies are ready: no ffmpeg, no model."""
     global OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
     real = OUT, SHEET, RATINGS, JOURNAL, COMPARE, WORDS
-    clip = {"s": 0.0, "e": 30.0, "score": 90, "hook": "h", "reason": "r", "caption": "кряк"}
+    clip = {"s": 0.0, "e": 30.0, "score": 90, "reason": "r", "caption": "кряк"}
     iid = hashlib.sha1("К1-З2|0.0|30.0".encode()).hexdigest()[:10]
     with tempfile.TemporaryDirectory() as tmp:
         OUT = Path(tmp)
@@ -454,7 +447,7 @@ def selftest_clean() -> None:
 
 
 def selftest(_a) -> None:
-    clip = {"hook": "h", "caption": "c", "reason": "r"}
+    clip = {"caption": "c", "reason": "r"}  # as pass 2 answers now: no hook line
     a = {"run": {"run": "A", "model": "m1"}, "clips": [{"s": 10.0, "e": 40.0, "score": s, **clip} for s in range(12)]}
     b = {"run": {"run": "A", "model": "m2"}, "clips": [{"s": 11.5, "e": 39.0, "score": 70, **clip},
                                                        {"s": 14.0, "e": 40.0, "score": 60, **clip}]}
@@ -464,6 +457,8 @@ def selftest(_a) -> None:
     items = merge([a, b])
     assert len(items) == TOP + 1, len(items)  # 10 best of the first run, one shared, one new
     assert [len(i["sources"]) for i in items if i["s"] == 1100.0] == [2]
+    assert not any("hook" in s for i in items for s in i["sources"])
+    assert "Без фамилии стримера" in RECAP and RECAP.count("Ответь только JSON") == 1  # the shared caption rules
 
     selftest_marks()
     selftest_recaption()
@@ -537,6 +532,7 @@ def selftest_marks() -> None:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dir", help="folder of a sheet of its own instead of check07 (a trial run)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("build", build), ("serve", serve), ("recaption", recaption), ("selftest", selftest)):
         sub.add_parser(name).set_defaults(fn=fn)
@@ -548,5 +544,10 @@ if __name__ == "__main__":
     sub.choices["recaption"].add_argument("--clean", action="store_true", help="only check the captions already there, no model")
     sub.choices["recaption"].add_argument("--port", type=int, default=run.PORT, help="port of the model server")
     args = ap.parse_args()
+    if args.dir:
+        if args.cmd == "recaption":  # its journal and its table of old and new captions belong to the main sheet
+            sys.exit("recaption works on the main sheet only")
+        OUT = Path(args.dir)
+        SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
     low_priority()
     args.fn(args)
