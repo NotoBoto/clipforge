@@ -5,19 +5,20 @@ docs/CONCEPT.md, section 4). Run A only: transcript text, no chat, no viewer cli
   python run.py find К1-З3 --model gemma4-12b    both passes on a recording -> data folder
   python run.py find К1-З3 --model qwen3.5-9b --limit 600 --ngl 0     a short piece on the CPU
   python run.py find К1-З3 --model gemma4-12b --dry                    transcript and windows only
-  python run.py batch К1-З2 К1-З3 К1-З4          run A, every candidate; a rerun continues where it stopped
+  python run.py batch К1-З2 К1-З3 К1-З4 --run A  every candidate; a rerun continues where it stopped
   python run.py find К1-З2 --model qwen3.5-9b --run A2 --card <file> --out <folder>
                                                  the selection of 23.12.2026: the channel card in pass 2,
                                                  results in a folder of their own; --min-len: the lower limit
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
-only the words are used, the lines shown to the model are rebuilt from them. A segment or a word may carry
-"speaker": "donation" (a transcript marked by the donation probe, named with --transcript): such lines go to
-the model with a label and the prompts explain them.
+only the words are used, the lines shown to the model are rebuilt from them. --donations names the file of
+the donation probe (check 15, marked/<recording>.jsonl: lines {"s", "e", "text", "speaker"}): the words inside
+its "donation" lines go to the model as lines of their own with a label, and the prompts explain them.
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
 (start, end, score, caption, reason), seconds and tokens per pass.
 """
 import argparse
+import bisect
 import ctypes
 import json
 import re
@@ -153,11 +154,18 @@ def lines(segments: list[dict], s: float, e: float, with_end: bool) -> str:
     return "\n".join(f"[{g['s']:.0f}] {g['text']}" for g in rows)
 
 
-def read_words(src: Path, limit: int = 0) -> list[dict]:
-    """Words of a transcript; "speaker" of a word or of its segment stays on the word (the donation marks)."""
+def read_words(src: Path, limit: int = 0, marked=None) -> list[dict]:
+    """Words of a transcript. With the file of the donation probe: a word inside one of its "donation" lines
+    gets "speaker": "donation" (by time: the probe cuts its lines from the same words)."""
     segs = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
-    return [{**w, "speaker": w.get("speaker", g.get("speaker"))} for g in segs for w in g["words"]
-            if not limit or w["e"] <= limit]
+    words = [w for g in segs for w in g["words"] if not limit or w["e"] <= limit]
+    rows = [json.loads(x) for x in Path(marked).read_text(encoding="utf-8").splitlines() if x.strip()] if marked else []
+    spans = sorted((r["s"], r["e"]) for r in rows if r["speaker"] == "donation")
+    for w in words:
+        k = bisect.bisect_right(spans, (w["s"] + 0.01, float("inf"))) - 1
+        if k >= 0 and w["e"] <= spans[k][1] + 0.01:
+            w["speaker"] = "donation"
+    return words
 
 
 def card_top(path) -> str:
@@ -361,7 +369,7 @@ def pass_seconds(rows: list[dict]) -> dict:
 
 def find(a) -> None:
     src = transcript(a.rec, a.transcript)
-    words = read_words(src, a.limit)
+    words = read_words(src, a.limit, a.donations)
     segs = relines(words)
     marked = sum(g["speaker"] == "donation" for g in segs)
     card = card_top(a.card) if a.card else ""
@@ -370,7 +378,8 @@ def find(a) -> None:
     if a.dry:
         chars = sum(len(lines(segs, w["s"], w["e"], False)) for w in wins)
         print(json.dumps({"rec": a.rec, "transcript": src.name, "segments": len(segs), "words": len(words),
-                          "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars}, ensure_ascii=False))
+                          "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars,
+                          "donation_lines": marked}, ensure_ascii=False))
         return
     tag = f"{a.run}__{a.model}" + (f"__first{a.limit}s" if a.limit else "")
     out = OUT / a.rec / f"{tag}.json"
@@ -449,8 +458,8 @@ def find(a) -> None:
 def batch(a) -> None:
     for rec in a.recs:
         for model in MODELS:
-            find(argparse.Namespace(rec=rec, model=model, run="A", transcript=None, limit=0, ngl=99, dry=False,
-                                    min_len=MIN_LEN, card=None))
+            find(argparse.Namespace(rec=rec, model=model, run=a.run, transcript=None, limit=0, ngl=99, dry=False,
+                                    min_len=a.min_len, card=a.card, donations=None))
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -506,15 +515,20 @@ def selftest(_a) -> None:
     # a marked transcript: the mark of a segment or a word reaches the line, and the line never mixes speakers
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "t.jsonl"
-        src.write_text("\n".join(json.dumps(g) for g in (
-            {"words": [{"s": 0.0, "e": 0.4, "w": "привет"}, {"s": 0.5, "e": 0.9, "w": "стример", "speaker": "donation"}]},
-            {"speaker": "donation", "words": [{"s": 1.0, "e": 1.4, "w": "как"}, {"s": 1.5, "e": 1.9, "w": "дела."}]},
-            {"words": [{"s": 2.0, "e": 2.4, "w": "Нормально."}]})), encoding="utf-8")
-        marked = relines(read_words(src))
+        src.write_text(json.dumps({"words": [
+            {"s": 0.0, "e": 0.4, "w": "привет"}, {"s": 0.5, "e": 0.9, "w": "стример"}, {"s": 1.0, "e": 1.4, "w": "как"},
+            {"s": 1.5, "e": 1.9, "w": "дела."}, {"s": 2.0, "e": 2.4, "w": "Нормально."}]}), encoding="utf-8")
+        probe = Path(tmp) / "marked.jsonl"  # the format of check 15: lines, no words
+        probe.write_text("\n".join(json.dumps(r) for r in (
+            {"s": 0.0, "e": 0.4, "text": "привет", "speaker": "streamer"},
+            {"s": 0.5, "e": 1.9, "text": "стример как дела.", "speaker": "donation"},
+            {"s": 2.0, "e": 2.4, "text": "Нормально.", "speaker": "streamer"})), encoding="utf-8")
+        assert all(g["speaker"] is None for g in relines(read_words(src)))  # no file: as before
+        marked = relines(read_words(src, 0, probe))
         assert [(g["text"], g["speaker"]) for g in marked] == [
             ("привет", None), ("стример как дела.", "donation"), ("Нормально.", None)], marked
         assert lines(marked, 0, 9, True) == f"[0–0] привет\n[0–2] {DONATION_LABEL}стример как дела.\n[2–2] Нормально."
-        assert DONATION_LABEL.strip() in DONATION and len(read_words(src, 1)) == 2
+        assert DONATION_LABEL.strip() in DONATION and len(read_words(src, 1, probe)) == 2
         (Path(tmp) / "card.md").write_text("Кто стример\nсловарик\n---\nзаметки не для модели", encoding="utf-8")
         card = card_top(Path(tmp) / "card.md")
         assert card == "Кто стример\nсловарик" and pass2_user("", "t") == "t"
@@ -549,7 +563,8 @@ if __name__ == "__main__":
     f = sub.add_parser("find")
     f.add_argument("rec")
     f.add_argument("--model", required=True, choices=MODELS)
-    f.add_argument("--run", default="A", help="run letter of the plan; only A (text alone) exists so far")
+    f.add_argument("--run", default="A", help="run name: A - text alone, as rated first; changed prompts - a new name")
+    f.add_argument("--donations", help="the file of the donation probe: check15/marked/<recording>.jsonl")
     f.add_argument("--transcript", help="transcript file, if the recording has several")
     f.add_argument("--limit", type=int, default=0, help="first N seconds only")
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
@@ -560,6 +575,9 @@ if __name__ == "__main__":
     f.set_defaults(fn=find)
     b = sub.add_parser("batch")
     b.add_argument("recs", nargs="+")
+    b.add_argument("--run", required=True, help="run name; A was made with the prompts of 22.12.2026, do not continue it")
+    b.add_argument("--min-len", type=float, default=MIN_LEN)
+    b.add_argument("--card")
     b.set_defaults(fn=batch)
     args = ap.parse_args()
     if getattr(args, "out", None):

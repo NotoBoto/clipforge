@@ -304,7 +304,7 @@ def recaption(a) -> None:
     if any("caption_old" in s for i in sheet for s in i["sources"]):
         sys.exit("the sheet has the new captions already")
     card = run.card_top(a.card)
-    run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of the 4096 of a slot
+    run.PORT = a.port  # the card with the longest clip of the sheet is about 2200 tokens of a slot
     # every reply is journaled at once: a rerun asks only what is missing
     # shortcut: the journal is trusted to belong to this sheet, card and prompt; change one of them -> a new journal file
     rows = run.read_journal(JOURNAL)
@@ -545,6 +545,8 @@ if __name__ == "__main__":
     sub.choices["recaption"].add_argument("--port", type=int, default=run.PORT, help="port of the model server")
     args = ap.parse_args()
     if args.dir:
+        if args.cmd == "recaption":  # its journal and its table of old and new captions belong to the main sheet
+            sys.exit("recaption works on the main sheet only")
         OUT = Path(args.dir)
         SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
     low_priority()
