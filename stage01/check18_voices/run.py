@@ -4,6 +4,8 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py selftest               the scheme: no model needed
   python run.py diar К1-З5 --limit 300 the first 5 minutes; without --limit the whole recording
   python run.py words К1-З5            voices on the words -> marked/<recording>.jsonl and the numbers
+  python run.py chunks К1-З5           the recording in pieces of 5 minutes -> chunks_<recording>/*.rttm
+  python run.py compare К1-З5          the whole recording against the pieces; changes no file
   python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
   python run.py result                 the answers against the criterion of the document
@@ -13,11 +15,14 @@ or "voice N". The number is only a label of the model: which voice is the stream
 """
 import argparse
 import json
+import math
 import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import wave
 from collections import Counter
 from itertools import groupby
 from pathlib import Path
@@ -34,6 +39,9 @@ SHORT = 2  # words: a jump to another voice and back this short is smoothed away
 MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above which the run is stopped: the PC once rebooted under load
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+# seconds: pieces for a recording with more people than the 8 voices of the model. The overlap is over 90 s, so a
+# window of check 7 lies in one piece whole; why 5 minutes: docs/stage01/18_voices.md
+CHUNK, CHUNK_STEP = 300, 180
 MAX_UNCLEAR = 5  # more excerpts "not clear by ear" than this: no conclusion
 SEED, CLIP_MIN, CLIP_MAX = 18, 20, 40
 PLAN = (("many", 8), ("one", 6), ("any", 6))  # excerpts by what the program hears; the page does not show it
@@ -144,6 +152,38 @@ def page_lines(piece: list[dict]) -> list[list]:
     return [[names[r["speaker"]] + ":", r["text"], round(r["s"] - t, 2), round(r["e"] - t, 2)] for r in piece]
 
 
+def starts(length: float) -> list[int]:
+    """Starts of the pieces; the last one reaches the end of the recording."""
+    return [k * CHUNK_STEP for k in range(max(0, math.ceil((length - CHUNK) / CHUNK_STEP)) + 1)]
+
+
+def pick(pieces: list[dict], s: float, e: float) -> dict:
+    """The piece {"s", "e", "at": index of its first word, "voices"} with its middle nearest to the middle of s..e."""
+    return min(pieces, key=lambda p: abs(p["s"] + p["e"] - s - e))
+
+
+def pieces_of(words: list[dict], rttms: dict, size: float) -> list[dict]:
+    """{start of a piece: its segments, seconds from that start} -> pieces for pick()."""
+    out = []
+    for t, segs in sorted(rttms.items()):
+        idx = [i for i, w in enumerate(words) if t <= w["s"] < t + size]
+        if idx:  # a silent piece has no words to give a voice to
+            voices = word_voices(words[idx[0]:idx[-1] + 1], [(s + t, e + t, v) for s, e, v in segs])[0]
+            out.append({"s": t, "e": t + size, "at": idx[0], "voices": voices})
+    return out
+
+
+def final(words: list[dict], voices: list[str]) -> list[str]:
+    """Donations over voices, then smoothing."""
+    return smooth(words, ["donation" if w.get("speaker") == "donation" else v for w, v in zip(words, voices)])
+
+
+def renumber(voices: list[str]) -> list:
+    """Voices by the order they come in: two ways to split the same words are equal when these lists are."""
+    names = {"donation": "donation"}
+    return [names.setdefault(v, len(names)) for v in voices]
+
+
 def verdict(sheet: list[dict], marks: dict) -> tuple[list[tuple[str, int, int, bool]], str]:
     """The criterion of docs/stage01/18_voices.md -> [(rule, how many, of how many, kept)], the conclusion."""
     left = [x for x in sheet if x["id"] not in marks]
@@ -181,13 +221,18 @@ def diar(a) -> None:
         wav = OUT / f"{a.rec}__{a.limit}s.wav"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
     rttm = OUT / f"{wav.stem}.rttm"
+    model_run([str(wav), "--recording-id", "rec", "-o", str(rttm)], a.device, OUT / f"{wav.stem}.log")
+    print_shares(rttm)
+
+
+def model_run(args: list[str], device: str, log_file: Path) -> None:
     moments.low_priority()  # the child inherits it
     (before, hot), t = gpu(), time.time()
     peak = before
-    with open(OUT / f"{wav.stem}.log", "w", encoding="utf-8") as log:
+    with open(log_file, "w", encoding="utf-8") as log:
         # --offline is for 6.6 minutes at most; the preset is the offline mode for a recording of any length
-        p = subprocess.Popen([str(EXE), "diarize", str(wav), "--model", str(MODEL), "--preset", "v3-offline", "--device", a.device,
-                              "--format", "rttm", "--recording-id", "rec", "-o", str(rttm), "--force"], stdout=log, stderr=log)
+        p = subprocess.Popen([str(EXE), "diarize", *args, "--model", str(MODEL), "--preset", "v3-offline", "--device", device,
+                              "--format", "rttm", "--force"], stdout=log, stderr=log)
         try:
             while p.poll() is None:
                 mib, c = gpu()
@@ -199,14 +244,77 @@ def diar(a) -> None:
             p.kill()
             p.wait()
     if p.returncode:
-        sys.exit(f"nemo-speech failed ({p.returncode}): see {log.name}")
+        sys.exit(f"nemo-speech failed ({p.returncode}): see {log_file}")
     print(f"{time.time() - t:.1f} s; video memory: {before} MiB before, peak {peak} MiB (all programs of the PC); up to {hot} C")
-    print_shares(rttm)
+
+
+def chunks(a) -> None:
+    src, out = DATA / "check06" / "audio" / f"{a.rec}.wav", OUT / f"chunks_{a.rec}"
+    with wave.open(str(src)) as w:
+        length = w.getnframes() / w.getframerate()
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:  # 10 MB of sound a piece: only for the time of the run
+        for t in starts(length):
+            subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", str(CHUNK), "-i", str(src), "-c", "copy",
+                            str(Path(tmp) / f"{t:06}.wav")], check=True)
+        model_run([tmp, "--output-dir", str(out), "-c", "1"], a.device, OUT / f"chunks_{a.rec}.log")
+    print(f"{len(starts(length))} pieces, {len(list(out.glob('*.rttm')))} answers")
 
 
 def print_shares(rttm: Path) -> None:
     by, both = shares(read_rttm(rttm.read_text(encoding="utf-8")))
     print(f"{len(by)} voices, share of the speech time: {', '.join(f'{v} {x:.1%}' for v, x in by.items())}; at once {both:.1%}")
+
+
+def donations(rec: str, ws: list[dict], pieces: list[dict]) -> None:
+    """The answer is known beforehand: a donation is read by a synthesizer, not by the person who speaks around it."""
+    alerts = json.loads((DATA / "check15" / f"alerts_{rec}.json").read_text(encoding="utf-8"))
+    spans = [x["words"] for x in alerts if x["words"]]
+
+    def ask(i: int, j: int) -> bool | None:
+        p = pick(pieces, ws[i]["s"], ws[j]["e"])
+        return differs(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"], i - p["at"], j - p["at"])
+
+    got = [ask(i, j) for i, j in spans]
+    # the same question about plain speech of the same length: how often "another voice" comes by chance
+    rnd, control = random.Random(SEED), []
+    while len(control) < 1000:
+        i, j = rnd.choice(spans)
+        k = rnd.randrange(len(ws) - (j - i))
+        if not any(w.get("speaker") for w in ws[k:k + j - i + 1]):
+            control.append(ask(k, k + j - i))
+    for name, x in (("donations", got), ("plain speech", control)):
+        known = [d for d in x if d is not None]
+        print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
+
+
+def compare(a) -> None:
+    ws = moments.read_words(moments.transcript(a.rec, None), marked=DATA / "check15" / "marked" / f"{a.rec}.jsonl")
+    rttms = {int(p.stem): read_rttm(p.read_text(encoding="utf-8")) for p in (OUT / f"chunks_{a.rec}").glob("*.rttm")}
+    count = Counter(len({v for _, _, v in x}) for x in rttms.values())
+    print(f"voices in a piece of {CHUNK} s: {dict(sorted(count.items()))}")
+    whole = {0: read_rttm((OUT / f"{a.rec}.rttm").read_text(encoding="utf-8"))}
+    ways = {"whole": pieces_of(ws, whole, ws[-1]["e"] + 1), "pieces": pieces_of(ws, rttms, CHUNK)}
+    sheet, marks, cut = json.loads(SHEET.read_text(encoding="utf-8")), answers(), {}
+    for way, pieces in ways.items():
+        print(f"-- {way}")
+        donations(a.rec, ws, pieces)
+        for p in pieces:
+            p["words"] = ws[p["at"]:p["at"] + len(p["voices"])]
+            p["final"] = final(p["words"], p["voices"])
+
+        def inside(s: float, e: float) -> list[str]:
+            p = pick(pieces, s, e)
+            return [v for w, v in zip(p["words"], p["final"]) if s <= w["s"] < e]
+
+        count = Counter(len(set(inside(x["s"], x["e"])) - {"donation"}) for x in moments.windows(moments.relines(ws)))
+        print(f"voices in a window of {moments.WINDOW} s (donations apart): {dict(sorted(count.items()))}")
+        cut[way] = {x["id"]: renumber(inside(x["s"], x["e"])) for x in sheet}
+    several = lambda way, i: len(set(cut[way][i]) - {"donation"})  # noqa: E731
+    for name, ids in (("marked as merged", [i for i, m in marks.items() if "merged" in m.get("bad", [])]),
+                      ("marked as right", [i for i, m in marks.items() if m["ok"]])):
+        more, less = (sum(sign * several("pieces", i) > sign * several("whole", i) for i in ids) for sign in (1, -1))
+        print(f"{name}: {len(ids)}; more voices in {more}, fewer in {less}, words split otherwise in "
+              f"{sum(cut['pieces'][i] != cut['whole'][i] for i in ids)}")
 
 
 def words(a) -> None:
@@ -217,25 +325,11 @@ def words(a) -> None:
     print_shares(rttm)
     print(f"{lost} of {len(ws)} words outside every segment")
 
-    # the answer is known beforehand: a donation is read by a synthesizer, not by the person who speaks around it
-    alerts = json.loads((DATA / "check15" / f"alerts_{a.rec}.json").read_text(encoding="utf-8"))
-    spans = [x["words"] for x in alerts if x["words"]]
-    got = [differs(ws, raw, i, j) for i, j in spans]
-    # the same question about plain speech of the same length: how often "another voice" comes by chance
-    rnd, control = random.Random(SEED), []
-    while len(control) < 1000:
-        i, j = rnd.choice(spans)
-        k = rnd.randrange(len(ws) - (j - i))
-        if not any(w.get("speaker") for w in ws[k:k + j - i + 1]):
-            control.append(differs(ws, raw, k, k + j - i))
-    for name, x in (("donations", got), ("plain speech", control)):
-        known = [d for d in x if d is not None]
-        print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
-
+    donations(a.rec, ws, [{"s": 0, "e": ws[-1]["e"], "at": 0, "voices": raw}])
     mixed = ["donation" if w.get("speaker") == "donation" else v for w, v in zip(ws, raw)]
-    final = smooth(ws, mixed)
-    print(f"smoothed words: {sum(x != y for x, y in zip(mixed, final))}")
-    for w, v in zip(ws, final):
+    done = final(ws, raw)
+    print(f"smoothed words: {sum(x != y for x, y in zip(mixed, done))}")
+    for w, v in zip(ws, done):
         w["speaker"] = v if v == "donation" else v.replace("speaker_", "voice ")
     rows = moments.relines(ws)
     print(f"lines: {len(plain)} before, {len(rows)} with voices; another speaker than in the line before: "
@@ -307,6 +401,19 @@ def selftest_verdict() -> None:
     assert say(no(range(6), "unclear"))[0] == [] and verdict(sheet, {"v0": {"ok": True}})[1].startswith("no conclusion: 19")
 
 
+def selftest_pieces() -> None:
+    assert starts(100) == starts(300) == [0] and starts(301) == [0, 180] and starts(10800)[-1] + CHUNK >= 10800
+    ps = [{"s": t, "e": t + CHUNK} for t in starts(10800)]
+    for t in range(0, 10800 - 90):  # every window of check 7 lies in the piece picked for it
+        p = pick(ps, t, t + 90)
+        assert p["s"] <= t and t + 90 <= p["e"]
+    ws = [{"s": s, "e": s + 1, "w": "x"} for s in (10, 200, 250, 400)]
+    got = pieces_of(ws, {0: [(0, 220, "A"), (220, 300, "B")], 180: [(0, 60, "C"), (60, 300, "D")]}, CHUNK)
+    assert [(p["at"], p["voices"]) for p in got] == [(0, ["A", "A", "B"]), (1, ["C", "D", "D"])]  # seconds of a piece
+    assert renumber(["C", "D", "donation", "C"]) == renumber(["A", "B", "donation", "A"]) != renumber(["A", "B", "donation", "B"])
+    assert final([{**w, "speaker": "donation"} for w in ws[:1]] + ws[1:], list("AABA")) == ["donation", "A", "B", "A"]
+
+
 def selftest(_a) -> None:
     segs = read_rttm("SPEAKER rec 1 4.0 2.0 <NA> <NA> speaker_1 <NA> <NA>\nSPEAKER rec 1 0.5 4.5 <NA> <NA> speaker_0 <NA> <NA>\n")
     assert segs == [(0.5, 5.0, "speaker_0"), (4.0, 6.0, "speaker_1")]
@@ -349,6 +456,7 @@ def selftest(_a) -> None:
     piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
     assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
     assert [x[2:] for x in page_lines(rows[5:7])] == [[0, 9], [10, 19]]  # from the start of the clip
+    selftest_pieces()
     selftest_verdict()
     selftest_page()
     print("selftest ok")
@@ -356,7 +464,6 @@ def selftest(_a) -> None:
 
 def selftest_page() -> None:
     """The page is blind, an answer is kept, a verdict is needed."""
-    import tempfile
     import urllib.error
     import urllib.request
     global SHEET, RATINGS
@@ -385,13 +492,14 @@ def selftest_page() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
-    for fn in (selftest, diar, words, build, serve, result):
+    for fn in (selftest, diar, chunks, words, compare, build, serve, result):
         s = sub.add_parser(fn.__name__)
         s.set_defaults(fn=fn)
-        if fn in (diar, words, build):
+        if fn in (diar, chunks, words, compare, build):
             s.add_argument("rec")
         if fn is diar:
             s.add_argument("--limit", type=int, default=0, help="only the first seconds")
+        if fn in (diar, chunks):
             s.add_argument("--device", default="vulkan:0", help="or cpu")
         if fn is serve:
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
