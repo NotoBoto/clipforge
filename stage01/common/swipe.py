@@ -320,8 +320,11 @@ def server(port: int, form: dict, cards, answers, save, media=None, page: str = 
             got = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if got.get("id") not in {c["id"] for c in cards()} or not isinstance(got.get("answer"), dict):
                 return self.send(400)
-            with write:
-                save(got["id"], got["answer"])
+            try:
+                with write:
+                    save(got["id"], got["answer"])
+            except ValueError:
+                return self.send(409)  # refused by the sheet
             self.send(200, b"{}")
 
         def log_message(self, *_) -> None:

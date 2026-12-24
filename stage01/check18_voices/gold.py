@@ -1,7 +1,8 @@
 """Check 18: the page where the user marks who speaks, and the score of a run against these marks (docs/stage01/18_voices.md,
 "Эталон"). Pure functions and the HTML; the steps are in run.py: mark, score.
 
-An answer of the page: {"lines": [[index of the first word, label], ...], "missed": speech that the transcript lacks, "done"}.
+An answer of the page: {"lines": [[index of the first word, label], ...], "missed": speech that the transcript lacks, "done",
+"rev": number of the state}; the page sends "was" with it, the number of the state it changed.
 """
 from collections import Counter
 from functools import cache
@@ -19,7 +20,13 @@ def valid(answer: dict, n: int) -> bool:
     at = [x[0] for x in lines]
     return (all(type(i) is int for i in at) and at[0] == 0 and at[-1] < n and all(a < b for a, b in zip(at, at[1:]))
             and all(x[1] in [*LABELS, *([] if answer.get("done") else ["БЕЗ МЕТКИ"])] for x in lines)
-            and isinstance(answer.get("missed"), bool) and isinstance(answer.get("done"), bool))
+            and type(answer.get("rev")) is int and isinstance(answer.get("missed"), bool) and isinstance(answer.get("done"), bool))
+
+
+def accept(stored: dict | None, answer: dict) -> dict | None:
+    """What to store, or None: the page has not seen the stored state (it was changed in another tab)."""
+    new = {k: answer[k] for k in ("lines", "missed", "done", "rev")}
+    return new if answer.get("was") == (stored["rev"] if stored else 0) or new == stored else None  # the same again: a repeat
 
 
 def by_word(lines: list, n: int) -> list[str]:
@@ -49,7 +56,7 @@ def measure(gold: list, got: list) -> dict | None:
     """One excerpt, a label for every word on both sides. Words that the reference gives to nobody are not counted.
 
     clean: every reply is with the right voice. The only thing forgiven is a border one word off: the first or the last word of
-    a reply went to the neighbour, and at least one word of the reply is right."""
+    a reply went to the neighbour. Not more than one word of a reply and one word at a border; a reply is never lost whole."""
     pairs = [(a, b) for a, b in zip(gold, got, strict=True) if a not in NOBODY]
     if not pairs:
         return None
@@ -57,11 +64,15 @@ def measure(gold: list, got: list) -> dict | None:
     names = match(gold, got)
     said = [names.get(b) for b in got]
     starts = [i for i in range(len(gold)) if not i or gold[i] != gold[i - 1]] + [len(gold)]
-    clean = True
+    clean, moved = True, []  # moved: borders already forgiven
     for i, j in zip(starts, starts[1:]):
         wrong = [k for k in range(i, j) if said[k] != gold[k]]
-        shifted = all(k == i > 0 and said[k] == gold[i - 1] or k == j - 1 and j < len(gold) and said[k] == gold[j] for k in wrong)
-        clean = clean and shifted and len(wrong) < j - i
+        if not wrong:
+            continue
+        k = wrong[0]
+        border = i if k == i > 0 and said[k] == gold[i - 1] else j if k == j - 1 and j < len(gold) and said[k] == gold[j] else None
+        clean = clean and len(wrong) == 1 < j - i and border is not None and border not in moved
+        moved.append(border)
     mine = {b for b in got if b not in NOBODY}
     main_gold = [Counter(a for a, b in pairs if b == v).most_common(1)[0][0] for v in mine]
     main_got = [c.most_common(1)[0][0] for v in set(gold) if (c := Counter(b for a, b in pairs if a == v and b not in NOBODY))]
@@ -89,6 +100,9 @@ def selftest() -> None:
     assert flags("AAABAAA", "xxxxxxx") == (6, False, False, True)  # a reply of one word is lost
     assert flags("AAABBAAA", "xxxyxxxx") == (7, True, False, False)
     assert flags("AAABBAAA", "xxxxxxxx") == (6, False, False, True)  # both words of a reply went to the neighbours
+    assert flags("AAABBB", "xxyxyy") == (4, False, False, False)  # words swapped over one border
+    assert flags("AAABBBAAA", "xxxxyxxxx")[1] is False  # a reply cut from both ends
+    assert flags("AAABBBAAA", "xxxxyyyxx")[1] is True  # each border one word off, each reply lost one at most
     assert flags("AAAAAA", "xxyxxx") == (5, False, True, False)  # a jump inside a reply
     assert flags("AAAAAA", "yxxxxx") == (5, False, True, False)  # no neighbour before the first word
     assert flags("AAABBB", "xxzyyy") == (5, False, True, False)  # at the border, but not the neighbour's voice
@@ -101,11 +115,14 @@ def selftest() -> None:
     # the largest voice first would give 3 + 0; the best pairs give 2 + 2
     assert match(list("AAAAABB"), list("xxxyyxx")) == {"x": "B", "y": "A"}
     assert by_word([[0, "a"], [2, "b"]], 5) == ["a", "a", "b", "b", "b"]
-    ok = {"lines": [[0, "ГОЛОС 1"], [2, "НЕЯСНО"]], "missed": False, "done": True}
+    ok = {"lines": [[0, "ГОЛОС 1"], [2, "НЕЯСНО"]], "missed": False, "done": True, "rev": 2}
     assert valid(ok, 3) and not valid(ok, 2) and not valid({**ok, "done": None}, 3) and not valid({}, 3)
     for lines in ([], [[1, "ГОЛОС 1"]], [[0, "ГОЛОС 7"]], [[0, "ДОНАТ"], [0, "ДОНАТ"]], [[0, "БЕЗ МЕТКИ"]], [["0", "ДОНАТ"]], ["ab"]):
         assert not valid({**ok, "lines": lines}, 3), lines
     assert valid({**ok, "lines": [[0, "БЕЗ МЕТКИ"]], "done": False}, 3)
+    assert accept(None, {**ok, "was": 0}) == ok and accept({**ok, "rev": 1}, {**ok, "was": 1}) == ok
+    assert accept(ok, {**ok, "was": 1}) == ok  # sent twice
+    assert accept(ok, {**ok, "missed": True, "was": 1}) is None and accept(ok, {**ok, "missed": True, "was": 0}) is None
     assert total([m("AAABBB", "xxxyyy"), m("AAABAAA", "xxxxxxx")]) == (
         "words with the right voice 12 of 13 (92.3%); excerpts without an error 1 of 2; with an extra voice 0, with merged voices 1")
     assert total([]) == "no excerpts"
@@ -147,7 +164,7 @@ button:disabled{opacity:.4;cursor:default}
 const $ = id => document.getElementById(id), v = $('v'), speed = $('speed'), SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 let items, marks, labels, pos, cur, undo, sel, stopAt = null, lit = -1;
-const unsaved = new Map();
+const unsaved = new Map(), stored = {};  // stored: number of the state the server has, by id
 let sending = false;
 
 speed.innerHTML = SPEEDS.map(s => `<option value="${s}">×${String(s).replace('.', ',')}</option>`).join('');
@@ -169,8 +186,14 @@ async function flush() {  // one request at a time: an older state must not come
   try {
     while (unsaved.size) {
       const [id, answer] = unsaved.entries().next().value;
-      const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id, answer})});
+      const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id, answer: {...answer, was: stored[id] || 0}})});
+      if (r.status === 409) {
+        unsaved.clear();
+        alert('Этот отрывок изменён в другой вкладке. Страница обновится; последнее действие здесь не сохранено.');
+        return location.reload();
+      }
       if (!r.ok) throw r.status;
+      stored[id] = answer.rev;
       if (unsaved.get(id) === answer) unsaved.delete(id);
       $('err').textContent = '';
     }
@@ -181,6 +204,7 @@ async function flush() {  // one request at a time: an older state must not come
 setInterval(flush, 3000);
 addEventListener('beforeunload', e => { if (unsaved.size) e.preventDefault(); });
 function save() {
+  cur.rev = (marks[items[pos].id]?.rev || 0) + 1;
   marks[items[pos].id] = structuredClone(cur);
   unsaved.set(items[pos].id, marks[items[pos].id]);
   $('err').textContent = '';
@@ -256,6 +280,11 @@ document.addEventListener('click', e => {
   if (b) ({play: toggle, undo: back, done, prev: () => load(pos - 1), next: () => load(pos + 1)})[b.id]();
 });
 $('lines').addEventListener('change', e => setLabel(+e.target.closest('.line').dataset.i, e.target.value));
+$('lines').addEventListener('focusin', e => {  // a list opened: its line is the chosen one, or the next digit would go to another line
+  if (!e.target.matches('select')) return;
+  sel = +e.target.closest('.line').dataset.i;  // no draw(): it would close the list
+  document.querySelectorAll('.line').forEach((l, i) => l.classList.toggle('sel', i === sel));
+});
 $('missed').addEventListener('change', e => { change(() => cur.missed = e.target.checked); e.target.blur(); });
 v.addEventListener('click', toggle);
 v.addEventListener('ended', () => stopAt = null);
@@ -300,6 +329,7 @@ setInterval(() => {  // finer than "timeupdate": a line must stop before the nex
   let form;
   ({form, items, marks} = await (await fetch('/items')).json());
   labels = form.labels;
+  for (const id in marks) stored[id] = marks[id].rev;
   if (!items.length) return void ($('bar').textContent = 'Размечать нечего: список пуст.');
   load(Math.max(0, items.findIndex(i => !marks[i.id]?.done)));
 })();

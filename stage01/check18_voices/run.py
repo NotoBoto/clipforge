@@ -544,9 +544,11 @@ def mark(a) -> None:
     size = {c["id"]: len(c["words"]) for c in cards}
 
     def keep(cid: str, answer: dict) -> None:
-        if not gold.valid(answer, size[cid]):
-            raise ValueError("not an answer of the page")
-        swipe.write_json(GOLD, {**marked_voices(), cid: answer})
+        marks = marked_voices()
+        new = gold.accept(marks.get(cid), answer) if gold.valid(answer, size[cid]) else None
+        if not new:
+            raise ValueError("not an answer of the page, or a page that is behind")
+        swipe.write_json(GOLD, {**marks, cid: new})
 
     print(f"{len(cards)} excerpts, {sum(len(c['lines']) for c in cards)} lines, {sum(size.values())} words, "
           f"{sum(x['e'] - x['s'] for x in items if not x['ok']) / 60:.1f} min")
@@ -559,7 +561,7 @@ def score(a) -> None:
     if left:
         sys.exit(f"no score: {len(left)} excerpts are not marked yet")
     truth = {x["id"]: x["old"] if x["ok"] else gold.by_word(marks[x["id"]]["lines"], len(x["words"])) for x in items}
-    print(f"speech that the transcript lacks: in {sum(m['missed'] for m in marks.values())} excerpts")
+    print(f"speech that the transcript lacks: {', '.join(i for i, m in marks.items() if m['missed']) or 'nowhere'}")
     for key in SHEETS:  # the rule against the user: what he rated must come out as he rated it
         own = [(x, gold.measure(truth[x["id"]], x["old"])) for x in items if x["sheet"] == key]
         wrong = [x["id"] for x, m in own if m and m["clean"] != x["ok"]]
@@ -605,17 +607,17 @@ def selftest_mark() -> None:
             mark(argparse.Namespace(port=0))
         swipe.serve = serve_
         threading.Thread(target=got["srv"].serve_forever, daemon=True).start()
-        got["srv"].handle_error = lambda *_: None  # the refusal below is meant
         url = f"http://127.0.0.1:{got['srv'].server_address[1]}"
         assert urllib.request.urlopen(url + "/").read().decode() == gold.PAGE
         send = lambda x: urllib.request.urlopen(url + "/rate", json.dumps({"id": "1-v01", "answer": x}).encode())  # noqa: E731
-        good = {"lines": [[0, "ГОЛОС 1"], [1, "ГОЛОС 2"]], "missed": True, "done": False}
-        send(good)
-        try:
-            send({**good, "lines": [[1, "ГОЛОС 1"]]})
-            raise AssertionError("must be refused")
-        except (urllib.error.URLError, ConnectionError):
-            pass
+        good = {"lines": [[0, "ГОЛОС 1"], [1, "ГОЛОС 2"]], "missed": True, "done": False, "rev": 1}
+        send({**good, "was": 0})
+        for bad in ({"lines": [[1, "ГОЛОС 1"]], "was": 1}, {"missed": False, "rev": 1, "was": 0}):  # broken; from a tab that is behind
+            try:
+                send({**good, **bad})
+                raise AssertionError("must be refused")
+            except urllib.error.HTTPError as e:
+                assert e.code == 409
         assert marked_voices() == {"1-v01": good}
         got["srv"].shutdown()
         got["srv"].server_close()
