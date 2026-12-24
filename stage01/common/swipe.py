@@ -22,6 +22,7 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
   save    (id, answer); answer = {"ok": true|false (only with a verdict),
           <key of a group>: code, or a list of codes for "multi", "other": one line of text}
   media   (id) -> Path of the card's video (only for cards with "video")
+  page    another HTML instead of this one, with the same addresses (check 18, gold.py)
 """
 import csv
 import io
@@ -277,7 +278,12 @@ def write_csv(path: Path, rows: list[list[str]]) -> None:
     os.replace(tmp, path)
 
 
-def server(port: int, form: dict, cards, answers, save, media=None) -> ThreadingHTTPServer:
+class Server(ThreadingHTTPServer):
+    # Windows would let two pages share one port, and the browser could show the older one; now the second one fails to start
+    allow_reuse_address = os.name != "nt"
+
+
+def server(port: int, form: dict, cards, answers, save, media=None, page: str = PAGE) -> ThreadingHTTPServer:
     write = threading.Lock()  # requests come in threads; two answers at once must not lose one
 
     class Handler(BaseHTTPRequestHandler):
@@ -294,7 +300,7 @@ def server(port: int, form: dict, cards, answers, save, media=None) -> Threading
             if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
                 return self.send(403)  # a foreign name pointed at this computer (DNS rebinding)
             if self.path == "/":
-                return self.send(200, PAGE.encode(), "text/html; charset=utf-8")
+                return self.send(200, page.encode(), "text/html; charset=utf-8")
             if self.path == "/items":
                 return self.send(200, json.dumps({"form": form, "items": cards(), "marks": answers()}).encode())
             card = next((c for c in cards() if self.path == f"/clip/{c['id']}"), None)  # only cards of the sheet
@@ -314,16 +320,23 @@ def server(port: int, form: dict, cards, answers, save, media=None) -> Threading
             got = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if got.get("id") not in {c["id"] for c in cards()} or not isinstance(got.get("answer"), dict):
                 return self.send(400)
-            with write:
-                save(got["id"], got["answer"])
+            try:
+                with write:
+                    save(got["id"], got["answer"])
+            except ValueError:
+                return self.send(409)  # refused by the sheet
             self.send(200, b"{}")
 
         def log_message(self, *_) -> None:
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)  # localhost only
+    return Server(("127.0.0.1", port), Handler)  # localhost only
 
 
-def serve(port: int, form: dict, cards, answers, save, media=None) -> None:
+def serve(port: int, form: dict, cards, answers, save, media=None, page: str = PAGE) -> None:
+    try:
+        srv = server(port, form, cards, answers, save, media, page)
+    except OSError as e:
+        raise SystemExit(f"port {port} is taken, most likely by a page started earlier: stop it first ({e})")
     print(f"http://127.0.0.1:{port}  (Ctrl+C to stop)")
-    server(port, form, cards, answers, save, media).serve_forever()
+    srv.serve_forever()
