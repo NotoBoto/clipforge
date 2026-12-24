@@ -9,6 +9,9 @@ docs/CONCEPT.md, section 4). Transcript text; the chat as a signal with --chat (
   python run.py find К1-З2 --model qwen3.5-9b --run A2 --card <file> --out <folder>
                                                  the selection of 23.12.2026: the channel card in pass 2,
                                                  results in a folder of their own; --min-len: the lower limit
+  python run.py topics <run json> ... --model qwen3.5-9b --out <folder>
+                                                 saved runs made before the joining: only the question whether two
+                                                 neighbours are about one topic, no selection; the runs stay as they are
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
 only the words are used, the lines shown to the model are rebuilt from them. --donations names the file of
@@ -135,6 +138,23 @@ SCHEMA2 = {"type": "object", "required": ["clips"], "properties": {"clips": {
         "type": "object", "required": ["start", "end", "score", "caption", "reason"],
         "properties": {"start": {"type": "number"}, "end": {"type": "number"},
                        "score": {"type": "integer"}, "caption": _STR, "reason": _STR}}}}}
+
+
+# asked only about neighbours that are close and short enough together (the user's words of 24.12.2026: two clips
+# about different topics stay two); written before the first answer and not tuned on the saved pairs
+TOPIC = """Ты монтируешь короткие вертикальные клипы из записи стрима.
+Тебе дают расшифровку двух соседних клипов и того, что прозвучало между ними. В начале каждой строки — \
+[начало–конец] строки в секундах от начала записи. Расшифровка сделана автоматически и может содержать ошибки, \
+особенно в именах. Карточка канала, если она есть, только помогает понять, о чём речь.
+Реши, соединять ли их в один ролик.
+Одна тема — второй клип продолжает первый: та же история, тот же разговор или спор, тот же случай, реакция на него \
+или его итог.
+Разные темы — во втором начинается другое: новая история, новый вопрос, другой случай. Того, что клипы идут подряд, \
+что говорит тот же человек или идёт та же игра, для одной темы мало.
+Сомневаешься — считай темы разными.
+Ответь только JSON: {"reason": "одно короткое предложение", "same_topic": true или false}"""
+SCHEMA3 = {"type": "object", "required": ["reason", "same_topic"],
+           "properties": {"reason": _STR, "same_topic": {"type": "boolean"}}}
 
 
 # ── scheme: pure functions, covered by selftest ──────────────────────────────
@@ -308,13 +328,29 @@ def no_overlaps(clips: list[dict]) -> list[dict]:
     return kept
 
 
-def join_neighbours(clips: list[dict]) -> list[dict]:
+def parse_topic(reply: str) -> bool | None:
+    """True - one topic, False - different ones, None - not the expected JSON."""
+    obj = parse_json(reply) or {}
+    return obj["same_topic"] if isinstance(obj.get("same_topic"), bool) and isinstance(obj.get("reason"), str) else None
+
+
+def topic_text(segs: list[dict], a: dict, b: dict) -> str:
+    """What the model reads about two neighbours; 0.01 s: the borders of clips are rounded."""
+    spans = (("ПЕРВЫЙ КЛИП", a["s"], a["e"]), ("МЕЖДУ КЛИПАМИ", a["e"], b["s"]), ("ВТОРОЙ КЛИП", b["s"], b["e"]))
+    return "\n".join(f"=== {name} ===\n{lines(segs, s - 0.01, e - 0.01, True) or '(речи нет)'}" for name, s, e in spans)
+
+
+def close(a: dict, b: dict) -> bool:
+    return b["s"] - a["e"] <= JOIN_GAP and b["e"] - a["s"] <= MAX_LEN
+
+
+def join_neighbours(clips: list[dict], same_topic) -> list[dict]:
     """Clips without overlaps -> best first; those at most JOIN_GAP apart are one clip, up to MAX_LEN, in the order
-    of time. Score, caption and reason are of the best part, the clips as they were stay in "parts"."""
+    of time, if same_topic(what is joined so far, the next clip). Score, caption and reason are of the best part, the clips as they were stay in "parts"."""
     out = []
     for c in sorted(clips, key=lambda c: c["s"]):
         p = out[-1] if out else None
-        if p and c["s"] - p["e"] <= JOIN_GAP and c["e"] - p["s"] <= MAX_LEN:
+        if p and close(p, c) and same_topic(p, c):
             out[-1] = {**min(p, c, key=_rank), "s": p["s"], "e": c["e"], "parts": [*p.get("parts", [p]), c]}
         else:
             out.append(c)
@@ -411,9 +447,32 @@ def read_journal(journal: Path) -> list[dict]:
     return rows
 
 
+def logger(journal: Path, rows: list[dict]):
+    """log(row): the row goes to "rows" and to the journal at once."""
+    def log(row: dict) -> None:
+        rows.append({**row, "t": time.time()})
+        with open(journal, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
+    return log
+
+
+def topic_judge(segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask):
+    """same_topic(a, b) for "join_neighbours": the answer of the model, from the journal if it is there.
+    A reply that is not the expected JSON is a no: two clips are safer than a wrong whole."""
+    def same_topic(a: dict, b: dict) -> bool:
+        i = [a["s"], a["e"], b["s"], b["e"]]
+        row = next((r for r in rows if r["k"] == "p3" and r["i"] == i), None)
+        if row is None:
+            reply, use = ask(TOPIC + (DONATION if donations else ""), pass2_user(card, topic_text(segs, a, b)), SCHEMA3, 200)
+            row = {"k": "p3", "i": i, "reply": reply, "in": use.get("prompt_tokens", 0), "out": use.get("completion_tokens", 0)}
+            log(row)
+        return parse_topic(row["reply"]) is True
+    return same_topic
+
+
 def pass_seconds(rows: list[dict]) -> dict:
     """Seconds per pass over all attempts of a run: from each "start" row to the last call logged after it."""
-    total, cur = {1: 0.0, 2: 0.0}, None
+    total, cur = {1: 0.0, 2: 0.0, 3: 0.0}, None
     for r in rows + [{"k": "start"}]:
         if r["k"] == "start":
             if cur:
@@ -451,11 +510,7 @@ def find(a) -> None:
     # shortcut: the journal is trusted to belong to this transcript and these prompts; change them -> new --run letter
     rows = read_journal(journal)
     attempts = 1 + sum(r["k"] == "start" and r["pass"] == 1 for r in rows)
-
-    def log(row: dict) -> None:
-        rows.append({**row, "t": time.time()})
-        with open(journal, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
+    log = logger(journal, rows)
 
     def one(w):
         return w, *ask(pass1, lines(segs, w["s"], w["e"], False, bursts), SCHEMA1, 200)
@@ -477,24 +532,27 @@ def find(a) -> None:
                 if k == "p1":
                     for r in (r for r in rows if r["k"] == "p1"):
                         wins[r["i"]].update(parse_pass1(r["reply"]) or {"score": 0, "reason": "reply not parsed"})
+        short = {w["i"] for w in shortlist(wins)}
+        p1 = [r for r in rows if r["k"] == "p1"]
+        p2 = [r for r in rows if r["k"] == "p2" and r["i"] in short]
+        bad = {"p1": sum(parse_pass1(r["reply"]) is None for r in p1), "p2": 0, "p2_clips_dropped": 0}
+        clips = []
+        for r in p2:
+            w, got = wins[r["i"]], parse_pass2(r["reply"])
+            bad["p2"] += got is None
+            for c in got or []:
+                lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
+                hi = max((g["e"] for g in segs if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
+                c = fit({**c, "window": w["i"]}, segs, lo, hi, a.min_len)
+                bad["p2_clips_dropped"] += c is None
+                clips += [c] if c else []
+        log({"k": "start", "pass": 3})
+        clips = join_neighbours(no_overlaps(clips), topic_judge(segs, card, bool(marked), rows, log))
         gpu_peak = gpu_mib()
     finally:
         server.terminate()
-    short = {w["i"] for w in shortlist(wins)}
-    p1 = [r for r in rows if r["k"] == "p1"]
-    p2 = [r for r in rows if r["k"] == "p2" and r["i"] in short]
-    bad = {"p1": sum(parse_pass1(r["reply"]) is None for r in p1), "p2": 0, "p2_clips_dropped": 0}
-    clips = []
-    for r in p2:
-        w, got = wins[r["i"]], parse_pass2(r["reply"])
-        bad["p2"] += got is None
-        for c in got or []:
-            lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
-            hi = max((g["e"] for g in segs if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
-            c = fit({**c, "window": w["i"]}, segs, lo, hi, a.min_len)
-            bad["p2_clips_dropped"] += c is None
-            clips += [c] if c else []
-    clips = join_neighbours(no_overlaps(clips))
+    p3 = [r for r in rows if r["k"] == "p3"]
+    bad["p3"] = sum(parse_topic(r["reply"]) is None for r in p3)
     secs = pass_seconds(rows)
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
@@ -502,8 +560,9 @@ def find(a) -> None:
            "min_len": a.min_len, "card": bool(card), "donation_lines": marked,
            "chat": bool(a.chat), "chat_bursts": len(bursts), "context_after_s": CONTEXT_AFTER,
            "shortlist": len(p2), "clips": len(clips), "attempts": attempts, "load_s": round(load_s, 1),
-           "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1),
-           "s_per_hour": round((secs[1] + secs[2]) / audio_s * 3600, 1) if audio_s else None,
+           "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1), "p3_s": round(secs[3], 1),
+           "pairs_asked": len(p3), "joined": sum("parts" in c for c in clips),
+           "s_per_hour": round(sum(secs.values()) / audio_s * 3600, 1) if audio_s else None,
            "p1_in": sum(r["in"] for r in p1), "p1_out": sum(r["out"] for r in p1),
            "p2_in": sum(r["in"] for r in p2), "p2_out": sum(r["out"] for r in p2),
            "unparsed": bad, "gpu_base_mib": gpu_base, "gpu_peak_mib": gpu_peak, "priority": "below normal",
@@ -513,6 +572,37 @@ def find(a) -> None:
     with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(run, ensure_ascii=False) + "\n")
     print(json.dumps(run, ensure_ascii=False), flush=True)
+
+
+def topics(a) -> None:
+    """Every pair of neighbours up to a.near apart of saved runs -> the answer of the model, one journal per recording.
+    Pairs outside JOIN_GAP or MAX_LEN are asked for reference. Prints numbers alone: the reasons retell the stream."""
+    jobs = []
+    for f in a.runs:
+        d = json.loads(Path(f).read_text(encoding="utf-8"))
+        if any("parts" in c for c in d["clips"]):
+            sys.exit(f"{f}: the clips are joined already")
+        if d["run"]["card"] != bool(a.card) or d["run"]["transcript"] != transcript(d["run"]["rec"], None).name:
+            sys.exit(f"{f}: made with another transcript, or the card is given here and not there (or the reverse)")
+        rec, clips = d["run"]["rec"], sorted(d["clips"], key=lambda c: c["s"])
+        marked = DATA / "check15" / "marked" / f"{rec}.jsonl" if d["run"]["donation_lines"] else None
+        segs = relines(read_words(transcript(rec, None), 0, marked))
+        jobs.append((rec, segs, bool(marked), [p for p in zip(clips, clips[1:]) if p[1]["s"] - p[0]["e"] <= a.near]))
+    gpu_base = gpu_mib()
+    server, load_s = start_server(a.model, 99)
+    try:
+        for rec, segs, marked, pairs in jobs:
+            # shortcut: as in "find": another card, prompt or run with the same borders -> a new --out
+            journal = OUT / f"{rec}__{a.model}.calls.jsonl"
+            rows = read_journal(journal)
+            judge = topic_judge(segs, card_top(a.card) if a.card else "", marked, rows, logger(journal, rows))
+            for x, y in pairs:
+                print(f"{rec} gap {y['s'] - x['e']:.1f} whole {y['e'] - x['s']:.0f} close {close(x, y)} same_topic {judge(x, y)}", flush=True)
+            print(f"{rec} not parsed {sum(parse_topic(r['reply']) is None for r in rows)} longest input {max((r['in'] for r in rows), default=0)}")
+        print(f"load {load_s:.0f} s, video card {gpu_base} -> {gpu_mib()} MiB")
+    finally:
+        server.terminate()
+        server.wait()
 
 
 def batch(a) -> None:
@@ -613,17 +703,32 @@ def selftest(_a) -> None:
     kept = no_overlaps([{"s": 0, "e": 30, "score": 50}, {"s": 20, "e": 60, "score": 90}, {"s": 60, "e": 80, "score": 10}])
     assert [k["score"] for k in kept] == [90, 10], kept
 
-    def joined(*clips):  # (start, end, score) -> the same after joining, best first
+    def joined(*clips, same=lambda a, b: True):  # (start, end, score) -> the same after joining, best first
         return [(c["s"], c["e"], c["score"], c["caption"], len(c.get("parts", [])))
-                for c in join_neighbours([{"s": s, "e": e, "score": x, "caption": str(x)} for s, e, x in clips])]
+                for c in join_neighbours([{"s": s, "e": e, "score": x, "caption": str(x)} for s, e, x in clips], same)]
     assert joined((75, 100, 90), (0, 60, 80)) == [(0, 100, 90, "90", 2)]  # 15 s apart: one clip, the better caption
     assert len(joined((0, 60, 80), (75.1, 100, 90))) == 2
     assert joined((0, 80, 90), (90, 180, 80)) == [(0, 180, 90, "90", 2)] and len(joined((0, 80, 90), (90, 180.1, 80))) == 2
     assert joined((0, 40, 70), (50, 90, 90), (100, 140, 80)) == [(0, 140, 90, "90", 3)]
     assert joined((0, 80, 70), (90, 150, 80), (160, 200, 90)) == [(160, 200, 90, "90", 0), (0, 150, 80, "80", 2)]  # too long for three
+    # the topic: asked only about close pairs, the next one against the whole; a broken reply does not join
+    replies, asked, rows = ['{"reason": "та же история", "same_topic": true}', '{"reason": "другое", "same_topic": false}'], [], []
+    tmp = tempfile.TemporaryDirectory()
+    journal = Path(tmp.name) / "j.jsonl"
+    judge = topic_judge(segs, "", True, rows, logger(journal, rows), lambda system, user, *_: (asked.append(system + user), (replies[len(asked) - 1], {}))[1])
+    chain = ((40, 60, 90), (70, 80, 80), (90, 100, 95), (300, 330, 70))
+    assert joined(*chain, same=judge) == [(90, 100, 95, "95", 0), (40, 80, 90, "90", 2), (300, 330, 70, "70", 0)]
+    assert len(asked) == 2 and DONATION in asked[0], asked
+    assert asked[1].endswith("=== ПЕРВЫЙ КЛИП ===\n[40–49] строка 40\n[50–59] строка 50\n[60–69] строка 60\n[70–79] строка 70\n"
+                             "=== МЕЖДУ КЛИПАМИ ===\n[80–89] строка 80\n=== ВТОРОЙ КЛИП ===\n[90–99] строка 90"), asked[1]
+    again = topic_judge(segs, "", True, read_journal(journal), None, None)  # a rerun: the journal alone, nothing is asked
+    assert joined(*chain, same=again) == joined(*chain, same=judge) and len(asked) == 2
+    tmp.cleanup()
+    for reply in ("не JSON", '{"reason": "", "same_topic": "true"}', '{"same_topic": true}', "[]", ""):
+        assert parse_topic(reply) is None and not topic_judge(segs, "", False, [], lambda r: None, lambda *_: (reply, {}))({"s": 0, "e": 10}, {"s": 20, "e": 30})
     rows = [{"k": "start", "pass": 1, "t": 0}, {"k": "p1", "t": 5}, {"k": "start", "pass": 1, "t": 100},
             {"k": "p1", "t": 107}, {"k": "start", "pass": 2, "t": 107}, {"k": "p2", "t": 110}]
-    assert pass_seconds(rows) == {1: 12.0, 2: 3.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
+    assert pass_seconds(rows) == {1: 12.0, 2: 3.0, 3: 0.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
     with tempfile.TemporaryDirectory() as tmp:
         j = Path(tmp) / "j.jsonl"
         j.write_text('{"k": "p1", "i": 0}\n{"k": "p1", "i": 1, "rep', encoding="utf-8")
@@ -663,6 +768,13 @@ if __name__ == "__main__":
     b.add_argument("--min-len", type=float, default=MIN_LEN)
     b.add_argument("--card")
     b.set_defaults(fn=batch)
+    t = sub.add_parser("topics")
+    t.add_argument("runs", nargs="+")
+    t.add_argument("--model", required=True, choices=MODELS)
+    t.add_argument("--card")
+    t.add_argument("--near", type=float, default=JOIN_GAP, help="the longest gap to ask about, seconds; over the limit - for reference")
+    t.add_argument("--out", required=True, help="folder for the answers and the server log")
+    t.set_defaults(fn=topics)
     args = ap.parse_args()
     if getattr(args, "out", None):
         OUT = Path(args.out)
