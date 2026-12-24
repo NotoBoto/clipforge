@@ -11,10 +11,19 @@ from datetime import datetime, timedelta, timezone
 BANNED = ("best", "source", "chunked", "worst", "audio")  # keywords of the tool's -q parsing
 NAME_RE = re.compile(r"\d{3,4}p\d{2,3}")  # the tool's ResolutionFramerateRegex
 MUTED_RE = re.compile(r"-muted-\w+\.m3u8$")  # the tool's MutedHighlightRegex
-MIN_AGE = timedelta(hours=24)  # the tool tries to unmute up to 24 h; the 48 h margin was dropped by the user on 21.12.2026
-# Measurement error, not a margin: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
+# Up to this age the tool asks for muted segments with their original sound. Not a refusal since 24.12.2026 (user
+# decision, exception in rule 2 of docs/INVARIANTS.md): the scripts only warn and record it.
+UNMUTE_AGE = timedelta(hours=24)
+# Measurement error: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
 # createdAt + length; the two were compared on one recording only (3 s apart), and the PC clock can be off.
 TOLERANCE = timedelta(minutes=30)
+# The tool writes the same line about an ordinary segment of a fresh recording, hence "-muted" in the name.
+UNMUTE_REFUSED_RE = re.compile(r"when trying to unmute \S*-muted")
+# The tool still exits with 0 after these: a stub stands in place of a segment, or the segment is missing.
+STUB_MARKS = ("using stubs instead", "will be missing from the finalized video", "Failed to emit part stubs")
+# The second and last pass over bad segments starts with this line. An error before it is still repaired; a segment
+# with an error after it is given up, and if it is partly downloaded the tool puts no stub and even reports success.
+SECOND_PASS = "parts were missing or corrupt and will be redownloaded"
 TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
@@ -136,11 +145,29 @@ def pick_quality(playlist: str):
     return dict(best, muted_address=bool(MUTED_RE.search(best["url"].split("?")[0]))), None
 
 
-def age_ok(video: dict, now: datetime):
-    """More than 24 hours plus the measurement tolerance since createdAt + length."""
+def finished(video: dict) -> bool:
+    """The stream is over. Fails closed: only RECORDED passes, any other or missing status is refused."""
+    return video.get("status") == "RECORDED"
+
+
+def age_of(video: dict, now: datetime):
+    """-> (time since createdAt + length, whether the tool may ask for muted segments with sound)."""
     created = datetime.fromisoformat(video["createdAt"].replace("Z", "+00:00"))
     age = now - (created + timedelta(seconds=video["lengthSeconds"]))
-    return age > MIN_AGE + TOLERANCE, age
+    return age, age <= UNMUTE_AGE + TOLERANCE
+
+
+def judge_log(text: str):
+    """-> (whether the log allows using the file, counts for runs.jsonl)."""
+    counts = {
+        "workaround_lines": text.count("Attempting workaround"),
+        "stub_lines": sum(any(m in line for m in STUB_MARKS) for line in text.splitlines()),
+        "given_up_lines": text.partition(SECOND_PASS)[2].count("Error while downloading"),
+        # Segments Twitch refused to give with sound (403): the tool then takes the muted segment, the file is good.
+        # It logs nothing on success, so the number of attempts and of segments that came with sound is unknown.
+        "unmute_refused": len(UNMUTE_REFUSED_RE.findall(text)),
+    }
+    return not (counts["workaround_lines"] or counts["stub_lines"] or counts["given_up_lines"]), counts
 
 
 def _selfcheck():
@@ -172,12 +199,30 @@ def _selfcheck():
     assert final_names(streams(twins)) == ["720p60-1", "720p60-2"] and pick_quality(twins)[0] is None
 
     now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
-    assert age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 3600}, now)[0]
-    assert not age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 9 * 3600}, now)[0]
-    # the border: 24 h + 1 s is still refused (the tool may count the recording as younger), 24 h 30 min 1 s passes
-    assert not age_ok({"createdAt": "2026-12-20T10:59:59Z", "lengthSeconds": 3600}, now)[0]
-    assert not age_ok({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[0]
-    assert age_ok({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[0]
+    fresh = {"createdAt": "2026-12-21T10:00:00Z", "lengthSeconds": 3600, "status": "RECORDED"}
+    assert finished(fresh) and age_of(fresh, now) == (timedelta(hours=1), True)  # fresh and finished: passes, warned
+    assert not finished(dict(fresh, status="RECORDING"))  # the stream is still going
+    assert not finished(dict(fresh, status=None)) and not finished({"createdAt": "", "lengthSeconds": 1})
+    # the border of the warning: 24 h 30 min still warns (the tool may count the recording as younger)
+    assert age_of({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[1]
+    assert not age_of({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[1]
+    # lines as the tool writes them (commit 1db4f1b); a refusal about an ordinary segment is not counted
+    good, counts = judge_log("Received 403: Forbidden when trying to unmute 5-muted.ts. Disabling TryUnmute.\n"
+                             "Received 403: Forbidden when trying to unmute 6.ts. Disabling TryUnmute.")
+    assert good and counts == {"workaround_lines": 0, "stub_lines": 0, "given_up_lines": 0, "unmute_refused": 1}
+    for bad in ("Failed to redownload 1 parts, using stubs instead",
+                "The following parts could not be downloaded and will be missing from the finalized video: 5-muted.ts",
+                "Failed to emit part stubs: disk"):
+        good, counts = judge_log("Received 404: NotFound for 5-muted.ts.\n" + bad)
+        assert not good and counts["stub_lines"] == 1, bad
+    assert not judge_log("Received 403: Forbidden when fetching playlist. Attempting workaround...")[0]
+    assert judge_log("")[0]
+    error = "Error while downloading 7.ts: 7.ts failed to download after 5 attempts.\n"
+    second = "1 parts were missing or corrupt and will be redownloaded.\n"
+    success = "Successfully redownloaded missing parts\n"
+    assert judge_log(error + second + success)[0] and judge_log(error)[0]  # repaired by the second pass
+    good, counts = judge_log(error + second + error + success)  # partly downloaded: "success" is not to be trusted
+    assert not good and counts["given_up_lines"] == 1
     assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"
