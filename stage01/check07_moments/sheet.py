@@ -10,6 +10,10 @@
                                          repository); moments and borders stay; a rerun continues; a caption
                                          with swearing (the word list of check 13) becomes empty
   python sheet.py recaption --clean      the same word check over the captions already in the sheet, no model
+  python sheet.py --dir FOLDER versus К1-З5 К1-З3 [--count]    two runs of every recording (the two files of
+                                         FOLDER/<recording>, by name): only the clips of the two tops that differ,
+                                         mixed; --count: how many, nothing is cut or written
+  python sheet.py --dir FOLDER verdict   the marks of such a sheet: "good" of each run
   python sheet.py selftest
   python sheet.py --dir FOLDER build|serve ...   a sheet of its own (results of "run.py find --out FOLDER"):
                                          sheet.json, ratings.json and the clips live in FOLDER
@@ -44,6 +48,7 @@ from run import CARD, MODELS, OUT, TOP, low_priority  # noqa: E402
 
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 PORT = swipe.PORTS["moments"]
+NEAR = 3.0  # seconds: the same for the comparison of two runs ("versus")
 SAME = 2.0  # seconds: clips of different runs closer than this on both sides are one clip
 MODEL = None  # serve --model: only the clips of this model
 
@@ -82,6 +87,78 @@ def merge(runs: list[dict]) -> list[dict]:
     return items
 
 
+def differing(runs: list[dict], seed: str) -> tuple[list[dict], int]:
+    """The tops of two runs without the clips both have (NEAR seconds on both sides), mixed so that two clips
+    with more than half of the shorter one in common do not stand side by side -> (items, common clips)."""
+    one, two = (merge([r]) for r in runs)
+    common = []
+    for x in one:
+        y = next((y for y in two if abs(x["s"] - y["s"]) <= NEAR and abs(x["e"] - y["e"]) <= NEAR
+                  and all(y is not k for _, k in common)), None)
+        common += [(x, y)] if y else []
+    gone = {id(k) for pair in common for k in pair}
+    items = [x for x in one + two if id(x) not in gone]
+
+    def alike(x: dict, y: dict) -> bool:
+        return (min(x["e"], y["e"]) - max(x["s"], y["s"])) * 2 > min(x["e"] - x["s"], y["e"] - y["s"])
+    rnd = random.Random(seed)
+    for _ in range(10000):
+        rnd.shuffle(items)
+        if not any(alike(x, y) for x, y in zip(items, items[1:])):
+            return items, len(common)
+    sys.exit("no order keeps similar clips apart")
+
+
+def versus(a) -> None:
+    rules, sheet = swear_rules(), []
+    if SHEET.exists() or RATINGS.exists():
+        sys.exit(f"{OUT} has a sheet or answers: a new sheet would not match them")
+    for rec in a.recs:
+        runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((OUT / rec).glob("*.json"))]
+        if len(runs) != 2:
+            sys.exit(f"{OUT / rec}: {len(runs)} runs, not two")
+        items, common = differing(runs, rec)
+        print(f"{rec}: common {common}, differ {len(items)}, {sum(i['e'] - i['s'] for i in items) / 60:.1f} min")
+        sheet += [{**i, "rec": rec} for i in items]
+    if a.count:
+        return
+    for i in sheet:
+        cut(i)
+    drop_swearing(sheet, rules)
+    swipe.write_json(SHEET, sheet)
+    print(f"{len(sheet)} clips in the sheet")
+
+
+def tally(sheet: list[dict], marks: dict) -> dict:
+    """{run: (good, clips)}; every clip must have a mark."""
+    out = {}
+    for i in sheet:
+        good, n = out.get(i["sources"][0]["run"], (0, 0))
+        out[i["sources"][0]["run"]] = good + marks[i["id"]]["ok"], n + 1
+    return out
+
+
+def verdict(_a) -> None:
+    sheet, marks = (json.loads(p.read_text(encoding="utf-8")) for p in (SHEET, RATINGS))
+    left = sum("ok" not in marks.get(i["id"], {}) for i in sheet)
+    print(f"no verdict: {left} clips without a mark" if left else tally(sheet, marks))
+
+
+def cut(it: dict) -> None:
+    """The id and the clip of an item; a clip that is there is not cut again."""
+    rec = it["rec"]
+    it["id"] = hashlib.sha1(f"{rec}|{it['s']}|{it['e']}".encode()).hexdigest()[:10]
+    clip = OUT / rec / "clips" / f"{it['id']}.mp4"
+    if not clip.exists():
+        clip.parent.mkdir(exist_ok=True)
+        # re-encoded, not stream copy: a copy starts at a key frame and the borders are what is rated
+        part = clip.with_suffix(".part.mp4")  # a clip cut halfway must not pass for a finished one
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(it["s"]), "-to", str(it["e"]),
+                        "-i", str(DATA / "check05" / rec / f"{rec}_full.mp4"), "-vf", "scale=-2:720", "-c:v", "libx264",
+                        "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
+        part.replace(clip)
+
+
 def build(a) -> None:
     rules = swear_rules()  # the captions of the first pass are checked like the new ones
     sheet = []
@@ -90,19 +167,9 @@ def build(a) -> None:
         runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json")) if "first" not in p.name]
         items = merge(runs)
         random.Random(rec).shuffle(items)  # blind: the order says nothing about run or score
-        video = DATA / "check05" / rec / f"{rec}_full.mp4"
         for it in items:
             it["rec"] = rec
-            it["id"] = hashlib.sha1(f"{rec}|{it['s']}|{it['e']}".encode()).hexdigest()[:10]
-            clip = folder / "clips" / f"{it['id']}.mp4"
-            if not clip.exists():
-                clip.parent.mkdir(exist_ok=True)
-                # re-encoded, not stream copy: a copy starts at a key frame and the borders are what is rated
-                part = clip.with_suffix(".part.mp4")  # a clip cut halfway must not pass for a finished one
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(it["s"]), "-to", str(it["e"]),
-                                "-i", str(video), "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast",
-                                "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
-                part.replace(clip)
+            cut(it)
         sheet += items
     drop_swearing(sheet, rules)
     SHEET.write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -443,6 +510,15 @@ def selftest(_a) -> None:
     assert len(items) == TOP + 1, len(items)  # 10 best of the first run, one shared, one new
     assert [len(i["sources"]) for i in items if i["s"] == 1100.0] == [2]
     assert not any("hook" in s for i in items for s in i["sources"])
+
+    def two(name: str, *clips) -> dict:
+        return {"run": {"run": name, "model": "m"}, "clips": [{"s": s, "e": e, "score": 80, **clip} for s, e in clips]}
+    pair = [two("old", (0.0, 30.0), (100.0, 160.0), (200.0, 230.0)), two("new", (3.0, 27.0), (120.0, 170.0), (203.1, 230.0), (400.0, 430.0))]
+    items, common = differing(pair, "К1-З5")
+    assert common == 1 and len(items) == 5 and items == differing(pair, "К1-З5")[0]  # 3 s apart is one clip, 3.1 is not
+    at = [i["s"] for i in items]
+    assert abs(at.index(100.0) - at.index(120.0)) > 1 and abs(at.index(200.0) - at.index(203.1)) > 1, at
+    assert tally([{**i, "id": str(n)} for n, i in enumerate(items)], {str(n): {"ok": i["s"] > 110} for n, i in enumerate(items)}) == {"old": (1, 2), "new": (3, 3)}
     assert "Без фамилии стримера" in run.RECAP and run.RECAP.count("Ответь только JSON") == 1  # the shared caption rules
 
     selftest_marks()
@@ -519,9 +595,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", help="folder of a sheet of its own instead of check07 (a trial run)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("build", build), ("serve", serve), ("recaption", recaption), ("selftest", selftest)):
+    for name, fn in (("build", build), ("versus", versus), ("verdict", verdict), ("serve", serve), ("recaption", recaption), ("selftest", selftest)):
         sub.add_parser(name).set_defaults(fn=fn)
     sub.choices["build"].add_argument("recs", nargs="+")
+    sub.choices["versus"].add_argument("recs", nargs="+")
+    sub.choices["versus"].add_argument("--count", action="store_true")
     sub.choices["serve"].add_argument("--model", choices=list(MODELS))
     sub.choices["serve"].add_argument("--ratings", help="another marks file (trying the page on a copy)")
     sub.choices["serve"].add_argument("--port", type=int, default=PORT)
@@ -534,5 +612,7 @@ if __name__ == "__main__":
             sys.exit("recaption works on the main sheet only")
         OUT = Path(args.dir)
         SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+    elif args.cmd in ("versus", "verdict"):
+        sys.exit("name the folder of the comparison with --dir")
     low_priority()
     args.fn(args)
