@@ -309,7 +309,6 @@ fresh_state()
 n = len(posts())
 code, out = cli("send", "--confirm", "--account-private-confirmed")
 assert code == 1 and "не прошла" in out and len(posts()) == n
-assert "mediaUrl" not in state_file.read_text(encoding="utf-8")  # the file may be gone at the service: a rerun uploads anew
 replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": []})
 
 # ── 16.7: the answer is checked ──────────────────────────────────────────────
@@ -393,6 +392,10 @@ for shown, levels, text in (([{"tiktokDirectPost": True}], ["SELF_ONLY"], "tikto
                                             {**DRAFT, "reason": None}, {**DRAFT, "reason": ""},
                                             {**DRAFT, "reason": [DRAFT["reason"]]},
                                             {**DRAFT, "reason": "Direct post"},
+                                            {**DRAFT, "reason": "Draft (Creator Inbox)"},
+                                            {**DRAFT, "reason": "Draft (Creator Inbox) unavailable, will be posted directly"},
+                                            {**DRAFT, "reason": DRAFT["reason"] + " Posted directly."},
+                                            {**DRAFT, "reason": DRAFT["reason"].replace("\u2014", "-")},
                                             {**DRAFT, "reason": DRAFT["reason"].lower()},
                                             {**DRAFT, "reason": " " + DRAFT["reason"]},
                                             {**DRAFT, "reason": "Not a " + DRAFT["reason"]}))):
@@ -402,20 +405,20 @@ for shown, levels, text in (([{"tiktokDirectPost": True}], ["SELF_ONLY"], "tikto
     code, out = cli(*PUBLIC_SEND)
     assert code == 1 and text in out and "POST не отправлен" in out and len(posts()) == n, out
     assert "tiktokDirectPost в ответе проверки:" in out and '"sent"' not in state_file.read_text(encoding="utf-8")
-    assert json.loads(state_file.read_text(encoding="utf-8"))["mediaUrl"] == MEDIA  # the uploaded file is kept
-# `send` after such a stop is not blocked: the stored file is used, so three calls and not six (24.12.2026)
+# `send` after such a stop is not blocked; the address an older run left in the state is not used: a new upload
 replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": [{"tiktokDirectPost": DRAFT}]})
 replies[("POST", "/posts")] = (202, created)
 fresh_state(["PUBLIC_TO_EVERYONE"])
-run.write_json(state_file, {**json.loads(state_file.read_text(encoding="utf-8")), "mediaUrl": MEDIA})
+run.write_json(state_file, {**json.loads(state_file.read_text(encoding="utf-8")), "mediaUrl": "https://media.invalid/old.mp4"})
 n = len(sent)
 code, out = cli(*PUBLIC_SEND)
 assert code == 0 and DRAFT["reason"] in out, out
 assert [(s[0], s[1].removeprefix(run.API)) for s in sent[n:]] == [
+    ("POST", "/media/uploads"), ("PUT", PUT), ("POST", "/media/uploads/upl_998877/complete"),
     ("POST", "/posts/validations"), ("POST", "/posts"), ("GET", "/posts/post_334455?include=platformOptions")]
-assert json.loads(sent[n + 1][3])["mediaItems"][0]["url"] == MEDIA
+assert [json.loads(sent[n + i][3])["mediaItems"][0]["url"] for i in (3, 4)] == [MEDIA, MEDIA]
 code, out = cli(*PUBLIC_SEND)
-assert code == 1 and "отправка уже была" in out and len(sent) == n + 3
+assert code == 1 and "отправка уже была" in out and len(sent) == n + 6  # refused before the network
 replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": [{"tiktokDirectPost": False}]})
 # the public level: "look at the profile, delete" is said on every way out after the POST
 for failure in (TimeoutError("t"), (503, {"error": {"code": "temporarily_unavailable", "message": "later"}})):

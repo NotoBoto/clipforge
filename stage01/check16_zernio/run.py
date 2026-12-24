@@ -233,13 +233,14 @@ def answer_refusals(ans) -> list[str]:
     return r
 
 
-DRAFT_REASON = "Draft (Creator Inbox)"  # the service's words of 24.12.2026; the user's decision: enough for the one test draft
+# The whole answer of 24.12.2026; the user's decision: enough for the one test draft. Any other text is a stop.
+DRAFT_REASON = "Draft (Creator Inbox) \u2014 not subject to the daily limit."
 
 
 def draft_sign(direct) -> bool:
     """tiktokDirectPost of one destination of the check without creating says "a draft": a promise, not a proof."""
     return direct is False or (isinstance(direct, dict) and direct.get("canPublish") is True
-                               and isinstance(direct.get("reason"), str) and direct["reason"].startswith(DRAFT_REASON))
+                               and direct.get("reason") == DRAFT_REASON)
 
 
 def check_answer(ans, body=None) -> None:
@@ -523,31 +524,28 @@ def cmd_send(a) -> None:
         raise Stop("отправка уже была. Второй POST — только командой repeat (шаг 16.9) после «да на повтор».")
     video = newest_video()
     counter = video.stem.split("_")[1]
-    if not st.get("mediaUrl"):
-        _, up = call("upload_start", "POST", "/media/uploads",
-                     {"filename": "video.mp4", "contentType": "video/mp4", "size": video.stat().st_size})
-        target = field(up, "uploadUrl")
-        if not isinstance(target, str) or not target.startswith("https://"):
-            raise Stop("в ответе нет адреса загрузки")
-        try:  # the storage is another host: no key goes there
-            status, _, _ = TRANSPORT("PUT", target, {"Content-Type": "video/mp4"}, video.read_bytes())
-        except Exception as e:
-            raise Stop(f"PUT файла: ответа нет ({type(e).__name__}). Ничего не повторяется.") from None
-        say(f"  upload_put: {status}")
-        if not 200 <= status < 300:
-            raise Stop(f"PUT файла: ответ {status} — остановка")
-        _, done = call("upload_complete", "POST", f"/media/uploads/{need_id(up, 'загрузка')}/complete")
-        st["mediaUrl"] = field(done, "url") or field(up, "url")
-        save_state(st)
-    body = {"content": f"test {counter}", "mediaItems": [{"type": "video", "url": st["mediaUrl"]}],
+    # every run uploads anew: an unused file lives at the service for a day at most
+    _, up = call("upload_start", "POST", "/media/uploads",
+                 {"filename": "video.mp4", "contentType": "video/mp4", "size": video.stat().st_size})
+    target = field(up, "uploadUrl")
+    if not isinstance(target, str) or not target.startswith("https://"):
+        raise Stop("в ответе нет адреса загрузки")
+    try:  # the storage is another host: no key goes there
+        status, _, _ = TRANSPORT("PUT", target, {"Content-Type": "video/mp4"}, video.read_bytes())
+    except Exception as e:
+        raise Stop(f"PUT файла: ответа нет ({type(e).__name__}). Ничего не повторяется.") from None
+    say(f"  upload_put: {status}")
+    if not 200 <= status < 300:
+        raise Stop(f"PUT файла: ответ {status} — остановка")
+    _, done = call("upload_complete", "POST", f"/media/uploads/{need_id(up, 'загрузка')}/complete")
+    media_url = field(done, "url") or field(up, "url")
+    body = {"content": f"test {counter}", "mediaItems": [{"type": "video", "url": media_url}],
             "platforms": [{"platform": "tiktok", "accountId": st["accountId"], "platformOptions": {
                 "draft": True, "privacyLevel": level, "allowComment": False, "allowDuet": False,
                 "allowStitch": False, "contentPreviewConfirmed": True, "expressConsentGiven": True}}],
             "publishNow": True}
     _, val = call("post_validation", "POST", "/posts/validations", body)
     if field(val, "valid") is not True:
-        st.pop("mediaUrl", None)  # the service deletes an unused file in a day: the next run uploads it anew
-        save_state(st)
         raise Stop("проверка без создания поста не прошла: " + json.dumps(field(val, "issues"), ensure_ascii=False))
     # the only sign before the send of how the service is going to treat this body
     direct = [d.get("tiktokDirectPost") if isinstance(d, dict) else None for d in field(val, "destinations") or []]
@@ -559,7 +557,7 @@ def cmd_send(a) -> None:
     if (any(x is not None and not draft_sign(x) for x in direct)
             or level == PUBLIC and (not direct or None in direct)):
         raise Stop("проверка без создания поста не показала признак черновика: tiktokDirectPost — false или объект "
-                   f"с canPublish: true и reason, который начинается с «{DRAFT_REASON}» (что показала — строкой "
+                   f"с canPublish: true и reason, равным «{DRAFT_REASON}» (что показала — строкой "
                    "выше). POST не отправлен; остановка и вопрос пользователю.")
     st["post"] = {"body": body, "idempotencyKey": str(uuid.uuid4()), "sent": True}
     save_state(st)  # before the POST: after a timeout a rerun must not send a second one
