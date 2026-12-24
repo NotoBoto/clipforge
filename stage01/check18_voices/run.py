@@ -9,9 +9,12 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py pyannote К1-З5 --limit 300     the other model, pyannote community-1 -> pyannote_<recording>.rttm
   python run.py compare К1-З5          the numbers of every run without the ratings; changes no file
   python run.py compare К1-З5 --rated chunks_К1-З5__offline     one run against the rated sheet
-  python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
+  python run.py build К1-З5 --run pyannote_К1-З5 --dir pyannote_sheet
+                                       20 excerpts for the page by a run of "compare": sheet.json and clips in a
+                                       folder of their own, none of them from the first sheet
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
   python run.py result                 the answers against the criterion of the document
+                                       serve and result: the first sheet, or another one with --dir
 
 marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker"}, speaker is "donation"
 or "voice N". The number is only a label of the model: which voice is the streamer is not known.
@@ -361,11 +364,12 @@ def donations(rec: str, ws: list[dict], pieces: list[dict]) -> None:
               f"without a voice {len(x) - len(known)}")
 
 
-def compare(a) -> None:
-    ws = moments.read_words(moments.transcript(a.rec, None), marked=DATA / "check15" / "marked" / f"{a.rec}.jsonl")
+def runs(rec: str) -> tuple[list[dict], dict]:
+    """Words of the recording and every run on it: {name: pieces with the final voices}."""
+    ws = moments.read_words(moments.transcript(rec, None), marked=DATA / "check15" / "marked" / f"{rec}.jsonl")
     ways = {f.stem: pieces_of(ws, {0: read_rttm(f.read_text(encoding="utf-8"))}, ws[-1]["e"] + 1)
-            for f in (OUT / f"{a.rec}.rttm", OUT / f"pyannote_{a.rec}.rttm") if f.exists()}  # the whole recording at once
-    for folder in sorted(x for x in OUT.glob(f"chunks_{a.rec}*") if x.is_dir()):
+            for f in (OUT / f"{rec}.rttm", OUT / f"pyannote_{rec}.rttm") if f.exists()}  # the whole recording at once
+    for folder in sorted(x for x in OUT.glob(f"chunks_{rec}*") if x.is_dir()):
         rttms = {int(p.stem): read_rttm(p.read_text(encoding="utf-8")) for p in folder.glob("*.rttm")}
         ways[folder.name] = pieces_of(ws, rttms, CHUNK)
         count = Counter(len({v for _, _, v in x}) for x in rttms.values())
@@ -373,6 +377,11 @@ def compare(a) -> None:
     for pieces in ways.values():
         for p in pieces:
             p["final"] = final(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"])
+    return ws, ways
+
+
+def compare(a) -> None:
+    ws, ways = runs(a.rec)
     if a.rated:
         return rated(ws, ways[a.rated])
     for way, pieces in ways.items():
@@ -422,22 +431,41 @@ def words(a) -> None:
     (OUT / "marked" / f"{a.rec}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
 
+def fresh(pieces: list[list[dict]], old: list[dict]) -> list[list[dict]]:
+    """Excerpts that share no second with those of an older sheet."""
+    return [p for p in pieces if all(p[-1]["e"] <= x["s"] or p[0]["s"] >= x["e"] for x in old)]
+
+
 def build(a) -> None:
-    if RATINGS.exists():
-        sys.exit(f"{RATINGS} is there: a new sheet would not match the answers")
-    rows = [json.loads(x) for x in (OUT / "marked" / f"{a.rec}.jsonl").read_text(encoding="utf-8").splitlines()]
+    old = json.loads(SHEET.read_text(encoding="utf-8"))
+    use_dir(a.dir)
+    if SHEET.exists() or RATINGS.exists():
+        sys.exit(f"{SHEET.parent} has a sheet or answers: a new sheet would not match them")
+    ws, ways = runs(a.rec)
+    # shortcut: a run in pieces has voices of its own in every piece; for a sheet of one - an excerpt by its piece
+    if len(ways[a.run]) != 1:
+        sys.exit("only a run on the whole recording")
+    ws = [{**w, "speaker": v} for w, v in zip(ws, ways[a.run][0]["final"], strict=True)]
     sheet = []
-    (OUT / "clips").mkdir(exist_ok=True)
+    clips = SHEET.parent / "clips"
+    clips.mkdir(parents=True, exist_ok=True)
     moments.low_priority()
-    for n, (kind, piece) in enumerate(choose(excerpts(rows))):
+    for n, (kind, piece) in enumerate(choose(fresh(excerpts(moments.relines(ws)), old))):
         s, e = piece[0]["s"], piece[-1]["e"]
         sheet.append({"id": f"v{n + 1:02}", "rec": a.rec, "kind": kind, "s": s, "e": e, "lines": page_lines(piece)})
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(s), "-to", str(e), "-i", str(DATA / "check05" / a.rec / f"{a.rec}_full.mp4"),
                         # without the chapters of the recording: they would make the clip hours long for a player
                         "-map_chapters", "-1", "-dn", "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac",
-                        "-movflags", "+faststart", str(OUT / "clips" / f"v{n + 1:02}.mp4")], check=True)
+                        "-movflags", "+faststart", str(clips / f"v{n + 1:02}.mp4")], check=True)
     swipe.write_json(SHEET, sheet)
-    print(f"{len(sheet)} excerpts, {sum(x['e'] - x['s'] for x in sheet) / 60:.1f} min")
+    print(f"{len(sheet)} excerpts, {sum(x['e'] - x['s'] for x in sheet) / 60:.1f} min; the program hears several voices in "
+          f"{sum(len({r[0] for r in x['lines']} - {'ДОНАТ:', 'БЕЗ МЕТКИ:'}) > 1 for x in sheet)}")
+
+
+def use_dir(name: str | None) -> None:
+    global SHEET, RATINGS
+    if name:
+        SHEET, RATINGS = OUT / name / "sheet.json", OUT / name / "ratings.json"
 
 
 def page_cards() -> list[dict]:
@@ -456,10 +484,12 @@ def save(cid: str, answer: dict) -> None:
 
 
 def serve(a) -> None:
-    swipe.serve(a.port, FORM, page_cards, answers, save, lambda cid: OUT / "clips" / f"{cid}.mp4")
+    use_dir(a.dir)
+    swipe.serve(a.port, FORM, page_cards, answers, save, lambda cid: SHEET.parent / "clips" / f"{cid}.mp4")
 
 
-def result(_a) -> None:
+def result(a) -> None:
+    use_dir(a.dir)
     rules, conclusion = verdict(json.loads(SHEET.read_text(encoding="utf-8")), answers())
     for name, n, of, kept in rules:
         print(f"{'yes' if kept else 'NO '} {name}: {n} of {of}")
@@ -578,6 +608,9 @@ def selftest(_a) -> None:
     assert Counter(k for k, _ in got) == dict(PLAN) and got == choose(excerpts(rows))
     assert len({p[0]["s"] for _, p in got}) == 20 and all(CLIP_MIN <= p[-1]["e"] - p[0]["s"] <= CLIP_MAX for _, p in got)
     assert all(len({r["speaker"] for r in p}) == (2 if k == "many" else 1) for k, p in got if k != "any")
+    old = [{"s": 30.0, "e": 49.0}]  # touches lines 3 and 4; an excerpt that ends or starts right there stays
+    assert [p[0]["s"] for p in fresh(excerpts(rows[:12]), old)] == [0.0, 60.0, 90.0]
+    assert len(fresh(excerpts(rows), [{"s": 29.0, "e": 30.0}])) == len(excerpts(rows))
     piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
     assert [x[0] for x in page_lines([{**rows[0], "speaker": None}] + piece[:1])] == ["БЕЗ МЕТКИ:", "ГОЛОС 1:"]
     assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
@@ -585,8 +618,33 @@ def selftest(_a) -> None:
     selftest_pieces()
     selftest_shown()
     selftest_verdict()
+    selftest_dir()
     selftest_page()
     print("selftest ok")
+
+
+def selftest_dir() -> None:
+    """Another folder means another sheet and other answers; a sheet or answers already there are never replaced."""
+    global OUT, SHEET, RATINGS
+    real = OUT, SHEET, RATINGS
+    with tempfile.TemporaryDirectory() as tmp:
+        OUT = Path(tmp)
+        first = OUT / "sheet.json"
+        swipe.write_json(first, [])
+        for name in ("sheet.json", "ratings.json"):
+            SHEET, RATINGS = first, OUT / "ratings.json"
+            folder = OUT / f"has_{name}"
+            folder.mkdir()
+            (folder / name).write_text("[]", encoding="utf-8")
+            try:
+                build(argparse.Namespace(rec="-", run="-", dir=folder.name))
+                raise AssertionError("must be refused")
+            except SystemExit:
+                assert [x.name for x in folder.iterdir()] == [name] and first.read_text(encoding="utf-8") == "[]"
+            assert (SHEET, RATINGS) == (folder / "sheet.json", folder / "ratings.json")
+        use_dir(None)
+        assert SHEET.parent == folder  # no name: nothing is switched
+    OUT, SHEET, RATINGS = real
 
 
 def selftest_page() -> None:
@@ -635,6 +693,10 @@ def main() -> None:
             s.add_argument("--onset", type=float, help="the threshold of speech, both for its start and its end")
         if fn is compare:
             s.add_argument("--rated", help="a run (its name in the list): only against the rated sheet")
+        if fn is build:
+            s.add_argument("--run", required=True, help="a run (its name in the list of compare)")
+        if fn in (build, serve, result):
+            s.add_argument("--dir", required=fn is build, help="folder of a sheet inside the folder of the check")
         if fn is serve:
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
     a = p.parse_args()
