@@ -55,7 +55,7 @@ def poll(state: dict, api: Twitch, ids: dict[str, str], now: float) -> None:
                            default=float("inf"))
             try:
                 look_video(x, sid, api, uid, now)
-                look_clips(x, api, uid, now, after_it)
+                look_clips(x, api, uid, now, after_it, n % 10 == 0)
             except ApiError as e:  # one stream in trouble must not stop the watch over the others
                 if e.status in WRONG:
                     raise
@@ -79,16 +79,19 @@ def look_video(x: dict, sid: str, api: Twitch, uid: str, now: float) -> None:
         x["video"]["changes"].append([now, *look])
 
 
-def look_clips(x: dict, api: Twitch, uid: str, now: float, after_it: float) -> None:
-    """after_it: the start of the next stream of the channel, its clips are not ours."""
-    fresh = api.every("clips", broadcaster_id=uid, started_at=rfc(max(x["started"], now - CLIP_WINDOW)), ended_at=rfc(now + 60))
-    # a clip without a place in the recording is asked again by its id until it gets one
-    wait = [i for i, c in x["clips"].items() if not c["bound"]]
-    for n in range(0, len(wait), 100):
-        fresh += api.get("clips", id=wait[n:n + 100])["data"]
-    for c in fresh:
-        if when(c["created_at"]) >= after_it or c["video_id"] and x["video"] and c["video_id"] != x["video"]["id"]:
-            continue  # of the next stream, or made from another recording
+def look_clips(x: dict, api: Twitch, uid: str, now: float, after_it: float, wide: bool) -> None:
+    """after_it: the start of the next stream of the channel, its clips are not ours.
+    wide: ask from the oldest clip without a place, to see if it has got one; asked by its id
+    a clip never shows its recording and place (seen 24.12.2026)."""
+    start = now - CLIP_WINDOW
+    if wide and x["video"]:
+        start = min([start, *(c["created"] - 60 for c in x["clips"].values() if not c["bound"])])
+    for c in api.every("clips", broadcaster_id=uid, started_at=rfc(max(x["started"], start)), ended_at=rfc(now + 60)):
+        if when(c["created_at"]) >= after_it:
+            continue
+        if c["video_id"] and c["video_id"] != (x["video"] or {}).get("id"):
+            x["clips"].pop(c["id"], None)  # made now, but from another recording
+            continue
         k = x["clips"].setdefault(c["id"], {"created": when(c["created_at"]), "seen": now, "bound": None})
         if not k["bound"] and c["video_id"] and c["vod_offset"] is not None:  # a place comes without a recording too
             k["bound"] = now

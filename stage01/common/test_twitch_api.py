@@ -97,12 +97,10 @@ class Fake:
     def get(self, path, **p):
         if self.down:
             raise t.ApiError(None, "down")
-        if path == "clips":
-            return {"data": [c for c in self.clips if c["id"] in p["id"]]}
         return {"data": self.live if path == "streams" else self.videos}
 
-    def every(self, path, **p):
-        return self.clips
+    def every(self, path, started_at, **p):
+        return [c for c in self.clips if c["created_at"] >= started_at]
 
 
 T0 = 1_800_000_000.0
@@ -132,6 +130,14 @@ c2.poll(state, f, ids, T0 + 300)
 assert x["offline"] == T0 + 300 and set(state["streams"]) == {"s1", "s2"}
 # clips of the next stream and of other recordings are not counted as clips of the first one
 assert set(x["clips"]) == {"c1"} and "c2" in state["streams"]["s2"]["clips"]
+# an old clip gets its place at a wide look only; a clip that turns out to be of another recording is dropped
+y = {"started": T0, "video": {"id": "v1"}, "clips": {i: {"created": T0 + 90, "seen": T0 + 120, "bound": None} for i in ("c1", "c4")}}
+f.clips = [{**clip, "vod_offset": 40, "video_id": "v1"}, {**clip, "id": "c4", "vod_offset": 7, "video_id": "older"}]
+c2.look_clips(y, f, "7", T0 + 9000, float("inf"), False)
+assert y["clips"]["c1"]["bound"] is None and len(y["clips"]) == 2
+c2.look_clips(y, f, "7", T0 + 9000, float("inf"), True)
+assert y["clips"] == {"c1": {"created": T0 + 90, "seen": T0 + 120, "bound": T0 + 9000}}
+f.clips = []
 # trouble with one stream does not stop the others or make a gap
 real = c2.look_video
 def broken(x, sid, *rest):
