@@ -130,6 +130,12 @@ assert not any(SECRET in u or TOKEN in u for u in asked)
 assert [t.seconds(x) for x in ("3m21s", "1h0m5s", "2h")] == [201, 3605, 7200]
 
 
+# channels taken out of the check are not even asked about
+t.labels = lambda: {"К1": "https://x/One", "К7": "https://x/two", "К1-З1": "https://x/3"}
+script[:] = [(200, {"data": [{"id": "11", "login": "one"}]}, {})]
+assert t.channels(api) == {"11": "К1"} and "two" not in asked[-1]
+
+
 class Fake:
     """Answers of the API at one moment."""
     live, videos, clips, down = [], [], [], False
@@ -248,6 +254,10 @@ now[0] += 3600
 run_watch(0.05)
 two = json.loads(c2.STATE.read_text(encoding="utf-8"))
 assert two["polls"] == 6 and two["streams"]["s1"]["first_live"] == T0 + 100 and two["gaps"] == [[one["last"], one["last"] + 3660]]
+# a channel taken out of the check: its stream is left as it was, not "ended"
+gone = json.loads(json.dumps(two))
+c2.poll(gone, g, {}, two["last"] + 60)
+assert gone["streams"] == two["streams"]
 # a failed write is told, the watch goes on, and the next write has it all
 real_write, left = c2.write_json, [1]
 def write(path, data):

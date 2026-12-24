@@ -19,6 +19,7 @@ API = "https://api.twitch.tv/helix/"
 PAUSE = 0.25  # seconds between requests of one client; several at once share the bucket (800 seen), SPARE and 429 hold it
 SPARE = 20  # points left in the bucket at which we wait for it to refill
 TRIES = 4
+DROPPED = {"К7", "К9"}  # no recordings there, dropped by the user 24.12.2026; the labels stay, reports refer to them
 
 
 class ApiError(Exception):
@@ -111,7 +112,7 @@ class Twitch:
 def channels(api: Twitch) -> dict[str, str]:
     """{user id: label} of the channels in labels.json (labels К1, К2...: no dash)."""
     login = {v.rstrip("/").split("/")[-1].lstrip("@").lower(): k for k, v in labels().items()
-             if k.startswith("К") and k[1:].isdigit()}
+             if k.startswith("К") and k[1:].isdigit() and k not in DROPPED}
     ids = {u["id"]: login[u["login"].lower()] for u in api.get("users", login=list(login))["data"]}
     missing = sorted(set(login.values()) - set(ids.values()))
     if missing:
