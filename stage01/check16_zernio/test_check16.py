@@ -122,9 +122,24 @@ for method, path in (("GET", "/posts"), ("PUT", "/posts/abc"), ("POST", "/posts/
     except run.Stop as e:
         assert "не из списка" in str(e)
 assert sent == []
-# no parameter turns a refusal off: the command line has the command and two confirmations, nothing else
+# no parameter turns the refusals off: the command line has the command and three confirmations, nothing else;
+# --public-level-confirmed lets through one value in one place and only with draft: true (decision of 24.12.2026)
 ap_flags = [line for line in Path(run.__file__).read_text(encoding="utf-8").splitlines() if "add_argument(" in line]
-assert len(ap_flags) == 3, "a new command line switch: make sure it cannot turn a refusal off"
+assert len(ap_flags) == 4, "a new command line switch: make sure it cannot turn a refusal off"
+run.PUBLIC_DRAFT = True
+ok_public = copy.deepcopy(GOOD)
+options(ok_public)["privacyLevel"] = run.PUBLIC
+assert run.post_refusals("/posts", ok_public, HEAD) == [] and run.post_refusals("/posts", GOOD, HEAD) == []
+no_draft = refused(lambda b: options(b).update(privacyLevel=run.PUBLIC, draft=False))  # PUBLIC without draft: true
+assert "draft не равен true" in no_draft and "не равен SELF_ONLY" in no_draft and "в теле есть PUBLIC" in no_draft
+assert "не равен SELF_ONLY" in refused(lambda b: (options(b).update(privacyLevel=run.PUBLIC), options(b).pop("draft")))
+assert "не на своём месте" in refused(lambda b: (options(b).update(privacyLevel=run.PUBLIC), b.update(note=run.PUBLIC)))
+assert "в теле есть PUBLIC" in refused(lambda b: b.update(note=run.PUBLIC))  # the flag frees one place, not the body
+for other in ("MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "public_to_everyone", None):
+    assert "не равен SELF_ONLY" in refused(lambda b: options(b).update(privacyLevel=other))
+assert "tiktokSettings" in refused(lambda b: (options(b).update(privacyLevel=run.PUBLIC), b.update(tiktokSettings={})))
+run.PUBLIC_DRAFT = False
+assert run.post_refusals("/posts", ok_public, HEAD) != [] and sent == []
 
 # ── condition 4: the answer ──────────────────────────────────────────────────
 leg = {"platform": "tiktok", "status": "published", "platformPostUrl": None, "platformOptions": {"draft": True}}
@@ -252,7 +267,16 @@ assert code == 1 and "нужен ровно один" in out
 replies[("GET", "/accounts")] = (200, {"data": [{k: v for k, v in account.items() if k != "permissions"}]})
 replies[("GET", "/accounts/acc_112233/publishing-limits")] = (200, {"privacyLevels": [{"value": "PUBLIC_TO_EVERYONE"}]})
 code, out = cli("check", "--confirm")  # the service shows no granted permissions: said, not a stop
-assert code == 1 and "ответ не показывает" in out and "SELF_ONLY среди уровней видимости нет" in out
+# no SELF_ONLY but PUBLIC_TO_EVERYONE (what step 16.6 showed): not a stop any more; the levels are kept for `send`
+assert code == 0 and "ответ не показывает" in out and "SELF_ONLY сервис не предлагает" in out, out
+assert json.loads(state_file.read_text(encoding="utf-8"))["privacyLevels"] == ["PUBLIC_TO_EVERYONE"]
+for none_of_two in ([{"value": "FOLLOWER_OF_CREATOR"}], [], None):
+    replies[("GET", "/accounts/acc_112233/publishing-limits")] = (200, {"privacyLevels": none_of_two})
+    code, out = cli("check", "--confirm")
+    assert code == 1 and "ни SELF_ONLY, ни PUBLIC_TO_EVERYONE" in out, out
+    n = len(sent)
+    code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
+    assert code == 1 and "ни SELF_ONLY, ни PUBLIC_TO_EVERYONE" in out and len(sent) == n  # the flag picks nothing itself
 
 # ── 16.7: timeout and 5xx never cause a second POST ──────────────────────────
 MEDIA = "https://media.invalid/files/" + uuid.uuid4().hex + ".mp4"
@@ -264,8 +288,8 @@ code, out = cli("send", "--confirm")
 assert code == 1 and "--account-private-confirmed" in out and not any("/media" in s[1] for s in sent)
 
 
-def fresh_state():
-    run.write_json(state_file, {"profileId": "prof_778899", "accountId": "acc_112233"})
+def fresh_state(levels=("SELF_ONLY", "PUBLIC_TO_EVERYONE")):
+    run.write_json(state_file, {"profileId": "prof_778899", "accountId": "acc_112233", "privacyLevels": list(levels)})
 
 
 for failure in (TimeoutError("timed out at " + run.API + " with Bearer " + KEY), ConnectionResetError("reset"),
@@ -330,6 +354,34 @@ assert sent[n][2]["Idempotency-Key"] == first_key and sent[n][3] == create[3]  #
 replies[("GET", "/posts/post_334455")] = (200, {**created, "platforms": [{**created["platforms"][0], "platformPostUrl": PUBLIC}]})
 code, out = cli("read", "--confirm")
 assert code == 1 and "публичный адрес" in out and PUBLIC not in out and PUBLIC not in on_disk()
+
+# ── 16.7 and 16.9 with PUBLIC_TO_EVERYONE: only when the service offers no SELF_ONLY, only with the flag ──
+replies[("GET", "/posts/post_334455")] = (200, created)
+run.write_json(state_file, {"profileId": "prof_778899", "accountId": "acc_112233"})  # the state of the stopped `check`
+n = len(sent)
+code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
+assert code == 1 and "уровней видимости в состоянии нет" in out and len(sent) == n, out
+fresh_state(["PUBLIC_TO_EVERYONE"])
+code, out = cli("send")
+assert code == 0 and "НЕ ВЫБРАН" in out and "--public-level-confirmed" in out and len(sent) == n
+code, out = cli("send", "--public-level-confirmed")
+assert code == 0 and "privacyLevel PUBLIC_TO_EVERYONE (уровень видимости в запросе — «для всех»)" in out and len(sent) == n
+code, out = cli("send", "--confirm", "--account-private-confirmed")  # no flag: refused before the upload
+assert code == 1 and "--public-level-confirmed" in out and len(sent) == n, out
+code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
+assert code == 0 and "и профиль тестового аккаунта" in out and len(sent) == n + 6, out
+validation, create = json.loads(sent[n + 3][3]), json.loads(sent[n + 4][3])
+assert validation == create and options(create)["privacyLevel"] == "PUBLIC_TO_EVERYONE" and options(create)["draft"] is True
+assert sent[n + 3][3].count(b"PUBLIC_TO_EVERYONE") == 1
+n = len(sent)
+code, out = cli("repeat", "--confirm")  # the stored body is refused without the flag: nothing is sent
+assert code == 1 and "отказ, в сеть ничего не ушло" in out and len(sent) == n, out
+code, out = cli("repeat", "--confirm", "--public-level-confirmed")
+assert code == 0 and "запись та же: да" in out and len(sent) == n + 2 and sent[n][3] == sent[n - 2][3], out
+fresh_state()  # SELF_ONLY offered: it is taken even with the flag
+n = len(sent)
+code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
+assert code == 0 and b"PUBLIC_TO_EVERYONE" not in sent[n + 4][3] and options(json.loads(sent[n + 4][3]))["privacyLevel"] == "SELF_ONLY"
 
 # ── 16.11: the disconnect does not depend on the post step ───────────────────
 GONE = (202, {"id": "job_1", "status": "queued", "result": {"purged": True}})

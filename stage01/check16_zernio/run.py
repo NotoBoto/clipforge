@@ -8,10 +8,13 @@ own "yes" for that step of the plan. The key, links, ids and the account name ne
   python run.py connect [--confirm]   step 16.5: profile without content retention, login link (the one call of
                                       API v1, scopes=posting) in a private window
   python run.py check   [--confirm]   step 16.6: the connected account is the expected one; what it may publish
-  python run.py send    [--confirm --account-private-confirmed]
+  python run.py send    [--confirm --account-private-confirmed [--public-level-confirmed]]
                                       step 16.7: upload, check without creating, ONE draft post, one read
   python run.py read    [--confirm]   one read of the post, when `send` stopped before its own read
   python run.py repeat  [--confirm]   step 16.9: the same request with the same idempotency key, one read
+  --public-level-confirmed            send, repeat: the service offers no SELF_ONLY, so the draft goes with
+                                      PUBLIC_TO_EVERYONE (the user's decision of 24.12.2026: one test draft, only
+                                      together with draft: true)
   python run.py revoke  [--confirm]   step 16.11: hide or delete the post record, disconnect with purge
 
 Tests, no network: python stage01/check16_zernio/test_check16.py
@@ -59,6 +62,9 @@ HIDE = re.compile(r"(^|_)(ids?|ur[li]|[a-z]*name|picture|avatar|token|key|email|
 def hidden(key: str) -> bool:
     return bool(HIDE.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower()))
 LIMIT_HEADERS = ("x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after")
+
+PUBLIC = "PUBLIC_TO_EVERYONE"
+PUBLIC_DRAFT = False  # set by --public-level-confirmed only: the one test draft may carry PUBLIC (decision of 24.12.2026)
 
 SECRET_VALUES: set[str] = set()  # the key, ids, addresses, the account name: replaced in everything printed
 
@@ -170,10 +176,12 @@ def post_refusals(path: str, body, headers: dict) -> list[str]:
             r.append(f"запрещённое поле {key}")
     if body.get("publishNow") is not True:
         r.append("publishNow не равен true")
-    if options.get("privacyLevel") != "SELF_ONLY":
-        r.append("platforms[0].platformOptions.privacyLevel не равен SELF_ONLY")
-    if "PUBLIC_TO_EVERYONE" in json.dumps(body):
-        r.append("в теле есть PUBLIC_TO_EVERYONE")
+    public = PUBLIC_DRAFT and options.get("privacyLevel") == PUBLIC and options.get("draft") is True
+    if options.get("privacyLevel") != "SELF_ONLY" and not public:
+        r.append("platforms[0].platformOptions.privacyLevel не равен SELF_ONLY (PUBLIC_TO_EVERYONE — только с "
+                 "--public-level-confirmed и только при draft: true)")
+    if json.dumps(body).count(PUBLIC) > public:  # with the flag: once, in its own place; without it: nowhere
+        r.append("в теле есть PUBLIC_TO_EVERYONE" + " не на своём месте" * public)
     if path == "/posts" and not headers.get("Idempotency-Key"):
         r.append("у отправки нет заголовка Idempotency-Key")
     return r
@@ -435,8 +443,13 @@ def cmd_check(a) -> None:
     _, lim = call("publishing_limits", "GET", f"/accounts/{st['accountId']}/publishing-limits", query="?mediaType=video")
     levels = [x.get("value") for x in field(lim, "privacyLevels") or [] if isinstance(x, dict)]
     say("уровни видимости:", ", ".join(map(str, levels)))
+    st["privacyLevels"] = levels
+    save_state(st)
+    if "SELF_ONLY" not in levels and PUBLIC not in levels:
+        raise Stop("ни SELF_ONLY, ни PUBLIC_TO_EVERYONE среди уровней видимости нет — остановка и вопрос пользователю")
     if "SELF_ONLY" not in levels:
-        raise Stop("SELF_ONLY среди уровней видимости нет — остановка и вопрос пользователю")
+        say("SELF_ONLY сервис не предлагает: черновик шага 16.7 пойдёт с PUBLIC_TO_EVERYONE («для всех») и только "
+            "с --public-level-confirmed (решение пользователя 24.12.2026: один тестовый черновик, вместе с draft: true).")
     say("Приватность аккаунта ответы не показывают (поля нет): до шага 16.7 пользователь подтверждает по экрану "
         "приложения, что аккаунт приватный, без подписчиков и без принятых заявок (условие 1в).")
 
@@ -450,13 +463,35 @@ def read_post(st: dict) -> None:
     check_answer(ans)
 
 
+def send_level(st: dict) -> str:
+    """The visibility level of the draft, from what `check` stored: SELF_ONLY when the service offers it."""
+    levels = st.get("privacyLevels")
+    if not isinstance(levels, list):
+        raise Stop("уровней видимости в состоянии нет: сначала (или ещё раз) шаг 16.6, команда check")
+    if "SELF_ONLY" in levels:
+        return "SELF_ONLY"
+    if PUBLIC not in levels:
+        raise Stop("сервис не предлагает ни SELF_ONLY, ни PUBLIC_TO_EVERYONE — остановка и вопрос пользователю")
+    if not PUBLIC_DRAFT:
+        raise Stop("SELF_ONLY сервис не предлагает; с уровнем PUBLIC_TO_EVERYONE («для всех») черновик уходит только "
+                   "с --public-level-confirmed — после «да на отправку черновика», в вопросе на которое этот "
+                   "уровень назван (решение пользователя 24.12.2026: один тестовый черновик)")
+    return PUBLIC
+
+
 def cmd_send(a) -> None:
+    st = load_state()
+    try:
+        level = send_level(st)
+    except Stop as e:
+        level = f"НЕ ВЫБРАН ({e})"
     if not planned(a, "Шаг 16.7. В TikTok что-то отправляет только вызов 5:", [
             "POST /v2/media/uploads — адрес загрузки (имя файла video.mp4)",
             "PUT файла в хранилище сервиса — файл получает публичный адрес",
             "POST /v2/media/uploads/{id}/complete — подтверждение загрузки (в v2 обязательно; в плане не названо)",
             "POST /v2/posts/validations — проверка того же тела без создания поста",
-            "POST /v2/posts — ОДИН раз: platformOptions.draft true, privacyLevel SELF_ONLY, publishNow true, "
+            f"POST /v2/posts — ОДИН раз: platformOptions.draft true, privacyLevel {level}"
+            + " (уровень видимости в запросе — «для всех»)" * (level == PUBLIC) + ", publishNow true, "
             "contentPreviewConfirmed и expressConsentGiven true (отметки согласия от имени пользователя), Idempotency-Key",
             "GET /v2/posts/{id}?include=platformOptions — одно чтение через минуту"]):
         return
@@ -464,9 +499,9 @@ def cmd_send(a) -> None:
         raise Stop("нужен --account-private-confirmed: пользователь подтвердил по экрану приложения, что аккаунт "
                    "приватный, без подписчиков и без принятых заявок (условие 1в)")
     hide_account_name()
-    st = load_state()
     if not st.get("accountId"):
         raise Stop("нет проверенного аккаунта: сначала шаг 16.6")
+    level = send_level(st)
     if field(st, "post", "sent"):
         raise Stop("отправка уже была. Второй POST — только командой repeat (шаг 16.9) после «да на повтор».")
     video = newest_video()
@@ -489,7 +524,7 @@ def cmd_send(a) -> None:
         save_state(st)
     body = {"content": f"test {counter}", "mediaItems": [{"type": "video", "url": st["mediaUrl"]}],
             "platforms": [{"platform": "tiktok", "accountId": st["accountId"], "platformOptions": {
-                "draft": True, "privacyLevel": "SELF_ONLY", "allowComment": False, "allowDuet": False,
+                "draft": True, "privacyLevel": level, "allowComment": False, "allowDuet": False,
                 "allowStitch": False, "contentPreviewConfirmed": True, "expressConsentGiven": True}}],
             "publishNow": True}
     _, val = call("post_validation", "POST", "/posts/validations", body)
@@ -505,6 +540,9 @@ def cmd_send(a) -> None:
     SLEEP(60)
     read_post(st)
     say("Шаг 16.8: посмотрите на телефоне «Входящие → Системные уведомления». Публиковать — только по условию 6.")
+    if level == PUBLIC:
+        say("Уровень в запросе был «для всех»: СРАЗУ посмотрите и профиль тестового аккаунта. Ролик опубликован — "
+            "сразу удалите его на телефоне и скажите сессии: она останавливается и докладывает.")
 
 
 def cmd_read(a) -> None:
@@ -580,7 +618,10 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=list(COMMANDS))
     ap.add_argument("--confirm", action="store_true", help="make the listed calls (after the user's yes)")
     ap.add_argument("--account-private-confirmed", action="store_true", help="send: condition 1(в) confirmed by the user")
+    ap.add_argument("--public-level-confirmed", action="store_true", help="send, repeat: PUBLIC_TO_EVERYONE with draft: true")
     a = ap.parse_args(argv)
+    global PUBLIC_DRAFT
+    PUBLIC_DRAFT = a.public_level_confirmed
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # the Windows console code page would garble the Russian text
     try:
