@@ -1,5 +1,6 @@
-"""Check 17: ONE direct post of an artificial video, visible to everyone, into the test TikTok account through Zernio
-(plan/STAGE_01.md, check 17; docs/stage01/17_zernio_direct.md — what the documentation says).
+"""Check 17: direct posts of an artificial video, visible to everyone, into the test TikTok account through Zernio
+(plan/STAGE_01.md, check 17; docs/stage01/17_zernio_direct.md — what the documentation says). Two posts at most: the first
+(done on 24.12.2026) and, with --second, one more with comments, duets and stitches on. Each has its own mark; no third.
 
 Every command only lists its calls; it makes them with --confirm, and only after the user's "yes" the plan names.
 The key, links, ids and the account name never reach the output.
@@ -11,7 +12,11 @@ The key, links, ids and the account name never reach the output.
                                       step 17.8 (NNNN: the clip the user said yes to, printed by `prepare`):
                                       limits, the check again, ONE public post, up to five reads. Runs for
                                       up to 10 minutes: its output must be watched live, it says when to close the account
-  python run.py revoke  [--confirm]   step 17.10: delete or hide the post record, disconnect with purge
+  python run.py revoke  [--confirm]   step 17.10: delete or hide the records of both posts, disconnect with purge
+
+The second post (steps 17.6-2 and 17.8-2), only after the first:
+  python run.py prepare --second [--confirm]
+  python run.py send    --second [--confirm --publish-to-everyone --clip NNNN]
 
 Tests, no network: python stage01/check17_zernio_direct/test_check17.py
 """
@@ -42,17 +47,20 @@ ALLOWED = [("GET", "/profiles"), ("GET", "/accounts"), ("GET", f"/accounts/{ID}/
 READS = (30, 60, 180, 300, 600)  # seconds after the POST
 LIMIT = 15 * 60  # condition 3: the account is closed by then whatever happened
 PUBLISH = False  # set by `send --publish-to-everyone` only
+SECOND = False  # set by `prepare --second` and `send --second` only: the second post, comments, duets and stitches on
 NAME_KNOWN = True  # False: the account name was not read, so it cannot be hidden in the texts of the service
 
 TRANSPORT = c16._http  # replaced in the tests
 SLEEP = time.sleep
 CLOCK = time.time
 
-NOT_SENT = ("POST не отправлен, исключение не использовано. Если аккаунт TikTok уже открыт — закройте его СЕЙЧАС. "
-            "Дальше — по условию 8: доклад диспетчеру, решение пользователя.")
+NOT_SENT = ("В этом запуске POST не отправлен и исключение не использовано. Если аккаунт TikTok уже открыт — закройте его "
+            "СЕЙЧАС. Дальше — по условию 8: доклад диспетчеру, решение пользователя.")
 SENT = ("ЧТО ДЕЛАТЬ СЕЙЧАС (условие 8): 1) закройте аккаунт TikTok, не дожидаясь предела; 2) ролик появился — удалите "
         "его, в том числе из «Недавно удалённых»; 3) сразу отзыв доступа (команда revoke); 4) посмотрите профиль "
-        "через 10 минут и завтра: поздно появившийся ролик удалите. Второй отправки не будет.")
+        "через 10 минут и завтра: поздно появившийся ролик удалите. Повторной отправки не будет.")
+NO_FLAG = ("В этом запуске POST не отправлен: первая публикация уже сделана, вторая — только с флагом --second. Если аккаунт "
+           "TikTok уже открыт — закройте его СЕЙЧАС. Дальше — доклад диспетчеру.")
 
 
 class Refused(Stop):
@@ -90,8 +98,35 @@ def save_state(st: dict) -> None:
     write_json(state_path(), st)
 
 
+def slot(key: str) -> str:
+    """The state keeps the clip and the record of the second post beside those of the first: `revoke` needs both records."""
+    return key + "2" if SECOND else key
+
+
+def marks() -> tuple[Path, Path]:
+    return OUT / "exception_used.json", OUT / "exception_used_2.json"  # no command deletes them
+
+
 def mark_path() -> Path:
-    return OUT / "exception_used.json"  # no command deletes it
+    return marks()[SECOND]
+
+
+def mark_refusals() -> list[str]:
+    first, second = (m.exists() for m in marks())
+    if SECOND and not first:
+        return ["отметки первой публикации нет, а вторая бывает только после первой"]
+    if second or (first and not SECOND):
+        return ["исключение уже использовано"]
+    st = load_state()  # a lost mark does not give the exception back: the record of the post is in the state too
+    if st.get("post2") or (st.get("post") and not SECOND):
+        return ["исключение уже использовано: отметки нет, но запись публикации есть в состоянии"]
+    return []
+
+
+def settings() -> str:
+    return "Комментарии, дуэты и сшивки " + (
+        "ВКЛЮЧЕНЫ: пока ролик виден, посторонние могут его комментировать и использовать, их видео удалить нельзя."
+        if SECOND else "выключены.")
 
 
 def use_exception() -> None:
@@ -109,12 +144,12 @@ def use_exception() -> None:
 # ── refusals (condition 5) ───────────────────────────────────────────────────
 
 def reference(prepared: dict, account_id: str) -> dict:
-    """The only post body there is."""
+    """The only post body there is; the second post differs in the clip, its number and the three settings."""
     return {"content": f"Проверка видео {prepared['counter']}",
             "mediaItems": [{"type": "video", "url": prepared["mediaUrl"]}],
             "platforms": [{"platform": "tiktok", "accountId": account_id, "platformOptions": {
-                "draft": False, "privacyLevel": PUBLIC, "allowComment": False, "allowDuet": False,
-                "allowStitch": False, "contentPreviewConfirmed": True, "expressConsentGiven": True}}],
+                "draft": False, "privacyLevel": PUBLIC, "allowComment": SECOND, "allowDuet": SECOND,
+                "allowStitch": SECOND, "contentPreviewConfirmed": True, "expressConsentGiven": True}}],
             "publishNow": True}
 
 
@@ -126,15 +161,27 @@ def file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def second_refusals(st: dict) -> list[str]:
+    """The record of the first post must stay known to `revoke`, and its clip never goes again."""
+    if not SECOND:
+        return []
+    first, new = st.get("prepared"), st.get("prepared2")
+    if not first or not field(st, "post", "id"):
+        return ["в состоянии нет ролика или записи первой публикации"]
+    if new and any(new[k] == first[k] for k in ("counter", "fileHash", "mediaUrl")):
+        return ["это ролик первой публикации, второй раз он не уходит"]
+    return []
+
+
 def post_refusals(path: str, body, headers: dict) -> list[str]:
     """Why this post body may not go to the network. The state is read from the disk, not taken from the caller."""
     st = load_state()
-    prepared, account_id = st.get("prepared"), st.get("accountId")
+    prepared, account_id = st.get(slot("prepared")), st.get("accountId")
     if path not in c16.POST_PATHS:
         return ["тело поста — не на один из двух разрешённых адресов"]
     if not prepared or not account_id:
         return ["нет сверенного аккаунта или подготовки (шаги 17.5 и 17.6)"]
-    r = []
+    r = second_refusals(st)
     # texts, not dicts: for Python False == 0 and True == 1
     if json.dumps(body) != json.dumps(reference(prepared, account_id)):
         r.append("тело отличается от эталона")
@@ -150,8 +197,7 @@ def post_refusals(path: str, body, headers: dict) -> list[str]:
             r.append("проверка шага 17.6 не пройдена")
         if not headers.get("Idempotency-Key"):
             r.append("нет заголовка Idempotency-Key")
-        if mark_path().exists():
-            r.append("исключение уже использовано")
+        r += mark_refusals()
     return r
 
 
@@ -277,7 +323,7 @@ def call(name: str, method: str, path: str, body=None, headers: dict | None = No
     c16.remember(ans)
     if posting and isinstance(field(ans, "id"), str) and ans["id"]:  # first of all: `revoke` deletes the record by it
         attempt("идентификатор записи", lambda: save_state(
-            {**load_state(), "post": {"id": ans["id"], "status": field(ans, "status")}}))
+            {**load_state(), slot("post"): {"id": ans["id"], "status": field(ans, "status")}}))
     limits = {k.lower(): v for k, v in resp_headers.items() if k.lower() in c16.LIMIT_HEADERS}
     attempt("ответ", record, name, {"call": name, "status": status, "ms": ms, "limits": limits, "answer": cleaned(ans)})
     say(f"  {name}: {status}, {ms} мс")
@@ -361,17 +407,19 @@ def make_video() -> tuple[Path, int]:
 
 
 def cmd_prepare(a) -> None:
-    if not c16.planned(a, "Шаг 17.6. Аккаунт TikTok закрыт; в TikTok эти вызовы ничего не отправляют (сначала "
-                          "локально создаётся новый ролик: полосы, счётчик кадров, тишина):", [
+    if not c16.planned(a, f"Шаг 17.6{'-2, вторая публикация' * SECOND}. Аккаунт TikTok закрыт; в TikTok эти вызовы "
+                          "ничего не отправляют (сначала локально создаётся новый ролик: полосы, счётчик кадров, тишина):", [
             "POST /v2/media/uploads — адрес загрузки (имя файла video.mp4)",
             "PUT файла в хранилище сервиса — файл получает публичный адрес",
             "POST /v2/media/uploads/{id}/complete — подтверждение загрузки",
-            "POST /v2/posts/validations — проверка тела будущего поста без его создания"]):
+            "POST /v2/posts/validations — проверка тела будущего поста без его создания. " + settings()]):
         return
     st = load_state()
-    st.pop("prepared", None)
+    st.pop(slot("prepared"), None)
     if not st.get("accountId"):
         raise Stop("нет сверенного аккаунта: сначала шаг 17.5")
+    if r := second_refusals(st):
+        raise Stop("отказ, в сеть ничего не ушло: " + "; ".join(r))
     save_state(st)
     video, counter = make_video()
     _, up = call("upload_start", "POST", "/media/uploads",
@@ -392,24 +440,27 @@ def cmd_prepare(a) -> None:
         raise Stop("в ответе нет адреса файла")
     prepared = {"file": video.name, "fileHash": file_hash(video), "counter": counter, "mediaUrl": media_url}
     body = reference(prepared, st["accountId"])
-    st["prepared"] = {**prepared, "bodyHash": body_hash(body)}
+    p = st[slot("prepared")] = {**prepared, "bodyHash": body_hash(body)}
     save_state(st)
-    st["prepared"]["direct"] = validate(body)
-    st["prepared"]["valid"] = True
+    p["direct"] = validate(body)
+    p["valid"] = True
     save_state(st)
-    say(f"Готово. Номер ролика: {counter} (в команде send — --clip {counter}). Посмотрите ролик: {video}\nОписание: «{body['content']}». Уровень: «для всех». Комментарии, дуэты и "
-        f"сшивки выключены. reason: «{st['prepared']['direct']['reason']}». Дальше — шаг 17.7: профиль глазами постороннего и третье «да».")
+    say(f"Готово. Номер ролика: {counter} (в команде send — {'--second ' * SECOND}--clip {counter}). Посмотрите ролик: {video}\n"
+        f"Описание: «{body['content']}». Уровень: «для всех». {settings()} reason: «{p['direct']['reason']}». "
+        f"Дальше — шаг 17.7{'-2' * SECOND}: профиль глазами постороннего и "
+        f"{'отдельное' if SECOND else 'третье'} «да».")
 
 
 def cmd_send(a) -> None:
     st = load_state()
-    p = st.get("prepared")
+    p = st.get(slot("prepared"))
     clip = (f"описание «{reference(p, '')['content']}», файл {p['file']}, reason из шага 17.6: "
             f"{shown(field(p, 'direct', 'reason'))}") if p else "ролика нет: шаг 17.6 не сделан"
-    if not c16.planned(a, "Шаг 17.8. Публикует ТОЛЬКО вызов 3: ролик сразу увидят все:", [
+    if not c16.planned(a, f"Шаг 17.8{'-2, вторая публикация' * SECOND}. Публикует ТОЛЬКО вызов 3: ролик сразу увидят все:", [
             "GET /v2/accounts/{id}/publishing-limits — предлагает ли сервис уровень «для всех»",
             "POST /v2/posts/validations — проверка того же тела для открытого аккаунта",
             f"POST /v2/posts — ОДИН раз: {clip}; draft false, privacyLevel PUBLIC_TO_EVERYONE («для всех»), publishNow true, "
+            f"allowComment, allowDuet и allowStitch {str(SECOND).lower()}. {settings()} "
             "contentPreviewConfirmed и expressConsentGiven true (отметки согласия от имени пользователя)",
             "GET /v2/posts/{id} — до пяти чтений: через 30 секунд, 1, 3, 5 и 10 минут"]):
         return
@@ -418,7 +469,7 @@ def cmd_send(a) -> None:
     if a.clip != str(p["counter"]):  # the third yes is for one clip, not for whatever was prepared last
         raise Stop(f"--clip {a.clip or 'не задан'}, а подготовлен ролик {p['counter']}: «да» дано не на него — отказ, "
                    "в сеть ничего не ушло")
-    body, headers = reference(st["prepared"], st["accountId"]), {"Idempotency-Key": str(uuid.uuid4())}
+    body, headers = reference(p, st["accountId"]), {"Idempotency-Key": str(uuid.uuid4())}
     check_call("POST", "/posts", body, headers)  # every refusal before the first call, and again at the POST itself
     _, lim = call("publishing_limits", "GET", f"/accounts/{st['accountId']}/publishing-limits", query="?mediaType=video")
     levels = field(lim, "privacyLevels")
@@ -426,18 +477,20 @@ def cmd_send(a) -> None:
     say("уровни видимости:", ", ".join(map(str, levels)) or "нет", "| canPostMore:", field(lim, "canPostMore"))
     if PUBLIC not in levels or field(lim, "canPostMore") is not True:
         raise Stop("сервис не предлагает PUBLIC_TO_EVERYONE или canPostMore не true — остановка")
-    direct, approved = validate(body), st["prepared"].get("direct")
+    direct, approved = validate(body), p.get("direct")
     if json.dumps(direct, sort_keys=True) != json.dumps(approved, sort_keys=True):  # the third yes named the old one
         raise Stop(f"tiktokDirectPost изменился после шага 17.6: было {shown(approved)}, стало {shown(direct)} — остановка")
     sent_at = CLOCK()
+    look = " Убедитесь на телефоне, что все три включены." * SECOND
     say(f"POST: {time.strftime('%H:%M:%S', time.localtime(sent_at))}. ПРЕДЕЛ: "
         f"{time.strftime('%H:%M:%S', time.localtime(sent_at + LIMIT))} — к этому времени (или раньше, по таймеру на "
         "телефоне) закройте аккаунт ПРИ ЛЮБОМ исходе, даже если ролика нет или он не удаляется.\n"
+        f"{settings()}{look}\n"
         "Ролик появился — проверьте его (шаг 17.9), СРАЗУ удалите, в том числе из «Недавно удалённых», и закройте "
         "аккаунт. Чтений скрипта и адреса не ждите.")
     _, ans = call("post_create", "POST", "/posts", body, headers)
     # saved in call() already; once more, in case that write failed
-    st["post"] = {"id": need_id(ans, "запись поста"), "status": field(ans, "status")}
+    post = st[slot("post")] = {"id": need_id(ans, "запись поста"), "status": field(ans, "status")}
     save_state(st)
     done = progress(ans, sent_at)
     for offset in READS:
@@ -445,17 +498,19 @@ def cmd_send(a) -> None:
             break
         SLEEP(max(0, sent_at + offset - CLOCK()))
         try:
-            _, ans = call("post_read", "GET", f"/posts/{st['post']['id']}")
+            _, ans = call("post_read", "GET", f"/posts/{post['id']}")
         except Stop as e:  # a failed read changes nothing at TikTok: the next one comes at its own time
             say(e)
             continue
-        st["post"]["status"] = field(ans, "status")
+        post["status"] = field(ans, "status")
         save_state(st)
         done = progress(ans, sent_at)
-    if st["post"]["status"] != "published":
+    if post["status"] != "published":
         raise Stop("чтения кончились, сервис не вернул published")
+    apps = ("потом опишите сессии список приложений TikTok (есть ли сервис, под каким именем), и только после этого"
+            if SECOND else "и сразу")
     say("Сервис вернул published" + ("." if done else ", адрес за 10 минут не пришёл.")
-        + " Ролик удалите, аккаунт закройте, если ещё не сделали, и сразу отзыв доступа (команда revoke).")
+        + f" {settings()} Ролик удалите, аккаунт закройте, если ещё не сделали, {apps} отзыв доступа (команда revoke).")
 
 
 def drop_record(post: dict) -> None:
@@ -472,21 +527,23 @@ def drop_record(post: dict) -> None:
 
 def cmd_revoke(a) -> None:
     st = load_state()
+    posts = [k for k in ("post", "post2") if st.get(k)]  # the records of the first and of the second post
     calls = ["DELETE /v2/posts/{id} — удалить запись поста; опубликованная не удаляется — тогда POST /v2/posts/{id}/hide, "
-             "скрыть (необратимо). Сбой этого шага отключение не отменяет"] * bool(st.get("post"))
+             "скрыть (необратимо). Сбой этого шага отключение не отменяет"] * len(posts)
     if not st.get("accountId"):
         calls.append("GET /v2/accounts?profileId=… — найти подключённый аккаунт (шаг 17.5 его не сохранил)")
     calls += ["DELETE /v2/accounts/{id}?purge=true — отключить аккаунт с немедленным удалением",
-              "локально: удалить zernio_direct_state.json в папке секретов; отметка «исключение использовано» остаётся"]
+              "локально: удалить zernio_direct_state.json в папке секретов; отметки «исключение использовано» остаются"]
     if not c16.planned(a, "Шаг 17.10. Отзыв доступа (список приложений TikTok пользователь смотрит до и сразу после):", calls):
         return
-    if st.get("post"):
+    for key in posts:
         try:
-            drop_record(st["post"])
-            del st["post"]  # a rerun after a failed disconnect does not call it again
+            drop_record(st[key])
+            del st[key]  # a rerun after a failed disconnect does not call it again
             save_state(st)
         except Exception as e:
-            say("Запись поста не удалена и не скрыта —", e, "Отключение аккаунта всё равно выполняется.")
+            say(f"Запись {'второй' if key == 'post2' else 'первой'} публикации не удалена и не скрыта —", e,
+                "Отключение аккаунта всё равно выполняется.")
     ids = [st["accountId"]] if st.get("accountId") else [need_id(x, "аккаунт") for x in profile_accounts(st)]
     if not ids:
         say("У профиля пробы подключённых аккаунтов нет: отключать нечего.")
@@ -507,10 +564,14 @@ def main(argv=None) -> int:
     ap.add_argument("--confirm", action="store_true", help="make the listed calls (after the user's yes)")
     ap.add_argument("--publish-to-everyone", action="store_true", help="send: the third yes, one post visible to everyone")
     ap.add_argument("--clip", metavar="NNNN", help="send: the number of the clip the third yes was given for")
+    ap.add_argument("--second", action="store_true",
+                    help="prepare, send: the second post, with comments, duets and stitches on")
     a = ap.parse_args(argv)
-    global PUBLISH, NAME_KNOWN
+    global PUBLISH, SECOND, NAME_KNOWN
     NAME_KNOWN = True
     PUBLISH = a.publish_to_everyone and a.cmd == "send"
+    SECOND = a.second and a.cmd in ("prepare", "send")
+    no_flag = not SECOND and [m.exists() for m in marks()] == [True, False]
     if hasattr(sys.stdout, "reconfigure"):  # line by line: "close the account" must not wait in a buffer for 10 minutes
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     try:
@@ -523,14 +584,14 @@ def main(argv=None) -> int:
                 NAME_KNOWN = False  # the revocation does not need the name, only its hiding
                 tell(f"ВНИМАНИЕ: {e}. Тексты ответов сервиса поэтому не показываются.")
         if a.confirm:
-            if a.cmd != "revoke" and mark_path().exists():
-                raise Stop("исключение уже использовано: новая попытка — только по новому решению пользователя; "
-                           "разрешён только отзыв (revoke)")
+            if a.cmd != "revoke" and (r := mark_refusals()):
+                raise Stop(f"{r[0]}: новая попытка — только по новому решению пользователя; "
+                           "разрешён только отзыв (revoke)" + "; вторая публикация — с флагом --second" * no_flag)
         COMMANDS[a.cmd](a)
     except BaseException as e:  # Ctrl+C too; no traceback: it could show an address or the key
         tell(str(e) if isinstance(e, Stop) else f"остановка: {type(e).__name__}: {e}")
         if a.cmd == "send" and a.confirm:
-            tell(SENT if mark_path().exists() else NOT_SENT)
+            tell(NO_FLAG if no_flag else f"{SENT} {settings()}" if mark_path().exists() else NOT_SENT)
         return 1
     return 0
 
