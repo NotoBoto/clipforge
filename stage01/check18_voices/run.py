@@ -30,6 +30,7 @@ OUT = DATA / "check18_voices"
 EXE = TOOLS / "nemo-speech-0.4.0" / "nemo-speech-0.4.0-windows-x86_64-vulkan" / "bin" / "nemo-speech.exe"
 MODEL = DEV / "models" / "diar" / "Nemotron-3-Diarization.q8_0.gguf"
 SHORT = 2  # words: a jump to another voice and back this short is smoothed away
+MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above which the run is stopped: the PC once rebooted under load
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 SEED, CLIP_MIN, CLIP_MAX = 18, 20, 40
@@ -135,6 +136,14 @@ def page_lines(piece: list[dict]) -> list[list]:
 
 # ── steps ────────────────────────────────────────────────────────────────────
 
+def gpu() -> tuple[int, int]:
+    """Video memory in use, MiB, and the temperature; a failure of nvidia-smi stops the run: no work without the guard."""
+    r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,temperature.gpu", "--format=csv,noheader,nounits"],
+                       capture_output=True, text=True, check=True)
+    mib, c = r.stdout.splitlines()[0].split(",")
+    return int(mib), int(c)
+
+
 def diar(a) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     wav = src = DATA / "check06" / "audio" / f"{a.rec}.wav"
@@ -143,17 +152,25 @@ def diar(a) -> None:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
     rttm = OUT / f"{wav.stem}.rttm"
     moments.low_priority()  # the child inherits it
-    before, peak, t = moments.gpu_mib(), 0, time.time()
+    (before, hot), t = gpu(), time.time()
+    peak = before
     with open(OUT / f"{wav.stem}.log", "w", encoding="utf-8") as log:
         # --offline is for 6.6 minutes at most; the preset is the offline mode for a recording of any length
         p = subprocess.Popen([str(EXE), "diarize", str(wav), "--model", str(MODEL), "--preset", "v3-offline", "--device", a.device,
                               "--format", "rttm", "--recording-id", "rec", "-o", str(rttm), "--force"], stdout=log, stderr=log)
-        while p.poll() is None:
-            peak = max(peak, moments.gpu_mib() or 0)
-            time.sleep(0.2)
+        try:
+            while p.poll() is None:
+                mib, c = gpu()
+                peak, hot = max(peak, mib), max(hot, c)
+                if mib > MAX_MIB or c > MAX_C:
+                    sys.exit(f"stopped: {mib} MiB of video memory in use, {c} C")
+                time.sleep(0.2)
+        finally:  # never leave the model running
+            p.kill()
+            p.wait()
     if p.returncode:
         sys.exit(f"nemo-speech failed ({p.returncode}): see {log.name}")
-    print(f"{time.time() - t:.1f} s; video memory: {before} MiB before, peak {peak} MiB (all programs of the PC)")
+    print(f"{time.time() - t:.1f} s; video memory: {before} MiB before, peak {peak} MiB (all programs of the PC); up to {hot} C")
     print_shares(rttm)
 
 
@@ -189,7 +206,7 @@ def words(a) -> None:
     final = smooth(mixed)
     print(f"smoothed words: {sum(x != y for x, y in zip(mixed, final))}")
     for w, v in zip(ws, final):
-        w["speaker"] = v if v == "donation" else "voice " + str(int(v.rsplit("_", 1)[-1]) + 1)
+        w["speaker"] = v if v == "donation" else v.replace("speaker_", "voice ")
     rows = moments.relines(ws)
     print(f"lines: {len(plain)} before, {len(rows)} with voices; another speaker than in the line before: "
           f"{sum(x['speaker'] != y['speaker'] for x, y in zip(rows, rows[1:]))}")
@@ -210,7 +227,8 @@ def build(a) -> None:
         s, e = piece[0]["s"], piece[-1]["e"]
         sheet.append({"id": f"v{n + 1:02}", "rec": a.rec, "kind": kind, "s": s, "e": e, "lines": page_lines(piece)})
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(s), "-to", str(e), "-i", str(DATA / "check05" / a.rec / f"{a.rec}_full.mp4"),
-                        "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac",
+                        # without the chapters of the recording: they would make the clip hours long for a player
+                        "-map_chapters", "-1", "-dn", "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac",
                         "-movflags", "+faststart", str(OUT / "clips" / f"v{n + 1:02}.mp4")], check=True)
     swipe.write_json(SHEET, sheet)
     print(f"{len(sheet)} excerpts, {sum(x['e'] - x['s'] for x in sheet) / 60:.1f} min")
