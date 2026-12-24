@@ -81,6 +81,26 @@ def measure(gold: list, got: list) -> dict | None:
             "merged": len(set(main_got)) < len(main_got)}  # two people are mostly one voice of the run
 
 
+def errors(gold: list, got: list, crowd: list[bool]) -> Counter:
+    """Wrong words of one excerpt by the first cause that fits; crowd: two people talk at the time of the word."""
+    keep = [i for i, a in enumerate(gold) if a not in NOBODY]
+    gold, got, crowd = ([x[i] for i in keep] for x in (gold, got, crowd))
+    names = match(gold, got)
+    said, out = [names.get(b) for b in got], Counter()
+    wrong = [a != b for a, b in zip(gold, said)]
+    for i in (i for i, w in enumerate(wrong) if w):
+        a = b = i  # the row of wrong words of one reply around this one
+        while a and wrong[a - 1] and gold[a - 1] == gold[i]:
+            a -= 1
+        while b + 1 < len(gold) and wrong[b + 1] and gold[b + 1] == gold[i]:
+            b += 1
+        near = {gold[k] for k in (a - 1, b + 1) if 0 <= k < len(gold) and gold[k] != gold[i]}
+        out["no voice" if got[i] in NOBODY else "overlap" if crowd[i] else
+            "border" if b - a < 3 and near and all(x in near for x in said[a:b + 1]) else
+            "extra voice" if said[i] is None else "another person"] += 1
+    return out
+
+
 def total(rows: list[dict]) -> str:
     n, words = len(rows), sum(r["words"] for r in rows)
     if not n:
@@ -113,6 +133,11 @@ def selftest() -> None:
     assert measure(["A", "ДОНАТ", "НЕЯСНО", "БЕЗ МЕТКИ", "B"], ["x", "x", "y", None, "y"])["words"] == 2
     assert measure(["ДОНАТ"], ["x"]) is None and measure(["A", "A"], ["x", "donation"])["right"] == 1
     # the largest voice first would give 3 + 0; the best pairs give 2 + 2
+    e = lambda a, b, c="": dict(errors(list(a), [None if x == "-" else x for x in b], [str(i) in c for i in range(len(a))]))  # noqa: E731
+    assert e("AAAAABBBBB", "xxxyyyyyyy") == {"border": 2} and e("AAAAABBBBB", "xxxyyyyyyy", "3") == {"border": 1, "overlap": 1}
+    assert e("AAAAABBBBBB", "xyyyyyyyyyy") == {"another person": 4}  # too long for a border
+    assert e("AAAAA", "xxzxx") == {"extra voice": 1} and e("AAABBB", "xx-yyy") == {"no voice": 1}
+    assert e("AAABBB", "xxzyyy") == {"extra voice": 1} and e("AAAABAAAA", "xxxxxxxxx") == {"border": 1}
     assert match(list("AAAAABB"), list("xxxyyxx")) == {"x": "B", "y": "A"}
     assert by_word([[0, "a"], [2, "b"]], 5) == ["a", "a", "b", "b", "b"]
     ok = {"lines": [[0, "ГОЛОС 1"], [2, "НЕЯСНО"]], "missed": False, "done": True, "rev": 2}
