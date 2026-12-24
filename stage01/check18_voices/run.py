@@ -67,11 +67,19 @@ def word_voices(words: list[dict], segs: list) -> tuple[list[str | None], int]:
     return [v or first for v in out], lost
 
 
-def smooth(voices: list[str]) -> list[str]:
-    """A run of at most SHORT words between two runs of one other voice takes that voice, from left to right."""
+def smooth(words: list[dict], voices: list[str]) -> list[str]:
+    """A run of at most SHORT words between two runs of one other voice takes that voice, from left to right.
+    A run that is a phrase of its own (a sentence end or a pause on both sides, as in relines) stays: it may be
+    a short reply of another person."""
+    def cut(i: int) -> bool:
+        return words[i - 1]["w"].strip()[-1:] in tuple(".?!…") or words[i]["s"] - words[i - 1]["e"] > 1
+
     runs = [[v, len(list(g))] for v, g in groupby(voices)]
+    at = 0  # index of the first word of a run
     for i in range(1, len(runs) - 1):
-        if runs[i][1] <= SHORT and runs[i - 1][0] == runs[i + 1][0] and "donation" not in (runs[i][0], runs[i - 1][0]):
+        at += runs[i - 1][1]
+        if (runs[i][1] <= SHORT and runs[i - 1][0] == runs[i + 1][0] and "donation" not in (runs[i][0], runs[i - 1][0])
+                and not (cut(at) and cut(at + runs[i][1]))):
             runs[i][0] = runs[i - 1][0]
     return [v for v, n in runs for _ in range(n)]
 
@@ -203,7 +211,7 @@ def words(a) -> None:
         print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
 
     mixed = ["donation" if w.get("speaker") == "donation" else v for w, v in zip(ws, raw)]
-    final = smooth(mixed)
+    final = smooth(ws, mixed)
     print(f"smoothed words: {sum(x != y for x, y in zip(mixed, final))}")
     for w, v in zip(ws, final):
         w["speaker"] = v if v == "donation" else v.replace("speaker_", "voice ")
@@ -262,14 +270,28 @@ def selftest(_a) -> None:
     # before all speech; plain; both at once -> the voice before; more of the second; zero length; after all speech
     assert word_voices(at((0, .2), (1, 2), (4.2, 4.6), (4.8, 5.6), (5.7, 5.7), (8, 9)), segs) == \
         (["speaker_0"] * 3 + ["speaker_1"] * 3, 2)
-    assert smooth(list("AAABBAAA")) == list("AAAAAAAA") and smooth(list("AAABBBAAA")) == list("AAABBBAAA")
-    assert smooth(list("ABAB")) == list("AAAB") and smooth(list("AABCAA")) == list("AABCAA")
+    # both at once: the voice before wins even when the other one comes first in the list
+    assert word_voices(at((0, 1), (3, 4)), [(0, 2, "B"), (3, 5, "A"), (3, 5, "B")]) == (["B", "B"], 0)
     d = "donation"
-    assert smooth(["A", "A", d, "A"]) == ["A", "A", d, "A"] and smooth([d, "A", d]) == [d, "A", d]
+    row = lambda text: [{"s": i, "e": i + .5, "w": w} for i, w in enumerate(text.split())]  # noqa: E731
+    even = lambda v: "".join(smooth(row("x " * len(v)), list(v)))  # noqa: E731
+    assert [even(v) for v in ("AAABBAAA", "AAABBBAAA", "ABAB", "AABCAA")] == ["AAAAAAAA", "AAABBBAAA", "AAAB", "AABCAA"]
+    assert smooth(row("x x x x"), ["A", "A", d, "A"]) == ["A", "A", d, "A"] and smooth(row("x x x"), [d, "A", d]) == [d, "A", d]
+    assert smooth(row("x x? x. x"), list("AABA")) == list("AABA")  # a reply of its own
+    assert smooth(row("x x? x x"), list("AABA")) == list("AAAA")  # cut off on one side only
+    late = row("x x x x")
+    for w in late[2:]:
+        w["s"], w["e"] = w["s"] + 5, w["e"] + 5
+    assert smooth(late, list("ABAA")) == list("AAAA")
+    late[1]["s"], late[1]["e"] = 2.6, 3
+    assert smooth(late, list("ABAA")) == list("ABAA")  # a pause on both sides
     talk = at(*((i, i + .5) for i in range(10)))
     assert differs(talk, list("AAAABBAAAA"), 4, 5) is True and differs(talk, list("AAAAAAAAAA"), 4, 5) is False
     talk[3]["speaker"] = d
     assert differs(talk[3:6], list("BBB"), 1, 2) is None  # only a donation around: nothing to compare with
+    far = at(*((i * 40, i * 40 + 1) for i in range(3)), (41, 42))
+    assert differs([far[0], far[1], far[3], far[2]], list("BABB"), 1, 1) is True
+    assert differs([far[0], far[1], far[3], far[2]], list("BAAB"), 1, 1) is False  # B is over AROUND seconds away
     rows = [{"s": 10.0 * i, "e": 10.0 * i + 9, "text": str(i), "speaker": "voice 1"} for i in range(200)]
     for i in range(100, 200, 2):
         rows[i]["speaker"] = "voice 2"
@@ -280,6 +302,7 @@ def selftest(_a) -> None:
     assert all(len({r["speaker"] for r in p}) == (2 if k == "many" else 1) for k, p in got if k != "any")
     piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
     assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
+    assert [x[2:] for x in page_lines(rows[5:7])] == [[0, 9], [10, 19]]  # from the start of the clip
     selftest_page()
     print("selftest ok")
 
