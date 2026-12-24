@@ -277,11 +277,25 @@ for reply, text in BAD_VERDICTS:
     code, out = cli(*SEND)
     assert code == 1 and text in out and "закройте его СЕЙЧАС" in out and MEDIA not in out, out
 replies[("POST", "/posts/validations")] = verdict()
-assert posts() == 0 and not run.mark_path().exists()
+# an answer that passes condition 6 but is not the one the user was shown in 17.6
+for other in ({**DIRECT, "reason": "Queued for later."}, {**DIRECT, "note": "x"}):
+    replies[("POST", "/posts/validations")] = verdict(other)
+    code, out = cli(*SEND)
+    assert code == 1 and "изменился после шага 17.6" in out and "закройте его СЕЙЧАС" in out and posts() == 0, out
+    assert DIRECT["reason"] in out.split("стало")[0] and str(list(other.values())[-1]) in out.split("стало")[1]  # both are printed
+st = json.loads(prepared_state)
+del st["prepared"]["direct"]
+run.write_json(state_file, st)
+replies[("POST", "/posts/validations")] = verdict()
+assert "изменился после шага 17.6" in cli(*SEND)[1] and posts() == 0  # nothing saved: nothing to compare with
+state_file.write_text(prepared_state, encoding="utf-8")
+assert not run.mark_path().exists()
 real_open, run.open = open, lambda *a, **k: (_ for _ in ()).throw(PermissionError("no"))
 code, out = cli(*SEND)  # the mark cannot be written: no POST
 assert code == 1 and "не записалась" in out and "закройте его СЕЙЧАС" in out and posts() == 0, out
 del run.open
+
+replies[("POST", "/posts/validations")] = verdict({**DIRECT, "alreadyPostedToday": False})  # changes by itself: not compared
 
 # ── 17.8: after the POST ─────────────────────────────────────────────────────
 URL = "https://www.tiktok.com/@" + NAME + "/video/7000000000000000001"

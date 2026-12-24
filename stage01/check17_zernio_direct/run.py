@@ -180,12 +180,15 @@ def validation_refusals(ans) -> list[str]:
     return r
 
 
-def validate(body: dict) -> None:
+def validate(body: dict) -> dict:
+    """Returns tiktokDirectPost as the user is shown it, without the field that changes by itself."""
     _, ans = call("post_validation", "POST", "/posts/validations", body)
     say("ответ проверки без создания поста:", shown(ans))  # the decision after a stop is made by this line
     r = validation_refusals(ans)
     if r:
         raise Stop("проверка без создания поста (условие 6): " + "; ".join(r) + " — остановка")
+    direct = ans["destinations"][0]["tiktokDirectPost"]
+    return {k: v for k, v in direct.items() if k != "alreadyPostedToday"}
 
 
 def progress(ans, sent_at: float) -> bool:
@@ -356,11 +359,11 @@ def cmd_prepare(a) -> None:
     body = reference(prepared, st["accountId"])
     st["prepared"] = {**prepared, "bodyHash": body_hash(body)}
     save_state(st)
-    validate(body)
+    st["prepared"]["direct"] = validate(body)
     st["prepared"]["valid"] = True
     save_state(st)
     say(f"Готово. Посмотрите ролик: {video}\nОписание: «{body['content']}». Уровень: «для всех». Комментарии, дуэты и "
-        "сшивки выключены. Дальше — шаг 17.7: профиль глазами постороннего и третье «да».")
+        "сшивки выключены. reason: «{st['prepared']['direct']['reason']}». Дальше — шаг 17.7: профиль глазами постороннего и третье «да».")
 
 
 def cmd_send(a) -> None:
@@ -382,7 +385,9 @@ def cmd_send(a) -> None:
     say("уровни видимости:", ", ".join(map(str, levels)) or "нет", "| canPostMore:", field(lim, "canPostMore"))
     if PUBLIC not in levels or field(lim, "canPostMore") is not True:
         raise Stop("сервис не предлагает PUBLIC_TO_EVERYONE или canPostMore не true — остановка")
-    validate(body)
+    direct, approved = validate(body), st["prepared"].get("direct")
+    if json.dumps(direct, sort_keys=True) != json.dumps(approved, sort_keys=True):  # the third yes named the old one
+        raise Stop(f"tiktokDirectPost изменился после шага 17.6: было {shown(approved)}, стало {shown(direct)} — остановка")
     sent_at = CLOCK()
     say(f"POST: {time.strftime('%H:%M:%S', time.localtime(sent_at))}. ПРЕДЕЛ: "
         f"{time.strftime('%H:%M:%S', time.localtime(sent_at + LIMIT))} — к этому времени (или раньше, по таймеру на "
