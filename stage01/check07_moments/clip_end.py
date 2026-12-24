@@ -381,13 +381,13 @@ def lines_of(rec: str, cache: dict = {}) -> list[dict]:
     return cache[rec]
 
 
+def with_simple(c: dict) -> dict:
+    after = next((g for g in lines_of(c["rec"]) if g["s"] >= c["e"] - 0.02), {"s": float("inf"), "e": float("inf")})
+    return {**c, "gap": after["s"] - c["e"], "next": after["s"] - after["e"] if after["s"] < float("inf") else 0, "len": c["e"] - c["s"]}
+
+
 def main_ends() -> list[dict]:
-    out = [c for c in ends(rated(ALL)) if c["group"]]
-    for c in out:
-        after = next((g for g in lines_of(c["rec"]) if g["s"] >= c["e"] - 0.02), {"s": float("inf"), "e": float("inf")})
-        c["gap"], c["next"] = after["s"] - c["e"], after["s"] - after["e"] if after["s"] < float("inf") else 0
-        c["len"] = c["e"] - c["s"]
-    return out
+    return [with_simple(c) for c in ends(rated(ALL)) if c["group"]]
 
 
 def old_ends() -> list[dict]:
