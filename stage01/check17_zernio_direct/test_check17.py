@@ -19,6 +19,7 @@ tmp = Path(tempfile.mkdtemp())
 c16.SECRETS_DIR, run.OUT = tmp / "secrets", tmp / "data"
 c16.OUT = tmp / "never"  # nothing of check 17 may land in the folder of check 16
 c16.SECRETS_DIR.mkdir()
+assert all(tmp in p.parents for p in (run.state_path(), *run.marks()))  # the real state and marks are out of reach
 (c16.SECRETS_DIR / "zernio.json").write_text(json.dumps({"api_key": KEY}), encoding="utf-8")
 c16.labels = lambda: {c16.ACCOUNT_LABEL: "@" + NAME}
 opened = []
@@ -37,11 +38,11 @@ def sleep(s):
 run.SLEEP, run.CLOCK = sleep, lambda: now[0]
 
 
-def fake_video():
+def fake_video(counter=1234, content=b"not a video"):
     run.OUT.mkdir(exist_ok=True)
-    path = run.OUT / "bars_1234.mp4"
-    path.write_bytes(b"not a video")
-    return path, 1234
+    path = run.OUT / f"bars_{counter}.mp4"
+    path.write_bytes(content)
+    return path, counter
 
 
 real_make_video, run.make_video = run.make_video, fake_video
@@ -551,6 +552,193 @@ run.mark_path().unlink()
 state_file.unlink()
 code, out = cli(*SEND)  # revoked before any POST: no mark, but no state either
 assert code == 1 and "нет сверенного аккаунта" in out and len(sent) == n, out
+
+# ── the second post: comments, duets and stitches on ─────────────────────────
+SEND2 = ("send", "--second", "--confirm", "--publish-to-everyone", "--clip", "4321")
+PREPARE2 = ("prepare", "--second", "--confirm")
+MEDIA2 = "https://media.invalid/files/" + uuid.uuid4().hex + ".mp4"
+CHECKS = ("POST", "/posts/validations")
+replies[CHECKS] = verdict()
+ON = "дуэты и сшивки ВКЛЮЧЕНЫ"
+
+
+def no_calls(*argv) -> str:
+    n = len(sent)
+    code, out = cli(*argv)
+    assert code == 1 and len(sent) == n, out
+    return out
+
+
+def second_media(url=MEDIA2):
+    replies[("POST", "/media/uploads")] = (201, {"id": "upl_665544", "uploadUrl": PUT, "url": url})
+    replies[("POST", "/media/uploads/upl_665544/complete")] = (200, {"id": "upl_665544", "url": url})
+
+
+second_media()
+run.make_video = lambda: fake_video(4321, b"the second video")
+state_file.write_text(prepared_state, encoding="utf-8")
+for argv in (PREPARE2, SEND2):  # not before the first
+    assert "отметки первой публикации нет" in no_calls(*argv)
+
+# the state and the mark exactly as the first post leaves them
+code, out, rest, slept = attempt(CREATED, DONE)
+assert code == 0 and "выключены" in out and ON not in out, out
+FIRST_KEY = next(s[2]["Idempotency-Key"] for s in reversed(sent) if s[:2] == ("POST", run.API + "/posts"))
+after_first, first_mark = state_file.read_text(encoding="utf-8"), run.marks()[0].read_text(encoding="utf-8")
+assert json.loads(after_first)["post"] == {"id": "post_334455", "status": "published"}
+assert set(json.loads(after_first)) == {"profileId", "accountId", "prepared", "post"}  # what the code of the first post saved
+
+for argv in (("prepare", "--confirm"), SEND, SEND2[:1] + SEND2[2:], ("connect", "--second", "--confirm"), ("check", "--second", "--confirm")):
+    out = no_calls(*argv)
+    assert "исключение уже использовано" in out and "с флагом --second" in out, out
+    assert (run.NO_FLAG in out) == (argv[0] == "send") and "сразу отзыв" not in out, out
+assert "нет сверенного аккаунта" in no_calls(*SEND2)  # the clip of the first is not a clip of the second
+for spoil in (lambda s: s.pop("post"), lambda s: s["post"].pop("id"), lambda s: s.pop("prepared")):
+    st = json.loads(after_first)
+    spoil(st)
+    run.write_json(state_file, st)
+    assert "записи первой публикации" in no_calls(*PREPARE2)
+state_file.write_text(after_first, encoding="utf-8")
+for video, url in (((1234, b"other"), MEDIA2), ((4321, b"not a video"), MEDIA2), ((4321, b"the second video"), MEDIA)):
+    run.make_video, n = lambda: fake_video(*video), len(sent)
+    second_media(url)
+    code, out = cli(*PREPARE2)  # the number, the file or the address of the first clip
+    assert code == 1 and "ролик первой публикации" in out and CHECKS not in way(n), out
+    assert "ролик первой публикации" in no_calls(*SEND2[:-1], str(video[0]))
+second_media()
+fake_video()
+run.make_video = lambda: fake_video(4321, b"the second video")
+replies[CHECKS] = verdict({**DIRECT, "canPublish": False})
+assert cli(*PREPARE2)[0] == 1 and "17.6 не пройдена" in no_calls(*SEND2)
+
+replies[CHECKS] = verdict()
+n = len(sent)
+code, out = cli("prepare", "--second")
+assert code == 0 and len(sent) == n and ON in out and "вторая публикация" in out, out
+code, out = cli(*PREPARE2)
+assert code == 0 and ON in out and "--second --clip 4321" in out and "«Проверка видео 4321»" in out and "выключены" not in out, out
+BODY2 = json.loads(sent[-1][3])
+expected = copy.deepcopy(BODY)
+expected["content"], expected["mediaItems"][0]["url"] = "Проверка видео 4321", MEDIA2
+options(expected).update(allowComment=True, allowDuet=True, allowStitch=True)
+assert way(n)[-1] == CHECKS and json.dumps(BODY2) == json.dumps(expected)  # and nothing else differs
+prepared2_state = state_file.read_text(encoding="utf-8")
+st = json.loads(prepared2_state)
+assert st.pop("prepared2")["bodyHash"] == run.body_hash(expected) and st == json.loads(after_first)  # the first is kept whole
+assert run.marks()[0].read_text(encoding="utf-8") == first_mark and not run.marks()[1].exists()
+
+# the gate in the second mode
+BODY1, BODY = BODY, BODY2
+run.SECOND = run.PUBLISH = True
+run.check_call("POST", "/posts", BODY2, HEAD)
+for change in (*(lambda b, k=k: options(b).update({k: False}) for k in ("allowComment", "allowDuet", "allowStitch")),
+               lambda b: options(b).update(draft=True), lambda b: options(b).update(privacyLevel="SELF_ONLY"),
+               lambda b: options(b).update(allowComment=1), lambda b: b.update(content="Проверка видео 1234"), lambda b: BODY1):
+    for path in ("/posts", "/posts/validations"):
+        assert "отличается от эталона" in refused(change, path)
+assert "Idempotency-Key" in refused(headers={})
+run.PUBLISH = False
+assert "нет флага" in refused()
+run.PUBLISH = True
+run.marks()[0].unlink()
+assert "отметки первой публикации нет" in refused()
+run.marks()[0].write_text(first_mark, encoding="utf-8")
+run.SECOND = False
+try:
+    run.call("t", "POST", "/posts", BODY1, HEAD)
+    raise AssertionError("not refused")
+except run.Stop as e:
+    assert "исключение уже использовано" in str(e)
+run.PUBLISH = False
+
+assert "нет флага" in no_calls("send", "--second", "--confirm", "--clip", "4321")
+for argv in ((*SEND2[:-1], "1234"), SEND2[:4]):
+    out = no_calls(*argv)
+    assert "подготовлен ролик 4321" in out and run.NOT_SENT in out, out
+code, out = cli("send", "--second")
+assert code == 0 and "allowComment, allowDuet и allowStitch true" in out and ON in out and "bars_4321.mp4" in out, out
+
+
+def answer2(status, **leg) -> tuple:
+    return 200, {**answer(status, **leg)[1], "id": "post_667788"}
+
+
+def second(create, *reads) -> tuple[int, str, list]:
+    run.marks()[1].unlink(missing_ok=True)  # only the tests delete it
+    state_file.write_text(prepared2_state, encoding="utf-8")
+    replies[("POST", "/posts")], replies[("GET", "/posts/post_667788")] = create, list(reads) or [answer2("scheduled")]
+    n = len(sent)
+    code, out = cli(*SEND2)
+    calls = way(n)
+    assert calls[1:3] == [CHECKS, ("POST", "/posts")] and calls.count(("POST", "/posts")) == 1, calls
+    assert run.marks()[1].exists() and run.marks()[0].read_text(encoding="utf-8") == first_mark
+    assert json.loads(sent[n + 2][3]) == BODY2 == json.loads(sent[n + 1][3]) and sent[n + 2][2]["Idempotency-Key"] != FIRST_KEY
+    before, after = out.split("post_create")[0].split("ПРЕДЕЛ")[1], out.split("post_create")[-1]
+    assert ON in before and "все три включены" in before and ON in after and "выключены" not in out, out
+    for secret in (KEY, NAME, "tiktok.com", MEDIA2, "acc_112233", "post_334455", "post_667788"):
+        assert secret not in out and secret not in on_disk(), secret
+    assert json.loads(state_file.read_text(encoding="utf-8"))["post"] == {"id": "post_334455", "status": "published"}
+    for argv in (SEND2, SEND, PREPARE2, ("prepare", "--confirm")):  # no third one, in either mode
+        assert "исключение уже использовано" in no_calls(*argv)
+    run.marks()[0].unlink()  # and none if a mark is lost
+    for argv in (SEND2, SEND, PREPARE2, ("prepare", "--confirm")):
+        no_calls(*argv)
+    run.marks()[0].write_text(first_mark, encoding="utf-8")
+    return code, out, calls[3:]
+
+
+real_open, run.open = open, lambda *a, **k: (_ for _ in ()).throw(PermissionError("no"))
+n = posts()
+code, out = cli(*SEND2)  # the second mark cannot be written: no POST
+assert code == 1 and "не записалась" in out and run.NOT_SENT in out and posts() == n, out
+del run.open
+for failure in (TimeoutError("t"), (503, None), (202, None)):
+    code, out, rest = second(failure)
+    assert code == 1 and ACT in out and rest == [], out
+run.record = failing_record(KeyboardInterrupt(), [])  # stopped right after the answer: both records are in the state
+code, out, rest = second((202, answer2("scheduled")[1]))
+st = json.loads(state_file.read_text(encoding="utf-8"))
+assert code == 1 and ACT in out and (st["post"]["id"], st["post2"]["id"]) == ("post_334455", "post_667788"), out
+run.record = real_record
+code, out, rest = second((202, answer2("scheduled")[1]), answer2("failed"))
+assert code == 1 and ACT in out and "не удалась" in out, out
+code, out, rest = second((202, answer2("scheduled")[1]), answer2("publishing"),
+                         answer2("published", platformPostId="7000000000000000001", platformPostUrl=URL))
+assert code == 0 and "вернул published." in out and len(rest) == 2, out
+after_second = json.loads(state_file.read_text(encoding="utf-8"))
+assert after_second["post2"] == {"id": "post_667788", "status": "published"}
+
+# the revocation takes both records; the state of the first post alone also fits
+HIDE2, DEL2 = ("POST", "/posts/post_667788/hide"), ("DELETE", "/posts/post_667788")
+replies[HIDE] = replies[HIDE2] = (200, {"hidden": True})
+replies[("DELETE", "/accounts/acc_112233")] = (202, {"status": "queued"})
+
+
+def revoke_all(state, expect, code_expected=0) -> str:
+    kept = [m.read_text(encoding="utf-8") for m in run.marks()]
+    out = revoke(state, expect, code_expected)
+    assert [m.read_text(encoding="utf-8") for m in run.marks()] == kept
+    return out
+
+
+revoke_all(json.loads(after_first), [HIDE, OFF])
+revoke_all(json.loads(prepared2_state), [HIDE, OFF])  # prepared, never sent
+revoke_all(after_second, [HIDE, HIDE2, OFF])
+for argv in (SEND2, SEND, PREPARE2):
+    assert "исключение уже использовано" in no_calls(*argv)
+replies[DEL2] = (200, {"deleted": True})
+revoke_all({**after_second, "post2": {"id": "post_667788", "status": "scheduled"}}, [HIDE, DEL2, OFF])
+replies[HIDE] = TimeoutError("t")  # one record failing stops neither the other nor the disconnect
+assert "Запись первой публикации не удалена" in revoke_all(after_second, [HIDE, HIDE2, OFF])
+replies[HIDE], replies[HIDE2] = (200, {"hidden": True}), (503, None)
+replies[("DELETE", "/accounts/acc_112233")] = (503, None)
+assert "Запись второй публикации не удалена" in revoke_all(after_second, [HIDE, HIDE2, OFF], 1)
+st = json.loads(state_file.read_text(encoding="utf-8"))
+assert "post" not in st and st["post2"]["id"] == "post_667788"  # a rerun comes back to the one that is left
+replies[HIDE2], replies[("DELETE", "/accounts/acc_112233")] = (200, {"hidden": True}), (202, {"status": "queued"})
+revoke_all(st, [HIDE2, OFF])
+run.marks()[1].unlink()  # revoked between the two: nothing to send the second with
+assert "нет сверенного аккаунта" in no_calls(*PREPARE2) and "нет сверенного аккаунта" in no_calls(*SEND2)
 
 # ── the output is not held in a buffer; the real video command ───────────────
 class Out(io.StringIO):
