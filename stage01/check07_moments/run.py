@@ -563,13 +563,15 @@ def context(w: dict) -> tuple[float, float]:
     return w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
 
 
-def voice_view(words: list[dict], segs: list[dict], folder: str):
+def voice_view(rec: str, words: list[dict], segs: list[dict], folder: str):
     """-> voices(spans) for clips and shown(lo, hi) for windows: the same words as without voices, cut and labelled.
     The transfer to words is that of check 18."""
     from check18_voices import run as v  # here: that module imports this one
     rttms = {int(p.stem): v.read_rttm(p.read_text(encoding="utf-8")) for p in Path(folder).glob("*.rttm")}
-    if not rttms:
-        sys.exit(f"no .rttm files in {folder}")
+    if not Path(folder).name.startswith(f"chunks_{rec}__"):
+        sys.exit(f"{folder}: the voices of another recording")
+    if not rttms or sorted(rttms) != list(range(0, max(rttms) + 1, STEP)) or max(rttms) + v.CHUNK < words[-1]["s"]:
+        sys.exit(f"{folder}: pieces are missing, run the command voices again")
     pieces = v.pieces_of(words, rttms, v.CHUNK)
     for p in pieces:
         p["final"] = v.final(words[p["at"]:p["at"] + len(p["voices"])], p["voices"])
@@ -598,7 +600,7 @@ def find(a) -> None:
     bursts = chat_bursts(a.chat) if a.chat else []
     pass1, pass2 = prompts(a.min_len, bool(marked), bool(a.chat), bool(a.voices))
     wins = windows(segs)
-    voices, shown = voice_view(words, segs, a.voices) if a.voices else (None, lambda lo, hi: segs)
+    voices, shown = voice_view(a.rec, words, segs, a.voices) if a.voices else (None, lambda lo, hi: segs)
     if a.dry:
         chars = sum(len(lines(shown(w["s"], w["e"]), w["s"], w["e"], False, bursts)) for w in wins)
         chars2 = max(len(lines(shown(*x), *x, True, bursts)) for x in (context(w) for w in wins))
@@ -690,6 +692,8 @@ def saved(f: str, a) -> tuple[dict, list[dict], bool]:
     """A saved run, the lines of its transcript, whether they have marks of donations; stops if the arguments differ."""
     d = json.loads(Path(f).read_text(encoding="utf-8"))
     rec = d["run"]["rec"]
+    if d["run"].get("voices"):
+        sys.exit(f"{f}: made with voices, this command shows the model none")
     if d["run"]["card"] != bool(a.card) or d["run"]["transcript"] != transcript(rec, None).name:
         sys.exit(f"{f}: made with another transcript, or the card is given here and not there (or the reverse)")
     marked = DATA / "check15" / "marked" / f"{rec}.jsonl" if d["run"]["donation_lines"] else None
@@ -866,6 +870,23 @@ def selftest(_a) -> None:
         raise AssertionError("no piece covers this excerpt")
     except ValueError:
         pass
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "chunks_К1-З5__onset0.4"
+        folder.mkdir()
+        long_ws = [{"s": float(t), "e": t + 0.9, "w": "с"} for t in range(0, 420, 5)]
+        for t in (0, 120):
+            (folder / f"{t:06}.rttm").write_text("SPEAKER rec 1 0.0 300.0 <NA> <NA> speaker_0 <NA> <NA>\n", encoding="utf-8")
+        for rec, start in (("К1-З3", 60), ("К1-З5", None), ("К1-З5", 60)):  # another recording, a piece lost, all there
+            if start:
+                (folder / f"{start:06}.rttm").write_text("SPEAKER rec 1 0.0 300.0 <NA> <NA> speaker_0 <NA> <NA>\n", encoding="utf-8")
+            else:
+                (folder / "000060.rttm").unlink()
+            try:
+                view = voice_view(rec, long_ws, relines(long_ws), str(folder))
+            except SystemExit:
+                view = None
+            assert bool(view) == (rec == "К1-З5" and start == 60), (rec, start)
+        assert {g["speaker"] for g in view[1](60, 330)} == {1}
     seen = []
     topic_judge([], "", True, [], lambda r: None, lambda system, user, *_: (seen.append(system + user), ("", {}))[1],
                 voices=lambda x: voiced(ws, pieces, x))({"s": 13.0, "e": 19.9}, {"s": 20.0, "e": 29.9})
