@@ -294,7 +294,7 @@ def split(rows: list[dict], by: str = "score") -> tuple[list[float], list[float]
 
 
 def interval(rows: list[dict], by: str = "score", n: int = 4000, level: float = 0.975) -> list[float]:
-    """A bootstrap over moments; 97.5 %, not 95: two variants get their chance."""
+    """A bootstrap over moments; 97.5 % by default, not 95: the two variants of "prob" get their chance."""
     rng, ms, got = random.Random(1), moments([x for x in rows if x["group"] in ("ok", "cut")]), []
     while len(got) < n:
         ok, cut = split([x for m in rng.choices(ms, k=len(ms)) for x in m], by)
