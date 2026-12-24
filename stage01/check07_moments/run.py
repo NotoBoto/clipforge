@@ -629,20 +629,27 @@ def captions(a) -> None:
     """New captions for the joined clips of saved runs -> a copy of each run in --out, where "sheet.py --dir" finds it.
     Moments stay; prints numbers alone."""
     card = card_top(a.card) if a.card else ""
-    jobs = [(f, *saved(f, a)) for f in a.runs]
-    if any((OUT / d["run"]["rec"] / Path(f).name).resolve() == Path(f).resolve() for f, d, _, _ in jobs):
-        sys.exit("--out is the folder of the saved runs: name another one")
+    jobs = []
+    for f in a.runs:
+        out = OUT / json.loads(Path(f).read_text(encoding="utf-8"))["run"]["rec"] / Path(f).name
+        if out.exists():  # done before, or a run of another folder: never written over
+            print(f"{out}: is there already, skipped", flush=True)
+        else:
+            jobs.append((out, *saved(f, a)))
+    if not jobs:
+        return
     gpu_base = gpu_mib()
     server, load_s = start_server(a.model, 99)
     try:
-        for f, d, segs, marked in jobs:
-            out = OUT / d["run"]["rec"] / Path(f).name
+        for out, d, segs, marked in jobs:
             out.parent.mkdir(parents=True, exist_ok=True)
             # shortcut: as in "find": another card, prompt or run with the same borders -> a new --out
             journal = OUT / f"{d['run']['rec']}__{a.model}.calls.jsonl"
             rows = read_journal(journal)
             recaption_joined(d["clips"], segs, card, marked, rows, logger(journal, rows))
-            out.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            part = out.with_suffix(".part")  # a file cut halfway must not pass for a finished one
+            part.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            part.replace(out)
             new = [c["caption"] for c in d["clips"] if "parts" in c]
             print(f"{d['run']['rec']} captions {len(new)} empty {new.count('')} "
                   f"not parsed {sum(parse_json(r['reply']) is None for r in rows)}", flush=True)
@@ -808,6 +815,17 @@ def selftest(_a) -> None:
     clips[1]["caption"] = ""
     recaption_joined(clips, segs, "", True, read_journal(journal), None, None)  # a rerun: the journal alone
     assert clips[1]["caption"] == "Целое"
+    spoken = [{**g, "speaker": "donation"} if g["s"] == 50 else g for g in segs]
+    recaption_joined(clips, spoken, "", True, [], lambda r: None, lambda system, user, *_: (asked.append(user), ("", {}))[1])
+    assert f"строка 40\n{DONATION_LABEL}строка 50\nстрока 60" in asked[-1] and clips[1]["caption"] == ""
+    global OUT
+    keep, OUT = OUT, Path(tmp.name)
+    done = OUT / "К1-З2" / "run.json"
+    done.parent.mkdir()
+    done.write_text('{"run": {"rec": "К1-З2"}}', encoding="utf-8")
+    captions(argparse.Namespace(runs=[str(done)], card=None, model="qwen3.5-9b"))  # a run already there: no server, not touched
+    assert done.read_text(encoding="utf-8") == '{"run": {"rec": "К1-З2"}}'
+    OUT = keep
     tmp.cleanup()
     for reply in ("не JSON", '{"reason": "", "same_topic": "true"}', '{"same_topic": true}', "[]", ""):
         assert parse_topic(reply) is None and not topic_judge(segs, "", False, [], lambda r: None, lambda *_: (reply, {}))({"s": 0, "e": 10}, {"s": 20, "e": 30})
