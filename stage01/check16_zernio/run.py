@@ -233,6 +233,15 @@ def answer_refusals(ans) -> list[str]:
     return r
 
 
+DRAFT_REASON = "Draft (Creator Inbox)"  # the service's words of 24.12.2026; the user's decision: enough for the one test draft
+
+
+def draft_sign(direct) -> bool:
+    """tiktokDirectPost of one destination of the check without creating says "a draft": a promise, not a proof."""
+    return direct is False or (isinstance(direct, dict) and direct.get("canPublish") is True
+                               and isinstance(direct.get("reason"), str) and direct["reason"].startswith(DRAFT_REASON))
+
+
 def check_answer(ans, body=None) -> None:
     r = answer_refusals(ans)
     if r:
@@ -537,16 +546,21 @@ def cmd_send(a) -> None:
             "publishNow": True}
     _, val = call("post_validation", "POST", "/posts/validations", body)
     if field(val, "valid") is not True:
+        st.pop("mediaUrl", None)  # the service deletes an unused file in a day: the next run uploads it anew
+        save_state(st)
         raise Stop("проверка без создания поста не прошла: " + json.dumps(field(val, "issues"), ensure_ascii=False))
     # the only sign before the send of how the service is going to treat this body
     direct = [d.get("tiktokDirectPost") if isinstance(d, dict) else None for d in field(val, "destinations") or []]
-    say("tiktokDirectPost в ответе проверки:", json.dumps(direct) if direct else "назначений в ответе нет")
+    say("tiktokDirectPost в ответе проверки:", json.dumps(direct, ensure_ascii=False) if direct else "назначений в ответе нет")
     if True in direct:
         raise Stop("проверка без создания поста показала tiktokDirectPost: true — сервис собирается публиковать "
                    "напрямую, а не класть черновик. POST не отправлен; остановка и вопрос пользователю.")
-    if level == PUBLIC and (not direct or any(x is not False for x in direct)):
-        raise Stop("уровень «для всех», а проверка без создания поста не показала tiktokDirectPost: false "
-                   "(что показала — строкой выше). POST не отправлен; остановка и вопрос пользователю.")
+    # an answer that says something else stops any level; one that says nothing stops the public level
+    if (any(x is not None and not draft_sign(x) for x in direct)
+            or level == PUBLIC and (not direct or None in direct)):
+        raise Stop("проверка без создания поста не показала признак черновика: tiktokDirectPost — false или объект "
+                   f"с canPublish: true и reason, который начинается с «{DRAFT_REASON}» (что показала — строкой "
+                   "выше). POST не отправлен; остановка и вопрос пользователю.")
     st["post"] = {"body": body, "idempotencyKey": str(uuid.uuid4()), "sent": True}
     save_state(st)  # before the POST: after a timeout a rerun must not send a second one
     try:

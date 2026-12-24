@@ -309,6 +309,7 @@ fresh_state()
 n = len(posts())
 code, out = cli("send", "--confirm", "--account-private-confirmed")
 assert code == 1 and "не прошла" in out and len(posts()) == n
+assert "mediaUrl" not in state_file.read_text(encoding="utf-8")  # the file may be gone at the service: a rerun uploads anew
 replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": []})
 
 # ── 16.7: the answer is checked ──────────────────────────────────────────────
@@ -371,18 +372,50 @@ assert code == 1 and "--public-level-confirmed" in out and len(sent) == n, out
 PUBLIC_SEND = ("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
 LOOK = "И ПРОФИЛЬ тестового аккаунта"
 # the check without creating a post: tiktokDirectPost is read before the POST
+DRAFT = {"canPublish": True, "alreadyPostedToday": None,  # the real answer of 24.12.2026
+         "reason": "Draft (Creator Inbox) \u2014 not subject to the daily limit."}
+NO_SIGN = "не показала признак черновика"
 for shown, levels, text in (([{"tiktokDirectPost": True}], ["SELF_ONLY"], "tiktokDirectPost: true"),  # any level
                             ([{"tiktokDirectPost": True}], ["PUBLIC_TO_EVERYONE"], "tiktokDirectPost: true"),
-                            ([{"platform": "tiktok"}], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
-                            ([], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
-                            ([{"tiktokDirectPost": None}], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
-                            ([{"tiktokDirectPost": False}, "x"], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false")):
+                            ([{"platform": "tiktok"}], ["PUBLIC_TO_EVERYONE"], NO_SIGN),
+                            ([], ["PUBLIC_TO_EVERYONE"], NO_SIGN),
+                            ([{"tiktokDirectPost": None}], ["PUBLIC_TO_EVERYONE"], NO_SIGN),
+                            ([{"tiktokDirectPost": False}, "x"], ["PUBLIC_TO_EVERYONE"], NO_SIGN),
+                            ([{"tiktokDirectPost": DRAFT}, {"tiktokDirectPost": None}], ["PUBLIC_TO_EVERYONE"], NO_SIGN),
+                            ([{"tiktokDirectPost": DRAFT}, {"tiktokDirectPost": True}], ["SELF_ONLY"], "tiktokDirectPost: true"),
+                            # anything but the exact sign stops SELF_ONLY too
+                            *(([{"tiktokDirectPost": DRAFT}, {"tiktokDirectPost": other}], [level], NO_SIGN)
+                              for level in ("PUBLIC_TO_EVERYONE", "SELF_ONLY")
+                              for other in ({}, [], [DRAFT], "", "false", 0, DRAFT["reason"],
+                                            {**DRAFT, "canPublish": False}, {**DRAFT, "canPublish": None},
+                                            {**DRAFT, "canPublish": "true"}, {**DRAFT, "canPublish": 1},
+                                            {"reason": DRAFT["reason"]}, {"canPublish": True},
+                                            {**DRAFT, "reason": None}, {**DRAFT, "reason": ""},
+                                            {**DRAFT, "reason": [DRAFT["reason"]]},
+                                            {**DRAFT, "reason": "Direct post"},
+                                            {**DRAFT, "reason": DRAFT["reason"].lower()},
+                                            {**DRAFT, "reason": " " + DRAFT["reason"]},
+                                            {**DRAFT, "reason": "Not a " + DRAFT["reason"]}))):
     fresh_state(levels)
     replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": shown})
     n = len(posts())
     code, out = cli(*PUBLIC_SEND)
     assert code == 1 and text in out and "POST не отправлен" in out and len(posts()) == n, out
     assert "tiktokDirectPost в ответе проверки:" in out and '"sent"' not in state_file.read_text(encoding="utf-8")
+    assert json.loads(state_file.read_text(encoding="utf-8"))["mediaUrl"] == MEDIA  # the uploaded file is kept
+# `send` after such a stop is not blocked: the stored file is used, so three calls and not six (24.12.2026)
+replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": [{"tiktokDirectPost": DRAFT}]})
+replies[("POST", "/posts")] = (202, created)
+fresh_state(["PUBLIC_TO_EVERYONE"])
+run.write_json(state_file, {**json.loads(state_file.read_text(encoding="utf-8")), "mediaUrl": MEDIA})
+n = len(sent)
+code, out = cli(*PUBLIC_SEND)
+assert code == 0 and DRAFT["reason"] in out, out
+assert [(s[0], s[1].removeprefix(run.API)) for s in sent[n:]] == [
+    ("POST", "/posts/validations"), ("POST", "/posts"), ("GET", "/posts/post_334455?include=platformOptions")]
+assert json.loads(sent[n + 1][3])["mediaItems"][0]["url"] == MEDIA
+code, out = cli(*PUBLIC_SEND)
+assert code == 1 and "отправка уже была" in out and len(sent) == n + 3
 replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": [{"tiktokDirectPost": False}]})
 # the public level: "look at the profile, delete" is said on every way out after the POST
 for failure in (TimeoutError("t"), (503, {"error": {"code": "temporarily_unavailable", "message": "later"}})):
