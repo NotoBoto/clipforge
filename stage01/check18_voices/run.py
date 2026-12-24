@@ -178,6 +178,24 @@ def final(words: list[dict], voices: list[str]) -> list[str]:
     return smooth(words, ["donation" if w.get("speaker") == "donation" else v for w, v in zip(words, voices)])
 
 
+def other_voice(words: list[dict], pieces: list[dict], i: int, j: int) -> bool | None:
+    """differs() inside the piece of the words i..j; numbers of words are those of the recording."""
+    p = pick(pieces, words[i]["s"], words[j]["e"])
+    return differs(words[p["at"]:p["at"] + len(p["voices"])], p["voices"], i - p["at"], j - p["at"])
+
+
+def inside(words: list[dict], pieces: list[dict], s: float, e: float) -> list[str]:
+    """Final voices of the words that start in s..e, by the piece picked for this time."""
+    p = pick(pieces, s, e)
+    return [v for w, v in zip(words[p["at"]:], p["final"]) if s <= w["s"] < e]
+
+
+def changes(before: list[list], after: list[list]) -> tuple[int, int, int]:
+    """Of the same excerpts cut in two ways (renumber): more voices, fewer voices, words split otherwise."""
+    n = [(len(set(b) - {"donation"}), len(set(a) - {"donation"})) for b, a in zip(before, after)]
+    return sum(a > b for b, a in n), sum(a < b for b, a in n), sum(b != a for b, a in zip(before, after))
+
+
 def renumber(voices: list[str]) -> list:
     """Voices by the order they come in: two ways to split the same words are equal when these lists are."""
     names = {"donation": "donation"}
@@ -252,6 +270,9 @@ def chunks(a) -> None:
     src, out = DATA / "check06" / "audio" / f"{a.rec}.wav", OUT / f"chunks_{a.rec}"
     with wave.open(str(src)) as w:
         length = w.getnframes() / w.getframerate()
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.rttm"):  # answers for another CHUNK_STEP would mix with the new ones
+        old.unlink()
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:  # 10 MB of sound a piece: only for the time of the run
         for t in starts(length):
             subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", str(CHUNK), "-i", str(src), "-c", "copy",
@@ -270,18 +291,14 @@ def donations(rec: str, ws: list[dict], pieces: list[dict]) -> None:
     alerts = json.loads((DATA / "check15" / f"alerts_{rec}.json").read_text(encoding="utf-8"))
     spans = [x["words"] for x in alerts if x["words"]]
 
-    def ask(i: int, j: int) -> bool | None:
-        p = pick(pieces, ws[i]["s"], ws[j]["e"])
-        return differs(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"], i - p["at"], j - p["at"])
-
-    got = [ask(i, j) for i, j in spans]
+    got = [other_voice(ws, pieces, i, j) for i, j in spans]
     # the same question about plain speech of the same length: how often "another voice" comes by chance
     rnd, control = random.Random(SEED), []
     while len(control) < 1000:
         i, j = rnd.choice(spans)
         k = rnd.randrange(len(ws) - (j - i))
         if not any(w.get("speaker") for w in ws[k:k + j - i + 1]):
-            control.append(ask(k, k + j - i))
+            control.append(other_voice(ws, pieces, k, k + j - i))
     for name, x in (("donations", got), ("plain speech", control)):
         known = [d for d in x if d is not None]
         print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
@@ -299,22 +316,14 @@ def compare(a) -> None:
         print(f"-- {way}")
         donations(a.rec, ws, pieces)
         for p in pieces:
-            p["words"] = ws[p["at"]:p["at"] + len(p["voices"])]
-            p["final"] = final(p["words"], p["voices"])
-
-        def inside(s: float, e: float) -> list[str]:
-            p = pick(pieces, s, e)
-            return [v for w, v in zip(p["words"], p["final"]) if s <= w["s"] < e]
-
-        count = Counter(len(set(inside(x["s"], x["e"])) - {"donation"}) for x in moments.windows(moments.relines(ws)))
+            p["final"] = final(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"])
+        count = Counter(len(set(inside(ws, pieces, x["s"], x["e"])) - {"donation"}) for x in moments.windows(moments.relines(ws)))
         print(f"voices in a window of {moments.WINDOW} s (donations apart): {dict(sorted(count.items()))}")
-        cut[way] = {x["id"]: renumber(inside(x["s"], x["e"])) for x in sheet}
-    several = lambda way, i: len(set(cut[way][i]) - {"donation"})  # noqa: E731
+        cut[way] = {x["id"]: renumber(inside(ws, pieces, x["s"], x["e"])) for x in sheet}
     for name, ids in (("marked as merged", [i for i, m in marks.items() if "merged" in m.get("bad", [])]),
                       ("marked as right", [i for i, m in marks.items() if m["ok"]])):
-        more, less = (sum(sign * several("pieces", i) > sign * several("whole", i) for i in ids) for sign in (1, -1))
-        print(f"{name}: {len(ids)}; more voices in {more}, fewer in {less}, words split otherwise in "
-              f"{sum(cut['pieces'][i] != cut['whole'][i] for i in ids)}")
+        more, less, split = changes([cut["whole"][i] for i in ids], [cut["pieces"][i] for i in ids])
+        print(f"{name}: {len(ids)}; more voices in {more}, fewer in {less}, words split otherwise in {split}")
 
 
 def words(a) -> None:
@@ -412,6 +421,13 @@ def selftest_pieces() -> None:
     assert [(p["at"], p["voices"]) for p in got] == [(0, ["A", "A", "B"]), (1, ["C", "D", "D"])]  # seconds of a piece
     assert renumber(["C", "D", "donation", "C"]) == renumber(["A", "B", "donation", "A"]) != renumber(["A", "B", "donation", "B"])
     assert final([{**w, "speaker": "donation"} for w in ws[:1]] + ws[1:], list("AABA")) == ["donation", "A", "B", "A"]
+    row = [{"s": i, "e": i + .5, "w": "x"} for i in range(100, 110)]
+    assert final([{**row[0], "speaker": "donation"}] + row[1:], list("AAABAAAAAA")) == ["donation"] + ["A"] * 9
+    far = {"s": 0, "e": 10, "at": 0, "voices": [], "final": []}
+    near = {"s": 90, "e": 120, "at": 2, "voices": list("AABBAAAA"), "final": list("AABBAAAA")}  # words 2..9 of the row
+    assert other_voice(row, [far, near], 4, 5) is True and other_voice(row, [far, near], 6, 7) is False
+    assert inside(row, [far, near], 103, 106) == ["A", "B", "B"]
+    assert changes([[1], [1, 2], [1, 2], [1, "donation"]], [[1, 2], [1, 1], [1, 2], [1, "donation"]]) == (1, 1, 2)
 
 
 def selftest(_a) -> None:
