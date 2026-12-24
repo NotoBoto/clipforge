@@ -131,13 +131,10 @@ def video(label: str, begin: str, end: str, tag: str):
     seconds = time.time() - started
     text = log.read_text(encoding="utf-8", errors="replace")
     age, may_unmute = frames.age_of(info, datetime.fromtimestamp(started, timezone.utc))
+    log_ok, counts = frames.judge_log(text)
     row = {"label": label, "tag": tag, "q": stream["sid"], "muted_address": stream["muted_address"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
            "seconds": round(seconds), "exit": code, "log": log.name,
-           "workaround_lines": text.count("Attempting workaround"),
-           "age_hours": round(age.total_seconds() / 3600, 1), "may_unmute": may_unmute,
-           # Segments Twitch refused to give with sound (403). The tool logs nothing on success, so the
-           # number of attempts and of segments that did come with sound is unknown.
-           "unmute_refused": len(frames.UNMUTE_REFUSED_RE.findall(text)),
+           "age_hours": round(age.total_seconds() / 3600, 1), "may_unmute": may_unmute, **counts,
            "error_lines": sum(1 for x in text.splitlines() if "[ERROR]" in x),
            "warning_lines": sum(1 for x in text.splitlines() if "[WARNING]" in x)}
     if code == 0 and target.exists():
@@ -145,7 +142,7 @@ def video(label: str, begin: str, end: str, tag: str):
         # after the fact only: by now the requests have already been made
         p["matches_order"] = p["height"] == stream["height"] and abs(p["fps"] - stream["fps"]) <= 2
         row.update(p)
-    good = code == 0 and row.get("matches_order") and not row["workaround_lines"]
+    good = code == 0 and row.get("matches_order") and log_ok
     if not good and target.exists():  # so that no later session picks the file up by its normal name
         target.rename(target.with_suffix(".rejected.mp4"))
         row["renamed_to"] = target.with_suffix(".rejected.mp4").name

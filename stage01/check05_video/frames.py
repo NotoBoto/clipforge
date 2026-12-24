@@ -19,6 +19,8 @@ UNMUTE_AGE = timedelta(hours=24)
 TOLERANCE = timedelta(minutes=30)
 # The tool writes the same line about an ordinary segment of a fresh recording, hence "-muted" in the name.
 UNMUTE_REFUSED_RE = re.compile(r"when trying to unmute \S*-muted")
+# The tool still exits with 0 after these: a stub stands in place of a segment, or the segment is missing.
+STUB_MARKS = ("using stubs instead", "will be missing from the finalized video", "Failed to emit part stubs")
 TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
@@ -152,6 +154,18 @@ def age_of(video: dict, now: datetime):
     return age, age <= UNMUTE_AGE + TOLERANCE
 
 
+def judge_log(text: str):
+    """-> (whether the log allows using the file, counts for runs.jsonl)."""
+    counts = {
+        "workaround_lines": text.count("Attempting workaround"),
+        "stub_lines": sum(any(m in line for m in STUB_MARKS) for line in text.splitlines()),
+        # Segments Twitch refused to give with sound (403): the tool then takes the muted segment, the file is good.
+        # It logs nothing on success, so the number of attempts and of segments that came with sound is unknown.
+        "unmute_refused": len(UNMUTE_REFUSED_RE.findall(text)),
+    }
+    return not counts["workaround_lines"] and not counts["stub_lines"], counts
+
+
 def _selfcheck():
     def inf(sid, res, fps, path):
         return (f'#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.64002A,mp4a.40.2",RESOLUTION={res},'
@@ -188,8 +202,17 @@ def _selfcheck():
     # the border of the warning: 24 h 30 min still warns (the tool may count the recording as younger)
     assert age_of({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[1]
     assert not age_of({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[1]
-    assert len(UNMUTE_REFUSED_RE.findall("Received 403: Forbidden when trying to unmute 5-muted.ts. Disabling\n"
-                                         "Received 403: Forbidden when trying to unmute 6.ts. Disabling")) == 1
+    # lines as the tool writes them (commit 1db4f1b); a refusal about an ordinary segment is not counted
+    good, counts = judge_log("Received 403: Forbidden when trying to unmute 5-muted.ts. Disabling TryUnmute.\n"
+                             "Received 403: Forbidden when trying to unmute 6.ts. Disabling TryUnmute.")
+    assert good and counts == {"workaround_lines": 0, "stub_lines": 0, "unmute_refused": 1}
+    for bad in ("Failed to redownload 1 parts, using stubs instead",
+                "The following parts could not be downloaded and will be missing from the finalized video: 5-muted.ts",
+                "Failed to emit part stubs: disk"):
+        good, counts = judge_log("Received 404: NotFound for 5-muted.ts.\n" + bad)
+        assert not good and counts["stub_lines"] == 1, bad
+    assert not judge_log("Received 403: Forbidden when fetching playlist. Attempting workaround...")[0]
+    assert judge_log("")[0]
     assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"
