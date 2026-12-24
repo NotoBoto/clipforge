@@ -12,6 +12,8 @@ docs/CONCEPT.md, section 4). Transcript text; the chat as a signal with --chat (
   python run.py topics <run json> ... --model qwen3.5-9b --out <folder>
                                                  saved runs made before the joining: only the question whether two
                                                  neighbours are about one topic, no selection; the runs stay as they are
+  python run.py captions <run json> ... --model qwen3.5-9b --out <folder>
+                                                 new captions for the joined clips of saved runs, copies in <folder>
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
 only the words are used, the lines shown to the model are rebuilt from them. --donations names the file of
@@ -77,7 +79,7 @@ PASS1 = """Ты отбираешь моменты из записи стрима
 CAPTION_RULES = """- Шаблона нет: «[стример] про [тему]» — лишь один из возможных видов. Имя или прозвище стримера в подписи \
 необязательно: чаще достаточно назвать саму тему.
 - Образцы подписей из карточки показывают только форму: не переписывай их, если клип о другом.
-- Не от первого лица.
+- От третьего лица: о стримере — как о другом человеке, а не от его имени («я», «мы», «мой», «у меня»).
 - Без фамилии стримера.
 - Без мата и без его пересказа.
 - Донаты, которые стример зачитывает, — слова зрителей: не приписывай их стримеру.
@@ -139,6 +141,14 @@ SCHEMA2 = {"type": "object", "required": ["clips"], "properties": {"clips": {
         "properties": {"start": {"type": "number"}, "end": {"type": "number"},
                        "score": {"type": "integer"}, "caption": _STR, "reason": _STR}}}}}
 
+
+RECAP = """Ты озаглавливаешь короткий вертикальный клип из записи стрима.
+Тебе дают карточку канала (кто стример, что на стримах, словарик, какой должна быть подпись) и \
+расшифровку речи клипа. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах.
+Верни одну подпись: пара слов (примерно от 2 до 5), которые озаглавливают тему клипа.
+""" + CAPTION_RULES + """
+Ответь только JSON: {"caption": "..."}"""
+RECAP_SCHEMA = {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
 
 # asked only about neighbours that are close and short enough together (the user's words of 24.12.2026: two clips
 # about different topics stay two); written before the first answer and not tuned on the saved pairs
@@ -334,6 +344,18 @@ def parse_topic(reply: str) -> bool | None:
     return obj["same_topic"] if isinstance(obj.get("same_topic"), bool) and isinstance(obj.get("reason"), str) else None
 
 
+def recap_caption(reply: str) -> str:
+    """The caption of a model reply, without quotes around it and a full stop; a reply that is not JSON gives none."""
+    return str((parse_json(reply) or {}).get("caption", "")).strip(' ."«»“”„')
+
+
+def recap_user(card: str, text: str) -> str:
+    # the reminder goes last: without it the models copied the sample captions of the card word for word
+    return ((f"Карточка канала:\n{card}\n\n" if card else "") + f"Расшифровка клипа:\n{text}\n\n"
+            "Озаглавь этот клип парой слов по его расшифровке. Образцы подписей из карточки не переписывай. "
+            "Без мата, от третьего лица. Нет удачного заголовка — пустая строка.")
+
+
 def topic_text(segs: list[dict], a: dict, b: dict) -> str:
     """What the model reads about two neighbours; 0.01 s: the borders of clips are rounded."""
     spans = (("ПЕРВЫЙ КЛИП", a["s"], a["e"]), ("МЕЖДУ КЛИПАМИ", a["e"], b["s"]), ("ВТОРОЙ КЛИП", b["s"], b["e"]))
@@ -346,7 +368,8 @@ def close(a: dict, b: dict) -> bool:
 
 def join_neighbours(clips: list[dict], same_topic) -> list[dict]:
     """Clips without overlaps -> best first; those at most JOIN_GAP apart are one clip, up to MAX_LEN, in the order
-    of time, if same_topic(what is joined so far, the next clip). Score, caption and reason are of the best part, the clips as they were stay in "parts"."""
+    of time, if same_topic(what is joined so far, the next clip). Score, caption and reason are of the best part ("recaption_joined"
+    then writes a caption of the whole), the clips as they were stay in "parts"."""
     out = []
     for c in sorted(clips, key=lambda c: c["s"]):
         p = out[-1] if out else None
@@ -456,18 +479,34 @@ def logger(journal: Path, rows: list[dict]):
     return log
 
 
+def once(k: str, i: list, rows: list[dict], log, call) -> str:
+    """The reply to a question of kind k about i: from the journal, or call() -> (reply, usage), which goes there."""
+    row = next((r for r in rows if r["k"] == k and r["i"] == i), None)
+    if row is None:
+        reply, use = call()
+        row = {"k": k, "i": i, "reply": reply, "in": use.get("prompt_tokens", 0), "out": use.get("completion_tokens", 0)}
+        log(row)
+    return row["reply"]
+
+
 def topic_judge(segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask):
     """same_topic(a, b) for "join_neighbours": the answer of the model, from the journal if it is there.
     A reply that is not the expected JSON is a no: two clips are safer than a wrong whole."""
     def same_topic(a: dict, b: dict) -> bool:
-        i = [a["s"], a["e"], b["s"], b["e"]]
-        row = next((r for r in rows if r["k"] == "p3" and r["i"] == i), None)
-        if row is None:
-            reply, use = ask(TOPIC + (DONATION if donations else ""), pass2_user(card, topic_text(segs, a, b)), SCHEMA3, 200)
-            row = {"k": "p3", "i": i, "reply": reply, "in": use.get("prompt_tokens", 0), "out": use.get("completion_tokens", 0)}
-            log(row)
-        return parse_topic(row["reply"]) is True
+        return parse_topic(once("p3", [a["s"], a["e"], b["s"], b["e"]], rows, log, lambda: ask(
+            TOPIC + (DONATION if donations else ""), pass2_user(card, topic_text(segs, a, b)), SCHEMA3, 200))) is True
     return same_topic
+
+
+def recaption_joined(clips: list[dict], segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask) -> None:
+    """A joined clip gets a caption of the whole; the captions of the parts stay in "parts". A question of its own,
+    not a field of the topic one: that prompt stays as it was compared with the ratings."""
+    for c in clips:
+        if "parts" in c:
+            text = "\n".join((DONATION_LABEL if g.get("speaker") == "donation" else "") + g["text"].strip()
+                             for g in segs if c["s"] - 0.01 <= g["s"] < c["e"] - 0.01)
+            c["caption"] = recap_caption(once("cap", [c["s"], c["e"]], rows, log, lambda: ask(
+                RECAP + (DONATION if donations else ""), recap_user(card, text), RECAP_SCHEMA, 80)))
 
 
 def pass_seconds(rows: list[dict]) -> dict:
@@ -548,11 +587,13 @@ def find(a) -> None:
                 clips += [c] if c else []
         log({"k": "start", "pass": 3})
         clips = join_neighbours(no_overlaps(clips), topic_judge(segs, card, bool(marked), rows, log))
+        recaption_joined(clips, segs, card, bool(marked), rows, log)
         gpu_peak = gpu_mib()
     finally:
         server.terminate()
     p3 = [r for r in rows if r["k"] == "p3"]
     bad["p3"] = sum(parse_topic(r["reply"]) is None for r in p3)
+    bad["cap"] = sum(parse_json(r["reply"]) is None for r in rows if r["k"] == "cap")
     secs = pass_seconds(rows)
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
@@ -574,20 +615,53 @@ def find(a) -> None:
     print(json.dumps(run, ensure_ascii=False), flush=True)
 
 
+def saved(f: str, a) -> tuple[dict, list[dict], bool]:
+    """A saved run, the lines of its transcript, whether they have marks of donations; stops if the arguments differ."""
+    d = json.loads(Path(f).read_text(encoding="utf-8"))
+    rec = d["run"]["rec"]
+    if d["run"]["card"] != bool(a.card) or d["run"]["transcript"] != transcript(rec, None).name:
+        sys.exit(f"{f}: made with another transcript, or the card is given here and not there (or the reverse)")
+    marked = DATA / "check15" / "marked" / f"{rec}.jsonl" if d["run"]["donation_lines"] else None
+    return d, relines(read_words(transcript(rec, None), 0, marked)), bool(marked)
+
+
+def captions(a) -> None:
+    """New captions for the joined clips of saved runs -> a copy of each run in --out, where "sheet.py --dir" finds it.
+    Moments stay; prints numbers alone."""
+    card = card_top(a.card) if a.card else ""
+    jobs = [(f, *saved(f, a)) for f in a.runs]
+    if any((OUT / d["run"]["rec"] / Path(f).name).resolve() == Path(f).resolve() for f, d, _, _ in jobs):
+        sys.exit("--out is the folder of the saved runs: name another one")
+    gpu_base = gpu_mib()
+    server, load_s = start_server(a.model, 99)
+    try:
+        for f, d, segs, marked in jobs:
+            out = OUT / d["run"]["rec"] / Path(f).name
+            out.parent.mkdir(parents=True, exist_ok=True)
+            # shortcut: as in "find": another card, prompt or run with the same borders -> a new --out
+            journal = OUT / f"{d['run']['rec']}__{a.model}.calls.jsonl"
+            rows = read_journal(journal)
+            recaption_joined(d["clips"], segs, card, marked, rows, logger(journal, rows))
+            out.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            new = [c["caption"] for c in d["clips"] if "parts" in c]
+            print(f"{d['run']['rec']} captions {len(new)} empty {new.count('')} "
+                  f"not parsed {sum(parse_json(r['reply']) is None for r in rows)}", flush=True)
+        print(f"load {load_s:.0f} s, video card {gpu_base} -> {gpu_mib()} MiB")
+    finally:
+        server.terminate()
+        server.wait()
+
+
 def topics(a) -> None:
     """Every pair of neighbours up to a.near apart of saved runs -> the answer of the model, one journal per recording.
     Pairs outside JOIN_GAP or MAX_LEN are asked for reference. Prints numbers alone: the reasons retell the stream."""
     jobs = []
     for f in a.runs:
-        d = json.loads(Path(f).read_text(encoding="utf-8"))
+        d, segs, marked = saved(f, a)
         if any("parts" in c for c in d["clips"]):
             sys.exit(f"{f}: the clips are joined already")
-        if d["run"]["card"] != bool(a.card) or d["run"]["transcript"] != transcript(d["run"]["rec"], None).name:
-            sys.exit(f"{f}: made with another transcript, or the card is given here and not there (or the reverse)")
         rec, clips = d["run"]["rec"], sorted(d["clips"], key=lambda c: c["s"])
-        marked = DATA / "check15" / "marked" / f"{rec}.jsonl" if d["run"]["donation_lines"] else None
-        segs = relines(read_words(transcript(rec, None), 0, marked))
-        jobs.append((rec, segs, bool(marked), [p for p in zip(clips, clips[1:]) if p[1]["s"] - p[0]["e"] <= a.near]))
+        jobs.append((rec, segs, marked, [p for p in zip(clips, clips[1:]) if p[1]["s"] - p[0]["e"] <= a.near]))
     gpu_base = gpu_mib()
     server, load_s = start_server(a.model, 99)
     try:
@@ -616,6 +690,7 @@ def batch(a) -> None:
 
 # Reply shapes: the first of each kind is what the trial run returned (text replaced, no names);
 # the rest are the ways a reply can break.
+THIRD = next(x for x in CAPTION_RULES.split("\n") if x.startswith("- От третьего лица"))
 OLD_PROMPTS = [234670700, 3733280436]
 RECORDED1 = [
     ('{"score": 35, "reason": "Обычный комментарий к игре без яркой развязки."}', 35),
@@ -694,8 +769,9 @@ def selftest(_a) -> None:
     mark = "ЧАТ: всплеск ×2.4, смех 25 %"
     assert lines(segs, 40, 60, False, bursts) == f"[40] строка 40\n{mark}\n[50] строка 50"
     assert lines(segs, 40, 50, True, bursts) == f"[40–49] строка 40\n{mark}" and mark not in lines(segs, 50, 90, True, bursts)
-    # without --chat the prompts and the text are the old ones: these are the sums of the prompts of run A2d
-    assert [zlib.crc32("".join(prompts(20, d)).encode()) for d in (False, True)] == OLD_PROMPTS
+    # without --chat the prompts are those of run A2d, but for the line about the third person (24.12.2026)
+    assert [zlib.crc32("".join(prompts(20, d)).replace(THIRD, "- Не от первого лица.").encode()) for d in (False, True)] == OLD_PROMPTS
+    assert all(THIRD in p and "первого лица" not in p for p in (prompts(20, True)[1], RECAP)) and "от третьего лица" in recap_user("", "")
     assert all(p == q + CHAT for p, q in zip(prompts(20, True, True), prompts(20, True))) and CHAT_LABEL.strip() in CHAT
     long = fit({"s": 0.0, "e": 900.0, "score": 80}, words, 0, 500)
     assert long["e"] - long["s"] <= MAX_LEN and long["e"] == 176.8, long
@@ -723,6 +799,15 @@ def selftest(_a) -> None:
                              "=== МЕЖДУ КЛИПАМИ ===\n[80–89] строка 80\n=== ВТОРОЙ КЛИП ===\n[90–99] строка 90"), asked[1]
     again = topic_judge(segs, "", True, read_journal(journal), None, None)  # a rerun: the journal alone, nothing is asked
     assert joined(*chain, same=again) == joined(*chain, same=judge) and len(asked) == 2
+    # the caption of the whole: asked about joined clips alone, over the text of all parts and of what lies between
+    clips = join_neighbours([{"s": s, "e": e, "score": x, "caption": str(x)} for s, e, x in chain], again)
+    recaption_joined(clips, segs, "", True, read_journal(journal), logger(journal, rows), lambda system, user, *_: (
+        asked.append(system + user), ('{"caption": "Целое"}', {}))[1])
+    assert [c["caption"] for c in clips] == ["95", "Целое", "70"] and [p["caption"] for p in clips[1]["parts"]] == ["90", "80"]
+    assert len(asked) == 3 and "Расшифровка клипа:\nстрока 40\nстрока 50\nстрока 60\nстрока 70\n\n" in asked[2] and DONATION in asked[2]
+    clips[1]["caption"] = ""
+    recaption_joined(clips, segs, "", True, read_journal(journal), None, None)  # a rerun: the journal alone
+    assert clips[1]["caption"] == "Целое"
     tmp.cleanup()
     for reply in ("не JSON", '{"reason": "", "same_topic": "true"}', '{"same_topic": true}', "[]", ""):
         assert parse_topic(reply) is None and not topic_judge(segs, "", False, [], lambda r: None, lambda *_: (reply, {}))({"s": 0, "e": 10}, {"s": 20, "e": 30})
@@ -768,6 +853,12 @@ if __name__ == "__main__":
     b.add_argument("--min-len", type=float, default=MIN_LEN)
     b.add_argument("--card")
     b.set_defaults(fn=batch)
+    c = sub.add_parser("captions")
+    c.add_argument("runs", nargs="+")
+    c.add_argument("--model", required=True, choices=MODELS)
+    c.add_argument("--card")
+    c.add_argument("--out", required=True, help="folder for the new runs, the replies and the server log")
+    c.set_defaults(fn=captions)
     t = sub.add_parser("topics")
     t.add_argument("runs", nargs="+")
     t.add_argument("--model", required=True, choices=MODELS)

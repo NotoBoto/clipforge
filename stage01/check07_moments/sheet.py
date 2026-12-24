@@ -65,13 +65,6 @@ JOURNAL = OUT / "recaption.calls.jsonl"
 COMPARE = DATA / "check08" / "captions_compare.md"
 WORDS = SAFETY / "dict" / "words.tsv"  # outside the repository, as for check 13
 SWEAR = ("mat", "rude", "slur")  # not "pii": the question here is only swearing
-RECAP = """Ты озаглавливаешь короткий вертикальный клип из записи стрима.
-Тебе дают карточку канала (кто стример, что на стримах, словарик, какой должна быть подпись) и \
-расшифровку речи клипа. Расшифровка сделана автоматически и может содержать ошибки, особенно в именах.
-Верни одну подпись: пара слов (примерно от 2 до 5), которые озаглавливают тему клипа.
-""" + run.CAPTION_RULES + """
-Ответь только JSON: {"caption": "..."}"""
-RECAP_SCHEMA = {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
 
 
 def merge(runs: list[dict]) -> list[dict]:
@@ -199,11 +192,6 @@ def serve(a) -> None:
 
 # ── recaption: new captions with the channel card, the moments stay ──────────
 
-def recap_caption(reply: str) -> str:
-    """The caption of a model reply, without quotes around it and a full stop; a reply that is not JSON gives none."""
-    return str((run.parse_json(reply) or {}).get("caption", "")).strip(' ."«»“”„')
-
-
 def recap_todo(sheet: list[dict], rows: list[dict]) -> list[tuple[dict, int]]:
     """(clip, number of its source) still without an answer in the journal."""
     done = {(r["id"], r["k"]) for r in rows}
@@ -212,7 +200,7 @@ def recap_todo(sheet: list[dict], rows: list[dict]) -> list[tuple[dict, int]]:
 
 def recap_sheet(sheet: list[dict], rows: list[dict]) -> None:
     """New captions where the page reads them; the old ones stay next to them."""
-    new = {(r["id"], r["k"]): recap_caption(r["reply"]) for r in rows}
+    new = {(r["id"], r["k"]): run.recap_caption(r["reply"]) for r in rows}
     for i in sheet:
         for k, s in enumerate(i["sources"]):
             s["caption_old"], s["caption"] = s["caption"], new[i["id"], k]
@@ -290,10 +278,7 @@ def clip_text(rec: str, s: float, e: float, cache: dict = {}) -> str:
 
 
 def recap_user(card: str, i: dict) -> str:
-    # the reminder goes last: without it the models copied the sample captions of the card word for word
-    return (f"Карточка канала:\n{card}\n\nРасшифровка клипа:\n{clip_text(i['rec'], i['s'], i['e'])}\n\n"
-            "Озаглавь этот клип парой слов по его расшифровке. Образцы подписей из карточки не переписывай. "
-            "Без мата, не от первого лица. Нет удачного заголовка — пустая строка.")
+    return run.recap_user(card, clip_text(i["rec"], i["s"], i["e"]))
 
 
 def recaption(a) -> None:
@@ -310,7 +295,7 @@ def recaption(a) -> None:
     rows = run.read_journal(JOURNAL)
 
     def one(job):
-        return job, run.ask(RECAP, recap_user(card, job[0]), RECAP_SCHEMA, 80)[0]
+        return job, run.ask(run.RECAP, recap_user(card, job[0]), run.RECAP_SCHEMA, 80)[0]
 
     for model in MODELS:  # each clip by the model that picked it: the comparison of the models stays fair
         todo = [(i, k) for i, k in recap_todo(sheet, rows) if i["sources"][k]["model"] == model]
@@ -354,7 +339,7 @@ def recaption(a) -> None:
 
 
 def selftest_recaption() -> None:
-    assert [recap_caption(r) for r in ('{"caption": " «Два слова». "}', '{"caption": ""}', "не JSON")] == ["Два слова", "", ""]
+    assert [run.recap_caption(r) for r in ('{"caption": " «Два слова». "}', '{"caption": ""}', "не JSON")] == ["Два слова", "", ""]
     src = {"run": "A", "score": 90, "hook": "h", "reason": "r"}
     sheet = [{"id": "a", "rec": "К1-З2", "s": 0.0, "e": 30.0, "sources": [{**src, "model": "m1", "caption": "old a"}]},
              {"id": "b", "rec": "К1-З2", "s": 40.0, "e": 70.0, "sources": [{**src, "model": "m1", "caption": "old b0"},
@@ -458,7 +443,7 @@ def selftest(_a) -> None:
     assert len(items) == TOP + 1, len(items)  # 10 best of the first run, one shared, one new
     assert [len(i["sources"]) for i in items if i["s"] == 1100.0] == [2]
     assert not any("hook" in s for i in items for s in i["sources"])
-    assert "Без фамилии стримера" in RECAP and RECAP.count("Ответь только JSON") == 1  # the shared caption rules
+    assert "Без фамилии стримера" in run.RECAP and run.RECAP.count("Ответь только JSON") == 1  # the shared caption rules
 
     selftest_marks()
     selftest_recaption()
