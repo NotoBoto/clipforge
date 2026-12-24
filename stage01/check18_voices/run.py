@@ -5,7 +5,9 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py diar К1-З5 --limit 300 the first 5 minutes; without --limit the whole recording
   python run.py words К1-З5            voices on the words -> marked/<recording>.jsonl and the numbers
   python run.py chunks К1-З5           the recording in pieces of 5 minutes -> chunks_<recording>/*.rttm
-  python run.py compare К1-З5          the whole recording against the pieces; changes no file
+                                       --offline, --onset X: other settings -> chunks_<recording>__offline__onset<X>
+  python run.py compare К1-З5          the numbers of every run without the ratings; changes no file
+  python run.py compare К1-З5 --rated chunks_К1-З5__offline     one run against the rated sheet
   python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
   python run.py result                 the answers against the criterion of the document
@@ -37,6 +39,7 @@ EXE = TOOLS / "nemo-speech-0.4.0" / "nemo-speech-0.4.0-windows-x86_64-vulkan" / 
 MODEL = DEV / "models" / "diar" / "Nemotron-3-Diarization.q8_0.gguf"
 SHORT = 2  # words: a jump to another voice and back this short is smoothed away
 MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above which the run is stopped: the PC once rebooted under load
+FAR = 1.0  # seconds: a word further than this from every segment gets no voice; the pause that starts a new line in check 7
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
 # seconds: pieces for a recording with more people than the 8 voices of the model. The overlap is over 90 s, so a
@@ -59,27 +62,31 @@ def read_rttm(text: str) -> list[tuple[float, float, str]]:
 
 
 def word_voices(words: list[dict], segs: list) -> tuple[list[str | None], int]:
-    """The voice with the largest overlap for every word; of equal ones (people talk at once) the voice of the word
-    before. A word outside every segment takes the voice before it too; how many there are is returned."""
-    out, lost, lo = [], 0, 0
+    """The voice with the largest overlap for every word. A word outside every segment takes the nearest one, but not
+    further than FAR: then it stays without a voice (None); how many such words is returned. Of equal voices (people
+    talk at once) the voice of the word before."""
+    out, lo = [], 0
     for w in words:
-        while lo < len(segs) and segs[lo][1] <= w["s"]:
+        while lo < len(segs) and segs[lo][1] < w["s"] - FAR:
             lo += 1
-        over, k, end = Counter(), lo, max(w["e"], w["s"] + 0.01)  # the recognizer has words of zero length
-        while k < len(segs) and segs[k][0] < end:
-            over[segs[k][2]] += max(0.0, round(min(end, segs[k][1]) - max(w["s"], segs[k][0]), 3))
+        over, gap, k, end = Counter(), {}, lo, max(w["e"], w["s"] + 0.01)  # the recognizer has words of zero length
+        while k < len(segs) and segs[k][0] <= end + FAR:
+            common = round(min(end, segs[k][1]) - max(w["s"], segs[k][0]), 3)  # below zero: the distance
+            if common > 0:
+                over[segs[k][2]] += common
+            elif -common <= FAR:
+                gap[segs[k][2]] = max(common, gap.get(segs[k][2], common))
             k += 1
+        near = over or gap
         before = out[-1] if out else None
-        best = max(over.values(), default=0)
-        lost += best == 0
-        out.append(before if best == 0 or over[before] == best else max(over, key=over.get))
-    first = next((v for v in out if v), None)  # words before the first segment
-    return [v or first for v in out], lost
+        best = max(near.values(), default=None)
+        out.append(None if best is None else before if near.get(before) == best else max(near, key=near.get))
+    return out, out.count(None)
 
 
 def smooth(words: list[dict], voices: list[str]) -> list[str]:
     """A run of at most SHORT words between two runs of one other voice takes that voice, from left to right.
-    A run that is a phrase of its own (a sentence end or a pause on both sides, as in relines) stays: it may be
+    Words without a voice are left alone. A run that is a phrase of its own (a sentence end or a pause on both sides, as in relines) stays: it may be
     a short reply of another person."""
     def cut(i: int) -> bool:
         return words[i - 1]["w"].strip()[-1:] in tuple(".?!…") or words[i]["s"] - words[i - 1]["e"] > 1
@@ -88,18 +95,20 @@ def smooth(words: list[dict], voices: list[str]) -> list[str]:
     at = 0  # index of the first word of a run
     for i in range(1, len(runs) - 1):
         at += runs[i - 1][1]
-        if (runs[i][1] <= SHORT and runs[i - 1][0] == runs[i + 1][0] and "donation" not in (runs[i][0], runs[i - 1][0])
+        if (runs[i][1] <= SHORT and runs[i - 1][0] == runs[i + 1][0] and not {"donation", None} & {runs[i][0], runs[i - 1][0]}
                 and not (cut(at) and cut(at + runs[i][1]))):
             runs[i][0] = runs[i - 1][0]
     return [v for v, n in runs for _ in range(n)]
 
 
 def differs(words: list[dict], voices: list[str], i: int, j: int) -> bool | None:
-    """Is the main voice of the words i..j another one than the main voice of the speech around them (no donations)."""
+    """Is the main voice of the words i..j another one than the main voice of the speech around them (no donations).
+    None: one of the two has no voice at all."""
     s, e = words[i]["s"] - AROUND, words[j]["e"] + AROUND
     near = Counter(v for k, (w, v) in enumerate(zip(words, voices))
-                   if s <= w["s"] and w["e"] <= e and not i <= k <= j and w.get("speaker") != "donation")
-    return Counter(voices[i:j + 1]).most_common(1)[0][0] != near.most_common(1)[0][0] if near else None
+                   if s <= w["s"] and w["e"] <= e and not i <= k <= j and v and w.get("speaker") != "donation")
+    own = Counter(v for v in voices[i:j + 1] if v)
+    return own.most_common(1)[0][0] != near.most_common(1)[0][0] if near and own else None
 
 
 def shares(segs: list) -> tuple[dict, float]:
@@ -145,9 +154,9 @@ def choose(pieces: list[list[dict]]) -> list[tuple[str, list[dict]]]:
 
 def page_lines(piece: list[dict]) -> list[list]:
     """[label, text, start, end] with seconds from the start of the clip; voices are numbered anew."""
-    names = {"donation": "ДОНАТ"}
+    names = {"donation": "ДОНАТ", None: "БЕЗ МЕТКИ"}
     for r in piece:
-        names.setdefault(r["speaker"], f"ГОЛОС {len(names)}")
+        names.setdefault(r["speaker"], f"ГОЛОС {len(names) - 1}")
     t = piece[0]["s"]
     return [[names[r["speaker"]] + ":", r["text"], round(r["s"] - t, 2), round(r["e"] - t, 2)] for r in piece]
 
@@ -190,15 +199,34 @@ def inside(words: list[dict], pieces: list[dict], s: float, e: float) -> list[st
     return [v for w, v in zip(words[p["at"]:], p["final"]) if s <= w["s"] < e]
 
 
+def several(voices) -> int:
+    """How many voices: donations and words without a voice are not counted."""
+    return len(set(voices) - {"donation", None})
+
+
+def shown(words: list[dict], item: dict) -> list[str]:
+    """The voices of an excerpt as the user saw them: the lines of the sheet taken apart into words again."""
+    ws, out = iter(w for w in words if w["s"] >= item["s"]), []
+    for label, text, *_ in item["lines"]:
+        said = next(ws)["w"].strip()
+        n = 1
+        while said != text and len(said) < len(text):
+            said, n = f"{said} {next(ws)['w'].strip()}", n + 1
+        if said != text:
+            raise ValueError(f"{item['id']}: the sheet does not match the transcript")
+        out += ["donation" if label == "ДОНАТ:" else label] * n
+    return out
+
+
 def changes(before: list[list], after: list[list]) -> tuple[int, int, int]:
     """Of the same excerpts cut in two ways (renumber): more voices, fewer voices, words split otherwise."""
-    n = [(len(set(b) - {"donation"}), len(set(a) - {"donation"})) for b, a in zip(before, after)]
+    n = [(several(b), several(a)) for b, a in zip(before, after)]
     return sum(a > b for b, a in n), sum(a < b for b, a in n), sum(b != a for b, a in zip(before, after))
 
 
 def renumber(voices: list[str]) -> list:
     """Voices by the order they come in: two ways to split the same words are equal when these lists are."""
-    names = {"donation": "donation"}
+    names = {"donation": "donation", None: None}
     return [names.setdefault(v, len(names)) for v in voices]
 
 
@@ -239,7 +267,7 @@ def diar(a) -> None:
         wav = OUT / f"{a.rec}__{a.limit}s.wav"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
     rttm = OUT / f"{wav.stem}.rttm"
-    model_run([str(wav), "--recording-id", "rec", "-o", str(rttm)], a.device, OUT / f"{wav.stem}.log")
+    model_run([str(wav), "--preset", "v3-offline", "--recording-id", "rec", "-o", str(rttm)], a.device, OUT / f"{wav.stem}.log")
     print_shares(rttm)
 
 
@@ -248,8 +276,7 @@ def model_run(args: list[str], device: str, log_file: Path) -> None:
     (before, hot), t = gpu(), time.time()
     peak = before
     with open(log_file, "w", encoding="utf-8") as log:
-        # --offline is for 6.6 minutes at most; the preset is the offline mode for a recording of any length
-        p = subprocess.Popen([str(EXE), "diarize", *args, "--model", str(MODEL), "--preset", "v3-offline", "--device", device,
+        p = subprocess.Popen([str(EXE), "diarize", *args, "--model", str(MODEL), "--device", device,
                               "--format", "rttm", "--force"], stdout=log, stderr=log)
         try:
             while p.poll() is None:
@@ -267,7 +294,12 @@ def model_run(args: list[str], device: str, log_file: Path) -> None:
 
 
 def chunks(a) -> None:
-    src, out = DATA / "check06" / "audio" / f"{a.rec}.wav", OUT / f"chunks_{a.rec}"
+    # --offline is full attention, for 6.6 minutes at most; the preset is the offline mode for a recording of any length
+    mode = ["--offline"] if a.offline else ["--preset", "v3-offline"]
+    if a.onset:  # speech ends below the second threshold: left above the first one it would cut the speech at once
+        mode += ["--onset", str(a.onset), "--offset", str(a.onset)]
+    name = f"chunks_{a.rec}" + "__offline" * a.offline + (f"__onset{a.onset}" if a.onset else "")
+    src, out = DATA / "check06" / "audio" / f"{a.rec}.wav", OUT / name
     with wave.open(str(src)) as w:
         length = w.getnframes() / w.getframerate()
     out.mkdir(parents=True, exist_ok=True)
@@ -277,7 +309,7 @@ def chunks(a) -> None:
         for t in starts(length):
             subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", str(CHUNK), "-i", str(src), "-c", "copy",
                             str(Path(tmp) / f"{t:06}.wav")], check=True)
-        model_run([tmp, "--output-dir", str(out), "-c", "1"], a.device, OUT / f"chunks_{a.rec}.log")
+        model_run([tmp, *mode, "--output-dir", str(out), "-c", "1"], a.device, OUT / f"{name}.log")
     print(f"{len(starts(length))} pieces, {len(list(out.glob('*.rttm')))} answers")
 
 
@@ -301,29 +333,45 @@ def donations(rec: str, ws: list[dict], pieces: list[dict]) -> None:
             control.append(other_voice(ws, pieces, k, k + j - i))
     for name, x in (("donations", got), ("plain speech", control)):
         known = [d for d in x if d is not None]
-        print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
+        print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.1%}), "
+              f"without a voice {len(x) - len(known)}")
 
 
 def compare(a) -> None:
     ws = moments.read_words(moments.transcript(a.rec, None), marked=DATA / "check15" / "marked" / f"{a.rec}.jsonl")
-    rttms = {int(p.stem): read_rttm(p.read_text(encoding="utf-8")) for p in (OUT / f"chunks_{a.rec}").glob("*.rttm")}
-    count = Counter(len({v for _, _, v in x}) for x in rttms.values())
-    print(f"voices in a piece of {CHUNK} s: {dict(sorted(count.items()))}")
-    whole = {0: read_rttm((OUT / f"{a.rec}.rttm").read_text(encoding="utf-8"))}
-    ways = {"whole": pieces_of(ws, whole, ws[-1]["e"] + 1), "pieces": pieces_of(ws, rttms, CHUNK)}
-    sheet, marks, cut = json.loads(SHEET.read_text(encoding="utf-8")), answers(), {}
+    ways = {"whole": pieces_of(ws, {0: read_rttm((OUT / f"{a.rec}.rttm").read_text(encoding="utf-8"))}, ws[-1]["e"] + 1)}
+    for folder in sorted(x for x in OUT.glob(f"chunks_{a.rec}*") if x.is_dir()):
+        rttms = {int(p.stem): read_rttm(p.read_text(encoding="utf-8")) for p in folder.glob("*.rttm")}
+        ways[folder.name] = pieces_of(ws, rttms, CHUNK)
+        count = Counter(len({v for _, _, v in x}) for x in rttms.values())
+        print(f"{folder.name}: {len(rttms)} pieces, voices in a piece: {dict(sorted(count.items()))}")
+    for pieces in ways.values():
+        for p in pieces:
+            p["final"] = final(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"])
+    if a.rated:
+        return rated(ws, ways[a.rated])
     for way, pieces in ways.items():
         print(f"-- {way}")
         donations(a.rec, ws, pieces)
-        for p in pieces:
-            p["final"] = final(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"])
-        count = Counter(len(set(inside(ws, pieces, x["s"], x["e"])) - {"donation"}) for x in moments.windows(moments.relines(ws)))
-        print(f"voices in a window of {moments.WINDOW} s (donations apart): {dict(sorted(count.items()))}")
-        cut[way] = {x["id"]: renumber(inside(ws, pieces, x["s"], x["e"])) for x in sheet}
+        got = [inside(ws, pieces, x["s"], x["e"]) for x in moments.windows(moments.relines(ws))]
+        print(f"voices in a window of {moments.WINDOW} s: {dict(sorted(Counter(map(several, got)).items()))}; "
+              f"words without a voice there {sum(x.count(None) for x in got) / sum(map(len, got)):.1%}")
+
+
+def rated(ws: list[dict], pieces: list[dict]) -> None:
+    """One run against what the user saw and rated."""
+    marks, cut = answers(), {}
+    for x in json.loads(SHEET.read_text(encoding="utf-8")):
+        old = shown(ws, x)
+        new = inside(ws, pieces, x["s"], x["e"] + 0.01)[:len(old)]
+        assert len(new) == len(old), x["id"]
+        both = [k for k, (b, c) in enumerate(zip(old, new)) if b and c]
+        cut[x["id"]] = [renumber(old), renumber(new), renumber([old[k] for k in both]), renumber([new[k] for k in both])]
     for name, ids in (("marked as merged", [i for i, m in marks.items() if "merged" in m.get("bad", [])]),
                       ("marked as right", [i for i, m in marks.items() if m["ok"]])):
-        more, less, split = changes([cut["whole"][i] for i in ids], [cut["pieces"][i] for i in ids])
-        print(f"{name}: {len(ids)}; more voices in {more}, fewer in {less}, words split otherwise in {split}")
+        more, less, split = changes([cut[i][0] for i in ids], [cut[i][1] for i in ids])
+        print(f"{name}: {len(ids)}; more voices in {more}, fewer in {less}, changed {split}, "
+              f"of them not only by words left without a voice {changes([cut[i][2] for i in ids], [cut[i][3] for i in ids])[2]}")
 
 
 def words(a) -> None:
@@ -332,18 +380,18 @@ def words(a) -> None:
     plain = moments.relines(ws)
     raw, lost = word_voices(ws, read_rttm(rttm.read_text(encoding="utf-8")))
     print_shares(rttm)
-    print(f"{lost} of {len(ws)} words outside every segment")
+    print(f"{lost} of {len(ws)} words without a voice")
 
     donations(a.rec, ws, [{"s": 0, "e": ws[-1]["e"], "at": 0, "voices": raw}])
     mixed = ["donation" if w.get("speaker") == "donation" else v for w, v in zip(ws, raw)]
     done = final(ws, raw)
     print(f"smoothed words: {sum(x != y for x, y in zip(mixed, done))}")
     for w, v in zip(ws, done):
-        w["speaker"] = v if v == "donation" else v.replace("speaker_", "voice ")
+        w["speaker"] = v.replace("speaker_", "voice ") if v else None
     rows = moments.relines(ws)
     print(f"lines: {len(plain)} before, {len(rows)} with voices; another speaker than in the line before: "
           f"{sum(x['speaker'] != y['speaker'] for x, y in zip(rows, rows[1:]))}")
-    count = Counter(len({w["speaker"] for w in ws if x["s"] <= w["s"] < x["e"]} - {"donation"}) for x in moments.windows(rows))
+    count = Counter(several(w["speaker"] for w in ws if x["s"] <= w["s"] < x["e"]) for x in moments.windows(rows))
     print(f"voices in a window of {moments.WINDOW} s (donations apart): {dict(sorted(count.items()))}")
     (OUT / "marked").mkdir(exist_ok=True)
     (OUT / "marked" / f"{a.rec}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
@@ -430,15 +478,30 @@ def selftest_pieces() -> None:
     assert changes([[1, 1], [1, 1], [1, 2], [1, 2], [1, 1]], [[1, 2], [1, 2], [1, 1], [1, 2], [1, "donation"]]) == (2, 1, 4)
 
 
+def selftest_shown() -> None:
+    ws = [{"s": i, "e": i + .5, "w": f" w{i}"} for i in range(6)]
+    item = {"id": "v", "s": 1, "lines": [["ГОЛОС 1:", "w1 w2", 0, 1], ["ДОНАТ:", "w3", 2, 3]]}
+    assert shown(ws, item) == ["ГОЛОС 1:"] * 2 + ["donation"]
+    try:
+        shown(ws, {**item, "s": 2})
+        raise AssertionError("another text must be refused")
+    except ValueError:
+        pass
+    assert renumber([None, "C", None, "D"]) == [None, 2, None, 3] and several(["A", None, "donation"]) == 1
+
+
 def selftest(_a) -> None:
     segs = read_rttm("SPEAKER rec 1 4.0 2.0 <NA> <NA> speaker_1 <NA> <NA>\nSPEAKER rec 1 0.5 4.5 <NA> <NA> speaker_0 <NA> <NA>\n")
     assert segs == [(0.5, 5.0, "speaker_0"), (4.0, 6.0, "speaker_1")]
     by, both = shares(segs)
     assert round(by["speaker_0"], 3) == round(4.5 / 5.5, 3) and round(both, 3) == round(1 / 5.5, 3)
     at = lambda *ts: [{"s": s, "e": e, "w": "x"} for s, e in ts]  # noqa: E731
-    # before all speech; plain; both at once -> the voice before; more of the second; zero length; after all speech
-    assert word_voices(at((0, .2), (1, 2), (4.2, 4.6), (4.8, 5.6), (5.7, 5.7), (8, 9)), segs) == \
-        (["speaker_0"] * 3 + ["speaker_1"] * 3, 2)
+    # just before all speech; plain; both at once -> the voice before; more of the second; zero length; near the end; far
+    assert word_voices(at((0, .2), (1, 2), (4.2, 4.6), (4.8, 5.6), (5.7, 5.7), (7, 7.5), (7.1, 8)), segs) == \
+        (["speaker_0"] * 3 + ["speaker_1"] * 3 + [None], 1)
+    # a word in a gap: the nearest voice, not the one before; far from both: none
+    assert word_voices(at((0, 1), (3.5, 3.8), (6, 7)), [(0, 3, "A"), (4, 5, "B"), (9, 10, "B")])[0] == ["A", "B", "B"]
+    assert word_voices(at((0, 1), (6.1, 7)), [(0, 3, "A"), (4, 5, "B"), (9, 10, "B")])[0] == ["A", None]
     # both at once: the voice before wins even when the other one comes first in the list
     assert word_voices(at((0, 1), (3, 4)), [(0, 2, "B"), (3, 5, "A"), (3, 5, "B")]) == (["B", "B"], 0)
     d = "donation"
@@ -446,6 +509,7 @@ def selftest(_a) -> None:
     even = lambda v: "".join(smooth(row("x " * len(v)), list(v)))  # noqa: E731
     assert [even(v) for v in ("AAABBAAA", "AAABBBAAA", "ABAB", "AABCAA")] == ["AAAAAAAA", "AAABBBAAA", "AAAB", "AABCAA"]
     assert smooth(row("x x x x"), ["A", "A", d, "A"]) == ["A", "A", d, "A"] and smooth(row("x x x"), [d, "A", d]) == [d, "A", d]
+    assert smooth(row("x x x"), ["A", None, "A"]) == ["A", None, "A"] and smooth(row("x x x"), [None, "A", None]) == [None, "A", None]
     assert smooth(row("x x? x. x"), list("AABA")) == list("AABA")  # a reply of its own
     assert smooth(row("x x? x x"), list("AABA")) == list("AAAA")  # cut off on one side only
     late = row("x x x x")
@@ -456,6 +520,8 @@ def selftest(_a) -> None:
     assert smooth(late, list("ABAA")) == list("ABAA")  # a pause on both sides
     talk = at(*((i, i + .5) for i in range(10)))
     assert differs(talk, list("AAAABBAAAA"), 4, 5) is True and differs(talk, list("AAAAAAAAAA"), 4, 5) is False
+    assert differs(talk, [None] * 4 + ["B"] + [None] * 4 + ["A"], 3, 5) is True
+    assert differs(talk, list("AAAA") + [None] * 2 + list("AAAA"), 4, 5) is None  # nobody is heard in the words asked about
     talk[3]["speaker"] = d
     assert differs(talk[3:6], list("BBB"), 1, 2) is None  # only a donation around: nothing to compare with
     far = at(*((i * 40, i * 40 + 1) for i in range(3)), (41, 42))
@@ -470,9 +536,11 @@ def selftest(_a) -> None:
     assert len({p[0]["s"] for _, p in got}) == 20 and all(CLIP_MIN <= p[-1]["e"] - p[0]["s"] <= CLIP_MAX for _, p in got)
     assert all(len({r["speaker"] for r in p}) == (2 if k == "many" else 1) for k, p in got if k != "any")
     piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
+    assert [x[0] for x in page_lines([{**rows[0], "speaker": None}] + piece[:1])] == ["БЕЗ МЕТКИ:", "ГОЛОС 1:"]
     assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
     assert [x[2:] for x in page_lines(rows[5:7])] == [[0, 9], [10, 19]]  # from the start of the clip
     selftest_pieces()
+    selftest_shown()
     selftest_verdict()
     selftest_page()
     print("selftest ok")
@@ -517,6 +585,11 @@ def main() -> None:
             s.add_argument("--limit", type=int, default=0, help="only the first seconds")
         if fn in (diar, chunks):
             s.add_argument("--device", default="vulkan:0", help="or cpu")
+        if fn is chunks:
+            s.add_argument("--offline", action="store_true", help="full attention instead of the preset")
+            s.add_argument("--onset", type=float, help="the threshold of speech, both for its start and its end")
+        if fn is compare:
+            s.add_argument("--rated", help="a run (the name of its folder): only against the rated sheet")
         if fn is serve:
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
     a = p.parse_args()
