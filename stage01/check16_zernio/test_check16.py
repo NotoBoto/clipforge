@@ -322,7 +322,7 @@ for bad, text in (({**created, "platforms": [{**created["platforms"][0], "platfo
     replies[("POST", "/posts")] = (202, bad)
     n = len(sent)
     code, out = cli("send", "--confirm", "--account-private-confirmed")  # «в ответе публичный адрес поста», «…нет признака черновика»
-    assert code == 1 and "ОСТАНОВКА" in out and text in out and "на телефоне" in out, out
+    assert code == 1 and "ОСТАНОВКА" in out and text in out and "на телефоне" in out and "для всех" not in out, out
     assert sent[-1][1] == run.API + "/posts" and PUBLIC not in out and NAME not in out  # stopped right after the POST
 
 # ── 16.7 to 16.11: the whole way ─────────────────────────────────────────────
@@ -368,20 +368,63 @@ code, out = cli("send", "--public-level-confirmed")
 assert code == 0 and "privacyLevel PUBLIC_TO_EVERYONE (уровень видимости в запросе — «для всех»)" in out and len(sent) == n
 code, out = cli("send", "--confirm", "--account-private-confirmed")  # no flag: refused before the upload
 assert code == 1 and "--public-level-confirmed" in out and len(sent) == n, out
-code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
-assert code == 0 and "и профиль тестового аккаунта" in out and len(sent) == n + 6, out
+PUBLIC_SEND = ("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
+LOOK = "И ПРОФИЛЬ тестового аккаунта"
+# the check without creating a post: tiktokDirectPost is read before the POST
+for shown, levels, text in (([{"tiktokDirectPost": True}], ["SELF_ONLY"], "tiktokDirectPost: true"),  # any level
+                            ([{"tiktokDirectPost": True}], ["PUBLIC_TO_EVERYONE"], "tiktokDirectPost: true"),
+                            ([{"platform": "tiktok"}], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
+                            ([], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
+                            ([{"tiktokDirectPost": None}], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false"),
+                            ([{"tiktokDirectPost": False}, "x"], ["PUBLIC_TO_EVERYONE"], "не показала tiktokDirectPost: false")):
+    fresh_state(levels)
+    replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": shown})
+    n = len(posts())
+    code, out = cli(*PUBLIC_SEND)
+    assert code == 1 and text in out and "POST не отправлен" in out and len(posts()) == n, out
+    assert "tiktokDirectPost в ответе проверки:" in out and '"sent"' not in state_file.read_text(encoding="utf-8")
+replies[("POST", "/posts/validations")] = (200, {"valid": True, "issues": [], "destinations": [{"tiktokDirectPost": False}]})
+# the public level: "look at the profile, delete" is said on every way out after the POST
+for failure in (TimeoutError("t"), (503, {"error": {"code": "temporarily_unavailable", "message": "later"}})):
+    fresh_state(["PUBLIC_TO_EVERYONE"])
+    replies[("POST", "/posts")] = failure
+    code, out = cli(*PUBLIC_SEND)  # no answer or 5xx: the post may have gone
+    assert code == 1 and "не повторяется" in out and LOOK in out and "удалите" in out, out
+fresh_state(["PUBLIC_TO_EVERYONE"])
+replies[("POST", "/posts")] = (202, {**created, "platforms": [{**created["platforms"][0], "platformOptions": None}]})
+n = len(sent)
+code, out = cli(*PUBLIC_SEND)  # the stop right after the POST (the answer has no platformOptions)
+assert code == 1 and "ОСТАНОВКА" in out and out.count(LOOK) == 2 and sent[-1][1] == run.API + "/posts", out
+assert out.index(LOOK) < out.index("ОСТАНОВКА")  # said at once, then again in the stop text
+replies[("POST", "/posts")] = (202, created)
+replies[("GET", "/posts/post_334455")] = (200, {**created, "platforms": [{**created["platforms"][0], "platformPostUrl": PUBLIC}]})
+fresh_state(["PUBLIC_TO_EVERYONE"])
+code, out = cli(*PUBLIC_SEND)  # the read shows a public address: the publication itself
+assert code == 1 and "публичный адрес" in out and out.count(LOOK) == 2 and out.index(LOOK) < out.index("Одно чтение"), out
+code, out = cli("read", "--confirm")  # the same from the separate read
+assert code == 1 and "публичный адрес" in out and LOOK in out and "удалите" in out, out
+replies[("GET", "/posts/post_334455")] = (200, created)
+fresh_state(["PUBLIC_TO_EVERYONE"])
+n = len(sent)
+code, out = cli(*PUBLIC_SEND)
+assert code == 0 and out.count(LOOK) == 1 and out.index(LOOK) < out.index("Одно чтение") and len(sent) == n + 6, out
+assert '"tiktokDirectPost": false' in on_disk()  # the value stays in the recorded answer
 validation, create = json.loads(sent[n + 3][3]), json.loads(sent[n + 4][3])
 assert validation == create and options(create)["privacyLevel"] == "PUBLIC_TO_EVERYONE" and options(create)["draft"] is True
 assert sent[n + 3][3].count(b"PUBLIC_TO_EVERYONE") == 1
 n = len(sent)
-code, out = cli("repeat", "--confirm")  # the stored body is refused without the flag: nothing is sent
-assert code == 1 and "отказ, в сеть ничего не ушло" in out and len(sent) == n, out
+for flags in ((), ("--public-level-confirmed",)):  # a repeat with the public level never leaves, flag or not
+    code, out = cli("repeat", "--confirm", *flags)
+    assert code == 1 and "только по новому решению пользователя" in out and len(sent) == n, out
+real_look, run.look = run.look, lambda body: ""  # without the refusal of `repeat` itself the gate still stops the body
 code, out = cli("repeat", "--confirm", "--public-level-confirmed")
-assert code == 0 and "запись та же: да" in out and len(sent) == n + 2 and sent[n][3] == sent[n - 2][3], out
-fresh_state()  # SELF_ONLY offered: it is taken even with the flag
+assert code == 1 and "отказ, в сеть ничего не ушло" in out and "не равен SELF_ONLY" in out and len(sent) == n, out
+run.look = real_look
+fresh_state()  # SELF_ONLY offered: it is taken even with the flag, and nothing about the public level is said
 n = len(sent)
-code, out = cli("send", "--confirm", "--account-private-confirmed", "--public-level-confirmed")
-assert code == 0 and b"PUBLIC_TO_EVERYONE" not in sent[n + 4][3] and options(json.loads(sent[n + 4][3]))["privacyLevel"] == "SELF_ONLY"
+code, out = cli(*PUBLIC_SEND)
+assert code == 0 and LOOK not in out and "для всех" not in out, out
+assert b"PUBLIC_TO_EVERYONE" not in sent[n + 4][3] and options(json.loads(sent[n + 4][3]))["privacyLevel"] == "SELF_ONLY"
 
 # ── 16.11: the disconnect does not depend on the post step ───────────────────
 GONE = (202, {"id": "job_1", "status": "queued", "result": {"purged": True}})
