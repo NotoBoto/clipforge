@@ -56,7 +56,7 @@ ALLOWED = [("POST", "/profiles"), ("GET", "/accounts"), ("GET", f"/accounts/{ID}
            ("POST", f"/posts/{ID}/hide"), ("DELETE", f"/posts/{ID}"), ("DELETE", f"/accounts/{ID}")]
 POST_PATHS = ("/posts", "/posts/validations")  # the only two addresses a post body may go to
 # Fields never shown or stored, by the last word of the name in snake_case ("valid" and "hidden" are not ids).
-HIDE = re.compile(r"(^|_)(ids?|ur[li]|[a-z]*name|picture|avatar|token|key|email|phone|handle|by)$")
+HIDE = re.compile(r"(^|_)(ids?|ur[li]|[a-z]*name|picture|avatar|token|key|email|phone|handle|by|state)$")
 
 
 def hidden(key: str) -> bool:
