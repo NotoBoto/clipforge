@@ -17,7 +17,7 @@ its "donation" lines go to the model as lines of their own with a label, and the
 --chat names the chat file of check 3: where the viewers wrote much more often than usual the model sees
 a line "ЧАТ: ..." of numbers alone; no message and no nickname leaves "chat_bursts".
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
-(start, end, score, caption, reason), seconds and tokens per pass.
+(start, end, score, caption, reason; "parts" - the clips a joined one was made of), seconds and tokens per pass.
 """
 import argparse
 import bisect
@@ -53,6 +53,7 @@ CONTEXT_PAD = 60  # seconds of transcript added before a window for pass 2
 CONTEXT_AFTER = 120  # and after it: a clip that starts late in the window needs room to reach its ending
 SHORTLIST = 24  # windows that go to pass 2
 MIN_LEN, MAX_LEN = 20, 180  # clip length, seconds (decisions of 20.12.2026 and, the lower limit, 23.12.2026)
+JOIN_GAP = 15  # seconds between two clips that become one; preliminary: few examples (07_moments.md, 24.12.2026)
 TOP = 10  # clips per recording that go to the user (threshold 5.1)
 PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500, with the chat up to 5600
 CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to a model
@@ -293,13 +294,31 @@ def _tie(x) -> int:
     return zlib.crc32(str(x).encode())
 
 
+def _rank(c: dict) -> tuple:
+    """Sort key, best first; a joined clip stands where its best part stood."""
+    return min((-p["score"], _tie(p["s"])) for p in c.get("parts", [c]))
+
+
 def no_overlaps(clips: list[dict]) -> list[dict]:
     """Best first; a clip that intersects a better one is removed."""
     kept = []
-    for c in sorted(clips, key=lambda c: (-c["score"], _tie(c["s"]))):
+    for c in sorted(clips, key=_rank):
         if all(c["e"] <= k["s"] or c["s"] >= k["e"] for k in kept):
             kept.append(c)
     return kept
+
+
+def join_neighbours(clips: list[dict]) -> list[dict]:
+    """Clips without overlaps -> best first; those at most JOIN_GAP apart are one clip, up to MAX_LEN, in the order
+    of time. Score, caption and reason are of the best part, the clips as they were stay in "parts"."""
+    out = []
+    for c in sorted(clips, key=lambda c: c["s"]):
+        p = out[-1] if out else None
+        if p and c["s"] - p["e"] <= JOIN_GAP and c["e"] - p["s"] <= MAX_LEN:
+            out[-1] = {**min(p, c, key=_rank), "s": p["s"], "e": c["e"], "parts": [*p.get("parts", [p]), c]}
+        else:
+            out.append(c)
+    return sorted(out, key=_rank)
 
 
 def shortlist(scored: list[dict]) -> list[dict]:
@@ -475,7 +494,7 @@ def find(a) -> None:
             c = fit({**c, "window": w["i"]}, segs, lo, hi, a.min_len)
             bad["p2_clips_dropped"] += c is None
             clips += [c] if c else []
-    clips = no_overlaps(clips)
+    clips = join_neighbours(no_overlaps(clips))
     secs = pass_seconds(rows)
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
@@ -593,6 +612,15 @@ def selftest(_a) -> None:
     assert fit({"s": 300.0, "e": 330.0, "score": 80}, words, 290, 340) is None  # no words in the context
     kept = no_overlaps([{"s": 0, "e": 30, "score": 50}, {"s": 20, "e": 60, "score": 90}, {"s": 60, "e": 80, "score": 10}])
     assert [k["score"] for k in kept] == [90, 10], kept
+
+    def joined(*clips):  # (start, end, score) -> the same after joining, best first
+        return [(c["s"], c["e"], c["score"], c["caption"], len(c.get("parts", [])))
+                for c in join_neighbours([{"s": s, "e": e, "score": x, "caption": str(x)} for s, e, x in clips])]
+    assert joined((75, 100, 90), (0, 60, 80)) == [(0, 100, 90, "90", 2)]  # 15 s apart: one clip, the better caption
+    assert len(joined((0, 60, 80), (75.1, 100, 90))) == 2
+    assert joined((0, 80, 90), (90, 180, 80)) == [(0, 180, 90, "90", 2)] and len(joined((0, 80, 90), (90, 180.1, 80))) == 2
+    assert joined((0, 40, 70), (50, 90, 90), (100, 140, 80)) == [(0, 140, 90, "90", 3)]
+    assert joined((0, 80, 70), (90, 150, 80), (160, 200, 90)) == [(160, 200, 90, "90", 0), (0, 150, 80, "80", 2)]  # too long for three
     rows = [{"k": "start", "pass": 1, "t": 0}, {"k": "p1", "t": 5}, {"k": "start", "pass": 1, "t": 100},
             {"k": "p1", "t": 107}, {"k": "start", "pass": 2, "t": 107}, {"k": "p2", "t": 110}]
     assert pass_seconds(rows) == {1: 12.0, 2: 3.0}, pass_seconds(rows)  # a crashed attempt counts up to its last call
