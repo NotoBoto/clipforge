@@ -14,6 +14,8 @@ docs/CONCEPT.md, section 4). Transcript text; the chat as a signal with --chat (
                                                  neighbours are about one topic, no selection; the runs stay as they are
   python run.py captions <run json> ... --model qwen3.5-9b --out <folder>
                                                  new captions for the joined clips of saved runs, copies in <folder>
+  python run.py voices К1-З5 --out <folder>      who speaks when, for --voices: the model of check 18 on pieces of
+                                                 5 minutes, one every STEP seconds -> <folder>/chunks_<recording>__onset0.4
 
 Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s", "e", "w", "p"}]};
 only the words are used, the lines shown to the model are rebuilt from them. --donations names the file of
@@ -21,6 +23,8 @@ the donation probe (check 15, marked/<recording>.jsonl: lines {"s", "e", "text",
 its "donation" lines go to the model as lines of their own with a label, and the prompts explain them.
 --chat names the chat file of check 3: where the viewers wrote much more often than usual the model sees
 a line "ЧАТ: ..." of numbers alone; no message and no nickname leaves "chat_bursts".
+--voices names the folder made by "voices": the lines are cut where the voice changes and get "ГОЛОС 1:", "ГОЛОС 2:",
+numbered anew in every text shown to the model (trial of 24.12.2026, docs/stage01/07_moments.md).
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
 (start, end, score, caption, reason; "parts" - the clips a joined one was made of), seconds and tokens per pass.
 """
@@ -118,6 +122,13 @@ DONATION = """
 зритель, его зачитал синтезатор речи. Клип с донатом и реакцией стримера на него годится. Приписывать \
 стримеру слова доната нельзя — ни в подписи, ни в причине."""
 
+# added to every prompt only with --voices
+VOICES = """
+Пометки «ГОЛОС 1:», «ГОЛОС 2:» в начале строк — кто говорит: разные номера — разные люди. Номер не говорит, кто из \
+них стример: это может быть и гость, и видео, которое он смотрит. Номера действуют только внутри этого отрывка. \
+Пометки сделаны автоматически и бывают неверны; у строки без номера голос не определён."""
+VOICE_SLOTS = 3  # with --voices the texts are longer: fewer calls at once, more tokens for each, the same video memory
+
 CHAT_BIN = 15  # seconds of chat counted together
 CHAT_AROUND = 600  # seconds each side: the usual rate is the median bin among these
 CHAT_TIMES, CHAT_MIN = 2, 10  # a burst: at least so many times the usual rate, and at least so many messages
@@ -213,8 +224,26 @@ def chat_bursts(src) -> list[dict]:
     return out
 
 
+def said(g: dict) -> str:
+    """The text of a line with the label of its speaker: a donation, a voice (a number, see "voiced") or none."""
+    who = g.get("speaker")
+    return (DONATION_LABEL if who == "donation" else f"ГОЛОС {who}: " if who else "") + g["text"].strip()
+
+
+def voiced(words: list[dict], pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]:
+    """The lines of the words that start in the spans, cut also where the voice changes; the voices are numbered in the
+    order they come in. The piece must cover all spans: the voices of two pieces have nothing in common."""
+    lo, hi = spans[0][0], spans[-1][1]
+    fit = [p for p in pieces if (p["s"] <= lo or p is pieces[0]) and (p["e"] >= hi or p is pieces[-1])]
+    p = min(fit, key=lambda p: abs(p["s"] + p["e"] - lo - hi))  # none: an error, not a text with half of the voices
+    own = [{**w, "speaker": v} for w, v in zip(words[p["at"]:], p["final"])]
+    out = [g for s, e in spans for g in relines([w for w in own if s <= w["s"] < e])]
+    names = {None: None, "donation": "donation"}
+    return [{**g, "speaker": names.setdefault(g["speaker"], len(names) - 1)} for g in out]
+
+
 def lines(segments: list[dict], s: float, e: float, with_end: bool, bursts=()) -> str:
-    rows = [{**g, "text": (DONATION_LABEL if g.get("speaker") == "donation" else "") + g["text"].strip()}
+    rows = [{**g, "text": said(g)}
             for g in segments if s <= g["s"] < e]
     out = [(g["s"], f"[{g['s']:.0f}–{g['e']:.0f}] {g['text']}" if with_end else f"[{g['s']:.0f}] {g['text']}") for g in rows]
     out += [(b["s"], f"{CHAT_LABEL}всплеск ×{b['times']:g}, смех {b['laugh']} %") for b in bursts if s <= b["s"] < e]
@@ -242,9 +271,9 @@ def card_top(path) -> str:
     return Path(path).read_text(encoding="utf-8").split("\n---")[0].strip()
 
 
-def prompts(min_len: float, donations: bool, chat: bool = False) -> tuple[str, str]:
+def prompts(min_len: float, donations: bool, chat: bool = False, voices: bool = False) -> tuple[str, str]:
     """System prompts of pass 1 and pass 2."""
-    note = (DONATION if donations else "") + (CHAT if chat else "")
+    note = (DONATION if donations else "") + (CHAT if chat else "") + (VOICES if voices else "")
     return PASS1 + note, PASS2.format(min_len=f"{min_len:g}") + note
 
 
@@ -357,9 +386,15 @@ def recap_user(card: str, text: str) -> str:
 
 
 def topic_text(segs: list[dict], a: dict, b: dict) -> str:
-    """What the model reads about two neighbours; 0.01 s: the borders of clips are rounded."""
-    spans = (("ПЕРВЫЙ КЛИП", a["s"], a["e"]), ("МЕЖДУ КЛИПАМИ", a["e"], b["s"]), ("ВТОРОЙ КЛИП", b["s"], b["e"]))
-    return "\n".join(f"=== {name} ===\n{lines(segs, s - 0.01, e - 0.01, True) or '(речи нет)'}" for name, s, e in spans)
+    """What the model reads about two neighbours."""
+    names = ("ПЕРВЫЙ КЛИП", "МЕЖДУ КЛИПАМИ", "ВТОРОЙ КЛИП")
+    return "\n".join(f"=== {name} ===\n{lines(segs, s, e, True) or '(речи нет)'}" for name, (s, e) in zip(names, spans(a, b)))
+
+
+def spans(*clips: dict) -> list[tuple[float, float]]:
+    """Clips and what lies between them; 0.01 s: the borders of clips are rounded."""
+    t = [x - 0.01 for c in clips for x in (c["s"], c["e"])]
+    return list(zip(t, t[1:]))
 
 
 def close(a: dict, b: dict) -> bool:
@@ -410,7 +445,7 @@ def low_priority() -> None:
     k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x4000)
 
 
-def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
+def start_server(model: str, ngl: int, slots: int = PARALLEL) -> tuple[subprocess.Popen, float]:
     OUT.mkdir(parents=True, exist_ok=True)
     try:  # a server left by a killed run would answer for another model
         urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
@@ -424,7 +459,7 @@ def start_server(model: str, ngl: int) -> tuple[subprocess.Popen, float]:
     t = time.time()
     log = open(OUT / "llama-server.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(SERVER), "-m", str(DEV / "models" / "llm" / MODELS[model]),
-                          "-ngl", str(ngl), "-c", str(PARALLEL * SLOT_CTX), "-np", str(PARALLEL),
+                          "-ngl", str(ngl), "-c", str(PARALLEL * SLOT_CTX), "-np", str(slots),
                           "--host", "127.0.0.1", "--port", str(PORT), "--no-webui", "--reasoning-budget", "0",
                           *(["--device", "none"] if ngl == 0 else [])],  # CPU run: leave the video card alone
                          stdout=log, stderr=subprocess.STDOUT,
@@ -489,24 +524,25 @@ def once(k: str, i: list, rows: list[dict], log, call) -> str:
     return row["reply"]
 
 
-def topic_judge(segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask):
+def topic_judge(segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask, voices=None):
     """same_topic(a, b) for "join_neighbours": the answer of the model, from the journal if it is there.
-    A reply that is not the expected JSON is a no: two clips are safer than a wrong whole."""
+    A reply that is not the expected JSON is a no: two clips are safer than a wrong whole.
+    voices(spans) -> lines with voices instead of "segs"."""
     def same_topic(a: dict, b: dict) -> bool:
         return parse_topic(once("p3", [a["s"], a["e"], b["s"], b["e"]], rows, log, lambda: ask(
-            TOPIC + (DONATION if donations else ""), pass2_user(card, topic_text(segs, a, b)), SCHEMA3, 200))) is True
+            TOPIC + (DONATION if donations else "") + (VOICES if voices else ""),
+            pass2_user(card, topic_text(voices(spans(a, b)) if voices else segs, a, b)), SCHEMA3, 200))) is True
     return same_topic
 
 
-def recaption_joined(clips: list[dict], segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask) -> None:
+def recaption_joined(clips: list[dict], segs: list[dict], card: str, donations: bool, rows: list[dict], log, ask=ask, voices=None) -> None:
     """A joined clip gets a caption of the whole; the captions of the parts stay in "parts". A question of its own,
     not a field of the topic one: that prompt stays as it was compared with the ratings."""
     for c in clips:
         if "parts" in c:
-            text = "\n".join((DONATION_LABEL if g.get("speaker") == "donation" else "") + g["text"].strip()
-                             for g in segs if c["s"] - 0.01 <= g["s"] < c["e"] - 0.01)
+            text = "\n".join(said(g) for g in (voices(spans(c)) if voices else segs) if c["s"] - 0.01 <= g["s"] < c["e"] - 0.01)
             c["caption"] = recap_caption(once("cap", [c["s"], c["e"]], rows, log, lambda: ask(
-                RECAP + (DONATION if donations else ""), recap_user(card, text), RECAP_SCHEMA, 80)))
+                RECAP + (DONATION if donations else "") + (VOICES if voices else ""), recap_user(card, text), RECAP_SCHEMA, 80)))
 
 
 def pass_seconds(rows: list[dict]) -> dict:
@@ -522,6 +558,37 @@ def pass_seconds(rows: list[dict]) -> dict:
     return total
 
 
+def context(w: dict) -> tuple[float, float]:
+    """What pass 2 sees around a window."""
+    return w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
+
+
+def voice_view(words: list[dict], segs: list[dict], folder: str):
+    """-> voices(spans) for clips and shown(lo, hi) for windows: the same words as without voices, cut and labelled.
+    The transfer to words is that of check 18."""
+    from check18_voices import run as v  # here: that module imports this one
+    rttms = {int(p.stem): v.read_rttm(p.read_text(encoding="utf-8")) for p in Path(folder).glob("*.rttm")}
+    if not rttms:
+        sys.exit(f"no .rttm files in {folder}")
+    pieces = v.pieces_of(words, rttms, v.CHUNK)
+    for p in pieces:
+        p["final"] = v.final(words[p["at"]:p["at"] + len(p["voices"])], p["voices"])
+
+    def shown(lo: float, hi: float) -> list[dict]:
+        plain = [g for g in segs if lo <= g["s"] < hi]
+        # the lines without voices decide what is shown: a line belongs to an excerpt by its start
+        return voiced(words, pieces, [(plain[0]["s"], plain[-1]["e"])]) if plain else []
+    return lambda parts: voiced(words, pieces, parts), shown
+
+
+def voices(a) -> None:
+    """Pieces every STEP seconds and not every 3 minutes as in check 18: pass 2 reads 4.5 minutes at once, and only so
+    a piece of 5 minutes covers every such excerpt whole."""
+    from check18_voices import run as v
+    v.OUT, v.CHUNK_STEP = OUT, STEP
+    v.chunks(argparse.Namespace(rec=a.rec, offline=False, onset=0.4, device="vulkan:0"))
+
+
 def find(a) -> None:
     src = transcript(a.rec, a.transcript)
     words = read_words(src, a.limit, a.donations)
@@ -529,12 +596,14 @@ def find(a) -> None:
     marked = sum(g["speaker"] == "donation" for g in segs)
     card = card_top(a.card) if a.card else ""
     bursts = chat_bursts(a.chat) if a.chat else []
-    pass1, pass2 = prompts(a.min_len, bool(marked), bool(a.chat))
+    pass1, pass2 = prompts(a.min_len, bool(marked), bool(a.chat), bool(a.voices))
     wins = windows(segs)
+    voices, shown = voice_view(words, segs, a.voices) if a.voices else (None, lambda lo, hi: segs)
     if a.dry:
-        chars = sum(len(lines(segs, w["s"], w["e"], False, bursts)) for w in wins)
+        chars = sum(len(lines(shown(w["s"], w["e"]), w["s"], w["e"], False, bursts)) for w in wins)
+        chars2 = max(len(lines(shown(*x), *x, True, bursts)) for x in (context(w) for w in wins))
         print(json.dumps({"rec": a.rec, "transcript": src.name, "segments": len(segs), "words": len(words),
-                          "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars,
+                          "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars, "pass2_max_chars": chars2,
                           "donation_lines": marked, "chat_bursts": len(bursts),
                           "windows_with_bursts": sum(any(w["s"] <= b["s"] < w["e"] for b in bursts) for w in wins)}, ensure_ascii=False))
         return
@@ -552,16 +621,17 @@ def find(a) -> None:
     log = logger(journal, rows)
 
     def one(w):
-        return w, *ask(pass1, lines(segs, w["s"], w["e"], False, bursts), SCHEMA1, 200)
+        return w, *ask(pass1, lines(shown(w["s"], w["e"]), w["s"], w["e"], False, bursts), SCHEMA1, 200)
 
     def two(w):
-        text = lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER, True, bursts)
+        text = lines(shown(*context(w)), *context(w), True, bursts)
         return w, *ask(pass2, pass2_user(card, text), SCHEMA2, 900)
 
     gpu_base = gpu_mib()
-    server, load_s = start_server(a.model, a.ngl)
+    slots = VOICE_SLOTS if a.voices else PARALLEL
+    server, load_s = start_server(a.model, a.ngl, slots)
     try:
-        with ThreadPoolExecutor(PARALLEL) as pool:
+        with ThreadPoolExecutor(slots) as pool:
             for k, fn, todo in (("p1", one, lambda: wins), ("p2", two, lambda: shortlist(wins))):
                 done = {r["i"] for r in rows if r["k"] == k}
                 log({"k": "start", "pass": int(k[1])})
@@ -580,14 +650,15 @@ def find(a) -> None:
             w, got = wins[r["i"]], parse_pass2(r["reply"])
             bad["p2"] += got is None
             for c in got or []:
-                lo, hi = w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER
-                hi = max((g["e"] for g in segs if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
-                c = fit({**c, "window": w["i"]}, segs, lo, hi, a.min_len)
+                lo, hi = context(w)
+                own = shown(lo, hi)
+                hi = max((g["e"] for g in own if lo <= g["s"] < hi), default=hi)  # the last line shown may end later
+                c = fit({**c, "window": w["i"]}, own, lo, hi, a.min_len)
                 bad["p2_clips_dropped"] += c is None
                 clips += [c] if c else []
         log({"k": "start", "pass": 3})
-        clips = join_neighbours(no_overlaps(clips), topic_judge(segs, card, bool(marked), rows, log))
-        recaption_joined(clips, segs, card, bool(marked), rows, log)
+        clips = join_neighbours(no_overlaps(clips), topic_judge(segs, card, bool(marked), rows, log, voices=voices))
+        recaption_joined(clips, segs, card, bool(marked), rows, log, voices=voices)
         gpu_peak = gpu_mib()
     finally:
         server.terminate()
@@ -599,7 +670,7 @@ def find(a) -> None:
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
            "limit_s": a.limit, "ngl": a.ngl, "audio_s": audio_s, "windows": len(wins),
            "min_len": a.min_len, "card": bool(card), "donation_lines": marked,
-           "chat": bool(a.chat), "chat_bursts": len(bursts), "context_after_s": CONTEXT_AFTER,
+           "voices": bool(a.voices), "chat": bool(a.chat), "chat_bursts": len(bursts), "context_after_s": CONTEXT_AFTER,
            "shortlist": len(p2), "clips": len(clips), "attempts": attempts, "load_s": round(load_s, 1),
            "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1), "p3_s": round(secs[3], 1),
            "pairs_asked": len(p3), "joined": sum("parts" in c for c in clips),
@@ -690,7 +761,7 @@ def batch(a) -> None:
     for rec in a.recs:
         for model in MODELS:
             find(argparse.Namespace(rec=rec, model=model, run=a.run, transcript=None, limit=0, ngl=99, dry=False,
-                                    min_len=a.min_len, card=a.card, donations=None, chat=None))
+                                    min_len=a.min_len, card=a.card, donations=None, chat=None, voices=None))
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -780,6 +851,29 @@ def selftest(_a) -> None:
     assert [zlib.crc32("".join(prompts(20, d)).replace(THIRD, "- Не от первого лица.").encode()) for d in (False, True)] == OLD_PROMPTS
     assert all(THIRD in p and "первого лица" not in p for p in (prompts(20, True)[1], RECAP)) and "от третьего лица" in recap_user("", "")
     assert all(p == q + CHAT for p, q in zip(prompts(20, True, True), prompts(20, True))) and CHAT_LABEL.strip() in CHAT
+    # the voices: numbered anew in every excerpt, a donation is not a voice, the words are the same as without them
+    assert all(q == p + VOICES for p, q in zip(prompts(20, True, True), prompts(20, True, True, True)))
+    ws = [{"s": float(t), "e": t + 0.9, "w": f"с{t}"} for t in range(0, 40)]
+    ws[12]["speaker"] = "donation"
+    who = ["a"] * 10 + ["b"] * 2 + ["donation"] + ["b"] * 7 + ["a"] * 10 + [None] * 10
+    pieces = [{"s": 0, "e": 25, "at": 0, "final": who[:25]}, {"s": 10, "e": 40, "at": 10, "final": who[10:]}]
+    assert [(g["s"], g["speaker"]) for g in voiced(ws, pieces, [(8, 24)])] == [(8, 1), (10, 2), (12, "donation"), (13, 2), (20, 1)]
+    got = voiced(ws, pieces, [(13, 29), (29, 33)])  # only the second piece covers it; a border of a clip cuts a line
+    assert [(g["s"], g["speaker"]) for g in got] == [(13, 1), (20, 2), (29, 2), (30, None)], got
+    assert lines(got, 29, 33, True) == "[29–30] ГОЛОС 2: с29\n[30–33] с30 с31 с32"
+    try:
+        voiced(ws, pieces + [{"s": 30, "e": 60, "at": 30, "final": who[30:]}], [(5, 33)])
+        raise AssertionError("no piece covers this excerpt")
+    except ValueError:
+        pass
+    seen = []
+    topic_judge([], "", True, [], lambda r: None, lambda system, user, *_: (seen.append(system + user), ("", {}))[1],
+                voices=lambda x: voiced(ws, pieces, x))({"s": 13.0, "e": 19.9}, {"s": 20.0, "e": 29.9})
+    assert VOICES in seen[0] and "ГОЛОС 1: с13" in seen[0] and "[20–30] ГОЛОС 2: с20" in seen[0] and "(речи нет)" in seen[0], seen
+    joined_clip = [{"s": 10.0, "e": 20.9, "caption": "", "parts": []}]
+    recaption_joined(joined_clip, [], "", True, [], lambda r: None, lambda system, user, *_: (seen.append(system + user), ("", {}))[1],
+                     voices=lambda x: voiced(ws, pieces, x))
+    assert VOICES in seen[1] and f"ГОЛОС 1: с10 с11\n{DONATION_LABEL}с12\nГОЛОС 1: с13" in seen[1] and "ГОЛОС 2: с20" in seen[1], seen[1]
     long = fit({"s": 0.0, "e": 900.0, "score": 80}, words, 0, 500)
     assert long["e"] - long["s"] <= MAX_LEN and long["e"] == 176.8, long
     assert fit({"s": 300.0, "e": 330.0, "score": 80}, words, 290, 340) is None  # no words in the context
@@ -857,6 +951,7 @@ if __name__ == "__main__":
     f.add_argument("--run", default="A", help="run name: A - text alone, as rated first; changed prompts - a new name")
     f.add_argument("--donations", help="the file of the donation probe: check15/marked/<recording>.jsonl")
     f.add_argument("--chat", help="the chat file of check 3: bursts of messages are marked in the text (run B)")
+    f.add_argument("--voices", help="the folder of the command voices for this recording: lines get the number of the voice")
     f.add_argument("--transcript", help="transcript file, if the recording has several")
     f.add_argument("--limit", type=int, default=0, help="first N seconds only")
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
@@ -877,6 +972,10 @@ if __name__ == "__main__":
     c.add_argument("--card")
     c.add_argument("--out", required=True, help="folder for the new runs, the replies and the server log")
     c.set_defaults(fn=captions)
+    v = sub.add_parser("voices")
+    v.add_argument("rec")
+    v.add_argument("--out", required=True)
+    v.set_defaults(fn=voices)
     t = sub.add_parser("topics")
     t.add_argument("runs", nargs="+")
     t.add_argument("--model", required=True, choices=MODELS)
