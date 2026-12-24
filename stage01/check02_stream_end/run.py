@@ -90,7 +90,7 @@ def look_clips(x: dict, api: Twitch, uid: str, now: float, after_it: float) -> N
         if when(c["created_at"]) >= after_it or c["video_id"] and x["video"] and c["video_id"] != x["video"]["id"]:
             continue  # of the next stream, or made from another recording
         k = x["clips"].setdefault(c["id"], {"created": when(c["created_at"]), "seen": now, "bound": None})
-        if not k["bound"] and c["vod_offset"] is not None:
+        if not k["bound"] and c["video_id"] and c["vod_offset"] is not None:  # a place comes without a recording too
             k["bound"] = now
 
 

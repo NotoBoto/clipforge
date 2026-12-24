@@ -116,9 +116,12 @@ f.videos, f.clips = [video], [clip]
 c2.poll(state, f, ids, T0 + 120)
 x = state["streams"]["s1"]
 assert x["video"]["seen"] == T0 + 120 and x["clips"]["c1"] == {"created": T0 + 90, "seen": T0 + 120, "bound": None}
-f.live, f.clips = [], [{**clip, "vod_offset": 40}]
+f.clips = [{**clip, "vod_offset": 40}]
+c2.poll(state, f, ids, T0 + 150)
+assert x["clips"]["c1"]["bound"] is None  # a place, but no recording
+f.live, f.clips = [], [{**clip, "vod_offset": 40, "video_id": "v1"}]
 c2.poll(state, f, ids, T0 + 180)
-assert x["offline"] == T0 + 180 and x["last_live"] == T0 + 120 and x["clips"]["c1"]["bound"] == T0 + 180
+assert x["offline"] == T0 + 180 and x["last_live"] == T0 + 150 and x["clips"]["c1"]["bound"] == T0 + 180
 # the same stream comes back: the end is taken off; a new id is another stream
 f.live = [stream]
 c2.poll(state, f, ids, T0 + 240)
