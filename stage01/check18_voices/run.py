@@ -6,6 +6,7 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py words К1-З5            voices on the words -> marked/<recording>.jsonl and the numbers
   python run.py chunks К1-З5           the recording in pieces of 5 minutes -> chunks_<recording>/*.rttm
                                        --offline, --onset X: other settings -> chunks_<recording>__offline__onset<X>
+  python run.py pyannote К1-З5 --limit 300     the other model, pyannote community-1 -> pyannote_<recording>.rttm
   python run.py compare К1-З5          the numbers of every run without the ratings; changes no file
   python run.py compare К1-З5 --rated chunks_К1-З5__offline     one run against the rated sheet
   python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
@@ -39,6 +40,7 @@ from common.paths import DATA, DEV, TOOLS  # noqa: E402
 OUT = DATA / "check18_voices"
 EXE = TOOLS / "nemo-speech-0.4.0" / "nemo-speech-0.4.0-windows-x86_64-vulkan" / "bin" / "nemo-speech.exe"
 MODEL = DEV / "models" / "diar" / "Nemotron-3-Diarization.q8_0.gguf"
+PYANNOTE = TOOLS / "pyannote-venv" / "Scripts" / "python.exe", DEV / "models" / "diar" / "pyannote-community-1"
 SHORT = 2  # words: a jump to another voice and back this short is smoothed away
 MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above which the run is stopped: the PC once rebooted under load
 FAR = 1.0  # seconds: a word further than this from every segment gets no voice; the pause that starts a new line in check 7
@@ -262,24 +264,44 @@ def gpu() -> tuple[int, int]:
     return int(mib), int(c)
 
 
-def diar(a) -> None:
+def sound(a) -> Path:
+    """The sound of the recording or its first seconds."""
     OUT.mkdir(parents=True, exist_ok=True)
-    wav = src = DATA / "check06" / "audio" / f"{a.rec}.wav"
-    if a.limit:
-        wav = OUT / f"{a.rec}__{a.limit}s.wav"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
+    src = DATA / "check06" / "audio" / f"{a.rec}.wav"
+    if not a.limit:
+        return src
+    wav = OUT / f"{a.rec}__{a.limit}s.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
+    return wav
+
+
+def pyannote(a) -> None:
+    wav, (python, model) = sound(a), PYANNOTE
+    name = f"pyannote_{wav.stem}"
+    guarded([str(python), "-X", "utf8", str(Path(__file__).with_name("pyannote_run.py")), str(model), str(wav), str(OUT / f"{name}.rttm"),
+             *([str(a.batch)] if a.batch else [])], OUT / f"{name}.log")
+    print((OUT / f"{name}.log").read_text(encoding="utf-8").splitlines()[-1])
+    print_shares(OUT / f"{name}.rttm")
+
+
+def diar(a) -> None:
+    wav = sound(a)
     rttm = OUT / f"{wav.stem}.rttm"
     model_run([str(wav), "--preset", "v3-offline", "--recording-id", "rec", "-o", str(rttm)], a.device, OUT / f"{wav.stem}.log")
     print_shares(rttm)
 
 
 def model_run(args: list[str], device: str, log_file: Path) -> None:
+    guarded([str(EXE), "diarize", *args, "--model", str(MODEL), "--device", device, "--format", "rttm", "--force"], log_file)
+
+
+def guarded(cmd: list[str], log_file: Path) -> None:
+    """A model at a low priority; stopped when the video card is too full or too hot."""
     moments.low_priority()  # the child inherits it
     (before, hot), t = gpu(), time.time()
     peak = before
     with open(log_file, "w", encoding="utf-8") as log:
-        p = subprocess.Popen([str(EXE), "diarize", *args, "--model", str(MODEL), "--device", device,
-                              "--format", "rttm", "--force"], stdout=log, stderr=log)
+        p = subprocess.Popen(cmd, stdout=log, stderr=log)
         try:
             while p.poll() is None:
                 mib, c = gpu()
@@ -291,7 +313,7 @@ def model_run(args: list[str], device: str, log_file: Path) -> None:
             p.kill()
             p.wait()
     if p.returncode:
-        sys.exit(f"nemo-speech failed ({p.returncode}): see {log_file}")
+        sys.exit(f"the model failed ({p.returncode}): see {log_file}")
     print(f"{time.time() - t:.1f} s; video memory: {before} MiB before, peak {peak} MiB (all programs of the PC); up to {hot} C")
 
 
@@ -341,7 +363,8 @@ def donations(rec: str, ws: list[dict], pieces: list[dict]) -> None:
 
 def compare(a) -> None:
     ws = moments.read_words(moments.transcript(a.rec, None), marked=DATA / "check15" / "marked" / f"{a.rec}.jsonl")
-    ways = {"whole": pieces_of(ws, {0: read_rttm((OUT / f"{a.rec}.rttm").read_text(encoding="utf-8"))}, ws[-1]["e"] + 1)}
+    ways = {f.stem: pieces_of(ws, {0: read_rttm(f.read_text(encoding="utf-8"))}, ws[-1]["e"] + 1)
+            for f in (OUT / f"{a.rec}.rttm", OUT / f"pyannote_{a.rec}.rttm") if f.exists()}  # the whole recording at once
     for folder in sorted(x for x in OUT.glob(f"chunks_{a.rec}*") if x.is_dir()):
         rttms = {int(p.stem): read_rttm(p.read_text(encoding="utf-8")) for p in folder.glob("*.rttm")}
         ways[folder.name] = pieces_of(ws, rttms, CHUNK)
@@ -596,20 +619,22 @@ def selftest_page() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
-    for fn in (selftest, diar, chunks, words, compare, build, serve, result):
+    for fn in (selftest, diar, chunks, pyannote, words, compare, build, serve, result):
         s = sub.add_parser(fn.__name__)
         s.set_defaults(fn=fn)
-        if fn in (diar, chunks, words, compare, build):
+        if fn in (diar, chunks, pyannote, words, compare, build):
             s.add_argument("rec")
-        if fn is diar:
+        if fn in (diar, pyannote):
             s.add_argument("--limit", type=int, default=0, help="only the first seconds")
         if fn in (diar, chunks):
             s.add_argument("--device", default="vulkan:0", help="or cpu")
+        if fn is pyannote:
+            s.add_argument("--batch", type=int, help="smaller than the 32 of the model, to save video memory")
         if fn is chunks:
             s.add_argument("--offline", action="store_true", help="full attention instead of the preset")
             s.add_argument("--onset", type=float, help="the threshold of speech, both for its start and its end")
         if fn is compare:
-            s.add_argument("--rated", help="a run (the name of its folder): only against the rated sheet")
+            s.add_argument("--rated", help="a run (its name in the list): only against the rated sheet")
         if fn is serve:
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
     a = p.parse_args()
