@@ -26,6 +26,7 @@ GAP = 3 * STEP  # a longer pause is a hole in the observation
 HOT = 3600  # after the end of a stream its recording is asked at every poll this long
 WARM = 24 * 3600  # then every tenth poll this long
 CLIP_WINDOW = 1800  # clips created this recently are asked at every poll
+WRONG = (400, 401, 403)  # the key or the request is wrong: repeating will not help
 ONE_COPY = 8702  # a local port held while watching: two copies would spoil the state
 
 
@@ -50,8 +51,15 @@ def poll(state: dict, api: Twitch, ids: dict[str, str], now: float) -> None:
         after = now - x.get("offline", now)
         uid = by_label.get(x["channel"])
         if uid and (after < HOT or after < WARM and n % 10 == 0):
-            look_video(x, sid, api, uid, now)
-            look_clips(x, api, uid, now)
+            after_it = min((y["started"] for y in streams.values() if y["channel"] == x["channel"] and y["started"] > x["started"]),
+                           default=float("inf"))
+            try:
+                look_video(x, sid, api, uid, now)
+                look_clips(x, api, uid, now, after_it)
+            except ApiError as e:  # one stream in trouble must not stop the watch over the others
+                if e.status in WRONG:
+                    raise
+                x["misses"] = x.get("misses", 0) + 1
     state["last"] = now  # only a poll that went through to the end counts
 
 
@@ -71,11 +79,16 @@ def look_video(x: dict, sid: str, api: Twitch, uid: str, now: float) -> None:
         x["video"]["changes"].append([now, *look])
 
 
-def look_clips(x: dict, api: Twitch, uid: str, now: float) -> None:
+def look_clips(x: dict, api: Twitch, uid: str, now: float, after_it: float) -> None:
+    """after_it: the start of the next stream of the channel, its clips are not ours."""
     fresh = api.every("clips", broadcaster_id=uid, started_at=rfc(max(x["started"], now - CLIP_WINDOW)), ended_at=rfc(now + 60))
     # a clip without a place in the recording is asked again by its id until it gets one
-    wait = [i for i, c in x["clips"].items() if not c["bound"]][-100:]
-    for c in fresh + (api.get("clips", id=wait)["data"] if wait else []):
+    wait = [i for i, c in x["clips"].items() if not c["bound"]]
+    for n in range(0, len(wait), 100):
+        fresh += api.get("clips", id=wait[n:n + 100])["data"]
+    for c in fresh:
+        if when(c["created_at"]) >= after_it or c["video_id"] and x["video"] and c["video_id"] != x["video"]["id"]:
+            continue  # of the next stream, or made from another recording
         k = x["clips"].setdefault(c["id"], {"created": when(c["created_at"]), "seen": now, "bound": None})
         if not k["bound"] and c["vod_offset"] is not None:
             k["bound"] = now
@@ -98,7 +111,7 @@ def watch(hours: float) -> None:
         except ApiError as e:
             state["errors"] = state.get("errors", 0) + 1
             print(rfc(now), e, flush=True)
-            if e.status in (400, 401, 403):  # the key or the request is wrong: repeating will not help
+            if e.status in WRONG:
                 write_json(STATE, state)
                 sys.exit(1)
         if api.lowest is not None:
@@ -120,6 +133,8 @@ def mins(s: float) -> str:
 
 
 def show(state: dict) -> None:
+    if "last" not in state:
+        sys.exit("no poll has gone through yet")
     gaps = state.get("gaps", [])
     print(f"polls {state['polls']}, errors {state.get('errors', 0)}, requests {state['requests']} (at most {state['most']} a poll), "
           f"bucket {state.get('limit')}, lowest left {state.get('lowest')}, gaps {len(gaps)}: {mins(sum(b - a for a, b in gaps))} min")
@@ -143,8 +158,11 @@ def show(state: dict) -> None:
         # clips created before we began to look, or during a gap, say nothing about the delay
         own = [c for c in x["clips"].values() if c["created"] > x["first_live"]
                and not any(a < c["seen"] and c["created"] < b for a, b in gaps)]
-        seen, bound = [c["seen"] - c["created"] for c in own], [c["bound"] - c["created"] for c in own if c["bound"]]
-        print(f"   clips {len(x['clips'])}, timed {len(own)}; appear, min: {spread(seen)}; get a place, min: {spread(bound)}; without {len(own) - len(bound)}")
+        seen = [c["seen"] - c["created"] for c in own]
+        placed = [c for c in own if c["bound"]]
+        bound = [c["bound"] - c["created"] for c in placed if not any(a < c["bound"] and c["created"] < b for a, b in gaps)]
+        print(f"   clips {len(x['clips'])}, timed {len(own)}; appear, min: {spread(seen)}; get a place, min: {spread(bound)}; without {len(own) - len(placed)}, "
+              f"placed in a gap {len(placed) - len(bound)}; failed looks {x.get('misses', 0)}")
 
 
 def spread(a: list[float]) -> str:

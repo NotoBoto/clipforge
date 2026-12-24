@@ -63,6 +63,15 @@ sleeps.clear()
 script[:] = [(429, {}, {"Ratelimit-Reset": str(now[0] + 40)}), (None, {}, {}), (200, {"data": []}, {})]
 api.get("streams")
 assert any(38 <= s <= 41 for s in sleeps) and not script
+# a page instead of JSON is an error of the API, not a crash
+script[:] = [(200, "x", {})] * t.TRIES
+real_loads, t.json = t.json.loads, type("J", (), {"loads": staticmethod(lambda b: real_loads(b if b != b'"x"' else b"<html>"))})
+try:
+    api.get("streams")
+    raise AssertionError("must fail")
+except t.ApiError as e:
+    assert e.status is None
+t.json = json
 # an almost empty bucket: wait before the next request
 sleeps.clear()
 script[:] = [(200, {"data": []}, {"Ratelimit-Limit": "800", "Ratelimit-Remaining": "3", "Ratelimit-Reset": str(now[0] + 30)})]
@@ -100,7 +109,7 @@ T0 = 1_800_000_000.0
 f, state, ids = Fake(), {}, {"7": "К2"}
 stream = {"id": "s1", "user_id": "7", "started_at": t.rfc(T0)}
 video = {"id": "v1", "stream_id": "s1", "created_at": t.rfc(T0 + 5), "duration": "1m0s", "thumbnail_url": "x/processing.png"}
-clip = {"id": "c1", "created_at": t.rfc(T0 + 90), "vod_offset": None}
+clip = {"id": "c1", "created_at": t.rfc(T0 + 90), "vod_offset": None, "video_id": ""}
 f.live = [stream]
 c2.poll(state, f, ids, T0 + 60)
 f.videos, f.clips = [video], [clip]
@@ -114,9 +123,22 @@ assert x["offline"] == T0 + 180 and x["last_live"] == T0 + 120 and x["clips"]["c
 f.live = [stream]
 c2.poll(state, f, ids, T0 + 240)
 assert "offline" not in x and x["returns"] == 1
-f.live = [{**stream, "id": "s2"}]
+f.live = [{**stream, "id": "s2", "started_at": t.rfc(T0 + 250)}]
+f.clips = [{**clip, "id": "c2", "created_at": t.rfc(T0 + 260)}, {**clip, "id": "c3", "video_id": "older"}]
 c2.poll(state, f, ids, T0 + 300)
 assert x["offline"] == T0 + 300 and set(state["streams"]) == {"s1", "s2"}
+# clips of the next stream and of other recordings are not counted as clips of the first one
+assert set(x["clips"]) == {"c1"} and "c2" in state["streams"]["s2"]["clips"]
+# trouble with one stream does not stop the others or make a gap
+real = c2.look_video
+def broken(x, sid, *rest):
+    if sid == "s1":
+        raise t.ApiError(503, "")
+    real(x, sid, *rest)
+c2.look_video = broken
+c2.poll(state, f, ids, T0 + 330)
+c2.look_video = real
+assert x["misses"] == 1 and state["last"] == T0 + 330
 # a poll that failed does not count: the pause becomes a gap; the state survives a restart
 f.down = True
 try:
@@ -126,7 +148,7 @@ except t.ApiError:
     pass
 f.down, state = False, json.loads(json.dumps(state))
 c2.poll(state, f, ids, T0 + 900)
-assert state["gaps"] == [[T0 + 300, T0 + 900]]
+assert state["gaps"] == [[T0 + 330, T0 + 900]]
 # a recording that has left the list is noticed
 f.videos = []
 c2.poll(state, f, ids, T0 + 960)
@@ -147,9 +169,23 @@ s = c4.sort_out(d)
 assert [[x["id"] for x in a] for a in (s["placed"]["v"], s["by_time"]["v"], s["nowhere"], s["other_video"])] == [["a"], ["b"], ["c"], ["d"]]
 assert c4.lag(v, s["placed"]["v"][0]) == 10
 assert [len(g) for g in c4.groups([{"created": T0}, {"created": T0 + 60}, {"created": T0 + 90000}])] == [2, 1]
-# a window that is too full is split, and nothing is lost
-Many = type("Many", (), {"every": lambda self, path, started_at, ended_at, **p: [
-    {"id": i} for i in range(2000) if t.when(started_at) <= T0 + i * 10 < t.when(ended_at)][:1000]})
-assert len({x["id"] for x in c4.clips_between(Many(), "7", T0, T0 + 20000)}) == 2000
+# a pass sees only a part of the clips: the next one adds to the file and loses nothing
+class Part:
+    clips = ["1", "2"]
+
+    def every(self, path, **p):
+        return [] if path == "videos" else [{"id": i, "video_id": "v", "vod_offset": 1, "duration": 30.0,
+                                             "created_at": t.rfc(T0), "view_count": 1} for i in self.clips]
+
+    def get(self, path, **p):
+        return {"data": []}
+
+
+c4.OUT, c4.own_api = Path(tempfile.mkdtemp()), Part
+with contextlib.redirect_stdout(io.StringIO()):
+    c4.get(Part(), "7", "К2", 720)
+    Part.clips = ["2", "3"]
+    c4.get(Part(), "7", "К2", 720)
+assert [x["id"] for x in json.loads((c4.OUT / "К2.json").read_text(encoding="utf-8"))["clips"]] == ["1", "2", "3"]
 
 print("twitch api, check 2 and check 4 tests ok")

@@ -48,16 +48,16 @@ class Twitch:
         self.client_id = key["client_id"].strip()
         body = urllib.parse.urlencode({"client_id": self.client_id, "client_secret": key["client_secret"].strip(),
                                        "grant_type": "client_credentials"}).encode()
-        self.token = json.loads(self._send(urllib.request.Request(TOKEN_URL, data=body)))["access_token"]
+        self.token = self._send(urllib.request.Request(TOKEN_URL, data=body))["access_token"]
 
-    def _send(self, req: urllib.request.Request) -> bytes:
+    def _send(self, req: urllib.request.Request) -> dict:
         """One request with pauses; 429 waits for the reset, 5xx and network errors are repeated."""
         for n in range(1, TRIES + 1):
             time.sleep(max(0.0, self.last + PAUSE - time.time()))
             self.requests += 1
             try:
                 with urllib.request.urlopen(req, timeout=30) as r:
-                    data = r.read()
+                    data = json.loads(r.read())
                     self._bucket(r.headers)
                     return data
             except urllib.error.HTTPError as e:
@@ -66,7 +66,7 @@ class Twitch:
                     wait = max(1.0, float(e.headers.get("Ratelimit-Reset") or time.time() + 60) - time.time())
                 elif status < 500:
                     raise ApiError(status, text) from None
-            except (OSError, http.client.HTTPException) as e:
+            except (OSError, http.client.HTTPException, ValueError) as e:  # ValueError: a page instead of JSON
                 status, text, wait = None, type(e).__name__, 2 ** n
             finally:
                 self.last = time.time()
@@ -89,8 +89,8 @@ class Twitch:
             if fresh or not self.token:
                 self._login()
             try:
-                return json.loads(self._send(urllib.request.Request(
-                    url, headers={"Authorization": "Bearer " + self.token, "Client-Id": self.client_id})))
+                return self._send(urllib.request.Request(
+                    url, headers={"Authorization": "Bearer " + self.token, "Client-Id": self.client_id}))
             except ApiError as e:
                 if e.status != 401 or fresh:  # 401: the token has expired or was revoked, one new one
                     raise
