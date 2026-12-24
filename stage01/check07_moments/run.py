@@ -582,6 +582,8 @@ def topics(a) -> None:
         d = json.loads(Path(f).read_text(encoding="utf-8"))
         if any("parts" in c for c in d["clips"]):
             sys.exit(f"{f}: the clips are joined already")
+        if d["run"]["card"] != bool(a.card) or d["run"]["transcript"] != transcript(d["run"]["rec"], None).name:
+            sys.exit(f"{f}: made with another transcript, or the card is given here and not there (or the reverse)")
         rec, clips = d["run"]["rec"], sorted(d["clips"], key=lambda c: c["s"])
         marked = DATA / "check15" / "marked" / f"{rec}.jsonl" if d["run"]["donation_lines"] else None
         segs = relines(read_words(transcript(rec, None), 0, marked))
@@ -590,7 +592,8 @@ def topics(a) -> None:
     server, load_s = start_server(a.model, 99)
     try:
         for rec, segs, marked, pairs in jobs:
-            journal = OUT / f"{rec}.calls.jsonl"
+            # shortcut: as in "find": another card, prompt or run with the same borders -> a new --out
+            journal = OUT / f"{rec}__{a.model}.calls.jsonl"
             rows = read_journal(journal)
             judge = topic_judge(segs, card_top(a.card) if a.card else "", marked, rows, logger(journal, rows))
             for x, y in pairs:
@@ -710,13 +713,17 @@ def selftest(_a) -> None:
     assert joined((0, 80, 70), (90, 150, 80), (160, 200, 90)) == [(160, 200, 90, "90", 0), (0, 150, 80, "80", 2)]  # too long for three
     # the topic: asked only about close pairs, the next one against the whole; a broken reply does not join
     replies, asked, rows = ['{"reason": "та же история", "same_topic": true}', '{"reason": "другое", "same_topic": false}'], [], []
-    judge = topic_judge(segs, "", True, rows, rows.append, lambda system, user, *_: (asked.append(system + user), (replies[len(asked) - 1], {}))[1])
+    tmp = tempfile.TemporaryDirectory()
+    journal = Path(tmp.name) / "j.jsonl"
+    judge = topic_judge(segs, "", True, rows, logger(journal, rows), lambda system, user, *_: (asked.append(system + user), (replies[len(asked) - 1], {}))[1])
     chain = ((40, 60, 90), (70, 80, 80), (90, 100, 95), (300, 330, 70))
     assert joined(*chain, same=judge) == [(90, 100, 95, "95", 0), (40, 80, 90, "90", 2), (300, 330, 70, "70", 0)]
     assert len(asked) == 2 and DONATION in asked[0], asked
     assert asked[1].endswith("=== ПЕРВЫЙ КЛИП ===\n[40–49] строка 40\n[50–59] строка 50\n[60–69] строка 60\n[70–79] строка 70\n"
                              "=== МЕЖДУ КЛИПАМИ ===\n[80–89] строка 80\n=== ВТОРОЙ КЛИП ===\n[90–99] строка 90"), asked[1]
-    assert len(joined(*chain, same=judge)) == 3 and len(asked) == 2  # a rerun takes the answers from the journal
+    again = topic_judge(segs, "", True, read_journal(journal), None, None)  # a rerun: the journal alone, nothing is asked
+    assert joined(*chain, same=again) == joined(*chain, same=judge) and len(asked) == 2
+    tmp.cleanup()
     for reply in ("не JSON", '{"reason": "", "same_topic": "true"}', '{"same_topic": true}', "[]", ""):
         assert parse_topic(reply) is None and not topic_judge(segs, "", False, [], lambda r: None, lambda *_: (reply, {}))({"s": 0, "e": 10}, {"s": 20, "e": 30})
     rows = [{"k": "start", "pass": 1, "t": 0}, {"k": "p1", "t": 5}, {"k": "start", "pass": 1, "t": 100},
