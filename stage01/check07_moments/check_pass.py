@@ -112,17 +112,19 @@ def show(segs: list[dict], clip: dict) -> tuple[str, list[dict]]:
 
 def verdict(reply: str, clip: dict, shown: list[dict]) -> dict | None:
     """A reply -> flags and borders; None if it does not follow the schema. Impossible borders (no such line, the
-    first after the last, shorter than MIN_LEN) leave the clip as it was and are marked."""
+    first after the last, shorter than MIN_LEN) leave the clip as it was and are marked "bad"; a clip longer than
+    MAX_LEN is shortened to a line border by "fit" and marked "cut"."""
     v = r.parse_json(reply)
     if v is None or any(type(v.get(k)) is not (bool if t == _BOOL else int)
                         for k, t in SCHEMA["properties"].items() if t in (_BOOL, _INT)):
         return None
-    out = {k: v[k] for k in ("ended", "clear", "boring", "keep")} | {"s": clip["s"], "e": clip["e"], "bad": False}
+    out = {k: v[k] for k in ("ended", "clear", "boring", "keep")} | {"s": clip["s"], "e": clip["e"], "bad": False, "cut": False}
     if v["change"]:
         a, b = v["first"], v["last"]
         new = (r.fit({"s": shown[a - 1]["s"], "e": shown[b - 1]["e"]}, shown[a - 1:b], float("-inf"), float("inf"))
                if 1 <= a <= b <= len(shown) else None)
-        out |= {"s": new["s"], "e": new["e"]} if new else {"bad": True}
+        out |= ({"s": new["s"], "e": new["e"], "cut": shown[b - 1]["e"] - shown[a - 1]["s"] > r.MAX_LEN}
+                if new else {"bad": True})
     return out
 
 
@@ -143,7 +145,7 @@ def tally(said: list[bool], true: list) -> dict:
 def compare(clips: list[dict], marks: dict, got: dict) -> dict:
     """Clips with "gap" (seconds of silence after the end), the user's marks and the verdicts by clip id."""
     true = [truth(marks[c["id"]]) for c in clips]
-    empty = {"ended": True, "clear": True, "boring": False, "keep": True, "bad": False}  # no verdict = no objection
+    empty = {"ended": True, "clear": True, "boring": False, "keep": True, "bad": False, "cut": False}  # no verdict = no objection
     v = [got[c["id"]] or empty | {"s": c["s"], "e": c["e"]} for c in clips]
     said = {"end": [not x["ended"] for x in v], "context": [not x["clear"] for x in v],
             "boring": [x["boring"] for x in v], "reject": [not x["keep"] for x in v]}
@@ -153,6 +155,7 @@ def compare(clips: list[dict], marks: dict, got: dict) -> dict:
     e, j = model["end"], model["reject"]
     kept = [not t["reject"] for t, x in zip(true, v) if x["keep"]]
     return {"clips": len(clips), "unparsed": sum(got[c["id"]] is None for c in clips), "bad_borders": sum(x["bad"] for x in v),
+            "shortened": sum(x["cut"] for x in v),
             "model": model, "short": {k: tally(short, [t[k] for t in true]) for k in said},
             "pause": tally([c["gap"] < PAUSE for c in clips], [t["end"] for t in true]),
             "kept_good": [sum(kept), len(kept)],
@@ -173,6 +176,14 @@ def sheet(src: Path, recs) -> list[dict]:
     return [{k: c[k] for k in ("id", "rec", "s", "e")} for c in rows if c["rec"] in recs]  # nothing of pass 2 but the borders
 
 
+def left(rows: list[dict], key: dict) -> list[str]:
+    """Clips still to ask: a rerun skips the answered ones and refuses a journal made with another prompt."""
+    done = {x["id"]: x["key"] for x in rows}
+    if any(done[i] != key[i] for i in done.keys() & key.keys()):
+        raise SystemExit("the journal was made with another prompt: give the changed prompt a new variant name")
+    return [i for i in key if i not in done]
+
+
 def run(a) -> None:
     system, card = VARIANTS[a.variant] + r.DONATION, r.card_top(r.CARD)
     segs = {rec: load(rec) for rec in a.recs}
@@ -180,10 +191,7 @@ def run(a) -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     journal = a.out / f"{a.variant}__{a.model}.calls.jsonl"
     key = {i: zlib.crc32((system + user).encode()) for i, (_, user) in asks.items()}
-    done = {x["id"]: x["key"] for x in r.read_journal(journal)}
-    if any(done[i] != key[i] for i in done.keys() & key.keys()):
-        raise SystemExit(f"{journal.name} was made with another prompt: give the changed prompt a new variant name")
-    todo = [i for i in asks if i not in done]
+    todo = left(r.read_journal(journal), key)
     if not todo:
         print("done before, nothing to ask")
         return
@@ -205,6 +213,7 @@ def run(a) -> None:
     finally:
         server.terminate()
         server.wait()
+    # shortcut: after a crash only the rerun gets a row here; the seconds of every call are in the journal
     with open(a.out / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(stats, ensure_ascii=False) + "\n")
     print(json.dumps(stats, ensure_ascii=False))
@@ -251,8 +260,15 @@ def selftest(_a) -> None:
     assert say(change=False, last=99)["e"] == 129.0 and not say(change=False, last=99)["bad"]
     for bad in ({"last": 22}, {"first": 0}, {"first": 12}, {"last": 7}):  # no such line, reversed, shorter than 20 s
         assert say(**bad)["bad"] and say(**bad)["e"] == 129.0, bad
-    assert say(first=1, last=21)["e"] - 40 <= r.MAX_LEN and not say(first=1, last=21)["bad"]  # too long: cut at a line
+    assert say(first=1, last=21)["e"] - 40 <= r.MAX_LEN and not say(first=1, last=21)["bad"]
+    assert say(first=1, last=21)["cut"] and not say()["cut"]  # too long: cut at a line
     assert say(ended="нет") is None and say(first=True) is None and verdict("не JSON", clip, shown) is None
+    assert left([{"id": "a", "key": 1}], {"a": 1, "b": 2}) == ["b"] and left([], {"a": 1}) == ["a"]
+    try:
+        left([{"id": "a", "key": 9}], {"a": 1})
+        raise AssertionError("a journal of another prompt must be refused")
+    except SystemExit:
+        pass
     assert tally([True, True, False, True], [True, False, True, None]) == {"caught": 1, "of": 2, "false": 1, "of_rest": 1}
     marks = {"a": {"ok": False, "tags": ["context"], "bounds": ["end"]}, "b": {"ok": True, "tags": [], "bounds": ["ok"]},
              "c": {"ok": True, "tags": ["story"]}}
