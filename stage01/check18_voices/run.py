@@ -16,6 +16,8 @@ marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker
 or "voice N". The number is only a label of the model: which voice is the streamer is not known.
 """
 import argparse
+import contextlib
+import io
 import json
 import math
 import random
@@ -143,8 +145,8 @@ def choose(pieces: list[list[dict]]) -> list[tuple[str, list[dict]]]:
     rnd, left, out = random.Random(SEED), list(pieces), []
     for kind, n in PLAN:
         heard = [{r["speaker"] for r in p} for p in left]
-        fit = [p for p, h in zip(left, heard) if kind == "any" or (len(h - {"donation"}) > 1 if kind == "many"
-                                                                  else len(h) == 1 and "donation" not in h)]
+        fit = [p for p, h in zip(left, heard) if kind == "any" or (several(h) > 1 if kind == "many"
+                                                                  else len(h) == several(h) == 1)]
         got = rnd.sample(fit, n)
         out += [(kind, p) for p in got]
         left = [p for p in left if p not in got]
@@ -214,7 +216,7 @@ def shown(words: list[dict], item: dict) -> list[str]:
             said, n = f"{said} {next(ws)['w'].strip()}", n + 1
         if said != text:
             raise ValueError(f"{item['id']}: the sheet does not match the transcript")
-        out += ["donation" if label == "ДОНАТ:" else label] * n
+        out += [{"ДОНАТ:": "donation", "БЕЗ МЕТКИ:": None}.get(label, label)] * n
     return out
 
 
@@ -240,7 +242,7 @@ def verdict(sheet: list[dict], marks: dict) -> tuple[list[tuple[str, int, int, b
     if len(unclear) > MAX_UNCLEAR:
         return [], f"no conclusion: {len(unclear)} excerpts not clear by ear"
     known = [x for x in sheet if x["id"] not in unclear]
-    several = [x["id"] for x in known if len({r[0] for r in x["lines"]} - {"ДОНАТ:"}) > 1]
+    several = [x["id"] for x in known if len({r[0] for r in x["lines"]} - {"ДОНАТ:", "БЕЗ МЕТКИ:"}) > 1]
     one = [x["id"] for x in known if x["id"] not in several]
     right, extra = sum(marks[i]["ok"] for i in several), sum("extra" in bad[i] for i in several)
     merged = sum("merged" in bad[i] for i in one)
@@ -442,7 +444,7 @@ def result(_a) -> None:
 
 
 def selftest_verdict() -> None:
-    two, one = [["ГОЛОС 1:"], ["ГОЛОС 2:"]], [["ГОЛОС 1:"], ["ДОНАТ:"]]  # a donation is not a voice
+    two, one = [["ГОЛОС 1:"], ["ГОЛОС 2:"]], [["ГОЛОС 1:"], ["ДОНАТ:"], ["БЕЗ МЕТКИ:"]]  # neither of the two is a voice
     sheet = [{"id": f"v{i}", "lines": two if i < 12 else one} for i in range(20)]
     no = lambda ids, *bad: {f"v{i}": {"ok": False, "bad": list(bad)} for i in ids}  # noqa: E731
     say = lambda *parts: verdict(sheet, {k: v for p in ({f"v{i}": {"ok": True} for i in range(20)}, *parts) for k, v in p.items()})  # noqa: E731
@@ -487,6 +489,19 @@ def selftest_shown() -> None:
         raise AssertionError("another text must be refused")
     except ValueError:
         pass
+    assert shown(ws, {"id": "v", "s": 5, "lines": [["БЕЗ МЕТКИ:", "w5", 0, 1]]}) == [None]
+    global SHEET, RATINGS
+    real = SHEET, RATINGS
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as said:
+        SHEET, RATINGS = Path(tmp) / "sheet.json", Path(tmp) / "ratings.json"
+        lines = [["ГОЛОС 1:", "w0 w1 w2", 0, 1]]
+        swipe.write_json(SHEET, [{"id": "a", "s": 0, "e": 2.5, "lines": lines}, {"id": "b", "s": 3, "e": 5.5, "lines": [["ГОЛОС 1:", "w3 w4 w5", 0, 1]]}])
+        swipe.write_json(RATINGS, {"a": {"ok": False, "bad": ["merged"]}, "b": {"ok": True}})
+        rated(ws, [{"s": 0, "e": 6, "at": 0, "final": ["A", "B", "B", "A", "A", None]}])
+    SHEET, RATINGS = real
+    assert said.getvalue().splitlines() == [
+        "marked as merged: 1; more voices in 1, fewer in 0, changed 1, of them not only by words left without a voice 1",
+        "marked as right: 1; more voices in 0, fewer in 0, changed 1, of them not only by words left without a voice 0"]
     assert renumber([None, "C", None, "D"]) == [None, 2, None, 3] and several(["A", None, "donation"]) == 1
 
 
@@ -502,6 +517,8 @@ def selftest(_a) -> None:
     # a word in a gap: the nearest voice, not the one before; far from both: none
     assert word_voices(at((0, 1), (3.5, 3.8), (6, 7)), [(0, 3, "A"), (4, 5, "B"), (9, 10, "B")])[0] == ["A", "B", "B"]
     assert word_voices(at((0, 1), (6.1, 7)), [(0, 3, "A"), (4, 5, "B"), (9, 10, "B")])[0] == ["A", None]
+    # one voice on both sides of a word: its nearer segment counts
+    assert word_voices(at((3.1, 3.3)), [(0, 3, "A"), (3.5, 4, "B"), (4.1, 5, "A")])[0] == ["A"]
     # both at once: the voice before wins even when the other one comes first in the list
     assert word_voices(at((0, 1), (3, 4)), [(0, 2, "B"), (3, 5, "A"), (3, 5, "B")]) == (["B", "B"], 0)
     d = "donation"
@@ -522,6 +539,7 @@ def selftest(_a) -> None:
     assert differs(talk, list("AAAABBAAAA"), 4, 5) is True and differs(talk, list("AAAAAAAAAA"), 4, 5) is False
     assert differs(talk, [None] * 4 + ["B"] + [None] * 4 + ["A"], 3, 5) is True
     assert differs(talk, list("AAAA") + [None] * 2 + list("AAAA"), 4, 5) is None  # nobody is heard in the words asked about
+    assert differs(talk, [None] * 6 + ["B", "B", "B", None], 7, 7) is False  # silence around is not another voice
     talk[3]["speaker"] = d
     assert differs(talk[3:6], list("BBB"), 1, 2) is None  # only a donation around: nothing to compare with
     far = at(*((i * 40, i * 40 + 1) for i in range(3)), (41, 42))
@@ -531,6 +549,8 @@ def selftest(_a) -> None:
     for i in range(100, 200, 2):
         rows[i]["speaker"] = "voice 2"
     rows[0]["speaker"] = d
+    dim = choose(excerpts([{**r, "speaker": None if i % 4 == 1 else r["speaker"]} for i, r in enumerate(rows)]))
+    assert all(several(r["speaker"] for r in p) == (2 if k == "many" else 1) for k, p in dim if k != "any")
     got = choose(excerpts(rows))
     assert Counter(k for k, _ in got) == dict(PLAN) and got == choose(excerpts(rows))
     assert len({p[0]["s"] for _, p in got}) == 20 and all(CLIP_MIN <= p[-1]["e"] - p[0]["s"] <= CLIP_MAX for _, p in got)
