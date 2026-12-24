@@ -3,7 +3,8 @@ started by "run.py pyannote", which watches the video memory and the temperature
 
   python pyannote_run.py <model folder> <wav> <rttm> [batch]
 
-Nothing goes to the network: telemetry is off, the hub is offline and every connection is refused.
+Telemetry is off, the hub is offline; plain Python connections are refused on top of that (not a full isolation:
+native code and DNS are not covered).
 """
 import os
 import socket
@@ -14,7 +15,7 @@ from pathlib import Path
 
 HOME = Path(sys.prefix).parent / "pyannote-home"  # caches: not in the user's profile
 os.environ.update({"PYANNOTE_METRICS_ENABLED": "false", "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HOME": str(HOME / "hf"),
-                   "TORCH_HOME": str(HOME / "torch"), "MPLCONFIGDIR": str(HOME / "matplotlib"), "PYANNOTE_CACHE": str(HOME / "pyannote")})
+                   "TORCH_HOME": str(HOME / "torch"), "MPLCONFIGDIR": str(HOME / "matplotlib")})
 
 
 def refuse(*_a, **_k):
