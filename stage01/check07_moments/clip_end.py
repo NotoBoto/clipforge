@@ -293,7 +293,7 @@ def split(rows: list[dict], by: str = "score") -> tuple[list[float], list[float]
     return [x[by] for x in rows if x["group"] == "ok"], [x[by] for x in rows if x["group"] == "cut"]
 
 
-def interval(rows: list[dict], by: str = "score", n: int = 4000) -> list[float]:
+def interval(rows: list[dict], by: str = "score", n: int = 4000, level: float = 0.975) -> list[float]:
     """A bootstrap over moments; 97.5 %, not 95: two variants get their chance."""
     rng, ms, got = random.Random(1), moments([x for x in rows if x["group"] in ("ok", "cut")]), []
     while len(got) < n:
@@ -301,7 +301,7 @@ def interval(rows: list[dict], by: str = "score", n: int = 4000) -> list[float]:
         if ok and cut:
             got.append(auc(ok, cut))
     got.sort()
-    return [round(got[int(n * q)], 3) for q in (0.0125, 0.9875)]
+    return [round(got[int(n * q)], 3) for q in ((1 - level) / 2, (1 + level) / 2)]
 
 
 def limit(rows: list[dict]) -> float:
