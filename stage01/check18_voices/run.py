@@ -15,6 +15,9 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
   python run.py result                 the answers against the criterion of the document
                                        serve and result: the first sheet, or another one with --dir
+  python run.py mark                   the page where the user marks who speaks in the excerpts rated "no" on both
+                                       sheets, on http://127.0.0.1:8718; answers go to voices_gold.json
+  python run.py score К1-З5            every run against these marks and the excerpts rated "yes"; no model needed
 
 marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker"}, speaker is "donation"
 or "voice N". The number is only a label of the model: which voice is the streamer is not known.
@@ -37,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check07_moments import run as moments  # noqa: E402
+from check18_voices import gold  # noqa: E402
 from common import swipe  # noqa: E402
 from common.paths import DATA, DEV, TOOLS  # noqa: E402
 
@@ -49,6 +53,8 @@ MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above 
 FAR = 1.0  # seconds: a word further than this from every segment gets no voice; the pause that starts a new line in check 7
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+SHEETS = {"1": OUT, "2": OUT / "pyannote_sheet"}  # both rated sheets; the key begins the id of an excerpt in GOLD
+GOLD = OUT / "voices_gold.json"
 # seconds: pieces for a recording with more people than the 8 voices of the model. The overlap is over 90 s, so a
 # window of check 7 lies in one piece whole; why 5 minutes: docs/stage01/18_voices.md
 CHUNK, CHUNK_STEP = 300, 180
@@ -496,6 +502,139 @@ def result(a) -> None:
     print(conclusion)
 
 
+def rated_excerpts() -> list[dict]:
+    """The excerpts of both rated sheets with their words and the labels the user saw."""
+    out, ws = [], {}
+    for key, folder in SHEETS.items():
+        marks = json.loads((folder / "ratings.json").read_text(encoding="utf-8"))
+        for x in json.loads((folder / "sheet.json").read_text(encoding="utf-8")):
+            if x["rec"] not in ws:
+                ws[x["rec"]] = moments.read_words(moments.transcript(x["rec"], None), marked=DATA / "check15" / "marked" / f"{x['rec']}.jsonl")
+            old = shown(ws[x["rec"]], x)
+            own = [w for w in ws[x["rec"]] if w["s"] >= x["s"]][:len(old)]
+            out.append({**x, "id": f"{key}-{x['id']}", "sheet": key, "ok": marks[x["id"]]["ok"], "words": own, "old": old,
+                        "clip": folder / "clips" / f"{x['id']}.mp4"})
+    return out
+
+
+def mark_cards(items: list[dict]) -> list[dict]:
+    """The excerpts rated "no": words with seconds from the start of the clip, lines as the user saw them."""
+    out = []
+    for x in items:
+        if not x["ok"]:
+            at, lines = 0, []
+            for label, text, *_ in x["lines"]:
+                lines.append([at, label.rstrip(":")])
+                at += len(text.split())
+            words = [[w["w"].strip(), round(w["s"] - x["s"], 2), round(w["e"] - x["s"], 2)] for w in x["words"]]
+            # a word of the transcript is one word of the line, or the lines would begin at wrong places
+            if at != len(words):
+                raise ValueError(f"{x['id']}: words with spaces inside")
+            out.append({"id": x["id"], "video": True, "words": words, "lines": lines})
+    return out
+
+
+def marked_voices() -> dict:
+    return json.loads(GOLD.read_text(encoding="utf-8")) if GOLD.exists() else {}
+
+
+def mark(a) -> None:
+    items = rated_excerpts()
+    cards, clips = mark_cards(items), {x["id"]: x["clip"] for x in items}
+    size = {c["id"]: len(c["words"]) for c in cards}
+
+    def keep(cid: str, answer: dict) -> None:
+        if not gold.valid(answer, size[cid]):
+            raise ValueError("not an answer of the page")
+        swipe.write_json(GOLD, {**marked_voices(), cid: answer})
+
+    print(f"{len(cards)} excerpts, {sum(len(c['lines']) for c in cards)} lines, {sum(size.values())} words, "
+          f"{sum(x['e'] - x['s'] for x in items if not x['ok']) / 60:.1f} min")
+    swipe.serve(a.port, {"labels": gold.LABELS}, lambda: cards, marked_voices, keep, clips.get, gold.PAGE)
+
+
+def score(a) -> None:
+    items, marks = [x for x in rated_excerpts() if x["rec"] == a.rec], marked_voices()
+    left = [x["id"] for x in items if not x["ok"] and not marks.get(x["id"], {}).get("done")]
+    if left:
+        sys.exit(f"no score: {len(left)} excerpts are not marked yet")
+    truth = {x["id"]: x["old"] if x["ok"] else gold.by_word(marks[x["id"]]["lines"], len(x["words"])) for x in items}
+    print(f"speech that the transcript lacks: in {sum(m['missed'] for m in marks.values())} excerpts")
+    for key in SHEETS:  # the rule against the user: what he rated must come out as he rated it
+        own = [(x, gold.measure(truth[x["id"]], x["old"])) for x in items if x["sheet"] == key]
+        wrong = [x["id"] for x, m in own if m and m["clean"] != x["ok"]]
+        print(f"sheet {key}, the labels the user saw: the rule repeats his verdict in {len(own) - len(wrong)} of {len(own)}"
+              + (f", not in {', '.join(wrong)}" if wrong else ""))
+    ws, ways = runs(a.rec)
+    for way, pieces in ways.items():
+        rows = []
+        for x in items:
+            got = inside(ws, pieces, x["s"], x["e"] + 0.01)[:len(x["words"])]
+            rows.append((x, gold.measure(truth[x["id"]], got)))
+        rows = [(x, m) for x, m in rows if m]
+        print(f"-- {way}\nall {len(rows)}: {gold.total([m for _, m in rows])}")
+        many = [m for _, m in rows if m["many"]]
+        print(f"several voices, {len(many)}: {gold.total(many)}")
+        for name, ok in (("marked by the user", False), ('rated "yes"', True)):
+            part = [m for x, m in rows if x["ok"] == ok]
+            print(f"{name}, {len(part)}: {gold.total(part)}")
+
+
+def selftest_mark() -> None:
+    """Both sheets -> the page -> answers -> the score, on made-up data."""
+    import urllib.error
+    import urllib.request
+    global SHEETS, GOLD, runs
+    real = SHEETS, GOLD, moments.transcript, moments.read_words, runs
+    ws = [{"s": i, "e": i + .5, "w": f" w{i}"} for i in range(8)]
+    with tempfile.TemporaryDirectory() as tmp:
+        SHEETS, GOLD = {"1": Path(tmp) / "a", "2": Path(tmp) / "b"}, Path(tmp) / "voices_gold.json"
+        for key, ok in (("1", False), ("2", True)):
+            SHEETS[key].mkdir()
+            s = 0 if key == "1" else 4
+            swipe.write_json(SHEETS[key] / "sheet.json", [{"id": "v01", "rec": "R", "s": s, "e": s + 3.5, "lines": [
+                ["ГОЛОС 1:", f"w{s} w{s + 1} w{s + 2}", 0, 2.5], ["ГОЛОС 2:", f"w{s + 3}", 3, 3.5]]}])
+            swipe.write_json(SHEETS[key] / "ratings.json", {"v01": {"ok": ok}})
+        moments.transcript, moments.read_words = lambda *_: None, lambda *_, **__: ws
+        cards = mark_cards(rated_excerpts())
+        assert cards == [{"id": "1-v01", "video": True, "lines": [[0, "ГОЛОС 1"], [3, "ГОЛОС 2"]],
+                          "words": [["w0", 0, .5], ["w1", 1, 1.5], ["w2", 2, 2.5], ["w3", 3, 3.5]]}]
+        serve_, got = swipe.serve, {}
+        swipe.serve = lambda _port, *rest: got.update(srv=swipe.server(0, *rest))
+        with contextlib.redirect_stdout(io.StringIO()):
+            mark(argparse.Namespace(port=0))
+        swipe.serve = serve_
+        threading.Thread(target=got["srv"].serve_forever, daemon=True).start()
+        got["srv"].handle_error = lambda *_: None  # the refusal below is meant
+        url = f"http://127.0.0.1:{got['srv'].server_address[1]}"
+        assert urllib.request.urlopen(url + "/").read().decode() == gold.PAGE
+        send = lambda x: urllib.request.urlopen(url + "/rate", json.dumps({"id": "1-v01", "answer": x}).encode())  # noqa: E731
+        good = {"lines": [[0, "ГОЛОС 1"], [1, "ГОЛОС 2"]], "missed": True, "done": False}
+        send(good)
+        try:
+            send({**good, "lines": [[1, "ГОЛОС 1"]]})
+            raise AssertionError("must be refused")
+        except (urllib.error.URLError, ConnectionError):
+            pass
+        assert marked_voices() == {"1-v01": good}
+        got["srv"].shutdown()
+        got["srv"].server_close()
+        try:
+            score(argparse.Namespace(rec="R"))
+            raise AssertionError("not marked to the end: no score")
+        except SystemExit:
+            pass
+        swipe.write_json(GOLD, {"1-v01": {**good, "done": True}})
+        runs = lambda _rec: (ws, {"run": [{"s": 0, "e": 9, "at": 0, "final": list("ABBBAAAA")}]})
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            score(argparse.Namespace(rec="R"))
+    SHEETS, GOLD, moments.transcript, moments.read_words, runs = real
+    lines = said.getvalue().splitlines()
+    assert lines[1].endswith("in 1 of 1") and lines[2].endswith("in 1 of 1"), lines
+    assert lines[4] == ("all 2: words with the right voice 7 of 8 (87.5%); excerpts without an error 1 of 2; "
+                        "with an extra voice 0, with merged voices 1"), lines
+
+
 def selftest_verdict() -> None:
     two, one = [["ГОЛОС 1:"], ["ГОЛОС 2:"]], [["ГОЛОС 1:"], ["ДОНАТ:"], ["БЕЗ МЕТКИ:"]]  # neither of the two is a voice
     sheet = [{"id": f"v{i}", "lines": two if i < 12 else one} for i in range(20)]
@@ -620,6 +759,8 @@ def selftest(_a) -> None:
     selftest_verdict()
     selftest_dir()
     selftest_page()
+    gold.selftest()
+    selftest_mark()
     print("selftest ok")
 
 
@@ -677,10 +818,10 @@ def selftest_page() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
-    for fn in (selftest, diar, chunks, pyannote, words, compare, build, serve, result):
+    for fn in (selftest, diar, chunks, pyannote, words, compare, build, serve, result, mark, score):
         s = sub.add_parser(fn.__name__)
         s.set_defaults(fn=fn)
-        if fn in (diar, chunks, pyannote, words, compare, build):
+        if fn in (diar, chunks, pyannote, words, compare, build, score):
             s.add_argument("rec")
         if fn in (diar, pyannote):
             s.add_argument("--limit", type=int, default=0, help="only the first seconds")
@@ -697,7 +838,7 @@ def main() -> None:
             s.add_argument("--run", required=True, help="a run (its name in the list of compare)")
         if fn in (build, serve, result):
             s.add_argument("--dir", required=fn is build, help="folder of a sheet inside the folder of the check")
-        if fn is serve:
+        if fn in (serve, mark):
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
     a = p.parse_args()
     a.fn(a)
