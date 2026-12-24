@@ -54,7 +54,7 @@ CONTEXT_AFTER = 120  # and after it: a clip that starts late in the window needs
 SHORTLIST = 24  # windows that go to pass 2
 MIN_LEN, MAX_LEN = 20, 180  # clip length, seconds (decisions of 20.12.2026 and, the lower limit, 23.12.2026)
 TOP = 10  # clips per recording that go to the user (threshold 5.1)
-PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500
+PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500, with the chat up to 5600
 CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to a model
 
 PASS1 = """Ты отбираешь моменты из записи стрима для коротких вертикальных клипов.
