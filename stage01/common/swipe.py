@@ -14,6 +14,7 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
                        "either": [[code, code], ...] of a "multi" group: one of each list at most,
                        "options": [[code, text], ...]}]}
   cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...],
+                  (a line of a video may be [bold, text, start, end] in seconds: it is lit while it sounds)
                   "right", "left": texts of the moves of this card, if not those of the form}]
           in the order to show; whatever is put here is all the page can see; "id" goes into
           an address: latin letters, digits, "-" and "_" only
@@ -33,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
-PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "safety": 8723}
+PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723}
 # ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
         ["game", "игровой момент"], ["complete", "законченный эпизод"]]
@@ -52,6 +53,7 @@ body.ask video{max-height:32vh}
 #seek{flex:1;margin:2px 0}
 #speed{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:2px 6px}
 #lines{font-size:1.1em;margin:6px 0;text-align:left}
+#lines .now{background:#246;border-radius:6px}
 #lines.big{font-size:1.5em;padding:6vh 0}
 #hint,.hint{color:#bbb;font-size:.85em;margin:4px 0}
 button{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:6px 12px;margin:3px;cursor:pointer}
@@ -122,7 +124,7 @@ function load(p) {
   $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
   v.hidden = $('ctl').hidden = !it.video;
   $('lines').className = it.video ? '' : 'big';
-  $('lines').innerHTML = (it.lines || []).map(([b, t]) => `<div><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
+  $('lines').innerHTML = (it.lines || []).map(([b, t, s, e]) => `<div${e === undefined ? '' : ` data-s="${+s}" data-e="${+e}"`}><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
   $('hint').hidden = true;
   $('left').textContent = '← ' + (it.left || form.left || ''); $('right').textContent = (it.right || form.right || '') + ' →';
   if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
@@ -218,7 +220,10 @@ card.addEventListener('pointerup', e => {
   if (Math.abs(dx) > 80) rate(dx > 0); else if (Math.abs(dx) < 5 && items[pos].video) toggle();
 });
 card.addEventListener('pointercancel', () => { x0 = null; card.style.transform = ''; });
-v.addEventListener('timeupdate', () => { if (v.duration) $('seek').value = 1000 * v.currentTime / v.duration; });
+v.addEventListener('timeupdate', () => {
+  if (v.duration) $('seek').value = 1000 * v.currentTime / v.duration;
+  for (const d of document.querySelectorAll('#lines [data-e]')) d.classList.toggle('now', v.currentTime >= +d.dataset.s && v.currentTime < +d.dataset.e);
+});
 $('seek').addEventListener('input', () => { if (v.duration) v.currentTime = $('seek').value / 1000 * v.duration; });
 $('seek').addEventListener('change', () => $('seek').blur());
 

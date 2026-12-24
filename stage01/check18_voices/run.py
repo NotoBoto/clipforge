@@ -1,0 +1,315 @@
+"""Check 18: who speaks when. Nemotron-3-Diarization on NeMo-Speech.cpp (docs/stage01/18_voices.md):
+the recording -> RTTM -> a voice for every word of the check 6 transcript. Data stays in the data folder.
+
+  python run.py selftest               the scheme: no model needed
+  python run.py diar К1-З5 --limit 300 the first 5 minutes; without --limit the whole recording
+  python run.py words К1-З5            voices on the words -> marked/<recording>.jsonl and the numbers
+  python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
+  python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
+
+marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker"}, speaker is "donation"
+or "voice N". The number is only a label of the model: which voice is the streamer is not known.
+"""
+import argparse
+import json
+import random
+import subprocess
+import sys
+import threading
+import time
+from collections import Counter
+from itertools import groupby
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check07_moments import run as moments  # noqa: E402
+from common import swipe  # noqa: E402
+from common.paths import DATA, DEV, TOOLS  # noqa: E402
+
+OUT = DATA / "check18_voices"
+EXE = TOOLS / "nemo-speech-0.4.0" / "nemo-speech-0.4.0-windows-x86_64-vulkan" / "bin" / "nemo-speech.exe"
+MODEL = DEV / "models" / "diar" / "Nemotron-3-Diarization.q8_0.gguf"
+SHORT = 2  # words: a jump to another voice and back this short is smoothed away
+AROUND = 30  # seconds each side: the voice around a donation
+SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+SEED, CLIP_MIN, CLIP_MAX = 18, 20, 40
+PLAN = (("many", 8), ("one", 6), ("any", 6))  # excerpts by what the program hears; the page does not show it
+FORM = {"title": "Разделение голосов", "group": "Запись", "right": "Фразы разделены верно", "left": "Нет",
+        "groups": [{"key": "bad", "title": "Что не так", "multi": True, "when": False,
+                    "options": [["extra", "лишний голос"], ["merged", "два голоса слились"],
+                                ["border", "граница не там"], ["unclear", "на слух не понять"]]}]}
+
+
+# ── scheme: pure functions, covered by selftest ──────────────────────────────
+
+def read_rttm(text: str) -> list[tuple[float, float, str]]:
+    rows = [x.split() for x in text.splitlines() if x.startswith("SPEAKER ")]
+    return sorted((float(r[3]), float(r[3]) + float(r[4]), r[7]) for r in rows)
+
+
+def word_voices(words: list[dict], segs: list) -> tuple[list[str | None], int]:
+    """The voice with the largest overlap for every word; of equal ones (people talk at once) the voice of the word
+    before. A word outside every segment takes the voice before it too; how many there are is returned."""
+    out, lost, lo = [], 0, 0
+    for w in words:
+        while lo < len(segs) and segs[lo][1] <= w["s"]:
+            lo += 1
+        over, k, end = Counter(), lo, max(w["e"], w["s"] + 0.01)  # the recognizer has words of zero length
+        while k < len(segs) and segs[k][0] < end:
+            over[segs[k][2]] += max(0.0, round(min(end, segs[k][1]) - max(w["s"], segs[k][0]), 3))
+            k += 1
+        before = out[-1] if out else None
+        best = max(over.values(), default=0)
+        lost += best == 0
+        out.append(before if best == 0 or over[before] == best else max(over, key=over.get))
+    first = next((v for v in out if v), None)  # words before the first segment
+    return [v or first for v in out], lost
+
+
+def smooth(voices: list[str]) -> list[str]:
+    """A run of at most SHORT words between two runs of one other voice takes that voice, from left to right."""
+    runs = [[v, len(list(g))] for v, g in groupby(voices)]
+    for i in range(1, len(runs) - 1):
+        if runs[i][1] <= SHORT and runs[i - 1][0] == runs[i + 1][0] and "donation" not in (runs[i][0], runs[i - 1][0]):
+            runs[i][0] = runs[i - 1][0]
+    return [v for v, n in runs for _ in range(n)]
+
+
+def differs(words: list[dict], voices: list[str], i: int, j: int) -> bool | None:
+    """Is the main voice of the words i..j another one than the main voice of the speech around them (no donations)."""
+    s, e = words[i]["s"] - AROUND, words[j]["e"] + AROUND
+    near = Counter(v for k, (w, v) in enumerate(zip(words, voices))
+                   if s <= w["s"] and w["e"] <= e and not i <= k <= j and w.get("speaker") != "donation")
+    return Counter(voices[i:j + 1]).most_common(1)[0][0] != near.most_common(1)[0][0] if near else None
+
+
+def shares(segs: list) -> tuple[dict, float]:
+    """Share of the speech time for every voice (together over 1 when they overlap) and the share said by two or more."""
+    points = sorted([(s, 1) for s, _, _ in segs] + [(e, -1) for _, e, _ in segs])
+    speech = both = n = 0
+    for (t, d), (t2, _) in zip(points, points[1:]):
+        n += d
+        speech += (t2 - t) * (n > 0)
+        both += (t2 - t) * (n > 1)
+    total = Counter()
+    for s, e, v in segs:
+        total[v] += e - s
+    return {v: x / speech for v, x in total.most_common()}, both / speech
+
+
+def excerpts(rows: list[dict]) -> list[list[dict]]:
+    """Whole lines in a row, 20-40 s, one after another without common lines."""
+    out, cur = [], []
+    for r in rows:
+        if cur and r["e"] - cur[0]["s"] > CLIP_MAX:
+            cur = []
+        cur.append(r)
+        if CLIP_MIN <= r["e"] - cur[0]["s"] <= CLIP_MAX:
+            out.append(cur)
+            cur = []
+    return out
+
+
+def choose(pieces: list[list[dict]]) -> list[tuple[str, list[dict]]]:
+    """PLAN by chance with a fixed seed, no excerpt twice. "one" has no donation: it is one more voice to the ear."""
+    rnd, left, out = random.Random(SEED), list(pieces), []
+    for kind, n in PLAN:
+        heard = [{r["speaker"] for r in p} for p in left]
+        fit = [p for p, h in zip(left, heard) if kind == "any" or (len(h - {"donation"}) > 1 if kind == "many"
+                                                                  else len(h) == 1 and "donation" not in h)]
+        got = rnd.sample(fit, n)
+        out += [(kind, p) for p in got]
+        left = [p for p in left if p not in got]
+    rnd.shuffle(out)
+    return out
+
+
+def page_lines(piece: list[dict]) -> list[list]:
+    """[label, text, start, end] with seconds from the start of the clip; voices are numbered anew."""
+    names = {"donation": "ДОНАТ"}
+    for r in piece:
+        names.setdefault(r["speaker"], f"ГОЛОС {len(names)}")
+    t = piece[0]["s"]
+    return [[names[r["speaker"]] + ":", r["text"], round(r["s"] - t, 2), round(r["e"] - t, 2)] for r in piece]
+
+
+# ── steps ────────────────────────────────────────────────────────────────────
+
+def diar(a) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    wav = src = DATA / "check06" / "audio" / f"{a.rec}.wav"
+    if a.limit:
+        wav = OUT / f"{a.rec}__{a.limit}s.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(a.limit), "-c", "copy", str(wav)], check=True)
+    rttm = OUT / f"{wav.stem}.rttm"
+    moments.low_priority()  # the child inherits it
+    before, peak, t = moments.gpu_mib(), 0, time.time()
+    with open(OUT / f"{wav.stem}.log", "w", encoding="utf-8") as log:
+        # --offline is for 6.6 minutes at most; the preset is the offline mode for a recording of any length
+        p = subprocess.Popen([str(EXE), "diarize", str(wav), "--model", str(MODEL), "--preset", "v3-offline", "--device", a.device,
+                              "--format", "rttm", "--recording-id", "rec", "-o", str(rttm), "--force"], stdout=log, stderr=log)
+        while p.poll() is None:
+            peak = max(peak, moments.gpu_mib() or 0)
+            time.sleep(0.2)
+    if p.returncode:
+        sys.exit(f"nemo-speech failed ({p.returncode}): see {log.name}")
+    print(f"{time.time() - t:.1f} s; video memory: {before} MiB before, peak {peak} MiB (all programs of the PC)")
+    print_shares(rttm)
+
+
+def print_shares(rttm: Path) -> None:
+    by, both = shares(read_rttm(rttm.read_text(encoding="utf-8")))
+    print(f"{len(by)} voices, share of the speech time: {', '.join(f'{v} {x:.1%}' for v, x in by.items())}; at once {both:.1%}")
+
+
+def words(a) -> None:
+    rttm = OUT / f"{a.rec}.rttm"
+    ws = moments.read_words(moments.transcript(a.rec, None), marked=DATA / "check15" / "marked" / f"{a.rec}.jsonl")
+    plain = moments.relines(ws)
+    raw, lost = word_voices(ws, read_rttm(rttm.read_text(encoding="utf-8")))
+    print_shares(rttm)
+    print(f"{lost} of {len(ws)} words outside every segment")
+
+    # the answer is known beforehand: a donation is read by a synthesizer, not by the person who speaks around it
+    alerts = json.loads((DATA / "check15" / f"alerts_{a.rec}.json").read_text(encoding="utf-8"))
+    spans = [x["words"] for x in alerts if x["words"]]
+    got = [differs(ws, raw, i, j) for i, j in spans]
+    # the same question about plain speech of the same length: how often "another voice" comes by chance
+    rnd, control = random.Random(SEED), []
+    while len(control) < 1000:
+        i, j = rnd.choice(spans)
+        k = rnd.randrange(len(ws) - (j - i))
+        if not any(w.get("speaker") for w in ws[k:k + j - i + 1]):
+            control.append(differs(ws, raw, k, k + j - i))
+    for name, x in (("donations", got), ("plain speech", control)):
+        known = [d for d in x if d is not None]
+        print(f"{name}: another voice than around in {sum(known)} of {len(known)} ({sum(known) / len(known):.0%})")
+
+    mixed = ["donation" if w.get("speaker") == "donation" else v for w, v in zip(ws, raw)]
+    final = smooth(mixed)
+    print(f"smoothed words: {sum(x != y for x, y in zip(mixed, final))}")
+    for w, v in zip(ws, final):
+        w["speaker"] = v if v == "donation" else "voice " + str(int(v.rsplit("_", 1)[-1]) + 1)
+    rows = moments.relines(ws)
+    print(f"lines: {len(plain)} before, {len(rows)} with voices; another speaker than in the line before: "
+          f"{sum(x['speaker'] != y['speaker'] for x, y in zip(rows, rows[1:]))}")
+    count = Counter(len({w["speaker"] for w in ws if x["s"] <= w["s"] < x["e"]} - {"donation"}) for x in moments.windows(rows))
+    print(f"voices in a window of {moments.WINDOW} s (donations apart): {dict(sorted(count.items()))}")
+    (OUT / "marked").mkdir(exist_ok=True)
+    (OUT / "marked" / f"{a.rec}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def build(a) -> None:
+    if RATINGS.exists():
+        sys.exit(f"{RATINGS} is there: a new sheet would not match the answers")
+    rows = [json.loads(x) for x in (OUT / "marked" / f"{a.rec}.jsonl").read_text(encoding="utf-8").splitlines()]
+    sheet = []
+    (OUT / "clips").mkdir(exist_ok=True)
+    moments.low_priority()
+    for n, (kind, piece) in enumerate(choose(excerpts(rows))):
+        s, e = piece[0]["s"], piece[-1]["e"]
+        sheet.append({"id": f"v{n + 1:02}", "rec": a.rec, "kind": kind, "s": s, "e": e, "lines": page_lines(piece)})
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(s), "-to", str(e), "-i", str(DATA / "check05" / a.rec / f"{a.rec}_full.mp4"),
+                        "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac",
+                        "-movflags", "+faststart", str(OUT / "clips" / f"v{n + 1:02}.mp4")], check=True)
+    swipe.write_json(SHEET, sheet)
+    print(f"{len(sheet)} excerpts, {sum(x['e'] - x['s'] for x in sheet) / 60:.1f} min")
+
+
+def page_cards() -> list[dict]:
+    return [{"id": x["id"], "group": x["rec"], "video": True, "note": f"{x['e'] - x['s']:.0f} с", "lines": x["lines"]}
+            for x in json.loads(SHEET.read_text(encoding="utf-8"))]
+
+
+def answers() -> dict:
+    return json.loads(RATINGS.read_text(encoding="utf-8")) if RATINGS.exists() else {}
+
+
+def save(cid: str, answer: dict) -> None:
+    if not isinstance(answer.get("ok"), bool):
+        raise ValueError("no verdict")
+    swipe.write_json(RATINGS, {**answers(), cid: answer})
+
+
+def serve(a) -> None:
+    swipe.serve(a.port, FORM, page_cards, answers, save, lambda cid: OUT / "clips" / f"{cid}.mp4")
+
+
+def selftest(_a) -> None:
+    segs = read_rttm("SPEAKER rec 1 4.0 2.0 <NA> <NA> speaker_1 <NA> <NA>\nSPEAKER rec 1 0.5 4.5 <NA> <NA> speaker_0 <NA> <NA>\n")
+    assert segs == [(0.5, 5.0, "speaker_0"), (4.0, 6.0, "speaker_1")]
+    by, both = shares(segs)
+    assert round(by["speaker_0"], 3) == round(4.5 / 5.5, 3) and round(both, 3) == round(1 / 5.5, 3)
+    at = lambda *ts: [{"s": s, "e": e, "w": "x"} for s, e in ts]  # noqa: E731
+    # before all speech; plain; both at once -> the voice before; more of the second; zero length; after all speech
+    assert word_voices(at((0, .2), (1, 2), (4.2, 4.6), (4.8, 5.6), (5.7, 5.7), (8, 9)), segs) == \
+        (["speaker_0"] * 3 + ["speaker_1"] * 3, 2)
+    assert smooth(list("AAABBAAA")) == list("AAAAAAAA") and smooth(list("AAABBBAAA")) == list("AAABBBAAA")
+    assert smooth(list("ABAB")) == list("AAAB") and smooth(list("AABCAA")) == list("AABCAA")
+    d = "donation"
+    assert smooth(["A", "A", d, "A"]) == ["A", "A", d, "A"] and smooth([d, "A", d]) == [d, "A", d]
+    talk = at(*((i, i + .5) for i in range(10)))
+    assert differs(talk, list("AAAABBAAAA"), 4, 5) is True and differs(talk, list("AAAAAAAAAA"), 4, 5) is False
+    talk[3]["speaker"] = d
+    assert differs(talk[3:6], list("BBB"), 1, 2) is None  # only a donation around: nothing to compare with
+    rows = [{"s": 10.0 * i, "e": 10.0 * i + 9, "text": str(i), "speaker": "voice 1"} for i in range(200)]
+    for i in range(100, 200, 2):
+        rows[i]["speaker"] = "voice 2"
+    rows[0]["speaker"] = d
+    got = choose(excerpts(rows))
+    assert Counter(k for k, _ in got) == dict(PLAN) and got == choose(excerpts(rows))
+    assert len({p[0]["s"] for _, p in got}) == 20 and all(CLIP_MIN <= p[-1]["e"] - p[0]["s"] <= CLIP_MAX for _, p in got)
+    assert all(len({r["speaker"] for r in p}) == (2 if k == "many" else 1) for k, p in got if k != "any")
+    piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
+    assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
+    selftest_page()
+    print("selftest ok")
+
+
+def selftest_page() -> None:
+    """The page is blind, an answer is kept, a verdict is needed."""
+    import tempfile
+    import urllib.error
+    import urllib.request
+    global SHEET, RATINGS
+    real = SHEET, RATINGS
+    with tempfile.TemporaryDirectory() as tmp:
+        SHEET, RATINGS = Path(tmp) / "sheet.json", Path(tmp) / "ratings.json"
+        swipe.write_json(SHEET, [{"id": x, "rec": "К1-З5", "kind": "many", "s": 0, "e": 25, "lines": [["ГОЛОС 1:", "т", 0, 2]]} for x in ("v01", "v02")])
+        srv = swipe.server(0, FORM, page_cards, answers, save)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        items = urllib.request.urlopen(url + "/items").read().decode()
+        assert "kind" not in items and "many" not in items, "the page must stay blind"
+        for cid, answer in (("v01", {"ok": False, "bad": ["extra"]}), ("v02", {"ok": True})):
+            urllib.request.urlopen(url + "/rate", json.dumps({"id": cid, "answer": answer}).encode())
+        assert answers() == {"v01": {"ok": False, "bad": ["extra"]}, "v02": {"ok": True}}
+        srv.shutdown()
+        srv.server_close()
+    try:
+        save("v01", {})
+        raise AssertionError("an answer without a verdict must be refused")
+    except ValueError:
+        pass
+    SHEET, RATINGS = real
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(required=True)
+    for fn in (selftest, diar, words, build, serve):
+        s = sub.add_parser(fn.__name__)
+        s.set_defaults(fn=fn)
+        if fn in (diar, words, build):
+            s.add_argument("rec")
+        if fn is diar:
+            s.add_argument("--limit", type=int, default=0, help="only the first seconds")
+            s.add_argument("--device", default="vulkan:0", help="or cpu")
+        if fn is serve:
+            s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
