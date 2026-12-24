@@ -6,6 +6,7 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py words К1-З5            voices on the words -> marked/<recording>.jsonl and the numbers
   python run.py build К1-З5            20 excerpts for the page: sheet.json and clips
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
+  python run.py result                 the answers against the criterion of the document
 
 marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker"}, speaker is "donation"
 or "voice N". The number is only a label of the model: which voice is the streamer is not known.
@@ -33,6 +34,7 @@ SHORT = 2  # words: a jump to another voice and back this short is smoothed away
 MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above which the run is stopped: the PC once rebooted under load
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+MAX_UNCLEAR = 5  # more excerpts "not clear by ear" than this: no conclusion
 SEED, CLIP_MIN, CLIP_MAX = 18, 20, 40
 PLAN = (("many", 8), ("one", 6), ("any", 6))  # excerpts by what the program hears; the page does not show it
 FORM = {"title": "Разделение голосов", "group": "Запись", "right": "Фразы разделены верно", "left": "Нет",
@@ -140,6 +142,26 @@ def page_lines(piece: list[dict]) -> list[list]:
         names.setdefault(r["speaker"], f"ГОЛОС {len(names)}")
     t = piece[0]["s"]
     return [[names[r["speaker"]] + ":", r["text"], round(r["s"] - t, 2), round(r["e"] - t, 2)] for r in piece]
+
+
+def verdict(sheet: list[dict], marks: dict) -> tuple[list[tuple[str, int, int, bool]], str]:
+    """The criterion of docs/stage01/18_voices.md -> [(rule, how many, of how many, kept)], the conclusion."""
+    left = [x for x in sheet if x["id"] not in marks]
+    if left:
+        return [], f"no conclusion: {len(left)} excerpts without an answer"
+    bad = {x["id"]: [] if marks[x["id"]]["ok"] else marks[x["id"]].get("bad", []) for x in sheet}
+    unclear = [i for i, b in bad.items() if "unclear" in b]
+    if len(unclear) > MAX_UNCLEAR:
+        return [], f"no conclusion: {len(unclear)} excerpts not clear by ear"
+    known = [x for x in sheet if x["id"] not in unclear]
+    several = [x["id"] for x in known if len({r[0] for r in x["lines"]} - {"ДОНАТ:"}) > 1]
+    one = [x["id"] for x in known if x["id"] not in several]
+    right, extra = sum(marks[i]["ok"] for i in several), sum("extra" in bad[i] for i in several)
+    merged = sum("merged" in bad[i] for i in one)
+    rules = [("several voices, split correctly (75 % or more)", right, len(several), right * 4 >= len(several) * 3),
+             ("several voices, an extra voice (1/6 or less)", extra, len(several), extra * 6 <= len(several)),
+             ("one voice, two merged (1/8 or less)", merged, len(one), merged * 8 <= len(one))]
+    return rules, "passed" if all(r[3] for r in rules) else "not passed"
 
 
 # ── steps ────────────────────────────────────────────────────────────────────
@@ -261,6 +283,30 @@ def serve(a) -> None:
     swipe.serve(a.port, FORM, page_cards, answers, save, lambda cid: OUT / "clips" / f"{cid}.mp4")
 
 
+def result(_a) -> None:
+    rules, conclusion = verdict(json.loads(SHEET.read_text(encoding="utf-8")), answers())
+    for name, n, of, kept in rules:
+        print(f"{'yes' if kept else 'NO '} {name}: {n} of {of}")
+    print(conclusion)
+
+
+def selftest_verdict() -> None:
+    two, one = [["ГОЛОС 1:"], ["ГОЛОС 2:"]], [["ГОЛОС 1:"], ["ДОНАТ:"]]  # a donation is not a voice
+    sheet = [{"id": f"v{i}", "lines": two if i < 12 else one} for i in range(20)]
+    no = lambda ids, *bad: {f"v{i}": {"ok": False, "bad": list(bad)} for i in ids}  # noqa: E731
+    say = lambda *parts: verdict(sheet, {k: v for p in ({f"v{i}": {"ok": True} for i in range(20)}, *parts) for k, v in p.items()})  # noqa: E731
+    kept = lambda *parts: [r[3] for r in say(*parts)[0]]  # noqa: E731
+    assert say(no([0, 1], "extra"), no([2], "border"), no([12], "merged"))[1] == "passed"  # every limit exactly
+    assert [r[1:3] for r in say(no([0, 1], "extra"), no([12], "merged"))[0]] == [(10, 12), (2, 12), (1, 8)]
+    assert kept(no(range(4), "border")) == [False, True, True] and kept(no(range(3), "extra")) == [True, False, True]
+    assert kept(no([12, 13], "merged")) == [True, True, False] and say(no([12, 13], "merged"))[1] == "not passed"
+    assert [r[1:3] for r in say(no([0, 1, 2, 3, 12], "unclear", "extra", "merged"))[0]] == [(8, 8), (0, 8), (0, 7)]
+    assert kept(no([0], "unclear"), no([1, 2], "extra")) == [True, False, True]  # 2 of 11 is over 1/6
+    assert kept(no([13], "unclear"), no([12], "merged")) == [True, True, False]  # so is 1 of 7 over 1/8
+    assert kept(no([0], "unclear"), no([1, 2, 3], "border")) == [False, True, True]  # and 8 of 11 under 75 %
+    assert say(no(range(6), "unclear"))[0] == [] and verdict(sheet, {"v0": {"ok": True}})[1].startswith("no conclusion: 19")
+
+
 def selftest(_a) -> None:
     segs = read_rttm("SPEAKER rec 1 4.0 2.0 <NA> <NA> speaker_1 <NA> <NA>\nSPEAKER rec 1 0.5 4.5 <NA> <NA> speaker_0 <NA> <NA>\n")
     assert segs == [(0.5, 5.0, "speaker_0"), (4.0, 6.0, "speaker_1")]
@@ -303,6 +349,7 @@ def selftest(_a) -> None:
     piece = [{**rows[0], "speaker": v} for v in ("voice 5", d, "voice 2", "voice 5")]
     assert [x[0] for x in page_lines(piece)] == ["ГОЛОС 1:", "ДОНАТ:", "ГОЛОС 2:", "ГОЛОС 1:"]
     assert [x[2:] for x in page_lines(rows[5:7])] == [[0, 9], [10, 19]]  # from the start of the clip
+    selftest_verdict()
     selftest_page()
     print("selftest ok")
 
@@ -338,7 +385,7 @@ def selftest_page() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
-    for fn in (selftest, diar, words, build, serve):
+    for fn in (selftest, diar, words, build, serve, result):
         s = sub.add_parser(fn.__name__)
         s.set_defaults(fn=fn)
         if fn in (diar, words, build):
