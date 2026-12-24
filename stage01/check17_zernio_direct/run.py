@@ -54,8 +54,8 @@ TRANSPORT = c16._http  # replaced in the tests
 SLEEP = time.sleep
 CLOCK = time.time
 
-NOT_SENT = ("POST не отправлен, исключение не использовано. Если аккаунт TikTok уже открыт — закройте его СЕЙЧАС. "
-            "Дальше — по условию 8: доклад диспетчеру, решение пользователя.")
+NOT_SENT = ("В этом запуске POST не отправлен и исключение не использовано. Если аккаунт TikTok уже открыт — закройте его "
+            "СЕЙЧАС. Дальше — по условию 8: доклад диспетчеру, решение пользователя.")
 SENT = ("ЧТО ДЕЛАТЬ СЕЙЧАС (условие 8): 1) закройте аккаунт TikTok, не дожидаясь предела; 2) ролик появился — удалите "
         "его, в том числе из «Недавно удалённых»; 3) сразу отзыв доступа (команда revoke); 4) посмотрите профиль "
         "через 10 минут и завтра: поздно появившийся ролик удалите. Повторной отправки не будет.")
@@ -115,7 +115,12 @@ def mark_refusals() -> list[str]:
     first, second = (m.exists() for m in marks())
     if SECOND and not first:
         return ["отметки первой публикации нет, а вторая бывает только после первой"]
-    return ["исключение уже использовано"] if second or (first and not SECOND) else []
+    if second or (first and not SECOND):
+        return ["исключение уже использовано"]
+    st = load_state()  # a lost mark does not give the exception back: the record of the post is in the state too
+    if st.get("post2") or (st.get("post") and not SECOND):
+        return ["исключение уже использовано: отметки нет, но запись публикации есть в состоянии"]
+    return []
 
 
 def settings() -> str:
@@ -502,8 +507,10 @@ def cmd_send(a) -> None:
         done = progress(ans, sent_at)
     if post["status"] != "published":
         raise Stop("чтения кончились, сервис не вернул published")
+    apps = ("потом опишите сессии список приложений TikTok (есть ли сервис, под каким именем), и только после этого"
+            if SECOND else "и сразу")
     say("Сервис вернул published" + ("." if done else ", адрес за 10 минут не пришёл.")
-        + f" {settings()} Ролик удалите, аккаунт закройте, если ещё не сделали, и сразу отзыв доступа (команда revoke).")
+        + f" {settings()} Ролик удалите, аккаунт закройте, если ещё не сделали, {apps} отзыв доступа (команда revoke).")
 
 
 def drop_record(post: dict) -> None:

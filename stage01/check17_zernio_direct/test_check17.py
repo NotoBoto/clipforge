@@ -370,7 +370,7 @@ for bad, text in ((answer("scheduled", deferral=WAIT), "tiktok_daily_cap"), (ans
 LIVE = answer("published", platformPostId="7000000000000000001", publishedAt="2026-12-24T10:00:20Z")
 DONE = answer("published", platformPostId="7000000000000000001", platformPostUrl=URL)
 code, out, rest, slept = attempt((202, answer("scheduled")[1]), answer("publishing"), LIVE, DONE)  # the good way
-assert code == 0 and "вернул published." in out and "отзыв доступа" in out, out
+assert code == 0 and "вернул published." in out and "и сразу отзыв доступа" in out, out
 assert rest == [("GET", "/posts/post_334455")] * 3 and slept == [30, 30, 120]
 assert "адрес: нет, platformPostId: есть" in out and "адрес: есть" in out and "2026-12-24T10:00:20Z" in out
 assert [json.loads(s[3]) for s in sent[-6:] if s[0] == "POST"] == [BODY, BODY]  # what was checked is what was sent
@@ -599,6 +599,23 @@ for spoil in (lambda s: s.pop("post"), lambda s: s["post"].pop("id"), lambda s: 
     run.write_json(state_file, st)
     assert "записи первой публикации" in no_calls(*PREPARE2)
 state_file.write_text(after_first, encoding="utf-8")
+
+
+def lost(marks, *commands):
+    """The marks are lost, the state is not: every command refuses before the network and leaves the state as it was."""
+    texts, before = [m.read_text(encoding="utf-8") for m in marks], state_file.read_text(encoding="utf-8")
+    for m in marks:
+        m.unlink()
+    for argv in commands:
+        out = no_calls(*argv)
+        assert "запись публикации есть в состоянии" in out and (run.NOT_SENT in out) == (argv[0] == "send"), out
+        assert state_file.read_text(encoding="utf-8") == before and not any(m.exists() for m in marks)
+    for m, text in zip(marks, texts):
+        m.write_text(text, encoding="utf-8")
+
+
+FIRST_MODE = (SEND, ("prepare", "--confirm"), ("connect", "--confirm"), ("check", "--confirm"))
+lost(run.marks()[:1], *FIRST_MODE)
 for video, url in (((1234, b"other"), MEDIA2), ((4321, b"not a video"), MEDIA2), ((4321, b"the second video"), MEDIA)):
     run.make_video, n = lambda: fake_video(*video), len(sent)
     second_media(url)
@@ -643,12 +660,20 @@ run.PUBLISH = True
 run.marks()[0].unlink()
 assert "отметки первой публикации нет" in refused()
 run.marks()[0].write_text(first_mark, encoding="utf-8")
+run.write_json(state_file, {**json.loads(prepared2_state), "post2": {"id": "post_667788"}})
+assert "запись публикации есть в состоянии" in refused()  # the second mark is lost: the gate itself knows the record
+state_file.write_text(prepared2_state, encoding="utf-8")
 run.SECOND = False
-try:
-    run.call("t", "POST", "/posts", BODY1, HEAD)
-    raise AssertionError("not refused")
-except run.Stop as e:
-    assert "исключение уже использовано" in str(e)
+for mark_text in (first_mark, None):  # with the first mark and without it
+    if mark_text is None:
+        run.marks()[0].unlink()
+    n = len(sent)
+    try:
+        run.call("t", "POST", "/posts", BODY1, HEAD)
+        raise AssertionError("not refused")
+    except run.Stop as e:
+        assert "исключение уже использовано" in str(e) and len(sent) == n
+run.marks()[0].write_text(first_mark, encoding="utf-8")
 run.PUBLISH = False
 
 assert "нет флага" in no_calls("send", "--second", "--confirm", "--clip", "4321")
@@ -694,7 +719,7 @@ assert code == 1 and "не записалась" in out and run.NOT_SENT in out 
 del run.open
 for failure in (TimeoutError("t"), (503, None), (202, None)):
     code, out, rest = second(failure)
-    assert code == 1 and ACT in out and rest == [], out
+    assert code == 1 and ACT in out and rest == [] and "3) сразу отзыв" in out and "опишите" not in out, out
 run.record = failing_record(KeyboardInterrupt(), [])  # stopped right after the answer: both records are in the state
 code, out, rest = second((202, answer2("scheduled")[1]))
 st = json.loads(state_file.read_text(encoding="utf-8"))
@@ -705,7 +730,13 @@ assert code == 1 and ACT in out and "не удалась" in out, out
 code, out, rest = second((202, answer2("scheduled")[1]), answer2("publishing"),
                          answer2("published", platformPostId="7000000000000000001", platformPostUrl=URL))
 assert code == 0 and "вернул published." in out and len(rest) == 2, out
+assert "опишите сессии список приложений TikTok" in out.split("отзыв доступа")[0] and "сразу отзыв" not in out, out
 after_second = json.loads(state_file.read_text(encoding="utf-8"))
+lost(run.marks()[1:], SEND2, PREPARE2)
+lost(run.marks(), *FIRST_MODE)
+only_second = {k: v for k, v in after_second.items() if k != "post"}  # `revoke` removed the first record and then failed
+run.write_json(state_file, only_second)
+lost(run.marks(), *FIRST_MODE)
 assert after_second["post2"] == {"id": "post_667788", "status": "published"}
 
 # the revocation takes both records; the state of the first post alone also fits
