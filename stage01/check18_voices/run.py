@@ -427,7 +427,7 @@ def selftest_pieces() -> None:
     near = {"s": 90, "e": 120, "at": 2, "voices": list("AABBAAAA"), "final": list("AABBAAAA")}  # words 2..9 of the row
     assert other_voice(row, [far, near], 4, 5) is True and other_voice(row, [far, near], 6, 7) is False
     assert inside(row, [far, near], 103, 106) == ["A", "B", "B"]
-    assert changes([[1], [1, 2], [1, 2], [1, "donation"]], [[1, 2], [1, 1], [1, 2], [1, "donation"]]) == (1, 1, 2)
+    assert changes([[1, 1], [1, 1], [1, 2], [1, 2], [1, 1]], [[1, 2], [1, 2], [1, 1], [1, 2], [1, "donation"]]) == (2, 1, 4)
 
 
 def selftest(_a) -> None:
