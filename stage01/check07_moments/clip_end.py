@@ -502,9 +502,15 @@ def prob_score(a) -> None:
                 result[v] = {"passed": False, "error": str(e)}
                 continue
             lim = limits(scored(v, main_ends()))  # that of the recording, found on the others
-            old = [(x["group"], x["score"] < lim[x["rec"]]) for x in scored(v, old_ends())]
+            try:
+                old = [(x["group"], x["score"] < lim[x["rec"]]) for x in scored(v, old_ends())]
+            except SystemExit as e:  # run A is outside the bar
+                result[v]["run A, called cut"] = str(e)
+                continue
             result[v]["run A, called cut"] = {g: [old.count((g, True)), sum(k == g for k, _ in old)] for g in ("cut", "ok", "late")}
-        result["step 2 with"] = next((v for v in PROB if result[v]["passed"]), None)
+        result["step 2 with"] = next((v for v in PROB if result[v]["passed"] or "error" in result[v]), None)
+        if "error" in result.get(result["step 2 with"], {}):  # as in "winner": an earlier variant is not counted yet
+            result["step 2 with"] = None
     else:
         v = winner() or sys.exit("step 1 has not passed its bar: there is no step 2")
         clips, every = for_step2(v)[0], rated(ALL)
@@ -630,6 +636,9 @@ def selftest_flow() -> None:
             g.update(OUT2=Path(tmp), main_ends=lambda: clips, old_ends=lambda: [], rated=lambda *_: clips, answer=fake)
             r.start_server = lambda *_: (Server(), 0)
             lines_of.__defaults__[0].update(segs)
+            prob_score(argparse.Namespace(step=1))  # nothing is asked yet: both say so, no variant is chosen
+            res = json.loads((Path(tmp) / "score1.json").read_text(encoding="utf-8"))
+            assert res["step 2 with"] is None and "error" in res["p1"] and "error" in res["p2"], res
             for step in (1, 2):
                 a = argparse.Namespace(step=step)
                 crash[0] = len(asked) + 20
