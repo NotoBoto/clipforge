@@ -11,8 +11,10 @@ from datetime import datetime, timedelta, timezone
 BANNED = ("best", "source", "chunked", "worst", "audio")  # keywords of the tool's -q parsing
 NAME_RE = re.compile(r"\d{3,4}p\d{2,3}")  # the tool's ResolutionFramerateRegex
 MUTED_RE = re.compile(r"-muted-\w+\.m3u8$")  # the tool's MutedHighlightRegex
-MIN_AGE = timedelta(hours=24)  # the tool tries to unmute up to 24 h; the 48 h margin was dropped by the user on 21.12.2026
-# Measurement error, not a margin: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
+# Up to this age the tool asks for muted segments with their original sound. Not a refusal since 24.12.2026 (user
+# decision, exception in rule 2 of docs/INVARIANTS.md): the scripts only warn and record it.
+UNMUTE_AGE = timedelta(hours=24)
+# Measurement error: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
 # createdAt + length; the two were compared on one recording only (3 s apart), and the PC clock can be off.
 TOLERANCE = timedelta(minutes=30)
 TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
@@ -136,11 +138,16 @@ def pick_quality(playlist: str):
     return dict(best, muted_address=bool(MUTED_RE.search(best["url"].split("?")[0]))), None
 
 
-def age_ok(video: dict, now: datetime):
-    """More than 24 hours plus the measurement tolerance since createdAt + length."""
+def finished(video: dict) -> bool:
+    """The stream is over. Fails closed: only RECORDED passes, any other or missing status is refused."""
+    return video.get("status") == "RECORDED"
+
+
+def age_of(video: dict, now: datetime):
+    """-> (time since createdAt + length, whether the tool may ask for muted segments with sound)."""
     created = datetime.fromisoformat(video["createdAt"].replace("Z", "+00:00"))
     age = now - (created + timedelta(seconds=video["lengthSeconds"]))
-    return age > MIN_AGE + TOLERANCE, age
+    return age, age <= UNMUTE_AGE + TOLERANCE
 
 
 def _selfcheck():
@@ -172,12 +179,13 @@ def _selfcheck():
     assert final_names(streams(twins)) == ["720p60-1", "720p60-2"] and pick_quality(twins)[0] is None
 
     now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
-    assert age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 3600}, now)[0]
-    assert not age_ok({"createdAt": "2026-12-20T03:00:00Z", "lengthSeconds": 9 * 3600}, now)[0]
-    # the border: 24 h + 1 s is still refused (the tool may count the recording as younger), 24 h 30 min 1 s passes
-    assert not age_ok({"createdAt": "2026-12-20T10:59:59Z", "lengthSeconds": 3600}, now)[0]
-    assert not age_ok({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[0]
-    assert age_ok({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[0]
+    fresh = {"createdAt": "2026-12-21T10:00:00Z", "lengthSeconds": 3600, "status": "RECORDED"}
+    assert finished(fresh) and age_of(fresh, now) == (timedelta(hours=1), True)  # fresh and finished: passes, warned
+    assert not finished(dict(fresh, status="RECORDING"))  # the stream is still going
+    assert not finished(dict(fresh, status=None)) and not finished({"createdAt": "", "lengthSeconds": 1})
+    # the border of the warning: 24 h 30 min still warns (the tool may count the recording as younger)
+    assert age_of({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[1]
+    assert not age_of({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[1]
     assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"

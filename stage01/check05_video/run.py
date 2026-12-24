@@ -56,15 +56,18 @@ def check_frames(label: str):
     video, _, playlist = frames.parse_raw(raw)
     if not video or "#EXTM3U" not in playlist:
         sys.exit(f"{label}: REFUSED - not available without login (no playlist)")
-    fresh, age = frames.age_ok(video, datetime.now(timezone.utc))
+    if not frames.finished(video):  # length and age mean nothing while the stream is going
+        sys.exit(f"{label}: REFUSED - the stream is not finished: status {video.get('status')!r}, not 'RECORDED'")
+    age, may_unmute = frames.age_of(video, datetime.now(timezone.utc))
     print(f"{label}: length {video['lengthSeconds'] / 3600:.2f} h, ended {age.total_seconds() / 3600:.1f} h ago")
+    if may_unmute:
+        print(f"{label}: WARNING - about a day old or less: a video download may ask for the segments muted by "
+              "Twitch with their original sound, copyrighted music included (exception in rule 2)")
     all_streams = frames.streams(playlist)
     for s, name in zip(all_streams, frames.final_names(all_streams)):
         print(f"  {'real ' if s['real'] else 'built'} sid={s['sid']!r} tool name={name!r} "
               f"{s['height']}p fps={s['fps']:g} {s['bandwidth'] // 1000} kbps "
               f"muted-address={bool(frames.MUTED_RE.search(s['url'].split('?')[0]))}")
-    if not fresh:
-        sys.exit(f"{label}: REFUSED - less than 24 h 30 min since the end of the stream (frame 2 and its tolerance)")
     stream, why = frames.pick_quality(playlist)
     if not stream:
         sys.exit(f"{label}: REFUSED - {why} (frame 1)")
@@ -127,10 +130,14 @@ def video(label: str, begin: str, end: str, tag: str):
             code = -1
     seconds = time.time() - started
     text = log.read_text(encoding="utf-8", errors="replace")
+    age, may_unmute = frames.age_of(info, datetime.fromtimestamp(started, timezone.utc))
     row = {"label": label, "tag": tag, "q": stream["sid"], "muted_address": stream["muted_address"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
            "seconds": round(seconds), "exit": code, "log": log.name,
            "workaround_lines": text.count("Attempting workaround"),
-           "unmute_lines": text.count("when trying to unmute"),
+           "age_hours": round(age.total_seconds() / 3600, 1), "may_unmute": may_unmute,
+           # Segments Twitch refused to give with sound (403). The tool logs nothing on success, so the
+           # number of attempts and of segments that did come with sound is unknown.
+           "unmute_refused": text.count("when trying to unmute"),
            "error_lines": sum(1 for x in text.splitlines() if "[ERROR]" in x),
            "warning_lines": sum(1 for x in text.splitlines() if "[WARNING]" in x)}
     if code == 0 and target.exists():
@@ -138,13 +145,16 @@ def video(label: str, begin: str, end: str, tag: str):
         # after the fact only: by now the requests have already been made
         p["matches_order"] = p["height"] == stream["height"] and abs(p["fps"] - stream["fps"]) <= 2
         row.update(p)
-    good = code == 0 and row.get("matches_order") and not row["workaround_lines"] and not row["unmute_lines"]
+    good = code == 0 and row.get("matches_order") and not row["workaround_lines"]
     if not good and target.exists():  # so that no later session picks the file up by its normal name
         target.rename(target.with_suffix(".rejected.mp4"))
         row["renamed_to"] = target.with_suffix(".rejected.mp4").name
     with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(json.dumps(row, ensure_ascii=False))
+    if may_unmute:
+        print(f"{label}: refused to unmute: {row['unmute_refused']} segments; how many came with sound is unknown, "
+              "the tool does not log it")
     if not good:
         sys.exit(f"{label}: FAILED or outside the frames - see the row above; the file must not be used")
 
