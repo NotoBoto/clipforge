@@ -8,16 +8,27 @@ call it.
   python clip_end.py run           Qwen3.5 9B under a guard; a rerun continues where it stopped
   python clip_end.py score         the answers against the user's marks
 
+The second probe, "prob": no line number and no yes or no, but the probability that an episode is complete at a given
+end, asked in the same words about every end. Step 1: do the rated ends differ by it. Step 2, only after step 1 has
+passed its bar: the same question about the ends of the lines around.
+
+  python clip_end.py dry                    counts, tokens, time, the simple ways without a model; no model needed
+  python clip_end.py prob [--step 2]        under the same guard; a rerun continues where it stopped
+  python clip_end.py prob-score [--step 2]  no model needed
+
 The ratings choose which clips to ask about and count the answers; nothing of them, nor the present end, is in a prompt.
 """
 import argparse
+import hashlib
 import json
+import math
+import random
 import subprocess
 import sys
 import time
 import zlib
 from pathlib import Path
-from statistics import median
+from statistics import NormalDist, median
 
 import check_pass as cp
 import run as r
@@ -68,10 +79,10 @@ def group(bounds: list) -> str | None:
     return None if kinds or kind == "cutlate" else kind
 
 
-def rated() -> list[dict]:
+def rated(sheets=SHEETS) -> list[dict]:
     """Every rated clip: its borders and the user's answer."""
     out = []
-    for d in SHEETS:
+    for d in sheets:
         marks = json.loads((d / "ratings.json").read_text(encoding="utf-8"))
         out += [{**{k: c[k] for k in ("id", "rec", "s", "e")}, "bounds": marks[c["id"]].get("bounds"), "good": marks[c["id"]]["ok"]}
                 for c in json.loads((d / "sheet.json").read_text(encoding="utf-8")) if c["id"] in marks]
@@ -162,12 +173,18 @@ def gpu() -> tuple[int, int]:
 
 
 def run(_a) -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
+    guard(OUT, "ask")
+
+
+def guard(out: Path, *cmd: str) -> None:
+    """This script with another command, under the watch over the video card."""
+    out.mkdir(parents=True, exist_ok=True)
+    sums = sheet_sums()
     (before, hot), t = gpu(), time.time()
     if before > START_MIB:
         sys.exit(f"not started: {before} MiB of video memory in use, the limit is {START_MIB}")
     peak, why = before, None
-    p = subprocess.Popen([sys.executable, "-X", "utf8", __file__, "ask"])
+    p = subprocess.Popen([sys.executable, "-X", "utf8", __file__, *cmd])
     try:
         while p.poll() is None and not why:
             mib, c = gpu()
@@ -180,10 +197,13 @@ def run(_a) -> None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
             p.wait()
         stats = {"sec": round(time.time() - t, 1), "gpu_base_mib": before, "gpu_peak_mib": peak, "max_c": hot,
-                 "code": p.returncode, "stopped": why, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
-        with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
+                 "code": p.returncode, "stopped": why, "when": time.strftime("%Y-%m-%d %H:%M:%S"),
+                 "cmd": cmd, "sheets_before": sums, "sheets_after": sheet_sums()}
+        with open(out / "runs.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(stats, ensure_ascii=False) + "\n")
         print(stats)
+    if stats["sheets_after"] != sums:
+        sys.exit("the sheets or the ratings changed during the run")
     if p.returncode:
         sys.exit(1)
 
@@ -204,7 +224,381 @@ def score(_a) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
 
+# ── the second probe: the probability of a complete episode ──────────────────
+
+ALL = SHEETS + [r.DATA / "check07" / "voices_sheet_2412"]
+OLD = r.DATA / "check07"  # run A: another prompt, borders by words; counted apart, outside the bar
+OUT2 = r.DATA / "check07" / "end_prob_2412"
+NEXT = 5  # lines shown after any end asked about
+NEAR = 12  # ends of lines tried on each side of the present one
+TOP = 20  # tokens with probabilities in an answer
+# the bars, set before the run (a proposal of the author, not words of the user)
+MIN_AUC, MAX_ALARM, MIN_CAUGHT = 0.70, 0.25, 0.50
+MIN_SIDE, MAX_LOST = 0.70, 0.10
+
+EPISODE = """Ты монтируешь короткие вертикальные клипы из записи стрима.
+Тебе дают расшифровку: клип — от первой строки до отметки «КОНЕЦ КЛИПА», а после отметки — несколько строк, которые \
+идут в записи сразу за ним и в клип не входят. В начале каждой строки — [начало–конец] в секундах. Расшифровка \
+сделана автоматически и может содержать ошибки, особенно в именах.
+Вопрос: завершён ли эпизод к отметке «КОНЕЦ КЛИПА»?
+Завершён — мысль, история или шутка доведена до конца, и реакция на неё, если она есть, уже прозвучала.
+Не завершён — фраза, рассказ, ответ, шутка или реакция обрываются, а их окончание — в строках после отметки.
+Стример говорит почти без остановки: то, что после отметки речь идёт дальше, само по себе не обрыв."""
+WORD = "Ответь одним словом: Да — эпизод завершён, Нет — не завершён."
+WHY = "Сначала напиши одно или два коротких предложения: что в клипе начато и доведено ли это до конца к отметке. \
+Слов «да» и «нет» как ответа пока не пиши."
+PROB = {"p1": EPISODE + "\n" + WORD + r.DONATION, "p2": EPISODE + "\n" + WHY + r.DONATION}  # p2: reasoning first
+
+
+def at_end(segs: list[dict], s: float, e: float) -> str:
+    """The question about one end. It gets the start and this end only, so it cannot say which end is the present one."""
+    clip = [g for g in segs if s - 0.02 <= g["s"] and g["e"] <= e + 0.02]
+    if not clip or abs(clip[0]["s"] - s) > 0.02 or abs(clip[-1]["e"] - e) > 0.02:
+        raise ValueError("the borders of the clip are not borders of transcript lines")
+    after = [g for g in segs if g["s"] >= e - 0.02 and g not in clip][:NEXT]
+    text = lambda gs: r.lines(gs, float("-inf"), float("inf"), True)  # noqa: E731
+    return f"{text(clip)}\n=== КОНЕЦ КЛИПА ===\n{text(after)}"
+
+
+def odds(top: list[dict]) -> float | None:
+    """The first token of an answer -> log(P(yes) / P(no)); a word outside the listed tokens counts as the least
+    probable of them. None: neither word is there, the answer is not what was asked for."""
+    p = {w: sum(math.exp(x["logprob"]) for x in top if x["token"].strip().lower() == w) for w in ("да", "нет")}
+    if not any(p.values()):
+        return None
+    least = max(math.exp(min(x["logprob"] for x in top)), 1e-9)
+    return math.log((p["да"] or least) / (p["нет"] or least))
+
+
+def auc(ok: list[float], cut: list[float]) -> float:
+    """How often a right end scores above a cut one; 0.5 - no difference."""
+    return sum((a > b) + (a == b) / 2 for a in ok for b in cut) / (len(ok) * len(cut))
+
+
+def moments(rows: list[dict]) -> list[list[dict]]:
+    """Clips of one recording that overlap are one moment: they are not independent."""
+    out, till = [], {}
+    for x in sorted(rows, key=lambda x: (x["rec"], x["s"])):
+        if x["s"] < till.get(x["rec"], float("-inf")):
+            out[-1].append(x)
+        else:
+            out.append([x])
+        till[x["rec"]] = max(till.get(x["rec"], float("-inf")), x["e"])
+    return out
+
+
+def split(rows: list[dict], by: str = "score") -> tuple[list[float], list[float]]:
+    return [x[by] for x in rows if x["group"] == "ok"], [x[by] for x in rows if x["group"] == "cut"]
+
+
+def interval(rows: list[dict], by: str = "score", n: int = 4000) -> list[float]:
+    """A bootstrap over moments; 97.5 %, not 95: two variants get their chance."""
+    rng, ms, got = random.Random(1), moments([x for x in rows if x["group"] in ("ok", "cut")]), []
+    while len(got) < n:
+        ok, cut = split([x for m in rng.choices(ms, k=len(ms)) for x in m], by)
+        if ok and cut:
+            got.append(auc(ok, cut))
+    got.sort()
+    return [round(got[int(n * q)], 3) for q in (0.0125, 0.9875)]
+
+
+def limit(rows: list[dict]) -> float:
+    """The ends below it are called cut: the largest share of cut ends minus the share of right ones, with at most
+    MAX_ALARM of the right ones; at equal differences fewer alarms."""
+    ok, cut = split(rows)
+    share = lambda xs, t: sum(x < t for x in xs) / len(xs)  # noqa: E731
+    fine = [t for t in sorted({*ok, *cut}) if share(ok, t) <= MAX_ALARM]
+    return max(fine, key=lambda t: (share(cut, t) - share(ok, t), -share(ok, t)))
+
+
+def limits(rows: list[dict]) -> dict:
+    """Recording -> the limit found on all the other recordings."""
+    return {rec: limit([x for x in rows if x["rec"] != rec]) for rec in {x["rec"] for x in rows}}
+
+
+def step1(rows: list[dict], intervals: bool = True) -> dict:
+    """Rows with rec, s, e, group, score, gap -> the numbers and the bar of step 1."""
+    lim, (ok, cut) = limits(rows), split(rows)
+    called = {g: sum(x["score"] < lim[x["rec"]] for x in rows if x["group"] == g) for g in ("cut", "ok", "late")}
+    out = {"auc": round(auc(ok, cut), 3), "simple": {k: round(auc(*split(rows, k)), 3) for k in ("gap", "len")},
+           "called_cut": called, "of": {g: sum(x["group"] == g for x in rows) for g in called}}
+    out["passed"] = (auc(ok, cut) >= MIN_AUC and called["cut"] >= MIN_CAUGHT * len(cut) and called["ok"] <= MAX_ALARM * len(ok))
+    if intervals:
+        out["interval"] = interval(rows)
+        out["passed"] = out["passed"] and out["interval"][0] > 0.5
+    return out
+
+
+def near(segs: list[dict], c: dict) -> tuple[list[float], list[float]]:
+    """The ends of lines before and after the present one, the nearest first, that leave a clip of an allowed length."""
+    fits = [g["e"] for g in segs if r.MIN_LEN <= g["e"] - c["s"] <= r.MAX_LEN]
+    return ([e for e in reversed(fits) if e < c["e"] - cp.MOVED][:NEAR], [e for e in fits if e > c["e"] + cp.MOVED][:NEAR])
+
+
+def side(c: dict, before: list[float], after: list[float], score: dict) -> str | None:
+    """Where the best of the ends around is, with as many on one side as on the other; None: nothing on one side."""
+    k = min(len(before), len(after))
+    if not k:
+        return None
+    return "late" if max(score[e] for e in after[:k]) > max(score[e] for e in before[:k]) else "early"
+
+
+def choose(c: dict, before: list[float], after: list[float], score: dict, lim: float) -> tuple[float, str]:
+    """The present end if it is not below the limit, else the best one around, else the clip is rejected."""
+    if score[c["e"]] >= lim:
+        return c["e"], "kept"
+    e = max(before + after, key=lambda e: (score[e], -abs(e - c["e"])), default=c["e"])
+    return (e, "moved") if score[e] >= lim else (c["e"], "rejected")
+
+
+def step2(rows: list[dict]) -> dict:
+    """Rows with group, e, new, what, side -> the numbers and the bar of step 2."""
+    n = lambda g, **k: sum(x["group"] == g and all(x[a] == b for a, b in k.items()) for x in rows)  # noqa: E731
+    of = {g: n(g) for g in ("cut", "ok", "late")}
+    known = {g: n(g) - n(g, side=None) for g in ("cut", "late")}
+    right = {"cut": n("cut", side="late"), "late": n("late", side="early")}
+    helped = sum(x["group"] == "cut" and (x["what"] == "rejected" or x["new"] > x["e"]) for x in rows)
+    out = {"of": of, **{w: {g: n(g, what=w) for g in of} for w in ("kept", "moved", "rejected")},
+           "side_right": right, "side_of": known, "cut_later_or_rejected": helped}
+    out["side_mean"] = round(sum(right[g] / known[g] if known[g] else 0 for g in known) / 2, 3)
+    out["passed"] = (out["side_mean"] >= MIN_SIDE and helped >= MIN_CAUGHT * of["cut"]
+                     and out["rejected"]["ok"] <= MAX_LOST * of["ok"]
+                     and out["moved"]["ok"] + out["rejected"]["ok"] <= MAX_ALARM * of["ok"])
+    return out
+
+
+def sheet_sums() -> str:
+    """One checksum of all the files of the user that the probes read."""
+    files = [d / f for d in [*ALL, OLD] for f in ("sheet.json", "ratings.json")]
+    return hashlib.sha256(b"".join(hashlib.sha256(f.read_bytes()).digest() for f in files)).hexdigest()
+
+
+def lines_of(rec: str, cache: dict = {}) -> list[dict]:
+    if rec not in cache:
+        cache[rec] = cp.load(rec)
+    return cache[rec]
+
+
+def main_ends() -> list[dict]:
+    out = [c for c in ends(rated(ALL)) if c["group"]]
+    for c in out:
+        c["gap"] = min((g["s"] for g in lines_of(c["rec"]) if g["s"] >= c["e"] - 0.02), default=float("inf")) - c["e"]
+        c["len"] = c["e"] - c["s"]
+    return out
+
+
+def old_ends() -> list[dict]:
+    """The rated ends of run A that are borders of today's lines, one clip per end."""
+    marks = json.loads((OLD / "ratings.json").read_text(encoding="utf-8"))
+    every = []
+    for c in json.loads((OLD / "sheet.json").read_text(encoding="utf-8")):
+        if c["id"] in marks:
+            b = marks[c["id"]].get("bounds")
+            every.append({**{k: c[k] for k in ("id", "rec", "s", "e")}, "bounds": [b] if isinstance(b, str) else b})
+    edge = lambda c, k: any(abs(g[k] - c[k]) <= 0.02 for g in lines_of(c["rec"]))  # noqa: E731
+    return [c for c in ends(every) if c["group"] and edge(c, "s") and edge(c, "e")]
+
+
+def name(c: dict, e: float) -> str:
+    return f"{c['rec']}|{c['s']:.2f}|{e:.2f}"
+
+
+def texts(clips: list[dict], around: bool) -> dict:
+    """Name -> the question about an end: the present ones, or also those around them."""
+    out = {}
+    for c in clips:
+        segs = lines_of(c["rec"])
+        for e in sorted({c["e"], *(sum(near(segs, c), []) if around else [])}):
+            out[name(c, e)] = at_end(segs, c["s"], e)
+    return out
+
+
+def journal(v: str) -> Path:
+    return OUT2 / f"{v}__{MODEL}.calls.jsonl"
+
+
+def scores(v: str, need) -> dict:
+    got = {x["id"]: x["score"] for x in r.read_journal(journal(v))}
+    if not got.keys() >= set(need):
+        sys.exit("the run is not finished: run it again")
+    return got
+
+
+def scored(v: str, clips: list[dict]) -> list[dict]:
+    got = scores(v, [name(c, c["e"]) for c in clips])
+    return [{**c, "score": got[name(c, c["e"])]} for c in clips]
+
+
+def winner() -> str | None:
+    """The variant for step 2: the plain one if it has passed, else the one with reasoning; not the better number."""
+    return next((v for v in PROB if step1(scored(v, main_ends()))["passed"]), None)
+
+
+def for_step2(v: str) -> tuple[list[dict], dict]:
+    """The clips whose ends around are asked about: every cut and late one, and the right ones called cut."""
+    rows = scored(v, main_ends())
+    lim = limits(rows)
+    return [x for x in rows if x["group"] != "ok" or x["score"] < lim[x["rec"]]], lim
+
+
+def prob_ask(a) -> None:
+    """The calls; started by "prob", which watches the video card."""
+    if a.step == 1:
+        qs = texts(main_ends() + old_ends(), False)
+        plan = {v: qs for v in PROB}
+    else:
+        v = winner() or sys.exit("step 1 has not passed its bar: there is no step 2")
+        plan = {v: texts(for_step2(v)[0], True)}
+    todo = {v: cp.left(r.read_journal(journal(v)), {i: key(v, t) for i, t in qs.items()}) for v, qs in plan.items()}
+    if not any(todo.values()):
+        return print("done before, nothing to ask")
+    r.OUT, r.PARALLEL = OUT2, 1
+    server, _ = r.start_server(MODEL, 99)
+    try:
+        for v, i in ((v, i) for v in todo for i in todo[v]):
+            t, row = time.time(), {"id": i, "key": key(v, plan[v][i])}
+            with open(journal(v), "a", encoding="utf-8") as f:
+                f.write(json.dumps({**row, **answer(v, plan[v][i]), "sec": round(time.time() - t, 2)}, ensure_ascii=False) + "\n")
+    finally:
+        server.terminate()
+        server.wait()
+    print({v: len(x) for v, x in todo.items()}, "asked")
+
+
+def key(v: str, text: str) -> int:
+    return zlib.crc32((PROB[v] + WORD + text).encode())
+
+
+def answer(v: str, text: str, chat=r.chat) -> dict:
+    """One question -> the score. A reply without the two words stops the run and is not written down."""
+    talk = [{"role": "system", "content": PROB[v]}, {"role": "user", "content": text}]
+    why = None
+    if v == "p2":
+        why = chat(talk, 120)["choices"][0]["message"].get("content") or ""
+        talk += [{"role": "assistant", "content": why}, {"role": "user", "content": WORD}]
+    d = chat(talk, 1, logprobs=True, top_logprobs=TOP)
+    top = d["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
+    score = odds(top)
+    if score is None:
+        raise SystemExit("neither yes nor no among the likely tokens: the answer is not what was asked for")
+    return {"score": score, "why": why, "in": d.get("usage", {}).get("prompt_tokens", 0)}
+
+
+def prob(a) -> None:
+    guard(OUT2, "prob-ask", "--step", str(a.step))
+
+
+def prob_score(a) -> None:
+    if a.step == 1:
+        result = {v: step1(scored(v, main_ends())) for v in PROB}
+        for v in PROB:
+            lim = limits(scored(v, main_ends()))  # that of the recording, found on the others
+            old = [(x["group"], x["score"] < lim[x["rec"]]) for x in scored(v, old_ends())]
+            result[v]["run A, called cut"] = {g: [old.count((g, True)), sum(k == g for k, _ in old)] for g in ("cut", "ok", "late")}
+        result["step 2 with"] = winner()
+    else:
+        v = winner() or sys.exit("step 1 has not passed its bar: there is no step 2")
+        clips, every = for_step2(v)[0], rated(ALL)
+        got, rows = scores(v, texts(clips, True)), []
+        lim = limits(scored(v, main_ends()))
+        for c in clips:
+            b, f = near(lines_of(c["rec"]), c)
+            mine = {e: got[name(c, e)] for e in (c["e"], *b, *f)}
+            e, what = choose(c, b, f, mine, lim[c["rec"]])
+            rows.append({**c, "new": e, "what": what, "side": side(c, b, f, mine)})
+        asked = {(c["rec"], c["e"]) for c in clips}
+        rows += [{**c, "new": c["e"], "what": "kept", "side": None} for c in main_ends() if (c["rec"], c["e"]) not in asked]
+        result = {"variant": v, **step2(rows), "shifts": {g: sorted(round(x["new"] - x["e"], 1) for x in rows if x["group"] == g and x["what"] == "moved") for g in ("cut", "ok", "late")},
+                  "to_the_accepted_end": [{"needed": round(longer(x, every) - x["e"], 1), "moved": round(x["new"] - x["e"], 1), "what": x["what"]}
+                                          for x in rows if known_better(x, every)]}
+    (OUT2 / f"score{a.step}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+
+
+def cost(qs: dict) -> str:
+    """By the calls of the first probe: 1.9 characters a token at least (2.3 in the middle), 0.5 ms a token read, 20 ms a token written."""
+    n = {v: [(len(PROB[v]) + len(t)) / 1.9 for t in qs.values()] for v in PROB}
+    sec = {"p1": sum(n["p1"]) * 0.0005 + len(qs) * 0.1, "p2": 2 * sum(n["p2"]) * 0.0005 + len(qs) * (0.2 + 120 * 0.02)}
+    return "; ".join(f"{v}: {len(qs)} questions, tokens in {sum(n[v]):.0f}, longest {max(n[v]):.0f}, up to {sec[v] / 60:.1f} min" for v in PROB)
+
+
+def chance(rows: list[dict], true: float, n: int = 1000) -> float:
+    """How often the bar of step 1, without its interval, is passed when the real AUC is "true" (two normal curves)."""
+    rng, shift = random.Random(1), NormalDist().inv_cdf(true) * 2 ** 0.5
+    return sum(step1([{**x, "gap": 0, "len": 0, "score": rng.gauss(0 if x["group"] == "cut" else shift, 1)} for x in rows], False)["passed"]
+               for _ in range(n)) / n
+
+
+def dry(_a) -> None:
+    clips, old, rows = rated(ALL), old_ends(), main_ends()
+    every = ends(clips)
+    print(f"{len(clips)} rated clips, {len(every)} distinct ends, {len(every) - len(rows)} left out; {len(moments(rows))} moments")
+    for rec in sorted({c["rec"] for c in rows}):
+        print(rec, {g: sum(c["group"] == g and c["rec"] == rec for c in rows) for g in ("cut", "ok", "late")})
+    print("run A, apart:", {g: sum(c["group"] == g for c in old) for g in ("cut", "ok", "late")})
+    for k in ("gap", "len"):
+        s = step1([{**x, "score": x[k]} for x in rows])
+        print("without a model,", k, {x: s[x] for x in ("auc", "interval", "called_cut")})
+    print("step 1 |", cost(texts(rows + old, False)))
+    print("step 2, cut and late |", cost(texts([c for c in rows if c["group"] != "ok"], True)))
+    ok = [c for c in rows if c["group"] == "ok"]
+    print("step 2, all the right ones (at most a quarter is asked) |", cost(texts(ok, True)))
+    print("the bar of step 1 is passed by chance:", {t: chance(rows, t) for t in (0.5, 0.6, 0.7, 0.75, 0.8, 0.85)})
+
+
+def selftest_prob() -> None:
+    segs = [{"s": t + 0.0, "e": t + 9.0, "text": f"строка {t}", "speaker": None} for t in range(0, 600, 10)]
+    a = {"id": "a", "rec": "x", "s": 100.0, "e": 149.0, "group": "cut"}
+    for e in (129.0, 149.0, 199.0):
+        head, tail = at_end(segs, 100.0, e).split("\n=== КОНЕЦ КЛИПА ===\n")
+        assert head.split("\n")[-1].startswith(f"[{e - 9:.0f}–{e:.0f}]") and len(tail.split("\n")) == NEXT
+    for bad in ((100.0, 125.0), (105.0, 129.0)):
+        try:
+            at_end(segs, *bad)
+            raise AssertionError("a border inside a line must not pass")
+        except ValueError:
+            pass
+    lines_of.__defaults__[0]["x"] = segs  # two clips with one start: the same questions, whichever end is the present one
+    one, two = texts([a], True), texts([{**a, "e": 159.0}], True)
+    both = one.keys() & two.keys()
+    assert {name(a, 149.0), name(a, 159.0)} <= both and all(one[i] == two[i] for i in both)
+    del lines_of.__defaults__[0]["x"]
+    b, f = near(segs, a)
+    assert b == [139.0, 129.0] and f[0] == 159.0 and len(f) == NEAR  # 119 is shorter than 20 s
+    lp = lambda **k: [{"token": w, "logprob": math.log(p)} for w, p in k.items()]  # noqa: E731
+    assert abs(odds(lp(Да=0.6, Нет=0.2)) - math.log(3)) < 1e-9 and abs(odds(lp(Да=0.4, да=0.2, Нет=0.2)) - math.log(3)) < 1e-9
+    assert odds(lp(Да=0.9, Это=0.01)) > 4 and odds(lp(Это=0.9)) is None
+    said = []
+
+    def fake(talk, n, **more):
+        said.append((list(talk), n, more))
+        return {"choices": [{"message": {"content": "причина"}, "logprobs": {"content": [{"top_logprobs": lp(Да=0.5, Нет=0.5)}]}}]}
+    assert answer("p1", "т", fake)["score"] == 0 and len(said) == 1 and said[0][1:] == (1, {"logprobs": True, "top_logprobs": TOP})
+    assert answer("p2", "т", fake)["why"] == "причина" and [len(x[0]) for x in said] == [2, 2, 4] and said[2][0][3]["content"] == WORD
+    assert auc([2, 3], [0, 1]) == 1 and auc([0, 1], [2, 3]) == 0 and auc([1], [1]) == 0.5 and auc([1, 3], [2]) == 0.5
+    c = lambda rec, s, group, score: {"rec": rec, "s": s, "e": s + 30, "group": group, "score": score, "gap": 0, "len": 30}  # noqa: E731
+    assert [len(m) for m in moments([c("x", 0, "ok", 0), c("x", 20, "ok", 0), c("x", 60, "ok", 0), c("y", 60, "ok", 0)])] == [2, 1, 1]
+    good = [c(rec, 100 * i, "cut" if i < 3 else "ok", i) for rec in "xyz" for i in range(12)]
+    s = step1(good)
+    assert s["passed"] and s["auc"] == 1 and s["called_cut"] == {"cut": 9, "ok": 0, "late": 0} and limit(good) == 3, s
+    assert not step1([{**x, "score": 0} for x in good])["passed"] and not step1([{**x, "score": -x["score"]} for x in good])["passed"]
+    odd = [{**x, "score": x["score"] + (100 if x["rec"] == "z" else 0)} for x in good]
+    assert limits(odd)["z"] == 3 and step1(odd)["called_cut"]["cut"] < 9  # the limit never sees its own recording
+    mine = {149.0: 0, 139.0: 1, 129.0: 5, 159.0: 4, 169.0: 2, 179.0: 9}
+    assert choose(a, [139.0, 129.0], [159.0, 169.0, 179.0], mine, 0) == (149.0, "kept")
+    assert choose(a, [139.0, 129.0], [159.0, 169.0, 179.0], mine, 3) == (179.0, "moved")
+    assert choose(a, [139.0, 129.0], [159.0, 169.0, 179.0], mine, 10) == (149.0, "rejected")
+    assert side(a, [139.0, 129.0], [159.0, 169.0, 179.0], mine) == "early" and side(a, [139.0], [159.0], mine) == "late"
+    assert side(a, [], [159.0], mine) is None
+    m = lambda g, new, what, sd: {"group": g, "e": 0, "new": new, "what": what, "side": sd}  # noqa: E731
+    fine = [m("cut", 5, "moved", "late"), m("cut", 0, "rejected", "late"), m("late", -5, "moved", "early")] + [m("ok", 0, "kept", None)] * 9
+    assert step2(fine + [m("ok", 5, "moved", None)])["passed"] and not step2(fine + [m("ok", 5, "moved", None)] * 5)["passed"]
+    assert not step2([{**x, "side": "late"} for x in fine])["passed"]  # always later is no comparison
+    assert not step2([{**x, "new": -5, "what": "moved"} if x["group"] == "cut" else x for x in fine])["passed"]
+
+
 def selftest(_a) -> None:
+    selftest_prob()
     segs = [{"s": t + 0.0, "e": t + 9.004, "text": f"строка {t}", "speaker": "donation" if t == 110 else None}
             for t in range(0, 600, 10)]
     clip = {"id": "a", "rec": "x", "s": 100.0, "e": 129.0}
@@ -241,7 +635,9 @@ def selftest(_a) -> None:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=(steps := {"selftest": selftest, "ends": show_ends, "run": run, "ask": ask, "score": score}))
+    ap.add_argument("cmd", choices=(steps := {"selftest": selftest, "ends": show_ends, "run": run, "ask": ask, "score": score,
+                                             "dry": dry, "prob": prob, "prob-ask": prob_ask, "prob-score": prob_score}))
+    ap.add_argument("--step", type=int, choices=(1, 2), default=1, help="of the second probe")
     args = ap.parse_args()
     r.low_priority()
     steps[args.cmd](args)

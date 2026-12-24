@@ -426,15 +426,18 @@ def shortlist(scored: list[dict]) -> list[dict]:
 
 # ── model: llama.cpp server on localhost ─────────────────────────────────────
 
-def ask(system: str, user: str, schema: dict, max_tokens: int) -> tuple[str, dict]:
-    body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": 0, "seed": 1, "max_tokens": max_tokens,
-            "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}},
-            "chat_template_kwargs": {"enable_thinking": False}}
+def chat(messages: list[dict], max_tokens: int, **more) -> dict:
+    body = {"messages": messages, "temperature": 0, "seed": 1, "max_tokens": max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False}, **more}
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions",
                                  json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as r:
-        d = json.load(r)
+        return json.load(r)
+
+
+def ask(system: str, user: str, schema: dict, max_tokens: int) -> tuple[str, dict]:
+    d = chat([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens,
+             response_format={"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}})
     return d["choices"][0]["message"].get("content") or "", d.get("usage", {})
 
 
