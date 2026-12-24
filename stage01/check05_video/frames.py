@@ -21,6 +21,9 @@ TOLERANCE = timedelta(minutes=30)
 UNMUTE_REFUSED_RE = re.compile(r"when trying to unmute \S*-muted")
 # The tool still exits with 0 after these: a stub stands in place of a segment, or the segment is missing.
 STUB_MARKS = ("using stubs instead", "will be missing from the finalized video", "Failed to emit part stubs")
+# The second and last pass over bad segments starts with this line. An error before it is still repaired; a segment
+# with an error after it is given up, and if it is partly downloaded the tool puts no stub and even reports success.
+SECOND_PASS = "parts were missing or corrupt and will be redownloaded"
 TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
@@ -159,11 +162,12 @@ def judge_log(text: str):
     counts = {
         "workaround_lines": text.count("Attempting workaround"),
         "stub_lines": sum(any(m in line for m in STUB_MARKS) for line in text.splitlines()),
+        "given_up_lines": text.partition(SECOND_PASS)[2].count("Error while downloading"),
         # Segments Twitch refused to give with sound (403): the tool then takes the muted segment, the file is good.
         # It logs nothing on success, so the number of attempts and of segments that came with sound is unknown.
         "unmute_refused": len(UNMUTE_REFUSED_RE.findall(text)),
     }
-    return not counts["workaround_lines"] and not counts["stub_lines"], counts
+    return not (counts["workaround_lines"] or counts["stub_lines"] or counts["given_up_lines"]), counts
 
 
 def _selfcheck():
@@ -205,7 +209,7 @@ def _selfcheck():
     # lines as the tool writes them (commit 1db4f1b); a refusal about an ordinary segment is not counted
     good, counts = judge_log("Received 403: Forbidden when trying to unmute 5-muted.ts. Disabling TryUnmute.\n"
                              "Received 403: Forbidden when trying to unmute 6.ts. Disabling TryUnmute.")
-    assert good and counts == {"workaround_lines": 0, "stub_lines": 0, "unmute_refused": 1}
+    assert good and counts == {"workaround_lines": 0, "stub_lines": 0, "given_up_lines": 0, "unmute_refused": 1}
     for bad in ("Failed to redownload 1 parts, using stubs instead",
                 "The following parts could not be downloaded and will be missing from the finalized video: 5-muted.ts",
                 "Failed to emit part stubs: disk"):
@@ -213,6 +217,12 @@ def _selfcheck():
         assert not good and counts["stub_lines"] == 1, bad
     assert not judge_log("Received 403: Forbidden when fetching playlist. Attempting workaround...")[0]
     assert judge_log("")[0]
+    error = "Error while downloading 7.ts: 7.ts failed to download after 5 attempts.\n"
+    second = "1 parts were missing or corrupt and will be redownloaded.\n"
+    success = "Successfully redownloaded missing parts\n"
+    assert judge_log(error + second + success)[0] and judge_log(error)[0]  # repaired by the second pass
+    good, counts = judge_log(error + second + error + success)  # partly downloaded: "success" is not to be trusted
+    assert not good and counts["given_up_lines"] == 1
     assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"
