@@ -174,7 +174,7 @@ for reply, text in BAD_VERDICTS:
     code, out = cli("prepare", "--confirm")
     assert code == 1 and text in out and MEDIA not in out and "acc_112233" not in out and "req_1" not in out, (text, out)
     n = len(sent)
-    code, out = cli("send", "--confirm", "--publish-to-everyone")  # a body that did not pass is never sent
+    code, out = cli("send", "--confirm", "--publish-to-everyone", "--clip", "1234")  # a body that did not pass is never sent
     assert code == 1 and "17.6 не пройдена" in out and len(sent) == n, out
 replies[("POST", "/posts/validations")] = verdict({**DIRECT, "canPublish": False})
 assert '"reason": "Business account, no daily limit."' in cli("prepare", "--confirm")[1]  # the answer to decide by
@@ -189,7 +189,8 @@ for place, reply in ((STORE, (403, {})), (STORE, OSError("x")), (("POST", "/medi
 replies[("POST", "/posts/validations")] = verdict()
 n = len(sent)
 code, out = cli("prepare", "--confirm")
-assert code == 0 and "«Проверка видео 1234»" in out and "bars_1234.mp4" in out, out
+assert code == 0 and "«Проверка видео 1234»" in out and str(run.OUT / "bars_1234.mp4") in out, out
+assert "Номер ролика: 1234" in out and "--clip 1234" in out and f"reason: «{DIRECT['reason']}»" in out, out
 assert way(n) == [("POST", "/media/uploads"), ("PUT", PUT), ("POST", "/media/uploads/upl_998877/complete"),
                   ("POST", "/posts/validations")]
 assert "Authorization" not in sent[n + 1][2] and sent[n + 1][3] == b"not a video"  # the key does not go to the storage
@@ -260,10 +261,31 @@ for method, path, base in (("GET", "/posts", run.API), ("POST", "/posts/abc/retr
 run.PUBLISH = False
 
 # ── 17.8: stops before the POST do not use the exception ─────────────────────
-SEND = ("send", "--confirm", "--publish-to-everyone")
+SEND = ("send", "--confirm", "--publish-to-everyone", "--clip", "1234")
 LIMITS = (200, {"canPostMore": True, "privacyLevels": [{"value": "PUBLIC_TO_EVERYONE"}]})
 n = len(sent)
-code, out = cli("send", "--confirm")  # no flag of its own: refused before the first call
+for argv in (SEND[:3], (*SEND[:4], "5678"), (*SEND[:4], ""), (*SEND[:4], "123")):  # the yes was for another clip, or no clip named
+    code, out = cli(*argv)
+    assert code == 1 and "отказ" in out and "подготовлен ролик 1234" in out and "закройте его СЕЙЧАС" in out and len(sent) == n, out
+newer = json.loads(prepared_state)  # `prepare` ran once more after the yes: everything in the state agrees, only the clip is new
+newer["prepared"].update(counter=5678, file="bars_5678.mp4")
+(run.OUT / "bars_5678.mp4").write_bytes(b"not a video")
+newer["prepared"]["bodyHash"] = run.body_hash(run.reference(newer["prepared"], newer["accountId"]))
+run.write_json(state_file, newer)
+code, out = cli(*SEND)
+assert code == 1 and "подготовлен ролик 5678" in out and len(sent) == n, out
+state_file.write_text(prepared_state, encoding="utf-8")
+for argv in (("send",), SEND):  # what will be published is in the list, with --confirm or without
+    replies[("GET", "/accounts/acc_112233/publishing-limits")] = (200, None)
+    out = cli(*argv)[1]
+    assert "«Проверка видео 1234»" in out and "bars_1234.mp4" in out and DIRECT["reason"] in out, out
+real_record, n = run.record, len(sent)
+run.record = lambda name, data: (_ for _ in ()).throw(OSError("disk"))
+code, out = cli(*SEND)
+assert code == 1 and "остановка: OSError" in out and len(sent) == n + 1, out  # before the POST a failed write still stops
+run.record = real_record
+n = len(sent)
+code, out = cli("send", "--confirm", "--clip", "1234")  # no flag of its own: refused before the first call
 assert code == 1 and "нет флага" in out and "закройте его СЕЙЧАС" in out and len(sent) == n, out
 for bad in ({**LIMITS[1], "canPostMore": False}, {**LIMITS[1], "canPostMore": None}, {**LIMITS[1], "privacyLevels": None},
             {**LIMITS[1], "privacyLevels": [{"value": "SELF_ONLY"}]}, None):
@@ -362,6 +384,87 @@ code, out, rest, slept = attempt((202, answer("scheduled")[1]))
 assert code == 1 and ACT in out and rest == [], out
 run.SLEEP = sleep
 
+# ── the id of the record and the outcome survive a failed write or print ─────
+CREATED = (202, answer("scheduled")[1])
+
+
+def saved_id():
+    return json.loads(state_file.read_text(encoding="utf-8")).get("post", {}).get("id")
+
+
+def failing_record(error, seen):
+    def record(name, data):
+        if name == "post_create":
+            seen.append(saved_id())  # what is in the state at the moment of the failure
+            raise error
+        real_record(name, data)
+    return record
+
+
+for error, create, code_expected, reads in ((OSError("disk"), CREATED, 0, 1), (KeyboardInterrupt(), CREATED, 1, 0),
+                                            (OSError("disk"), (503, CREATED[1]), 1, 0)):
+    seen = []
+    run.record = failing_record(error, seen)
+    code, out, rest, slept = attempt(create, DONE)
+    assert code == code_expected and len(rest) == reads and seen == [saved_id()] == ["post_334455"], (out, seen)
+    assert isinstance(error, KeyboardInterrupt) or "ответ не записался на диск (OSError)" in out, out
+run.record = failing_record(OSError("disk"), [])
+code, out, rest, slept = attempt(TimeoutError("t"))
+assert code == 1 and "исход не записался" in out and "ответа нет (TimeoutError)" in out and ACT in out, out
+run.record = real_record
+real_save, failures = run.save_state, [PermissionError("busy")]
+
+
+def save_once_failing(st):
+    if "post" in st and failures:
+        raise failures.pop()
+    real_save(st)
+
+
+run.save_state = save_once_failing
+code, out, rest, slept = attempt(CREATED, DONE)
+assert code == 0 and "идентификатор записи не записался" in out and saved_id() == "post_334455", out
+failures.append(PermissionError("busy"))
+code, out, rest, slept = attempt((202, answer("scheduled", deferral=WAIT)[1]))  # the second write does not wait for a read
+assert code == 1 and rest == [] and saved_id() == "post_334455", out
+run.save_state = real_save
+
+
+class Closed(io.StringIO):
+    """An output that closes when a line with `at` comes."""
+    def __init__(self, at, error):
+        super().__init__()
+        self.at, self.error, self.closed_now = at, error, False
+
+    def write(self, s):
+        self.closed_now = self.closed_now or self.at in s
+        if self.closed_now:
+            raise self.error
+        return super().write(s)
+
+
+def closed_output(at, error, create, *reads, err=None) -> tuple[int, str, list]:
+    run.mark_path().unlink(missing_ok=True)
+    state_file.write_text(prepared_state, encoding="utf-8")
+    replies[("POST", "/posts")], replies[("GET", "/posts/post_334455")] = create, list(reads)
+    n, err = len(sent), err or io.StringIO()
+    with contextlib.redirect_stdout(Closed(at, error)), contextlib.redirect_stderr(err):
+        code = run.main(list(SEND))
+    return code, err.getvalue(), way(n)[2:]
+
+
+for error in (BrokenPipeError("closed"), ValueError("I/O operation on closed file")):
+    code, err, rest = closed_output("post_create", error, CREATED, DONE)
+    assert code == 0 and saved_id() == "post_334455" and "вернул published" in err and len(rest) == 2, err
+    assert "post_334455" not in err and URL not in err
+    code, err, rest = closed_output("post_create", error, CREATED, answer("failed"))
+    assert code == 1 and "не удалась" in err and ACT in err and saved_id() == "post_334455", err
+    code, err, rest = closed_output("ПРЕДЕЛ", error, CREATED)  # the limit was not seen: no POST
+    assert code == 1 and rest == [] and not run.mark_path().exists() and "закройте его СЕЙЧАС" in err, err
+code, err, rest = closed_output("post_create", OSError("o"), CREATED, DONE, err=Closed("", OSError("e")))
+assert code == 0 and saved_id() == "post_334455" and len(rest) == 2  # both outputs closed: the work goes on
+attempt(CREATED, DONE)  # leaves the mark for the tests below
+
 # ── 17.10 ────────────────────────────────────────────────────────────────────
 OFF = ("DELETE", "/accounts/acc_112233?purge=true")
 DEL, HIDE = ("DELETE", "/posts/post_334455"), ("POST", "/posts/post_334455/hide")
@@ -401,6 +504,31 @@ revoke({**base, "post": post}, [DEL, OFF], 1)  # the disconnect failed: the stat
 assert "post" not in json.loads(state_file.read_text(encoding="utf-8"))
 replies[("DELETE", "/accounts/acc_112233")] = (202, {"status": "queued"})
 revoke(json.loads(state_file.read_text(encoding="utf-8")), [OFF])
+
+# the account name is not in labels.json: the revocation works, the texts of the service are not shown or stored
+real_labels, c16.labels = c16.labels, lambda: {}
+WORDS = "text naming somebody"
+replies[DEL] = (400, {"error": {"code": "x", "message": WORDS}})
+replies[HIDE] = (200, {"hidden": WORDS})
+replies[("DELETE", "/accounts/acc_112233")] = (202, {"status": WORDS})
+out = revoke({**base, "post": post}, [DEL, HIDE, OFF])
+assert "ВНИМАНИЕ" in out and "labels.json" in out and WORDS not in out + on_disk(), out
+replies[("DELETE", "/accounts/acc_112233")] = (503, {"message": WORDS})
+out = revoke(base, [OFF], 1)
+assert "ответ 503" in out and WORDS not in out + on_disk(), out
+run.write_json(state_file, base)
+code, out = cli("send")  # only the list: works, the saved text of the service is not shown
+assert code == 0 and "«Проверка видео 1234»" in out and DIRECT["reason"] not in out, out
+mark = run.mark_path().read_text(encoding="utf-8")
+run.mark_path().unlink()
+for cmd in ("connect", "check", "prepare", "send"):  # the others still refuse
+    n = len(sent)
+    code, out = cli(cmd, "--confirm", *SEND[2:] * (cmd == "send"))
+    assert code == 1 and "labels.json" in out and len(sent) == n, out
+run.mark_path().write_text(mark, encoding="utf-8")
+c16.labels = real_labels
+replies[("DELETE", "/accounts/acc_112233")] = (202, {"status": WORDS})
+assert WORDS in revoke(base, [OFF])  # with the name read the texts are shown again
 
 # ── nothing is sent after the revoke, with the mark or without it ────────────
 for cmd in ("connect", "check", "prepare", "send"):

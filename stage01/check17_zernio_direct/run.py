@@ -7,14 +7,16 @@ The key, links, ids and the account name never reach the output.
   python run.py connect [--confirm]   step 17.4: find the trial profile, login link in a private window
   python run.py check   [--confirm]   step 17.5: the connected account is the expected one, no extra permissions
   python run.py prepare [--confirm]   step 17.6: a new video, upload, check of the body without creating a post
-  python run.py send    [--confirm --publish-to-everyone]
-                                      step 17.8: limits, the check again, ONE public post, up to five reads. Runs for
+  python run.py send    [--confirm --publish-to-everyone --clip NNNN]
+                                      step 17.8 (NNNN: the clip the user said yes to, printed by `prepare`):
+                                      limits, the check again, ONE public post, up to five reads. Runs for
                                       up to 10 minutes: its output must be watched live, it says when to close the account
   python run.py revoke  [--confirm]   step 17.10: delete or hide the post record, disconnect with purge
 
 Tests, no network: python stage01/check17_zernio_direct/test_check17.py
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -28,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check16_zernio import run as c16  # noqa: E402
-from check16_zernio.run import API, API_V1, ID, PUBLIC, V1_CONNECT, Stop, field, need_id, say  # noqa: E402
+from check16_zernio.run import API, API_V1, ID, PUBLIC, V1_CONNECT, Stop, field, need_id  # noqa: E402
 from common.paths import DATA  # noqa: E402
 from common.swipe import write_json  # noqa: E402
 
@@ -40,6 +42,7 @@ ALLOWED = [("GET", "/profiles"), ("GET", "/accounts"), ("GET", f"/accounts/{ID}/
 READS = (30, 60, 180, 300, 600)  # seconds after the POST
 LIMIT = 15 * 60  # condition 3: the account is closed by then whatever happened
 PUBLISH = False  # set by `send --publish-to-everyone` only
+NAME_KNOWN = True  # False: the account name was not read, so it cannot be hidden in the texts of the service
 
 TRANSPORT = c16._http  # replaced in the tests
 SLEEP = time.sleep
@@ -54,6 +57,20 @@ SENT = ("ЧТО ДЕЛАТЬ СЕЙЧАС (условие 8): 1) закройт�
 
 class Refused(Stop):
     """The service answered 4xx: it did not do what was asked."""
+
+
+def tell(*parts) -> None:
+    """A line that must not break anything: a closed output goes to stderr, and if that is closed too, is dropped."""
+    try:
+        c16.say(*parts)
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError):
+            print(c16.scrub(" ".join(str(p) for p in parts)), file=sys.stderr)
+
+
+def say(*parts) -> None:
+    """Before the POST a failed print stops (the limit must be seen); after it nothing may hide the outcome."""
+    (tell if mark_path().exists() else c16.say)(*parts)
 
 
 # ── own state and the mark "the exception is used" ───────────────────────────
@@ -153,8 +170,12 @@ def check_call(method: str, path: str, body, headers: dict, query: str = "", bas
 
 # ── answers ──────────────────────────────────────────────────────────────────
 
+def cleaned(ans):
+    return c16.clean(ans) if NAME_KNOWN else "<скрыто: имя аккаунта не прочиталось>"
+
+
 def shown(ans) -> str:
-    return json.dumps(c16.clean(ans), ensure_ascii=False)
+    return json.dumps(cleaned(ans), ensure_ascii=False)
 
 
 def validation_refusals(ans) -> list[str]:
@@ -229,13 +250,24 @@ def call(name: str, method: str, path: str, body=None, headers: dict | None = No
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if (method, path) == ("POST", "/posts"):
+    posting = (method, path) == ("POST", "/posts")
+    if posting:
         use_exception()  # here, so that no way to the POST goes round the mark
+
+    def attempt(what: str, write, *args) -> None:
+        """After the POST a failed write is reported: it must not hide the outcome."""
+        try:
+            write(*args)
+        except Exception as e:
+            if not posting:
+                raise
+            say(f"  {name}: {what} не записался на диск ({type(e).__name__}), работа продолжается")
+
     started = time.monotonic()
     try:
         status, resp_headers, raw = TRANSPORT(method, base + path + query, headers, data)
     except Exception as e:  # the text of a network error can hold the address: only its kind is shown
-        record(name, {"call": name, "error": type(e).__name__})
+        attempt("исход", record, name, {"call": name, "error": type(e).__name__})
         raise Stop(f"{name}: ответа нет ({type(e).__name__}). Вызов не повторяется.") from None
     ms = round((time.monotonic() - started) * 1000)
     try:
@@ -243,8 +275,11 @@ def call(name: str, method: str, path: str, body=None, headers: dict | None = No
     except ValueError:
         ans = None
     c16.remember(ans)
+    if posting and isinstance(field(ans, "id"), str) and ans["id"]:  # first of all: `revoke` deletes the record by it
+        attempt("идентификатор записи", lambda: save_state(
+            {**load_state(), "post": {"id": ans["id"], "status": field(ans, "status")}}))
     limits = {k.lower(): v for k, v in resp_headers.items() if k.lower() in c16.LIMIT_HEADERS}
-    record(name, {"call": name, "status": status, "ms": ms, "limits": limits, "answer": c16.clean(ans)})
+    attempt("ответ", record, name, {"call": name, "status": status, "ms": ms, "limits": limits, "answer": cleaned(ans)})
     say(f"  {name}: {status}, {ms} мс")
     if not 200 <= status < 300:
         raise (Refused if 400 <= status < 500 else Stop)(f"{name}: ответ {status}, вызов не повторяется: {shown(ans)}")
@@ -362,21 +397,27 @@ def cmd_prepare(a) -> None:
     st["prepared"]["direct"] = validate(body)
     st["prepared"]["valid"] = True
     save_state(st)
-    say(f"Готово. Посмотрите ролик: {video}\nОписание: «{body['content']}». Уровень: «для всех». Комментарии, дуэты и "
-        "сшивки выключены. reason: «{st['prepared']['direct']['reason']}». Дальше — шаг 17.7: профиль глазами постороннего и третье «да».")
+    say(f"Готово. Номер ролика: {counter} (в команде send — --clip {counter}). Посмотрите ролик: {video}\nОписание: «{body['content']}». Уровень: «для всех». Комментарии, дуэты и "
+        f"сшивки выключены. reason: «{st['prepared']['direct']['reason']}». Дальше — шаг 17.7: профиль глазами постороннего и третье «да».")
 
 
 def cmd_send(a) -> None:
+    st = load_state()
+    p = st.get("prepared")
+    clip = (f"описание «{reference(p, '')['content']}», файл {p['file']}, reason из шага 17.6: "
+            f"{shown(field(p, 'direct', 'reason'))}") if p else "ролика нет: шаг 17.6 не сделан"
     if not c16.planned(a, "Шаг 17.8. Публикует ТОЛЬКО вызов 3: ролик сразу увидят все:", [
             "GET /v2/accounts/{id}/publishing-limits — предлагает ли сервис уровень «для всех»",
             "POST /v2/posts/validations — проверка того же тела для открытого аккаунта",
-            "POST /v2/posts — ОДИН раз: draft false, privacyLevel PUBLIC_TO_EVERYONE («для всех»), publishNow true, "
+            f"POST /v2/posts — ОДИН раз: {clip}; draft false, privacyLevel PUBLIC_TO_EVERYONE («для всех»), publishNow true, "
             "contentPreviewConfirmed и expressConsentGiven true (отметки согласия от имени пользователя)",
             "GET /v2/posts/{id} — до пяти чтений: через 30 секунд, 1, 3, 5 и 10 минут"]):
         return
-    st = load_state()
-    if not st.get("prepared") or not st.get("accountId"):
+    if not p or not st.get("accountId"):
         raise Stop("нет сверенного аккаунта или подготовки (шаги 17.5 и 17.6)")
+    if a.clip != str(p["counter"]):  # the third yes is for one clip, not for whatever was prepared last
+        raise Stop(f"--clip {a.clip or 'не задан'}, а подготовлен ролик {p['counter']}: «да» дано не на него — отказ, "
+                   "в сеть ничего не ушло")
     body, headers = reference(st["prepared"], st["accountId"]), {"Idempotency-Key": str(uuid.uuid4())}
     check_call("POST", "/posts", body, headers)  # every refusal before the first call, and again at the POST itself
     _, lim = call("publishing_limits", "GET", f"/accounts/{st['accountId']}/publishing-limits", query="?mediaType=video")
@@ -395,6 +436,7 @@ def cmd_send(a) -> None:
         "Ролик появился — проверьте его (шаг 17.9), СРАЗУ удалите, в том числе из «Недавно удалённых», и закройте "
         "аккаунт. Чтений скрипта и адреса не ждите.")
     _, ans = call("post_create", "POST", "/posts", body, headers)
+    # saved in call() already; once more, in case that write failed
     st["post"] = {"id": need_id(ans, "запись поста"), "status": field(ans, "status")}
     save_state(st)
     done = progress(ans, sent_at)
@@ -421,11 +463,11 @@ def drop_record(post: dict) -> None:
     if post.get("status") != "published":
         try:
             _, ans = call("post_delete", "DELETE", f"/posts/{post['id']}")
-            return say("запись удалена:", field(ans, "deleted"))
+            return say("запись удалена:", shown(field(ans, "deleted")))
         except Refused as e:
             say(e)
     _, ans = call("post_hide", "POST", f"/posts/{post['id']}/hide")
-    say("запись скрыта:", field(ans, "hidden"))
+    say("запись скрыта:", shown(field(ans, "hidden")))
 
 
 def cmd_revoke(a) -> None:
@@ -450,7 +492,7 @@ def cmd_revoke(a) -> None:
         say("У профиля пробы подключённых аккаунтов нет: отключать нечего.")
     for account_id in ids:
         status, ans = call("account_disconnect", "DELETE", f"/accounts/{account_id}", query="?purge=true")
-        say(f"отключение: ответ {status}, задание «{field(ans, 'status')}»")
+        say(f"отключение: ответ {status}, задание {shown(field(ans, 'status'))}")
     state_path().unlink(missing_ok=True)
     say("Файл состояния удалён. Пользователь: сразу посмотрите список приложений TikTok (остался сервис — уберите руками и "
         "скажите сессии), отзовите ключ в кабинете, удалите zernio.json, через 10 минут посмотрите профиль.")
@@ -464,22 +506,31 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=list(COMMANDS))
     ap.add_argument("--confirm", action="store_true", help="make the listed calls (after the user's yes)")
     ap.add_argument("--publish-to-everyone", action="store_true", help="send: the third yes, one post visible to everyone")
+    ap.add_argument("--clip", metavar="NNNN", help="send: the number of the clip the third yes was given for")
     a = ap.parse_args(argv)
-    global PUBLISH
+    global PUBLISH, NAME_KNOWN
+    NAME_KNOWN = True
     PUBLISH = a.publish_to_everyone and a.cmd == "send"
     if hasattr(sys.stdout, "reconfigure"):  # line by line: "close the account" must not wait in a buffer for 10 minutes
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     try:
+        if a.confirm or a.cmd == "send":  # the list of `send` shows a text of the service too
+            try:
+                c16.hide_account_name()
+            except Stop as e:
+                if a.confirm and a.cmd != "revoke":
+                    raise
+                NAME_KNOWN = False  # the revocation does not need the name, only its hiding
+                tell(f"ВНИМАНИЕ: {e}. Тексты ответов сервиса поэтому не показываются.")
         if a.confirm:
-            c16.hide_account_name()
             if a.cmd != "revoke" and mark_path().exists():
                 raise Stop("исключение уже использовано: новая попытка — только по новому решению пользователя; "
                            "разрешён только отзыв (revoke)")
         COMMANDS[a.cmd](a)
     except BaseException as e:  # Ctrl+C too; no traceback: it could show an address or the key
-        say(str(e) if isinstance(e, Stop) else f"остановка: {type(e).__name__}: {e}")
+        tell(str(e) if isinstance(e, Stop) else f"остановка: {type(e).__name__}: {e}")
         if a.cmd == "send" and a.confirm:
-            say(SENT if mark_path().exists() else NOT_SENT)
+            tell(SENT if mark_path().exists() else NOT_SENT)
         return 1
     return 0
 
