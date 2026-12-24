@@ -439,8 +439,8 @@ def fresh(pieces: list[list[dict]], old: list[dict]) -> list[list[dict]]:
 def build(a) -> None:
     old = json.loads(SHEET.read_text(encoding="utf-8"))
     use_dir(a.dir)
-    if SHEET.exists():
-        sys.exit(f"{SHEET} is there: a new sheet would not match its answers")
+    if SHEET.exists() or RATINGS.exists():
+        sys.exit(f"{SHEET.parent} has a sheet or answers: a new sheet would not match them")
     ws, ways = runs(a.rec)
     # shortcut: a run in pieces has voices of its own in every piece; for a sheet of one - an excerpt by its piece
     if len(ways[a.run]) != 1:
@@ -618,8 +618,33 @@ def selftest(_a) -> None:
     selftest_pieces()
     selftest_shown()
     selftest_verdict()
+    selftest_dir()
     selftest_page()
     print("selftest ok")
+
+
+def selftest_dir() -> None:
+    """Another folder means another sheet and other answers; a sheet or answers already there are never replaced."""
+    global OUT, SHEET, RATINGS
+    real = OUT, SHEET, RATINGS
+    with tempfile.TemporaryDirectory() as tmp:
+        OUT = Path(tmp)
+        first = OUT / "sheet.json"
+        swipe.write_json(first, [])
+        for name in ("sheet.json", "ratings.json"):
+            SHEET, RATINGS = first, OUT / "ratings.json"
+            folder = OUT / f"has_{name}"
+            folder.mkdir()
+            (folder / name).write_text("[]", encoding="utf-8")
+            try:
+                build(argparse.Namespace(rec="-", run="-", dir=folder.name))
+                raise AssertionError("must be refused")
+            except SystemExit:
+                assert [x.name for x in folder.iterdir()] == [name] and first.read_text(encoding="utf-8") == "[]"
+            assert (SHEET, RATINGS) == (folder / "sheet.json", folder / "ratings.json")
+        use_dir(None)
+        assert SHEET.parent == folder  # no name: nothing is switched
+    OUT, SHEET, RATINGS = real
 
 
 def selftest_page() -> None:
