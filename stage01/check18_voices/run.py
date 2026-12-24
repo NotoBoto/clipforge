@@ -302,6 +302,8 @@ def selftest_verdict() -> None:
     assert kept(no([12, 13], "merged")) == [True, True, False] and say(no([12, 13], "merged"))[1] == "not passed"
     assert [r[1:3] for r in say(no([0, 1, 2, 3, 12], "unclear", "extra", "merged"))[0]] == [(8, 8), (0, 8), (0, 7)]
     assert kept(no([0], "unclear"), no([1, 2], "extra")) == [True, False, True]  # 2 of 11 is over 1/6
+    assert kept(no([13], "unclear"), no([12], "merged")) == [True, True, False]  # so is 1 of 7 over 1/8
+    assert kept(no([0], "unclear"), no([1, 2, 3], "border")) == [False, True, True]  # and 8 of 11 under 75 %
     assert say(no(range(6), "unclear"))[0] == [] and verdict(sheet, {"v0": {"ok": True}})[1].startswith("no conclusion: 19")
 
 
