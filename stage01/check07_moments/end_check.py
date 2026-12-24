@@ -105,6 +105,16 @@ def pinned(name: str, want: str):
     return load(OUT / name)
 
 
+def apart(c: dict, rated: list[dict]) -> bool:
+    return not any(x["rec"] == c["rec"] and x["s"] < c["e"] and c["s"] < x["e"] for x in rated)
+
+
+def unanswered(items: list[dict], marks: dict) -> list[str]:
+    """The recording and the place in it, as on the page, of every clip without an answer about its borders."""
+    of = lambda c: [x["id"] for x in items if x["rec"] == c["rec"]]  # noqa: E731
+    return [f"{c['rec']}, {of(c).index(c['id']) + 1}" for c in items if not marks.get(c["id"], {}).get("bounds")]
+
+
 def new_clips() -> list[dict]:
     """Clips of the saved runs that share no second with a clip rated before, with what the sheet needs."""
     rated = [c for d in RATED for m in [load(d / "ratings.json")] for c in load(d / "sheet.json") if "ok" in m.get(c["id"], {})]
@@ -113,7 +123,7 @@ def new_clips() -> list[dict]:
         got = load(DATA7 / d / rec / "B2d__qwen3.5-9b.json")
         out += [{"rec": rec, "s": c["s"], "e": c["e"], "sources": [{"run": got["run"]["run"], "model": got["run"]["model"],
                  **{k: c[k] for k in ("score", "caption", "reason")}}]}
-                for c in got["clips"] if not any(x["rec"] == rec and x["s"] < c["e"] and c["s"] < x["e"] for x in rated)]
+                for c in got["clips"] if apart({**c, "rec": rec}, rated)]
     return out
 
 
@@ -134,6 +144,8 @@ def freeze(_a) -> None:
 
 
 def score(_a) -> None:
+    if (OUT / "scores.json").exists():
+        raise SystemExit("scored before")
     rule, clips, sums = pinned("frozen.json", FROZEN), new_clips(), ce.sheet_sums()
     es.OUT, es.JOURNAL = OUT, OUT / "signals.jsonl"
     qs = {ce.name(c, c["e"]): (c["rec"], c["e"]) for c in clips}
@@ -150,10 +162,12 @@ def score(_a) -> None:
 
 
 def sheet(_a) -> None:
-    pinned("scores.json", SCORES)  # the rule has spoken before the user can
+    scored = pinned("scores.json", SCORES)  # the rule has spoken before the user can
     if (OUT / "sheet.json").exists():
         raise SystemExit("the sheet is there")
     rules, clips = sh.swear_rules(), new_clips()
+    if [[c[k] for k in ("rec", "s", "e")] for c in clips] != [[c[k] for k in ("rec", "s", "e")] for c in scored]:
+        raise SystemExit("the clips are not those that were scored")
     sh.OUT = OUT
     items = []
     for rec in RUNS:
@@ -167,7 +181,7 @@ def sheet(_a) -> None:
         got = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(clip)],
                              capture_output=True, text=True, check=True).stdout
         long = {x["codec_type"]: float(x["duration"]) for x in json.loads(got)["streams"]}
-        if long.keys() != {"video", "audio"} or any(abs(v - (c["e"] - c["s"])) > 0.3 for v in long.values()):
+        if any(abs(long.get(k, 0) - (c["e"] - c["s"])) > 0.3 for k in ("video", "audio")):  # the rest is chapters
             raise SystemExit(f"a clip is not whole: {clip.name}")
     dropped = sh.drop_swearing(items, rules)
     sh.swipe.write_json(OUT / "sheet.json", items)
@@ -179,12 +193,12 @@ def count(_a) -> None:
     items = load(OUT / "sheet.json")
     marks = load(OUT / "ratings.json") if (OUT / "ratings.json").exists() else {}
     bounds = {(c["rec"], c["s"], c["e"]): marks.get(c["id"], {}).get("bounds") for c in items}
-    open_ = [i for i, c in enumerate(items) if not bounds[c["rec"], c["s"], c["e"]]]
-    if open_:
-        places = [f"{items[i]['rec']}, {[c['id'] for c in items if c['rec'] == items[i]['rec']].index(items[i]['id']) + 1}" for i in open_]
-        raise SystemExit(f"no answer about the borders of {len(open_)} clips of {len(items)}, nothing is counted yet: {places}")
+    if left := unanswered(items, marks):
+        raise SystemExit(f"no answer about the borders of {len(left)} clips of {len(items)}, nothing is counted yet: {left}")
     rows = [{**x, "group": ce.group([bounds[x["rec"], x["s"], x["e"]]])} for x in rows]
-    result = {**verdict(rows, rule), "beside": beside(rows, rule)}
+    result = verdict(rows, rule)
+    if result["answer"] != "too few":
+        result["beside"] = beside(rows, rule)
     sh.swipe.write_json(OUT / "result.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
@@ -224,6 +238,11 @@ def selftest(_a) -> None:
     assert verdict(kinds(8, 0, 10, 17), lim, 200)["answer"] == "not passed"  # most of the right ones are lost
     assert verdict(kinds(7, 1, 22, 5, 0), lim, 200)["auc"] == verdict(kinds(7, 1, 22, 5, 9), lim, 200)["auc"]
     assert beside(kinds(7, 1, 22, 5, 3), lim)["recordings"]["К1-З1"]["rejected"] == {"cut": 7, "ok": 5, "late": 3}
+    old = [{"rec": "x", "s": 10, "e": 20}]
+    assert [apart({"rec": rec, "s": s, "e": e}, old) for rec, s, e in (("x", 20, 30), ("x", 19, 30), ("x", 0, 40), ("y", 10, 20))] == [True, False, False, True]
+    items = [{"id": i, "rec": rec} for i, rec in (("a", "x"), ("b", "x"), ("c", "y"))]
+    assert unanswered(items, {"a": {"ok": True, "bounds": ["ok"]}, "b": {"ok": True}}) == ["x, 2", "y, 1"]
+    assert verdict(kinds(0, 0, 30, 0), lim, 200)["answer"] == "too few"
     print("selftest ok")
 
 
