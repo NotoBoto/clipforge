@@ -16,7 +16,7 @@ from common.paths import labels
 
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 API = "https://api.twitch.tv/helix/"
-PAUSE = 0.25  # seconds between requests: 240 a minute at most, the bucket seen is 800
+PAUSE = 0.25  # seconds between requests of one client; several at once share the bucket (800 seen), SPARE and 429 hold it
 SPARE = 20  # points left in the bucket at which we wait for it to refill
 TRIES = 4
 
@@ -51,7 +51,7 @@ class Twitch:
         self.token = self._send(urllib.request.Request(TOKEN_URL, data=body))["access_token"]
 
     def _send(self, req: urllib.request.Request) -> dict:
-        """One request with pauses; 429 waits for the reset, 5xx and network errors are repeated."""
+        """One request with pauses; 429 waits for the reset, 5xx and network errors are repeated (503 once, as the guide says)."""
         for n in range(1, TRIES + 1):
             time.sleep(max(0.0, self.last + PAUSE - time.time()))
             self.requests += 1
@@ -70,6 +70,8 @@ class Twitch:
                 status, text, wait = None, type(e).__name__, 2 ** n
             finally:
                 self.last = time.time()
+            if status == 503 and n > 1:
+                break
             if n < TRIES:
                 time.sleep(min(wait, 120))
         raise ApiError(status, text)

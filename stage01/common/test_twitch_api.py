@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import urllib.error
@@ -27,7 +28,7 @@ SECRET, TOKEN = "fake-" + uuid.uuid4().hex, "fake-" + uuid.uuid4().hex  # made h
 os.environ["CLIPFORGE_SECRETS"] = tempfile.mkdtemp()  # the real key is out of reach
 (Path(os.environ["CLIPFORGE_SECRETS"]) / "twitch.json").write_text(json.dumps({"client_id": "app", "client_secret": SECRET}))
 
-now, sleeps, script, asked = [1_800_000_000.0], [], [], []
+now, sleeps, script, asked, refuse = [1_800_000_000.0], [], [], [], []
 
 
 def sleep(s):
@@ -38,11 +39,13 @@ def sleep(s):
 def urlopen(req, timeout):
     asked.append(req.full_url)
     if req.full_url == t.TOKEN_URL:
+        if refuse:
+            raise urllib.error.HTTPError(req.full_url, refuse[0], "", {}, io.BytesIO(b'{"message": "invalid client secret"}'))
         body, headers = {"access_token": TOKEN}, {}
     else:
         status, body, headers = script.pop(0)
         if status is None:
-            raise urllib.error.URLError("down")
+            raise body or urllib.error.URLError("down")
         if status != 200:
             raise urllib.error.HTTPError(req.full_url, status, "", headers, io.BytesIO(json.dumps(body).encode()))
     r = io.BytesIO(json.dumps(body).encode())
@@ -63,6 +66,43 @@ sleeps.clear()
 script[:] = [(429, {}, {"Ratelimit-Reset": str(now[0] + 40)}), (None, {}, {}), (200, {"data": []}, {})]
 api.get("streams")
 assert any(38 <= s <= 41 for s in sleeps) and not script
+
+
+
+def fails(answers: list, status):
+    """The answers come in this order, the request must end in an error, and all of them must be used."""
+    script[:] = answers
+    try:
+        api.get("streams")
+    except t.ApiError as e:
+        assert e.status == status and not script and SECRET not in str(e) and TOKEN not in str(e), e
+        return str(e)
+    raise AssertionError("must fail")
+
+
+OK = (200, {"data": []}, {})
+# a pause before every request
+sleeps.clear()
+script[:] = [OK, OK]
+api.get("streams"), api.get("streams")
+assert len([s for s in sleeps if s >= 0.2]) >= 2  # a number, not PAUSE: PAUSE = 0 must fail
+# 5xx is repeated with a growing pause; 503 once only
+sleeps.clear()
+script[:] = [(500, {}, {}), (502, {}, {}), OK]
+api.get("streams")
+assert not script and 2 in sleeps and 4 in sleeps
+script[:] = [(503, {}, {}), OK]
+api.get("streams")
+assert not script
+fails([(503, {}, {})] * 2, 503)
+fails([(500, {}, {})] * t.TRIES, 500)
+# the text of an exception may hold the token ("Invalid header value ..."): only its type gets out
+assert "ValueError" in fails([(None, ValueError("Invalid header value " + TOKEN), {})] * t.TRIES, None)
+# a refused key: an error at once, without the key in it
+for status in (400, 403):
+    refuse[:], api.token = [status], ""
+    fails([], status)
+refuse.clear()
 # a page instead of JSON is an error of the API, not a crash
 script[:] = [(200, "x", {})] * t.TRIES
 real_loads, t.json = t.json.loads, type("J", (), {"loads": staticmethod(lambda b: real_loads(b if b != b'"x"' else b"<html>"))})
@@ -167,6 +207,78 @@ with contextlib.redirect_stdout(io.StringIO()) as out:
     c2.show(state)
 assert "GONE" in out.getvalue() and "s1" not in out.getvalue()
 
+# clips that appear after the short window are found by a wide look, with a recording or without
+y = {"started": T0, "video": None, "clips": {}}
+f.clips = [clip]
+c2.look_clips(y, f, "7", T0 + 90 + 7200, float("inf"), False)
+assert not y["clips"]
+c2.look_clips(y, f, "7", T0 + 90 + 7200, float("inf"), True)
+assert set(y["clips"]) == {"c1"}
+
+# watch() itself, on a state file of its own
+c2.OUT = Path(tempfile.mkdtemp())
+c2.STATE, c2.time = c2.OUT / "state.json", t.time
+c2.ONE_COPY = 0  # any free port: the real watcher may be running
+
+
+class Api(Fake):
+    requests, lowest, limit, status = 3, 700, 800, None
+
+    def get(self, path, **p):
+        if self.status:
+            raise t.ApiError(self.status, "no")
+        return super().get(path, **p)
+
+
+def run_watch(hours) -> str:
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        c2.watch(hours)
+    return out.getvalue()
+
+
+g = Api()
+g.live, g.videos, g.clips = [stream], [video], [clip]
+c2.Twitch, c2.channels = lambda: g, lambda api: {"7": "К2"}
+now[0] = T0 + 100
+run_watch(0.05)
+one = json.loads(c2.STATE.read_text(encoding="utf-8"))
+assert one["polls"] == 3 and one["streams"]["s1"]["first_live"] == T0 + 100
+# started again an hour later: the file is read, the old stream goes on, the pause is a gap
+now[0] += 3600
+run_watch(0.05)
+two = json.loads(c2.STATE.read_text(encoding="utf-8"))
+assert two["polls"] == 6 and two["streams"]["s1"]["first_live"] == T0 + 100 and two["gaps"] == [[one["last"], one["last"] + 3660]]
+# a failed write is told, the watch goes on, and the next write has it all
+real_write, left = c2.write_json, [1]
+def write(path, data):
+    if left:
+        left.pop()
+        raise PermissionError
+    real_write(path, data)
+c2.write_json = write
+assert "state not written: PermissionError" in run_watch(0.05)
+assert json.loads(c2.STATE.read_text(encoding="utf-8"))["polls"] == 9
+# the network is down: errors are counted and the watch goes on; a refused key ends it at once
+g.status = 500
+run_watch(0.05)
+assert json.loads(c2.STATE.read_text(encoding="utf-8"))["errors"] == 3
+for g.status in (400, 401, 403):
+    before = now[0]
+    try:
+        run_watch(1)
+        raise AssertionError("must stop")
+    except SystemExit as e:
+        assert e.code == 1 and now[0] == before
+# the second copy does not start
+with contextlib.closing(socket.socket()) as busy:
+    busy.bind(("127.0.0.1", 0))
+    c2.ONE_COPY = busy.getsockname()[1]
+    try:
+        c2.watch(0.01)
+        raise AssertionError("must stop")
+    except SystemExit as e:
+        assert e.code == "already watching"
+
 # check 4: where a clip belongs
 v = {"id": "v", "created": T0, "length": 1000}
 c = {"length": 30.0, "views": 1}
@@ -180,10 +292,10 @@ assert c4.lag(v, s["placed"]["v"][0]) == 10
 assert [len(g) for g in c4.groups([{"created": T0}, {"created": T0 + 60}, {"created": T0 + 90000}])] == [2, 1]
 # a pass sees only a part of the clips: the next one adds to the file and loses nothing
 class Part:
-    clips = ["1", "2"]
+    clips, video = ["1", "2"], "v"
 
     def every(self, path, **p):
-        return [] if path == "videos" else [{"id": i, "video_id": "v", "vod_offset": 1, "duration": 30.0,
+        return [] if path == "videos" else [{"id": i, "video_id": self.video, "vod_offset": 1 if self.video else None, "duration": 30.0,
                                              "created_at": t.rfc(T0), "view_count": 1} for i in self.clips]
 
     def get(self, path, **p):
@@ -193,8 +305,14 @@ class Part:
 c4.OUT, c4.own_api = Path(tempfile.mkdtemp()), Part
 with contextlib.redirect_stdout(io.StringIO()):
     c4.get(Part(), "7", "К2", 720)
-    Part.clips = ["2", "3"]
+    Part.clips, Part.video = ["2", "3"], ""  # and the recording has gone meanwhile
     c4.get(Part(), "7", "К2", 720)
 assert [x["id"] for x in json.loads((c4.OUT / "К2.json").read_text(encoding="utf-8"))["clips"]] == ["1", "2", "3"]
+# the place that was known is not lost with the recording
+assert [(x["video"], x["offset"]) for x in json.loads((c4.OUT / "К2.json").read_text(encoding="utf-8"))["clips"]] == [("v", 1), ("v", 1), ("", None)]
+Part.clips = [str(i) for i in range(c4.CAP)]
+with contextlib.redirect_stdout(io.StringIO()) as out:
+    c4.get(Part(), "7", "К2", 720)
+assert "WARNING: 2 windows" in out.getvalue()
 
 print("twitch api, check 2 and check 4 tests ok")

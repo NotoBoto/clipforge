@@ -23,6 +23,7 @@ from common.twitch_api import Twitch, channels, rfc, seconds, when  # noqa: E402
 OUT = DATA / "check04"
 DAYS = 60  # how far back clips are asked; the oldest recordings in the lists are about that old
 THREADS = 4
+CAP = 900  # the API gives about 1000 results of one question at most, the least viewed clips are lost
 THREAD = threading.local()
 STREAM = 10  # so many clips in a group outside recordings: surely a stream, not late clips of an old one
 EARLY = -90  # seconds: a clip may end up to about a minute after its "created" time (seen on every recording of К1)
@@ -56,15 +57,20 @@ def get(api: Twitch, uid: str, label: str, hours: float) -> None:
         end = now + 60 - n * step
         return own_api().every("clips", broadcaster_id=uid, started_at=rfc(end - step - 60), ended_at=rfc(end))
 
-    got = 0
+    got = full = 0
     with ThreadPoolExecutor(THREADS) as pool:
         for part in pool.map(window, range(int(DAYS * 86400 // step))):
             got += len(part)
-            clips.update((c["id"], {"id": c["id"], "video": c["video_id"], "offset": c["vod_offset"], "length": c["duration"],
-                                    "created": when(c["created_at"]), "views": c["view_count"]}) for c in part)
+            full += len(part) >= CAP
+            for c in part:
+                place = {"video": c["video_id"], "offset": c["vod_offset"]}
+                if not c["video_id"] and c["id"] in clips:  # the recording is gone: the place we know stays
+                    place = {k: clips[c["id"]][k] for k in place}
+                clips[c["id"]] = {"id": c["id"], **place, "length": c["duration"], "created": when(c["created_at"]), "views": c["view_count"]}
     OUT.mkdir(parents=True, exist_ok=True)
     write_json(path, {"at": now, "live": [when(s) for s in live], "videos": videos, "clips": list(clips.values())})
-    print(label, "recordings", len(listed), "clips", before, "->", len(clips), f"(this pass saw {got}) in {time.time() - now:.0f} s")
+    print(label, "recordings", len(listed), "clips", before, "->", len(clips), f"(this pass saw {got}) in {time.time() - now:.0f} s"
+          + (f"; WARNING: {full} windows at the cap of the API, take shorter ones" if full else ""))
 
 
 def sort_out(d: dict) -> dict:

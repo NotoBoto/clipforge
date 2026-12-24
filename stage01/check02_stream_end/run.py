@@ -26,6 +26,7 @@ GAP = 3 * STEP  # a longer pause is a hole in the observation
 HOT = 3600  # after the end of a stream its recording is asked at every poll this long
 WARM = 24 * 3600  # then every tenth poll this long
 CLIP_WINDOW = 1800  # clips created this recently are asked at every poll
+CLIP_BACK = 3 * 3600  # and this recently at every tenth: a clip that appears later still is not timed
 WRONG = (400, 401, 403)  # the key or the request is wrong: repeating will not help
 ONE_COPY = 8702  # a local port held while watching: two copies would spoil the state
 
@@ -81,11 +82,11 @@ def look_video(x: dict, sid: str, api: Twitch, uid: str, now: float) -> None:
 
 def look_clips(x: dict, api: Twitch, uid: str, now: float, after_it: float, wide: bool) -> None:
     """after_it: the start of the next stream of the channel, its clips are not ours.
-    wide: ask from the oldest clip without a place, to see if it has got one; asked by its id
-    a clip never shows its recording and place (seen 24.12.2026)."""
+    wide: look further back for clips that appeared late, and to the oldest clip without a place, to see if
+    it has got one; asked by its id a clip never shows its recording and place (seen 24.12.2026)."""
     start = now - CLIP_WINDOW
-    if wide and x["video"]:
-        start = min([start, *(c["created"] - 60 for c in x["clips"].values() if not c["bound"])])
+    if wide:
+        start = min([now - CLIP_BACK, *(c["created"] - 60 for c in x["clips"].values() if x["video"] and not c["bound"])])
     for c in api.every("clips", broadcaster_id=uid, started_at=rfc(max(x["started"], start)), ended_at=rfc(now + 60)):
         if when(c["created_at"]) >= after_it:
             continue
