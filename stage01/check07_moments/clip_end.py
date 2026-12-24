@@ -652,9 +652,16 @@ def selftest_flow() -> None:
                 assert len(asked) == len(set(asked)), "a question was asked twice"
             res = json.loads((Path(tmp) / "score1.json").read_text(encoding="utf-8"))
             assert res["step 2 with"] == "p1" and res["p2"]["passed"] and (Path(tmp) / "score2.json").exists(), res
+            read = lambda: json.loads((Path(tmp) / "score1.json").read_text(encoding="utf-8"))  # noqa: E731
+            g["old_ends"] = lambda: [{**clips[0], "s": clips[0]["s"] + 10}]  # run A is not finished: the bar is counted
+            prob_score(argparse.Namespace(step=1))
+            assert read()["p1"]["passed"] and "not finished" in read()["p1"]["run A, called cut"], read()
+            journal("p1").unlink()  # the first variant is not finished: the second one is counted, not chosen
+            prob_score(argparse.Namespace(step=1))
+            assert read()["p2"]["passed"] and read()["step 2 with"] is None, read()
             clips[0]["s"] += 10  # another question under a new name: not answered, not taken from the journal
             try:
-                scored("p1", clips)
+                scored("p2", clips)
                 raise AssertionError("an unanswered question must stop the count")
             except SystemExit:
                 pass
