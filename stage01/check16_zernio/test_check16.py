@@ -198,7 +198,8 @@ code, out = cli("connect", "--confirm")  # an answer without an id: nothing is s
 assert code == 1 and "нет идентификатора" in out and len(sent) == 1 and not state_file.exists()
 sent.clear()
 replies[("POST", "/profiles")] = (201, {"id": "prof_778899", "name": "probe", "effectiveContentRetention": "none"})
-replies[("GET", run.API_V1 + "/connect/tiktok")] = (200, {"authUrl": LINK, "state": "st_" + uuid.uuid4().hex})
+STATE = "prof_778899-1798070833670.posting-ct_aa11-sg_1798081633_bb22-af_business"  # the shape of the real one
+replies[("GET", run.API_V1 + "/connect/tiktok")] = (200, {"authUrl": LINK, "state": STATE})
 code, out = cli("connect", "--confirm")
 assert code == 0, out
 assert [(s[0], s[1]) for s in sent] == [("POST", run.API + "/profiles"),
@@ -208,6 +209,7 @@ assert sent[1][3] is None and sent[1][2]["Authorization"] == "Bearer " + KEY and
 assert opened == [[sys.executable, "--inprivate", LINK]]
 assert LINK not in out and "login.invalid" not in out and LINK not in on_disk()  # the link is not printed or stored
 assert "prof_778899" not in out and "prof_778899" not in on_disk()
+assert "ct_aa11" not in on_disk() and "sg_1798081633" not in on_disk() and '"state": "<скрыто>"' in on_disk()  # hidden whole
 run.BROWSERS = []
 n = len(sent)
 code, out = cli("connect", "--confirm")  # no private window: the link is neither opened nor printed
