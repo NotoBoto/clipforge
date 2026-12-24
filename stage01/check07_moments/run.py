@@ -1,5 +1,5 @@
 """Check 7: moments by a local language model in two passes (the OpenShorts scheme,
-docs/CONCEPT.md, section 4). Run A only: transcript text, no chat, no viewer clips.
+docs/CONCEPT.md, section 4). Transcript text; the chat as a signal with --chat (run B); no viewer clips.
 
   python run.py selftest                         windows, reply parsing, borders: no model needed
   python run.py find К1-З3 --model gemma4-12b    both passes on a recording -> data folder
@@ -14,6 +14,8 @@ Input: check 6 transcript, one JSON per line: {"s", "e", "text", "words": [{"s",
 only the words are used, the lines shown to the model are rebuilt from them. --donations names the file of
 the donation probe (check 15, marked/<recording>.jsonl: lines {"s", "e", "text", "speaker"}): the words inside
 its "donation" lines go to the model as lines of their own with a label, and the prompts explain them.
+--chat names the chat file of check 3: where the viewers wrote much more often than usual the model sees
+a line "ЧАТ: ..." of numbers alone; no message and no nickname leaves "chat_bursts".
 Output: check07/<recording>/<run>__<model>.json - windows with scores, clips
 (start, end, score, caption, reason), seconds and tokens per pass.
 """
@@ -26,6 +28,8 @@ import subprocess
 import sys
 import time
 import tempfile
+from collections import Counter
+from statistics import median
 import urllib.error
 import urllib.request
 import zlib
@@ -50,7 +54,7 @@ CONTEXT_AFTER = 120  # and after it: a clip that starts late in the window needs
 SHORTLIST = 24  # windows that go to pass 2
 MIN_LEN, MAX_LEN = 20, 180  # clip length, seconds (decisions of 20.12.2026 and, the lower limit, 23.12.2026)
 TOP = 10  # clips per recording that go to the user (threshold 5.1)
-PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500
+PARALLEL, SLOT_CTX = 4, 6144  # server slots and tokens per slot; pass 2 with the card is about 4500, with the chat up to 5600
 CARD = DATA / "check08" / "channel_К1.md"  # the channel card; only its part above the "---" line goes to a model
 
 PASS1 = """Ты отбираешь моменты из записи стрима для коротких вертикальных клипов.
@@ -108,6 +112,20 @@ DONATION = """
 зритель, его зачитал синтезатор речи. Клип с донатом и реакцией стримера на него годится. Приписывать \
 стримеру слова доната нельзя — ни в подписи, ни в причине."""
 
+CHAT_BIN = 15  # seconds of chat counted together
+CHAT_AROUND = 600  # seconds each side: the usual rate is the median bin among these
+CHAT_TIMES, CHAT_MIN = 2, 10  # a burst: at least so many times the usual rate, and at least so many messages
+CHAT_LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] [^:]*:(.*)")  # [h:mm:ss] nickname: text
+LAUGH = re.compile(r"хах|азаз|\bору\b|\bржу|\b(?:лол|кек|lol|kek|xd)|lul|\){3,}|[😂🤣]", re.I)
+CHAT_LABEL = "ЧАТ: "
+# added to both prompts only with --chat
+CHAT = """
+Строки, которые начинаются с «ЧАТ:», — не речь, и времени у них нет: это отметка, что зрители здесь писали в чат \
+намного чаще обычного. «×3» — втрое чаще, чем обычно в эти минуты; «смех» — доля сообщений со смехом. Всплеск — \
+подсказка, что зрители на что-то отреагировали. Чат отстаёт на несколько секунд, поэтому причину ищи в строках \
+чуть выше отметки. Сам по себе всплеск момент годным не делает: чат оживляют и розыгрыши, и донаты. Суди по \
+тому, что сказано."""
+
 _STR = {"type": "string"}
 SCHEMA1 = {"type": "object", "required": ["score", "reason"],
            "properties": {"score": {"type": "integer"}, "reason": _STR}}
@@ -146,12 +164,30 @@ def windows(segments: list[dict]) -> list[dict]:
     return out
 
 
-def lines(segments: list[dict], s: float, e: float, with_end: bool) -> str:
+def chat_bursts(src) -> list[dict]:
+    """Bins of CHAT_BIN seconds where the chat is much faster than usual around them: start, times, share of laughter."""
+    count, laugh = Counter(), Counter()
+    for x in Path(src).read_text(encoding="utf-8").splitlines():
+        if m := CHAT_LINE.match(x):
+            k = (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])) // CHAT_BIN
+            count[k] += 1
+            laugh[k] += bool(LAUGH.search(m[4]))
+    if not count:
+        sys.exit("no messages in the chat file")
+    last, near, out = max(count), CHAT_AROUND // CHAT_BIN, []
+    for k in sorted(count):
+        usual = max(1, median(count[j] for j in range(max(0, k - near), min(last, k + near) + 1)))
+        if count[k] >= max(CHAT_MIN, CHAT_TIMES * usual):
+            out.append({"s": k * CHAT_BIN, "times": round(count[k] / usual, 1), "laugh": round(100 * laugh[k] / count[k])})
+    return out
+
+
+def lines(segments: list[dict], s: float, e: float, with_end: bool, bursts=()) -> str:
     rows = [{**g, "text": (DONATION_LABEL if g.get("speaker") == "donation" else "") + g["text"].strip()}
             for g in segments if s <= g["s"] < e]
-    if with_end:
-        return "\n".join(f"[{g['s']:.0f}–{g['e']:.0f}] {g['text']}" for g in rows)
-    return "\n".join(f"[{g['s']:.0f}] {g['text']}" for g in rows)
+    out = [(g["s"], f"[{g['s']:.0f}–{g['e']:.0f}] {g['text']}" if with_end else f"[{g['s']:.0f}] {g['text']}") for g in rows]
+    out += [(b["s"], f"{CHAT_LABEL}всплеск ×{b['times']:g}, смех {b['laugh']} %") for b in bursts if s <= b["s"] < e]
+    return "\n".join(text for _, text in sorted(out, key=lambda x: x[0]))
 
 
 def read_words(src: Path, limit: int = 0, marked=None) -> list[dict]:
@@ -175,9 +211,9 @@ def card_top(path) -> str:
     return Path(path).read_text(encoding="utf-8").split("\n---")[0].strip()
 
 
-def prompts(min_len: float, donations: bool) -> tuple[str, str]:
+def prompts(min_len: float, donations: bool, chat: bool = False) -> tuple[str, str]:
     """System prompts of pass 1 and pass 2."""
-    note = DONATION if donations else ""
+    note = (DONATION if donations else "") + (CHAT if chat else "")
     return PASS1 + note, PASS2.format(min_len=f"{min_len:g}") + note
 
 
@@ -375,13 +411,15 @@ def find(a) -> None:
     segs = relines(words)
     marked = sum(g["speaker"] == "donation" for g in segs)
     card = card_top(a.card) if a.card else ""
-    pass1, pass2 = prompts(a.min_len, bool(marked))
+    bursts = chat_bursts(a.chat) if a.chat else []
+    pass1, pass2 = prompts(a.min_len, bool(marked), bool(a.chat))
     wins = windows(segs)
     if a.dry:
-        chars = sum(len(lines(segs, w["s"], w["e"], False)) for w in wins)
+        chars = sum(len(lines(segs, w["s"], w["e"], False, bursts)) for w in wins)
         print(json.dumps({"rec": a.rec, "transcript": src.name, "segments": len(segs), "words": len(words),
                           "audio_s": segs[-1]["e"], "windows": len(wins), "pass1_chars": chars,
-                          "donation_lines": marked}, ensure_ascii=False))
+                          "donation_lines": marked, "chat_bursts": len(bursts),
+                          "windows_with_bursts": sum(any(w["s"] <= b["s"] < w["e"] for b in bursts) for w in wins)}, ensure_ascii=False))
         return
     tag = f"{a.run}__{a.model}" + (f"__first{a.limit}s" if a.limit else "")
     out = OUT / a.rec / f"{tag}.json"
@@ -401,11 +439,11 @@ def find(a) -> None:
             f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
 
     def one(w):
-        return w, *ask(pass1, lines(segs, w["s"], w["e"], False), SCHEMA1, 200)
+        return w, *ask(pass1, lines(segs, w["s"], w["e"], False, bursts), SCHEMA1, 200)
 
     def two(w):
-        return w, *ask(pass2, pass2_user(card, lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER, True)),
-                       SCHEMA2, 900)
+        text = lines(segs, w["s"] - CONTEXT_PAD, w["e"] + CONTEXT_AFTER, True, bursts)
+        return w, *ask(pass2, pass2_user(card, text), SCHEMA2, 900)
 
     gpu_base = gpu_mib()
     server, load_s = start_server(a.model, a.ngl)
@@ -442,7 +480,8 @@ def find(a) -> None:
     audio_s = segs[-1]["e"] if segs else 0
     run = {"rec": a.rec, "run": a.run, "model": a.model, "file": MODELS[a.model], "transcript": src.name,
            "limit_s": a.limit, "ngl": a.ngl, "audio_s": audio_s, "windows": len(wins),
-           "min_len": a.min_len, "card": bool(card), "donation_lines": marked, "context_after_s": CONTEXT_AFTER,
+           "min_len": a.min_len, "card": bool(card), "donation_lines": marked,
+           "chat": bool(a.chat), "chat_bursts": len(bursts), "context_after_s": CONTEXT_AFTER,
            "shortlist": len(p2), "clips": len(clips), "attempts": attempts, "load_s": round(load_s, 1),
            "p1_s": round(secs[1], 1), "p2_s": round(secs[2], 1),
            "s_per_hour": round((secs[1] + secs[2]) / audio_s * 3600, 1) if audio_s else None,
@@ -461,13 +500,14 @@ def batch(a) -> None:
     for rec in a.recs:
         for model in MODELS:
             find(argparse.Namespace(rec=rec, model=model, run=a.run, transcript=None, limit=0, ngl=99, dry=False,
-                                    min_len=a.min_len, card=a.card, donations=None))
+                                    min_len=a.min_len, card=a.card, donations=None, chat=None))
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
 
 # Reply shapes: the first of each kind is what the trial run returned (text replaced, no names);
 # the rest are the ways a reply can break.
+OLD_PROMPTS = [234670700, 3733280436]
 RECORDED1 = [
     ('{"score": 35, "reason": "Обычный комментарий к игре без яркой развязки."}', 35),
     ('<think>\nОтрывок про настройки.\n</think>\n\n```json\n{"score": 12, "reason": "Техническая пауза."}\n```', 12),
@@ -535,6 +575,19 @@ def selftest(_a) -> None:
         card = card_top(Path(tmp) / "card.md")
         assert card == "Кто стример\nсловарик" and pass2_user("", "t") == "t"
         assert pass2_user(card, "[0–1] т") == "Карточка канала:\nКто стример\nсловарик\n\nРасшифровка:\n[0–1] т"
+    # the chat: a steady rate of 5 messages in a bin, one bin of 12 with laughter, one of 9 (fast, but too few)
+    with tempfile.TemporaryDirectory() as tmp:
+        chat = Path(tmp) / "chat.txt"
+        chat.write_text("\n".join(f"[0:{t // 60:02d}:{t % 60:02d}] ник{'лол' * (k < 3)}: {'АХАХА' if t == 45 and k < 3 else 'секрет'}"
+                                  for t in range(0, 1200, 15) for k in range({45: 12, 90: 9}.get(t, 5))), encoding="utf-8")
+        bursts = chat_bursts(chat)
+        assert bursts == [{"s": 45, "times": 2.4, "laugh": 25}], bursts  # a nickname is not laughter
+    mark = "ЧАТ: всплеск ×2.4, смех 25 %"
+    assert lines(segs, 40, 60, False, bursts) == f"[40] строка 40\n{mark}\n[50] строка 50"
+    assert lines(segs, 40, 50, True, bursts) == f"[40–49] строка 40\n{mark}" and mark not in lines(segs, 50, 90, True, bursts)
+    # without --chat the prompts and the text are the old ones: these are the sums of the prompts of run A2d
+    assert [zlib.crc32("".join(prompts(20, d)).encode()) for d in (False, True)] == OLD_PROMPTS
+    assert all(p == q + CHAT for p, q in zip(prompts(20, True, True), prompts(20, True))) and CHAT_LABEL.strip() in CHAT
     long = fit({"s": 0.0, "e": 900.0, "score": 80}, words, 0, 500)
     assert long["e"] - long["s"] <= MAX_LEN and long["e"] == 176.8, long
     assert fit({"s": 300.0, "e": 330.0, "score": 80}, words, 290, 340) is None  # no words in the context
@@ -567,6 +620,7 @@ if __name__ == "__main__":
     f.add_argument("--model", required=True, choices=MODELS)
     f.add_argument("--run", default="A", help="run name: A - text alone, as rated first; changed prompts - a new name")
     f.add_argument("--donations", help="the file of the donation probe: check15/marked/<recording>.jsonl")
+    f.add_argument("--chat", help="the chat file of check 3: bursts of messages are marked in the text (run B)")
     f.add_argument("--transcript", help="transcript file, if the recording has several")
     f.add_argument("--limit", type=int, default=0, help="first N seconds only")
     f.add_argument("--ngl", type=int, default=99, help="layers on the video card; 0 = CPU")
