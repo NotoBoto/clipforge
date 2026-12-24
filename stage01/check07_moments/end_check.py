@@ -30,7 +30,7 @@ RUNS = {"К1-З1": "chat_2412", "К1-З2": "chat_2412", "К1-З3": "chat_2412", 
 RATED = [*ce.ALL, DATA7, DATA7 / "trial_2312_marked"]  # every sheet the user has rated before this one
 NAMES = (*es.SIGNALS, "next")
 FROZEN = "694f1867d64c6cadf9fe358cc169420c01d6f00c745dec26fbcd6d9e11b50789"  # sha256 of frozen.json
-SCORES = ""  # sha256 of scores.json
+SCORES = "197e4f7a19eb919cc7c9f03a1e010cba1bc98273f2a54f650e9137ecd8c6f471"  # sha256 of scores.json
 # the bar, set before the ratings (a proposal of the author, not words of the user)
 MIN_EACH = 5        # fewer cut or fewer right ends: no conclusion
 MAX_SHARE = 2 / 3   # the share of cut ends among the kept clips against that among all
