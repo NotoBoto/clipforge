@@ -17,6 +17,8 @@ UNMUTE_AGE = timedelta(hours=24)
 # Measurement error: the tool counts the age from #ID3-EQUIV-TDTG of the playlist, this script from
 # createdAt + length; the two were compared on one recording only (3 s apart), and the PC clock can be off.
 TOLERANCE = timedelta(minutes=30)
+# The tool writes the same line about an ordinary segment of a fresh recording, hence "-muted" in the name.
+UNMUTE_REFUSED_RE = re.compile(r"when trying to unmute \S*-muted")
 TIME_RE = re.compile(r"\d\d:\d\d:\d\d")  # the only form of -b / -e the scripts pass to the tool
 ATTR_RE = re.compile(r'([A-Z0-9_-]+)=("[^"]*"|[^,]*)')
 UNAVAILABLE = "com.amazon.ivs.unavailable-media"
@@ -186,6 +188,8 @@ def _selfcheck():
     # the border of the warning: 24 h 30 min still warns (the tool may count the recording as younger)
     assert age_of({"createdAt": "2026-12-20T10:30:00Z", "lengthSeconds": 3600}, now)[1]
     assert not age_of({"createdAt": "2026-12-20T10:29:59Z", "lengthSeconds": 3600}, now)[1]
+    assert len(UNMUTE_REFUSED_RE.findall("Received 403: Forbidden when trying to unmute 5-muted.ts. Disabling\n"
+                                         "Received 403: Forbidden when trying to unmute 6.ts. Disabling")) == 1
     assert TIME_RE.fullmatch("01:10:00") and not TIME_RE.fullmatch("1h10m") and not TIME_RE.fullmatch("")
     v, c, p = parse_raw('{"data":{"video":{"lengthSeconds":5}}}\n{"data":null}\n#EXTM3U\n#X')
     assert v["lengthSeconds"] == 5 and p == "#EXTM3U\n#X"

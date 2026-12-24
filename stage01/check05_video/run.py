@@ -137,7 +137,7 @@ def video(label: str, begin: str, end: str, tag: str):
            "age_hours": round(age.total_seconds() / 3600, 1), "may_unmute": may_unmute,
            # Segments Twitch refused to give with sound (403). The tool logs nothing on success, so the
            # number of attempts and of segments that did come with sound is unknown.
-           "unmute_refused": text.count("when trying to unmute"),
+           "unmute_refused": len(frames.UNMUTE_REFUSED_RE.findall(text)),
            "error_lines": sum(1 for x in text.splitlines() if "[ERROR]" in x),
            "warning_lines": sum(1 for x in text.splitlines() if "[WARNING]" in x)}
     if code == 0 and target.exists():
