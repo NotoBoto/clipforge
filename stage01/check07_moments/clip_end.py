@@ -25,6 +25,7 @@ import math
 import random
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -235,6 +236,7 @@ TOP = 20  # tokens with probabilities in an answer
 # the bars, set before the run (a proposal of the author, not words of the user)
 MIN_AUC, MAX_ALARM, MIN_CAUGHT = 0.70, 0.25, 0.50
 MIN_SIDE, MAX_LOST = 0.70, 0.10
+SIMPLE = ("gap", "len", "next")  # without a model: the pause after the end, the length, a short line after it
 
 EPISODE = """Ты монтируешь короткие вертикальные клипы из записи стрима.
 Тебе дают расшифровку: клип — от первой строки до отметки «КОНЕЦ КЛИПА», а после отметки — несколько строк, которые \
@@ -317,12 +319,12 @@ def limits(rows: list[dict]) -> dict:
 
 
 def step1(rows: list[dict], intervals: bool = True) -> dict:
-    """Rows with rec, s, e, group, score, gap -> the numbers and the bar of step 1."""
+    """Rows with rec, s, e, group, score and SIMPLE -> the numbers and the bar of step 1."""
     lim, (ok, cut) = limits(rows), split(rows)
     called = {g: sum(x["score"] < lim[x["rec"]] for x in rows if x["group"] == g) for g in ("cut", "ok", "late")}
-    out = {"auc": round(auc(ok, cut), 3), "simple": {k: round(auc(*split(rows, k)), 3) for k in ("gap", "len")},
+    out = {"auc": round(auc(ok, cut), 3), "simple": {k: round(auc(*split(rows, k)), 3) for k in SIMPLE},
            "called_cut": called, "of": {g: sum(x["group"] == g for x in rows) for g in called}}
-    out["passed"] = (auc(ok, cut) >= MIN_AUC and called["cut"] >= MIN_CAUGHT * len(cut) and called["ok"] <= MAX_ALARM * len(ok))
+    out["passed"] = (auc(ok, cut) >= MIN_AUC and out["auc"] > max(out["simple"].values()) and called["cut"] >= MIN_CAUGHT * len(cut) and called["ok"] <= MAX_ALARM * len(ok))
     if intervals:
         out["interval"] = interval(rows)
         out["passed"] = out["passed"] and out["interval"][0] > 0.5
@@ -382,7 +384,8 @@ def lines_of(rec: str, cache: dict = {}) -> list[dict]:
 def main_ends() -> list[dict]:
     out = [c for c in ends(rated(ALL)) if c["group"]]
     for c in out:
-        c["gap"] = min((g["s"] for g in lines_of(c["rec"]) if g["s"] >= c["e"] - 0.02), default=float("inf")) - c["e"]
+        after = next((g for g in lines_of(c["rec"]) if g["s"] >= c["e"] - 0.02), {"s": float("inf"), "e": float("inf")})
+        c["gap"], c["next"] = after["s"] - c["e"], after["s"] - after["e"] if after["s"] < float("inf") else 0
         c["len"] = c["e"] - c["s"]
     return out
 
@@ -417,15 +420,16 @@ def journal(v: str) -> Path:
     return OUT2 / f"{v}__{MODEL}.calls.jsonl"
 
 
-def scores(v: str, need) -> dict:
-    got = {x["id"]: x["score"] for x in r.read_journal(journal(v))}
-    if not got.keys() >= set(need):
+def scores(v: str, qs: dict) -> dict:
+    """The scores of these questions; an answer to another text of a question is refused."""
+    rows = r.read_journal(journal(v))
+    if cp.left(rows, {i: key(v, t) for i, t in qs.items()}):
         sys.exit("the run is not finished: run it again")
-    return got
+    return {x["id"]: x["score"] for x in rows}
 
 
 def scored(v: str, clips: list[dict]) -> list[dict]:
-    got = scores(v, [name(c, c["e"]) for c in clips])
+    got = scores(v, texts(clips, False))
     return [{**c, "score": got[name(c, c["e"])]} for c in clips]
 
 
@@ -490,12 +494,17 @@ def prob(a) -> None:
 
 def prob_score(a) -> None:
     if a.step == 1:
-        result = {v: step1(scored(v, main_ends())) for v in PROB}
+        result = {}
         for v in PROB:
+            try:
+                result[v] = step1(scored(v, main_ends()))
+            except SystemExit as e:  # the other variant is counted all the same
+                result[v] = {"passed": False, "error": str(e)}
+                continue
             lim = limits(scored(v, main_ends()))  # that of the recording, found on the others
             old = [(x["group"], x["score"] < lim[x["rec"]]) for x in scored(v, old_ends())]
             result[v]["run A, called cut"] = {g: [old.count((g, True)), sum(k == g for k, _ in old)] for g in ("cut", "ok", "late")}
-        result["step 2 with"] = winner()
+        result["step 2 with"] = next((v for v in PROB if result[v]["passed"]), None)
     else:
         v = winner() or sys.exit("step 1 has not passed its bar: there is no step 2")
         clips, every = for_step2(v)[0], rated(ALL)
@@ -525,7 +534,7 @@ def cost(qs: dict) -> str:
 def chance(rows: list[dict], true: float, n: int = 1000) -> float:
     """How often the bar of step 1, without its interval, is passed when the real AUC is "true" (two normal curves)."""
     rng, shift = random.Random(1), NormalDist().inv_cdf(true) * 2 ** 0.5
-    return sum(step1([{**x, "gap": 0, "len": 0, "score": rng.gauss(0 if x["group"] == "cut" else shift, 1)} for x in rows], False)["passed"]
+    return sum(step1([{**x, "score": rng.gauss(0 if x["group"] == "cut" else shift, 1)} for x in rows], False)["passed"]
                for _ in range(n)) / n
 
 
@@ -536,7 +545,7 @@ def dry(_a) -> None:
     for rec in sorted({c["rec"] for c in rows}):
         print(rec, {g: sum(c["group"] == g and c["rec"] == rec for c in rows) for g in ("cut", "ok", "late")})
     print("run A, apart:", {g: sum(c["group"] == g for c in old) for g in ("cut", "ok", "late")})
-    for k in ("gap", "len"):
+    for k in SIMPLE:
         s = step1([{**x, "score": x[k]} for x in rows])
         print("without a model,", k, {x: s[x] for x in ("auc", "interval", "called_cut")})
     print("step 1 |", cost(texts(rows + old, False)))
@@ -576,7 +585,7 @@ def selftest_prob() -> None:
     assert answer("p1", "т", fake)["score"] == 0 and len(said) == 1 and said[0][1:] == (1, {"logprobs": True, "top_logprobs": TOP})
     assert answer("p2", "т", fake)["why"] == "причина" and [len(x[0]) for x in said] == [2, 2, 4] and said[2][0][3]["content"] == WORD
     assert auc([2, 3], [0, 1]) == 1 and auc([0, 1], [2, 3]) == 0 and auc([1], [1]) == 0.5 and auc([1, 3], [2]) == 0.5
-    c = lambda rec, s, group, score: {"rec": rec, "s": s, "e": s + 30, "group": group, "score": score, "gap": 0, "len": 30}  # noqa: E731
+    c = lambda rec, s, group, score: {"rec": rec, "s": s, "e": s + 30, "group": group, "score": score, "gap": 0, "len": 30, "next": 0}  # noqa: E731
     assert [len(m) for m in moments([c("x", 0, "ok", 0), c("x", 20, "ok", 0), c("x", 60, "ok", 0), c("y", 60, "ok", 0)])] == [2, 1, 1]
     good = [c(rec, 100 * i, "cut" if i < 3 else "ok", i) for rec in "xyz" for i in range(12)]
     s = step1(good)
@@ -597,8 +606,62 @@ def selftest_prob() -> None:
     assert not step2([{**x, "new": -5, "what": "moved"} if x["group"] == "cut" else x for x in fine])["passed"]
 
 
+def selftest_flow() -> None:
+    """Both steps with a crash in the middle of each: the rerun asks only what is left. No model, no server."""
+    segs = {rec: [{"s": t + 0.0, "e": t + 9.0, "text": f"{rec} {t}", "speaker": None} for t in range(0, 6000, 10)] for rec in "xyz"}
+    clips = [{"id": f"{rec}{i}", "rec": rec, "s": 400.0 * i, "e": 400.0 * i + 99, "bounds": ["end"] if i < 3 else ["ok"],
+              "group": "cut" if i < 3 else "ok", "good": True, "gap": 1, "len": 99, "next": -9} for rec in "xyz" for i in range(12)]
+    mark = {at_end(segs[c["rec"]], c["s"], c["e"]): c["group"] for c in clips}
+    asked, crash = [], [20]
+
+    def fake(v, text):
+        if len(asked) == crash[0]:
+            crash[0] = -1
+            raise OSError("crash")
+        asked.append((v, text))
+        return {"score": {"cut": -1, "ok": 1}.get(mark.get(text), 0)}
+
+    class Server:
+        terminate = wait = lambda self: None
+    g = globals()
+    old, keep = {k: g[k] for k in ("OUT2", "main_ends", "old_ends", "rated", "answer")}, (r.start_server, r.OUT, r.PARALLEL)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            g.update(OUT2=Path(tmp), main_ends=lambda: clips, old_ends=lambda: [], rated=lambda *_: clips, answer=fake)
+            r.start_server = lambda *_: (Server(), 0)
+            lines_of.__defaults__[0].update(segs)
+            for step in (1, 2):
+                a = argparse.Namespace(step=step)
+                crash[0] = len(asked) + 20
+                for again in (True, False, False):
+                    try:
+                        prob_ask(a)
+                        assert not again, "no crash"
+                    except OSError:
+                        assert again
+                prob_score(a)
+                assert len(asked) == len(set(asked)), "a question was asked twice"
+            res = json.loads((Path(tmp) / "score1.json").read_text(encoding="utf-8"))
+            assert res["step 2 with"] == "p1" and res["p2"]["passed"] and (Path(tmp) / "score2.json").exists(), res
+            clips[0]["s"] += 10  # another question under a new name: not answered, not taken from the journal
+            try:
+                scored("p1", clips)
+                raise AssertionError("an unanswered question must stop the count")
+            except SystemExit:
+                pass
+        finally:
+            g.update(old)
+            r.start_server, r.OUT, r.PARALLEL = keep
+            lines_of.__defaults__[0].clear()
+
+
 def selftest(_a) -> None:
+    was, r.PARALLEL = r.PARALLEL, 1  # as before our calls: one slot with all of its tokens
+    assert r.server_size() == ["-c", str(r.SLOT_CTX), "-np", "1"], r.server_size()
+    r.PARALLEL = was
+    assert r.server_size() == ["-c", str(was * r.SLOT_CTX), "-np", str(was)] and r.server_size(3)[-1] == "3"
     selftest_prob()
+    selftest_flow()
     segs = [{"s": t + 0.0, "e": t + 9.004, "text": f"строка {t}", "speaker": "donation" if t == 110 else None}
             for t in range(0, 600, 10)]
     clip = {"id": "a", "rec": "x", "s": 100.0, "e": 129.0}

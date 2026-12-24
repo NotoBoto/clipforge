@@ -448,7 +448,12 @@ def low_priority() -> None:
     k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x4000)
 
 
-def start_server(model: str, ngl: int, slots: int = PARALLEL) -> tuple[subprocess.Popen, float]:
+def server_size(slots: int | None = None) -> list[str]:
+    """Tokens and slots of the server. PARALLEL is read at the call: other scripts set it to 1 before the start."""
+    return ["-c", str(PARALLEL * SLOT_CTX), "-np", str(slots or PARALLEL)]
+
+
+def start_server(model: str, ngl: int, slots: int | None = None) -> tuple[subprocess.Popen, float]:
     OUT.mkdir(parents=True, exist_ok=True)
     try:  # a server left by a killed run would answer for another model
         urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
@@ -462,7 +467,7 @@ def start_server(model: str, ngl: int, slots: int = PARALLEL) -> tuple[subproces
     t = time.time()
     log = open(OUT / "llama-server.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(SERVER), "-m", str(DEV / "models" / "llm" / MODELS[model]),
-                          "-ngl", str(ngl), "-c", str(PARALLEL * SLOT_CTX), "-np", str(slots),
+                          "-ngl", str(ngl), *server_size(slots),
                           "--host", "127.0.0.1", "--port", str(PORT), "--no-webui", "--reasoning-budget", "0",
                           *(["--device", "none"] if ngl == 0 else [])],  # CPU run: leave the video card alone
                          stdout=log, stderr=subprocess.STDOUT,
