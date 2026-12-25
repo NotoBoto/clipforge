@@ -52,6 +52,38 @@ def label(faces, sp, W):
     return "face" if big_face(faces, W) else "screen"
 
 
+def edges_seen(gray, box, thr=10, slack=2):
+    """How much of the camera window's border shows in one frame: the weakest of its sides that lie inside the frame, 0..1."""
+    g = np.asarray(gray, np.int16)
+    H, W = g.shape
+    x, y, w, h = box
+    # the outer tenth of a side is left out: rounded corners, a chat line over the border
+    rows, cols = slice(y + h // 10, y + h - h // 10), slice(x + w // 10, x + w - w // 10)
+    sides = [(np.abs(np.diff(g[rows, max(0, v - slack - 1):v + slack + 1], axis=1)) > thr).mean(axis=0).max() for v in (x, x + w) if 0 < v < W]
+    sides += [(np.abs(np.diff(g[max(0, v - slack - 1):v + slack + 1, cols], axis=0)) > thr).mean(axis=1).max() for v in (y, y + h) if 0 < v < H]
+    return float(min(sides))
+
+
+def face_in(faces, box, W):
+    """The small face whose centre is inside the marked camera window, or None."""
+    x, y, w, h = box
+    near = [f for f in faces if _small(f, W) and x <= f[0] + f[2] / 2 < x + w and y <= f[1] + f[3] / 2 < y + h]
+    return max(near, key=lambda f: f[2]) if near else None
+
+
+def label_at(faces, seen, boxes, W, min_seen=0.5, faint=0.2):
+    """`label` for a channel with marked camera windows: "screen_cam<number of the window>", "face" or "screen".
+
+    seen: edges_seen of each window. A small face outside the windows is not the streamer; a window is there
+    without a face too (hands over the face), if its border shows. A dark game hides the border: then the face is enough,
+    unless a big face is there as well - with the camera on the whole frame, things on the shelf where the window would be pass for a face."""
+    big = big_face(faces, W)
+    there = [i for i, b in enumerate(boxes) if seen[i] >= min_seen or face_in(faces, b, W) and (seen[i] >= faint or not big)]
+    if there:
+        return f"screen_cam{max(there, key=lambda i: seen[i])}"
+    return "face" if big else "screen"
+
+
 def scenes(labels, step, min_len=MIN_SCENE):
     """Labels of samples taken every `step` seconds -> [[start_s, end_s, label]]; short runs join a neighbour."""
     runs = []
@@ -150,6 +182,13 @@ def _crop(c):
     return f"crop={c[2]}:{c[3]}:{c[0]}:{c[1]}"
 
 
+def _whole(src, dst, height, k):
+    """The whole picture across the width of a block, over a blurred copy of itself."""
+    return [f"[{src}]split[wa{k}][wb{k}]",
+            f"[wa{k}]scale={OUT_W}:{height}:force_original_aspect_ratio=increase,crop={OUT_W}:{height},boxblur=20[wg{k}]",
+            f"[wb{k}]scale={OUT_W}:-2[wf{k}]", f"[wg{k}][wf{k}]overlay=(W-w)/2:(H-h)/2[{dst}]"]
+
+
 def filtergraph(pieces):
     """pieces: [{"start", "end", "label", "crop" | ("cam_crop", "screen_crop")}], times from the clip start."""
     n = len(pieces)
@@ -161,7 +200,10 @@ def filtergraph(pieces):
         elif p["label"] == "screen_cam":
             out.append(f"{head},split[a{k}][b{k}]")
             out.append(f"[a{k}]{_crop(p['cam_crop'])},scale={OUT_W}:{TOP_H}[t{k}]")
-            out.append(f"[b{k}]{_crop(p['screen_crop'])},scale={OUT_W}:{OUT_H - TOP_H}[s{k}]")
+            if p.get("wide"):  # trial: the whole screen across the width instead of a crop
+                out += _whole(f"b{k}", f"s{k}", OUT_H - TOP_H, k)
+            else:
+                out.append(f"[b{k}]{_crop(p['screen_crop'])},scale={OUT_W}:{OUT_H - TOP_H}[s{k}]")
             out.append(f"[t{k}][s{k}]vstack,setsar=1[o{k}]")
         else:  # whole screen across the width, nothing cut; a blurred copy fills the rest
             out.append(f"{head},split[a{k}][b{k}]")
@@ -215,6 +257,23 @@ def _selfcheck():
                      {"start": 9, "end": 12, "label": "screen"}])
     assert "split=3[i0][i1][i2]" in g and "crop=606:1080:946:0,scale=1080:1920,setsar=1[o0]" in g
     assert "[t1][s1]vstack,setsar=1[o1]" in g and "trim=9.000:12.000" in g and g.endswith("concat=n=3:v=1:a=0[v]")
+    g = filtergraph([{"start": 0, "end": 4, "label": "screen_cam", "cam_crop": (0, 0, 438, 312), "wide": True}])
+    assert "[b0]split[wa0][wb0]" in g and "crop=1080:1152" in g and "[wg0][wf0]overlay=(W-w)/2:(H-h)/2[s0]" in g and "[t0][s0]vstack" in g
+
+    # two marked windows, each in its own scene; the border of the second one is drawn
+    boxes = [(0, 0, 447, 312), (23, 251, 420, 319)]
+    gray = np.zeros((H, W), np.uint8)
+    gray[251:570, 23:443] = 60
+    seen = [edges_seen(gray, b) for b in boxes]
+    assert seen[1] == 1 and seen[0] < 0.5, seen
+    assert edges_seen(np.zeros((H, W), np.uint8), boxes[0]) == 0
+    assert label_at([], seen, boxes, W) == "screen_cam1"  # the window is there, the face is covered
+    assert label_at([(140, 100, 90, 90)], [0, 0], boxes, W) == "screen_cam0"  # a dim border, but the face is in its place
+    assert label_at([(140, 100, 90, 90), big], [0.1, 0], boxes, W) == "face"  # a toy on the shelf behind the streamer
+    assert label_at([(140, 100, 90, 90), big], [0.3, 0], boxes, W) == "screen_cam0"
+    assert label_at([(1200, 640, 125, 125)], [0, 0], boxes, W) == "screen"  # a small "face" elsewhere: a cube, an emoji
+    assert label_at([(1200, 640, 125, 125), big], [0, 0], boxes, W) == "face"
+    assert label_at([(1200, 640, 125, 125), big], [0.9, 0], boxes, W) == "screen_cam0"  # a photo on the screen is not the camera
     print("scene: ok")
 
 
