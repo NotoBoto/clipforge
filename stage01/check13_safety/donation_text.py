@@ -216,6 +216,19 @@ def selftest(_a) -> None:
     assert got["false_alarms"] == got["all_alarms"] == ["001.mp4", "003.mp4"] and got["new"] == ["001.mp4", "002.mp4"], got
     assert got["unmarked"] == [] and got["rejected_alerts"] == 3 and got["by_part"] == {"dict: slur": 1, "llm: unparsed": 1, "read: unread": 1}, got
     assert got["outcome"].startswith("too many alerts"), got
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(d, "OUT", Path(tmp)), mock.patch.multiple(sys.modules[__name__], RECS=("R",)), \
+            mock.patch.object(lang, "old_sums", lambda: "x"):  # the real files of check 15, made up
+        d.write_json(Path(tmp) / "scan_R.json", {"scores": [0, 1, 1, 0, 1]})
+        path, base = d.OUT / "read.jsonl", s.OUT
+        path.write_text("", encoding="utf-8")
+        replies = {"R:000002": {"reply": {"header": "имя", "text": "ау"}}, "R:000008": {"reply": None}}
+        with mock.patch.object(d, "texts", lambda: setattr(s, "OUT", d.OUT) or replies):
+            assert alerts() == {"R:000002": {"rec": "R", "s": 2, "e": 6, "header": "имя", "text": "ау"},
+                                "R:000008": {"rec": "R", "s": 8, "e": 10, "header": "", "text": None}}, alerts()
+        assert s.OUT == base  # back at the run of 25.12.2026
+        was = old_sums()
+        path.write_text("x", encoding="utf-8")
+        assert old_sums() != was, "a changed file of check 15 must be seen"
     with mock.patch.object(s, "check_frozen", lambda _f: None), mock.patch.dict(globals(), fixed=lambda: {"texts": "x"}, FROZEN={"texts": "y"}):
         try:
             check_frozen(files=False)
