@@ -221,7 +221,7 @@ def selftest():
     assert marked("screen_cam1", boxes) == boxes[1] and marked("face", boxes) is None and marked("screen_cam", []) is None
     imgs = [np.zeros((1080, 1920, 3), np.uint8)] * 3
     r = regions("screen_cam", imgs, [[], [], []], None, 1920, 1080, marked("screen_cam1", boxes))  # no face in the window at all
-    assert r["cam_box"] == tuple(boxes[1]) and sc.inside(r["cam_crop"], boxes[1]) and r["cam_crop"][2] > 400, r
+    assert r["cam_box"] == tuple(boxes[1]) and r["cam_crop"] == (22, 260, 420, 298), r  # even numbers: one pixel out on the left
     r = regions("screen_cam", imgs, [[(60, 300, 90, 90)], [(900, 500, 100, 100)], []], None, 1920, 1080, boxes[1])
     assert r["face"] == (60, 300, 90, 90), r  # a face elsewhere is not the streamer
     print("run: ok")
