@@ -153,9 +153,10 @@ def cut(it: dict) -> None:
         clip.parent.mkdir(exist_ok=True)
         # re-encoded, not stream copy: a copy starts at a key frame and the borders are what is rated
         part = clip.with_suffix(".part.mp4")  # a clip cut halfway must not pass for a finished one
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(it["s"]), "-to", str(it["e"]),
+        # two threads: the user plays on the same computer, and it restarted once while clips were cut
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-filter_threads", "1", "-threads", "2", "-ss", str(it["s"]), "-to", str(it["e"]),
                         "-i", str(DATA / "check05" / rec / f"{rec}_full.mp4"), "-vf", "scale=-2:720", "-c:v", "libx264",
-                        "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
+                        "-preset", "veryfast", "-crf", "23", "-threads", "2", "-c:a", "aac", "-movflags", "+faststart", str(part)], check=True)
         part.replace(clip)
 
 
@@ -254,6 +255,8 @@ def media(cid: str) -> Path:
 def serve(a) -> None:
     global MODEL, RATINGS
     MODEL, RATINGS = a.model, Path(a.ratings) if a.ratings else RATINGS
+    if a.need_bounds:
+        next(g for g in FORM["groups"] if g["key"] == "bounds")["need"] = True
     swipe.serve(a.port, FORM, page_cards, answers, save, media)
 
 
@@ -603,6 +606,7 @@ if __name__ == "__main__":
     sub.choices["serve"].add_argument("--model", choices=list(MODELS))
     sub.choices["serve"].add_argument("--ratings", help="another marks file (trying the page on a copy)")
     sub.choices["serve"].add_argument("--port", type=int, default=PORT)
+    sub.choices["serve"].add_argument("--need-bounds", action="store_true", help="no next clip without an answer about the borders")
     sub.choices["recaption"].add_argument("--card", default=str(CARD), help="the channel card; its text stays out of the repository")
     sub.choices["recaption"].add_argument("--clean", action="store_true", help="only check the captions already there, no model")
     sub.choices["recaption"].add_argument("--port", type=int, default=run.PORT, help="port of the model server")
