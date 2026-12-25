@@ -7,6 +7,7 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            "right": text of the right move, "left": text of the left move (no "right": no
            verdict, the questions are shown at once), "closed": text shown when a group is
            done ("{g}" is the group name), "more": text of the button to the next group,
+           "sides": (optional, without "right") true: a move left or right picks the first or the second option of the first group,
            "tap": (optional) true: a tap on an answer of a not "multi" group saves the card at once and goes on,
            "tally": (optional) {"key": a "multi" group with "none", "none", "need": size of each set, "enough": text,
                      "harmless": (optional) answers that are not a finding by themselves}:
@@ -41,7 +42,7 @@ from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
 PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723,
-         "donations": 8725}
+         "donations": 8725, "captions": 8727}
 # ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
         ["game", "игровой момент"], ["complete", "законченный эпизод"]]
@@ -143,7 +144,7 @@ function load(p) {
   if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
   draw();
 }
-function rate(ok) { if (form.right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
+function rate(ok) { if (form.sides && $('done').hidden) pick(0, ok ? 1 : 0, true); else if (form.right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
 function pick(n, k, key) {
   const g = groups()[n];
   if (!g || !g.options[k] || form.tap && Date.now() - since < 400) return;  // the second half of a double tap is not for the next card
@@ -247,7 +248,7 @@ $('seek').addEventListener('change', () => $('seek').blur());
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
   $('left').hidden = $('right').hidden = !form.right;
-  $('keys').textContent = form.right ? '← → — оценка · ' + $('keys').textContent : $('keys').textContent.replace('Enter или пробел', 'Enter');
+  $('keys').textContent = (form.sides ? '← → — левая или правая · ' : '') + (form.right ? '← → — оценка · ' + $('keys').textContent : $('keys').textContent.replace('Enter или пробел', 'Enter'));
   $('more').textContent = form.more || 'Дальше';
   if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
   free = firstFree(items, marks);
