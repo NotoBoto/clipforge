@@ -7,6 +7,9 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            "right": text of the right move, "left": text of the left move (no "right": no
            verdict, the questions are shown at once), "closed": text shown when a group is
            done ("{g}" is the group name), "more": text of the button to the next group,
+           "tally": (optional) {"key": a "multi" group with "none", "none", "need": size of each set, "enough": text}:
+                     the counter shows how many cards have a finding and how many none; "enough" is shown
+                     once, when both sets are full,
            "groups": [{"key", "title", "multi": true|false,
                        "when": true (after right) | false (after left) | absent (always),
                        "need": true (no "next" without an answer),
@@ -102,10 +105,16 @@ speed.addEventListener('change', () => { setSpeed(speed.value); speed.blur(); })
 const groups = () => form.groups.filter(g => !('when' in g) || g.when === m.ok);
 const asking = () => !form.right || 'ok' in m;
 
+function tally() {  // of the cards answered so far: with a finding and without
+  const t = form.tally, got = t ? items.filter(i => i.id in marks).map(i => marks[i.id][t.key]) : [];
+  const no = got.filter(a => a.includes(t.none)).length, yes = got.length - no;
+  return t ? {full: Math.min(yes, no) >= t.need, text: ` · с опасным ${yes} (нужно ${t.need}) · без опасного ${no} (нужно ${t.need})`}
+    : {full: false, text: ''};
+}
 function draw() {
   const it = items[pos], of = items.filter(i => i.group === it.group);
   $('bar').textContent = `${form.group || ''} ${it.group}: ${of.indexOf(it) + 1} из ${of.length} · оценено ${of.filter(i => i.id in marks).length}` +
-    ` · всего ${items.filter(i => i.id in marks).length} из ${items.length}` + (it.note ? ` · ${it.note}` : '');
+    ` · всего ${items.filter(i => i.id in marks).length} из ${items.length}` + (it.note ? ` · ${it.note}` : '') + tally().text;
   $('left').setAttribute('aria-pressed', m.ok === false);
   $('right').setAttribute('aria-pressed', m.ok === true);
   $('ask').hidden = !asking();
@@ -158,17 +167,19 @@ async function next() {
     $('err').textContent = 'Оценка не сохранилась (' + e + '). Проверьте, что сервер запущен, и нажмите «Дальше» ещё раз.';
     return;
   } finally { busy = false; }
+  const was = tally().full;
   marks[it.id] = m;
   free = firstFree(items, marks);
   const p = items.findIndex(i => i.group === it.group && !(i.id in marks));
-  if (p !== -1) load(p); else finish(it.group);  // a group done: a place to stop
+  if (tally().full && !was) finish(it.group, form.tally.enough);
+  else if (p !== -1) load(p); else finish(it.group);  // a group done: a place to stop
 }
-function finish(group) {
+function finish(group, text) {
   v.pause();
   $('main').hidden = true; $('done').hidden = false;
-  $('donetext').textContent = free === -1 ? 'Всё оценено. Спасибо!' : (form.closed || '{g}: всё оценено, можно остановиться').replace('{g}', group);
+  $('donetext').textContent = free === -1 ? 'Всё оценено. Спасибо!' : text || (form.closed || '{g}: всё оценено, можно остановиться').replace('{g}', group);
   $('more').hidden = free === -1;
-  $('bar').textContent = `Всего оценено ${items.filter(i => i.id in marks).length} из ${items.length}`;
+  $('bar').textContent = `Всего оценено ${items.filter(i => i.id in marks).length} из ${items.length}` + tally().text;
 }
 function back() { if (!$('done').hidden) load(pos); else if (pos > 0) load(pos - 1); }
 function toggle() { $('hint').hidden = true; v.paused ? v.play() : v.pause(); }
