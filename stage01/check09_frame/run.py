@@ -7,8 +7,11 @@ Runs on the processor only. Needs mediapipe and OpenCV: use the python of the Op
   python run.py detect       segments.json -> detect.json and frames/ (regions drawn on a source frame)
   python run.py render       detect.json -> clips/, sheets/ (source frame next to the clip frame), the rating sheet
 
+--data FOLDER: another folder instead of check09. If it has place.json ({"cams": [[x, y, w, h], ...]}, the camera windows
+marked once for the channel), detect takes the camera from there instead of looking for it in each segment.
+
 segments.json: [{"id": "01", "rec": "К1-З2", "start": 360, "dur": 30, "truth": ["face"]}], truth is the
-order of scene types a person saw in the frames of the segment.
+order of scene types a person saw in the frames of the segment (absent: not compared).
 """
 import csv
 import json
@@ -97,20 +100,22 @@ def median_box(boxes):
     return tuple(int(v) for v in np.median(np.array(boxes), axis=0))
 
 
-def regions(lab, imgs, per, sp, W, H):
+def regions(lab, imgs, per, sp, W, H, place=None):
+    """place: the marked camera window; without it the window is looked for around the face."""
     if lab == "face":
         fs = [f for f in (sc.big_face(p, W) for p in per) if f]
         face = median_box(fs)
         crop = sc.crop_face(face, W, H)
         return {"face": face, "crop": crop, "face_inside": round(sum(sc.inside(f, crop) for f in fs) / len(fs), 2)}
     if lab == "screen_cam":
-        face = median_box([f for f in (sc.cam_face(p, sp, W) for p in per) if f])
+        fs = [f for f in (sc.face_in(p, place, W) if place else sc.cam_face(p, sp, W) for p in per) if f]
+        face = median_box(fs) if fs else place  # no face in the marked window all the scene: its middle
         gray = np.array([cv2.cvtColor(i, cv2.COLOR_BGR2GRAY) for i in imgs[::max(1, len(imgs) // 30)]], np.int16)
         gx = np.zeros((H, W), np.float32)
         gy = np.zeros((H, W), np.float32)
         gx[:, 1:] = np.percentile(np.abs(np.diff(gray, axis=2)), 20, axis=0)
         gy[1:, :] = np.percentile(np.abs(np.diff(gray, axis=1)), 20, axis=0)
-        box, found = sc.cam_box(gx, gy, face)
+        box, found = (tuple(place), True) if place else sc.cam_box(gx, gy, face)
         motion = np.abs(np.diff(gray, axis=0)).mean(axis=0) if len(gray) > 1 else np.zeros((H, W))
         energy = motion.sum(axis=0)
         energy[box[0]:box[0] + box[2]] = 0  # the camera column and the chat under it are not the screen
@@ -131,6 +136,7 @@ def draw(img, s):
 
 def detect():
     segs = json.loads((OUT / "segments.json").read_text(encoding="utf-8"))
+    boxes = json.loads((OUT / "place.json").read_text(encoding="utf-8"))["cams"] if (OUT / "place.json").exists() else []
     (OUT / "frames").mkdir(exist_ok=True)
     for seg in segs:
         path = rec_path(seg["rec"])
@@ -138,26 +144,42 @@ def detect():
         imgs = list(frames(path, W, H, seg["start"], seg["dur"], f"fps={1 / STEP:g}"))
         per = [faces(i) for i in imgs]
         sp = sc.spot(per, W)
-        runs = sc.scenes([sc.label(f, sp, W) for f in per], STEP)
+        if boxes:
+            grays = (cv2.cvtColor(i, cv2.COLOR_BGR2GRAY) for i in imgs)
+            labs = [sc.label_at(f, [sc.edges_seen(g, b) for b in boxes], boxes, W) for f, g in zip(per, grays)]
+        else:
+            labs = [sc.label(f, sp, W) for f in per]
+        runs = sc.scenes(labs, STEP)
         seg["scenes"] = []
         for k, (a, b, lab) in enumerate(runs):
             ia, ib = round(a / STEP), round(b / STEP)
+            place = boxes[int(lab[len("screen_cam"):])] if boxes and lab.startswith("screen_cam") else None
+            lab = "screen_cam" if place else lab
             s = {"start": round(cut_time(path, fps, seg["start"] + a - STEP) - seg["start"], 3) if k else 0, "end": seg["dur"], "label": lab}
             if k:
                 seg["scenes"][-1]["end"] = s["start"]
-            s.update(regions(lab, imgs[ia:ib], per[ia:ib], sp, W, H))
+            s.update(regions(lab, imgs[ia:ib], per[ia:ib], sp, W, H, place))
             cv2.imwrite(str(OUT / "frames" / f"{seg['id']}_{k}.jpg"), draw(imgs[(ia + ib) // 2], s))
             seg["scenes"].append(s)
-        seg["scene_ok"] = [s["label"] for s in seg["scenes"]] == seg["truth"]
-        print(seg["id"], seg["rec"], "truth", seg["truth"], "found", [(s["label"], s["start"]) for s in seg["scenes"]],
-              "ok" if seg["scene_ok"] else "WRONG", flush=True)
+        seg["scene_ok"] = [s["label"] for s in seg["scenes"]] == seg["truth"] if "truth" in seg else None
+        print(seg["id"], seg["rec"], "truth", seg.get("truth"), "found", [(s["label"], s["start"]) for s in seg["scenes"]],
+              {True: "ok", False: "WRONG", None: "-"}[seg["scene_ok"]], flush=True)
     (OUT / "detect.json").write_text(json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("scene order right:", sum(s["scene_ok"] for s in segs), "of", len(segs))
+    print("scene order right:", sum(s["scene_ok"] is True for s in segs), "of", sum("truth" in s for s in segs))
 
 
 def clip_frame(clip, t):
     got = list(frames(clip, sc.OUT_W, sc.OUT_H, max(0, t), 0.2, "fps=30"))
     return cv2.resize(got[0], (202, 360)) if got else np.zeros((360, 202, 3), np.uint8)
+
+
+def render_clip(seg, clip):
+    pieces = [dict(s) for s in seg["scenes"]]
+    pieces[-1]["end"] = seg["dur"] + 1  # trim past the end: the last frames are not lost to rounding
+    # -r 30 and 6 threads: the layout is judged, not the render (check 10), and the PC is shared with other measurements
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["start"]), "-t", str(seg["dur"]), "-i", str(rec_path(seg["rec"])),
+                    "-filter_complex", sc.filtergraph(pieces), "-map", "[v]", "-map", "0:a", "-r", "30", "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "20", "-threads", "6", "-c:a", "aac", str(clip)], check=True)
 
 
 def render():
@@ -167,12 +189,7 @@ def render():
     rows = []
     for seg in segs:
         clip = OUT / "clips" / f"09_{seg['id']}.mp4"
-        pieces = [dict(s) for s in seg["scenes"]]
-        pieces[-1]["end"] = seg["dur"] + 1  # trim past the end: the last frames are not lost to rounding
-        # -r 30 and 6 threads: the layout is judged, not the render (check 10), and the PC is shared with other measurements
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["start"]), "-t", str(seg["dur"]), "-i", str(rec_path(seg["rec"])),
-                        "-filter_complex", sc.filtergraph(pieces), "-map", "[v]", "-map", "0:a", "-r", "30", "-c:v", "libx264",
-                        "-preset", "veryfast", "-crf", "20", "-threads", "6", "-c:a", "aac", str(clip)], check=True)
+        render_clip(seg, clip)
         parts = []
         for k, s in enumerate(seg["scenes"]):
             src = cv2.imread(str(OUT / "frames" / f"{seg['id']}_{k}.jpg"))
@@ -194,6 +211,10 @@ def render():
 
 
 if __name__ == "__main__":
+    if "--data" in sys.argv:
+        i = sys.argv.index("--data")
+        OUT = DATA / sys.argv[i + 1]
+        del sys.argv[i:i + 2]
     OUT.mkdir(exist_ok=True)
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "scan" and len(sys.argv) == 3:
