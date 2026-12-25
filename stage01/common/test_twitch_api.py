@@ -1,4 +1,4 @@
-"""Tests of the Twitch client and of checks 2 and 4 without the network: python stage01/common/test_twitch_api.py"""
+"""Tests of the Twitch client, of checks 2 and 4 and of step 5.4 without the network: python stage01/common/test_twitch_api.py"""
 import contextlib
 import importlib.util
 import io
@@ -130,6 +130,12 @@ assert not any(SECRET in u or TOKEN in u for u in asked)
 assert [t.seconds(x) for x in ("3m21s", "1h0m5s", "2h")] == [201, 3605, 7200]
 
 
+# channels taken out of the check are not even asked about
+t.labels = lambda: {"К1": "https://x/One", "К7": "https://x/two", "К1-З1": "https://x/3"}
+script[:] = [(200, {"data": [{"id": "11", "login": "one"}]}, {})]
+assert t.channels(api) == {"11": "К1"} and "two" not in asked[-1]
+
+
 class Fake:
     """Answers of the API at one moment."""
     live, videos, clips, down = [], [], [], False
@@ -248,6 +254,10 @@ now[0] += 3600
 run_watch(0.05)
 two = json.loads(c2.STATE.read_text(encoding="utf-8"))
 assert two["polls"] == 6 and two["streams"]["s1"]["first_live"] == T0 + 100 and two["gaps"] == [[one["last"], one["last"] + 3660]]
+# a channel taken out of the check: its stream is left as it was, not "ended"
+gone = json.loads(json.dumps(two))
+c2.poll(gone, g, {}, two["last"] + 60)
+assert gone["streams"] == two["streams"]
 # a failed write is told, the watch goes on, and the next write has it all
 real_write, left = c2.write_json, [1]
 def write(path, data):
@@ -315,4 +325,41 @@ with contextlib.redirect_stdout(io.StringIO()) as out:
     c4.get(Part(), "7", "К2", 720)
 assert "WARNING: 2 windows" in out.getvalue()
 
-print("twitch api, check 2 and check 4 tests ok")
+# check 2: a stream that ended during a short restart is marked
+state = {"last": T0 + 300, "polls": 1, "requests": 1, "most": 1, "gaps": [[T0 + 100, T0 + 170]], "streams": {
+    "1": {"channel": "К1", "started": T0, "first_live": T0, "last_live": T0 + 100, "offline": T0 + 171, "video": None, "clips": {}}}}
+for start, marked in ((T0 + 100, True), (T0 + 180, False)):
+    state["streams"]["1"].update(last_live=start, offline=start + 71)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        c2.show(state)
+    assert ("IN A GAP" in out.getvalue()) is marked
+
+# step 5.4: a refusal is asked again, an answer is not; "last" means the last run
+sys.path.insert(0, str(ROOT / "check05_video"))
+import muted  # noqa: E402
+
+muted._selfcheck()
+muted.FILE, muted.labels, calls = Path(tempfile.mkdtemp()) / "muted.json", dict, []
+good = {"muted": True, "created": "", "length": 3600, "age_h": 1.0}
+
+
+def run_last(ids, answer) -> dict:
+    calls.clear()
+    muted.last_ones = lambda: [("К1", i) for i in ids]
+    muted.ask = lambda i: calls.append(i) or answer
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            muted.main(["last"])
+        except SystemExit as e:
+            assert "two refusals" in e.code
+    return json.loads(muted.FILE.read_text(encoding="utf-8"))
+
+
+run_last(["1", "2", "3"], {"why": "refused: timed out"})
+assert calls == ["1", "2"]
+run_last(["1", "2", "3"], good)
+assert calls == ["1", "2", "3"]
+done = run_last(["3", "4"], good)
+assert calls == ["4"] and [i for i, x in done.items() if x["last"]] == ["3", "4"] and "why" not in done["1"]
+
+print("twitch api, check 2, check 4 and step 5.4 tests ok")

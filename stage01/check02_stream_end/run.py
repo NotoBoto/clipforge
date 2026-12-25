@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA  # noqa: E402
 from common.swipe import write_json  # noqa: E402
-from common.twitch_api import ApiError, Twitch, channels, rfc, seconds, when  # noqa: E402
+from common.twitch_api import DROPPED, ApiError, Twitch, channels, rfc, seconds, when  # noqa: E402
 
 OUT = DATA / "check02"
 STATE = OUT / "state.json"
@@ -47,11 +47,13 @@ def poll(state: dict, api: Twitch, ids: dict[str, str], now: float) -> None:
     n = state["polls"] = state.get("polls", 0) + 1
     by_label = {label: uid for uid, label in ids.items()}
     for sid, x in streams.items():
+        uid = by_label.get(x["channel"])
+        if not uid:
+            continue  # not watched any more: its end is unknown, not "now"
         if sid not in live:
             x.setdefault("offline", now)
         after = now - x.get("offline", now)
-        uid = by_label.get(x["channel"])
-        if uid and (after < HOT or after < WARM and n % 10 == 0):
+        if after < HOT or after < WARM and n % 10 == 0:
             after_it = min((y["started"] for y in streams.values() if y["channel"] == x["channel"] and y["started"] > x["started"]),
                            default=float("inf"))
             try:
@@ -106,6 +108,9 @@ def watch(hours: float) -> None:
         sys.exit("already watching")
     OUT.mkdir(parents=True, exist_ok=True)
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+    if "last" in state:  # however short, a restart is a pause in the observation
+        state.setdefault("gaps", []).append([state["last"], time.time()])
+        state["last"] = time.time()
     api, ids, end = Twitch(), None, time.time() + 3600 * hours
     while time.time() < end:
         now = time.time()
@@ -147,7 +152,8 @@ def show(state: dict) -> None:
         head = f"{x['channel']} start {rfc(x['started'])}, first seen +{mins(x['first_live'] - x['started'])} min"
         if off:
             head += f"; off after {mins(x['last_live'] - x['started'])}-{mins(off - x['started'])} min"
-            head += ", IN A GAP" if off - x["last_live"] > GAP else ""
+            head += ", IN A GAP" if any(a < off and x["last_live"] < b for a, b in gaps) else ""
+        head += ", dropped from the check" if x["channel"] in DROPPED else ""
         print(head + (f", returns {x['returns']}" if "returns" in x else ""))
         if v:
             print(f"   recording: created +{mins(v['created'] - x['started'])} min, seen +{mins(v['seen'] - x['started'])} min"
