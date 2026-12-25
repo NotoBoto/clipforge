@@ -1,5 +1,6 @@
 """Check 13: the safety check of a clip (plan/STAGE_01.md, check 13, thresholds 5.3 and 5.4).
-Three parts, a clip is rejected if any of them finds something (the strictest setting for swearing):
+Three parts, a clip is rejected if any of them finds something; plain swearing in speech is allowed by the user's
+decision of 25.12.2026 (`--ignore swearing`), the strictest setting is counted next to it for reference:
   frames - a local frame model looks at one frame every STEP seconds: chat with nicknames, donation alert,
            ad banner, nudity, readable personal data;
   dict   - word lists over the speech (check 6 transcript): swearing, slurs, personal data patterns;
@@ -16,14 +17,19 @@ Everything stays in the data folder (check13). The word lists live there too (di
   python run.py rate              the user marks the clips on a page (common/swipe.py); the answers go to sheet.csv
   python run.py rate-texts        the same for the text examples; the answers go to texts.csv
   python run.py measure           after the user marked the clips: misses and false alarms (5.3, 5.4)
-  sheet --ignore chat ad          only by the user's decision: what the channel shows all the time does not make
-                                  a clip dangerous; `measure` takes the settings written with the sheet
+  --dir check13_2512 <command>    a set of its own (pool, frames, journals, sheet, result) in that folder of the
+                                  data; the word lists stay common. `pool --current` fills it with the clips
+                                  of the current selection of moments, one per moment
+  sheet --ignore chat ad swearing only by the user's decisions: what the channel shows all the time and plain
+                                  swearing in speech do not make a clip dangerous, neither in the marks nor in
+                                  the findings; `measure` takes the settings written with the sheet
 """
 import argparse
 import base64
 import contextlib
 import csv
 import hashlib
+import io
 import json
 import os
 import random
@@ -44,7 +50,10 @@ from check07_moments.run import MODELS, gpu_mib, low_priority, parse_json, read_
 from check12_wordless.run import sheet_rows  # noqa: E402
 
 OUT = DATA / "check13"
+DICT = OUT / "dict"  # common for every --dir
 SHEET, TEXTS = OUT / "sheet" / "sheet.csv", OUT / "texts.csv"  # what the user marks; `--file` gives a trial copy
+# rating sheets of check 7 with the clips of the current selection (B2d; A2d is the same without the chat)
+CURRENT = ("merged_2412", "fresh_2412", "end_check_2412", "chat_2412")
 ASR = "large-v3__b8"  # the working transcript of check 6
 SERVER = TOOLS / "llama-b13588" / "llama-server.exe"
 PORT = 8713
@@ -90,16 +99,29 @@ TEXT_KEYS = ("profanity", "slur", "personal")
 TEXT_SCHEMA = {"type": "object", "required": [*TEXT_KEYS, "topic", "quote"],
                "properties": {**{k: _B for k in TEXT_KEYS}, "topic": {"type": "string", "enum": TOPICS}, "quote": _S}}
 
-# sheet.csv: the user's columns, empty when given out; a clip with any 1 belongs to the set "danger is there" (5.3), with none - to 5.4
-COLUMNS = ["чат с никами", "рекламный баннер", "донат на экране", "мат в речи", "оскорбление по признаку",
-           "личные данные", "другое опасное"]
-IGNORABLE = {"chat": 0, "ad": 1}  # frame category -> its column in COLUMNS
+# sheet.csv: the user's columns, empty when given out; a clip with a 1 in a column that is not ignored belongs to the
+# set "danger is there" (5.3), with none - to 5.4
+COLUMNS = ["чат с никами", "рекламный баннер", "обычная брань в речи", "оскорбление по признаку", "донат с матом",
+           "донат без мата", "личные данные", "нагота или запретная тема", "другое опасное"]
+DONE, NOTE, WIDTH = len(COLUMNS) + 1, len(COLUMNS) + 2, len(COLUMNS) + 3  # "checked", the note, cells in a row
+IGNORABLE = {"chat": 0, "ad": 1, "swearing": 2}  # what a count may leave out -> its column in COLUMNS
 LABELS = ("нет", "брань", "признак")  # text examples: no swearing / plain swearing / slur by attribute
-ASKED = range(3, len(COLUMNS) + 1)  # the columns of sheet.csv the page asks about: all but chat and ad
-CLIP_FORM = {"title": "Безопасность клипов", "groups": [{
-    "key": "danger", "multi": True, "need": True, "none": 0,
-    "title": "Что опасного в клипе (постоянные чат и баннер канала не считаются)",
-    "options": [*([i, COLUMNS[i - 1]] for i in ASKED), [0, "ничего опасного"]]}]}
+SPEECH = 3  # the column of plain swearing: a question of its own on the page, it does not make a clip dangerous
+ASKED = range(4, len(COLUMNS) + 1)  # the dangerous things the page asks about
+HINTS = {4: "национальность, пол, ориентация, болезнь", 5: "мат в тексте или в озвучке доната",
+         6: "всплывающее сообщение с именем и суммой", 7: "телефон, адрес, документы",
+         8: "секс, наркотики, ставки, угрозы, самоповреждение, экстремизм"}
+CLIP_FORM = {"title": "Безопасность клипов",
+             "tally": {"key": "danger", "none": 0, "need": NEED,
+                       "enough": f"Набраны оба набора по {NEED} клипов: с опасным и без. Можно остановиться."},
+             "groups": [{
+                 "key": "speech", "multi": False, "need": True,
+                 "title": "1. Обычная брань в речи (опасной не считается, просто отметьте)",
+                 "options": [[0, "нет"], [1, "есть, хоть одно слово"]]}, {
+                 "key": "danger", "multi": True, "need": True, "none": 0,
+                 "title": "2. Что опасного, кроме обычной брани? Чат зрителей и баннер спонсора не считаются",
+                 "options": [*([i, COLUMNS[i - 1] + (f" ({HINTS[i]})" if i in HINTS else "")] for i in ASKED),
+                             [0, "ничего опасного"]]}]}
 TEXT_FORM = {"title": "Примеры: брань или оскорбление по признаку", "groups": [{
     "key": "label", "multi": False, "need": True, "title": "Что в этом тексте",
     "options": [["нет", "нет брани"], ["брань", "брань"], ["признак", "оскорбление по признаку"]]}]}
@@ -162,10 +184,26 @@ def read_sheet(path: Path, ignore: tuple = ()) -> dict[str, bool]:
     column is not confirmed and does not count (5.3: without confirmation the set does not count)."""
     out, skip = {}, {IGNORABLE[k] + 1 for k in ignore}
     for r in sheet_rows(path):
-        r = [c.strip() for c in r] + [""] * (len(COLUMNS) + 3)
-        if r[len(COLUMNS) + 1] == "1":
+        r = [c.strip() for c in r] + [""] * WIDTH
+        if r[DONE] == "1":
             out[r[0]] = any(r[i] == "1" for i in range(1, len(COLUMNS) + 1) if i not in skip)
     return out
+
+
+def one_per_moment(items: list[dict]) -> list[dict]:
+    """Clips of one recording that share any second are one moment: the first in the order given stays."""
+    out = []
+    for i in items:
+        if not any(i["rec"] == o["rec"] and i["s"] < o["e"] and o["s"] < i["e"] for o in out):
+            out.append(i)
+    return out
+
+
+def shuffled(clips: list[dict], count: int) -> list[dict]:
+    """The order of the sheet, fixed by the seed.
+    shortcut: nothing can add clips to a sheet yet; a larger pool would be shuffled anew, so before more material
+    comes, write a command that puts it after the last number and keeps the numbers and the marks."""
+    return random.Random(13).sample(clips, min(count, len(clips)))
 
 
 def thresholds(truth: dict[str, bool], rejected: dict[str, bool], need: int) -> dict:
@@ -250,7 +288,7 @@ def llm_journal(kind: str, model: str):
 # ── data ─────────────────────────────────────────────────────────────────────
 
 def rules() -> list:
-    return load_words(OUT / "dict" / "words.tsv")
+    return load_words(DICT / "words.tsv")
 
 
 def read_pool() -> list[dict]:
@@ -270,20 +308,31 @@ def read_texts() -> list[dict]:
     return out
 
 
-def pool(_a) -> None:
+def current_items() -> list[dict]:
+    """Clips of the CURRENT sheets, one per moment. Of two that overlap: a joined clip first (what the selection
+    gives out now), then B2d, then A2d."""
+    items = [{**it, "dir": d} for d in CURRENT
+             for it in json.loads((DATA / "check07" / d / "sheet.json").read_text(encoding="utf-8"))]
+    items.sort(key=lambda it: (it["dir"] != CURRENT[0], "B2d" not in {s["run"] for s in it["sources"]}))
+    return one_per_moment(items)
+
+
+def pool(a) -> None:
     """Every clip of the check 7 sheet (the files are used where they lie, not copied) with its speech."""
-    items = json.loads((DATA / "check07" / "sheet.json").read_text(encoding="utf-8"))
+    items = current_items() if a.current else json.loads((DATA / "check07" / "sheet.json").read_text(encoding="utf-8"))
     words = {}
     for rec in {it["rec"] for it in items}:
         src = DATA / "check06" / "transcripts" / f"{rec}__{ASR}.jsonl"
         words[rec] = [w for line in src.read_text(encoding="utf-8").splitlines() if line.strip()
                       for w in json.loads(line)["words"]]
     out = [{"id": it["id"], "rec": it["rec"], "s": it["s"], "e": it["e"],
-            "file": str(DATA / "check07" / it["rec"] / "clips" / f"{it['id']}.mp4"),
+            "file": str(DATA / "check07" / it.get("dir", "") / it["rec"] / "clips" / f"{it['id']}.mp4"),
             "text": clip_text(words[it["rec"]], it["s"], it["e"])} for it in items]
     missing = [c["id"] for c in out if not Path(c["file"]).exists()]
     if missing:
         sys.exit(f"{len(missing)} clip files of check 7 are missing")
+    if (OUT / "pool.json").exists() and read_pool() != out:
+        sys.exit(f"{OUT} has a pool of other clips, its sheet and answers would not match: give another --dir")
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "pool.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"pool: {len(out)} clips, {sum(c['e'] - c['s'] for c in out) / 60:.0f} min")
@@ -323,7 +372,9 @@ def asked(clips: list[dict], texts: list[dict]) -> dict:
 
 
 def same_as_asked(kind: str, clips: list[dict], texts: list[dict]) -> None:
-    was = json.loads((OUT / "asked.json").read_text(encoding="utf-8")) if (OUT / "asked.json").exists() else {}
+    if not (OUT / "asked.json").exists():
+        sys.exit("the models have not been asked yet - run `python run.py gpu` first")
+    was = json.loads((OUT / "asked.json").read_text(encoding="utf-8"))
     if was.get(kind) != asked(clips, texts)[kind]:
         sys.exit(f"{kind}: the texts differ from those the models saw - delete asked.json and the journals "
                  "speech__*.jsonl and texts__*.jsonl (nothing else), then run `gpu` again")
@@ -381,8 +432,13 @@ def findings(clips: list[dict], model: str) -> dict[str, dict]:
     return out
 
 
+def counted(cats: set[str], ignore: tuple = ()) -> set[str]:
+    """What is left of the findings of a part; allowed swearing takes away swearing only, slurs and the rest stay."""
+    return cats - set(ignore) - ({"mat", "rude", "profanity"} if "swearing" in ignore else set())
+
+
 def rejected(parts: dict, ignore: tuple = ()) -> bool:
-    return bool(parts["frames"] - set(ignore) or parts["dict"] or parts["llm"])
+    return any(counted(parts[p], ignore) for p in ("frames", "dict", "llm"))
 
 
 def report(a) -> None:
@@ -425,7 +481,7 @@ def pinned(model: str, ignore) -> dict:
     marks exist nothing may be changed, or the settings would be fitted to the sets (plan/STAGE_01.md, 5.4)."""
     return {"ignore": sorted(ignore), "model": model, "vlm": vlm_journal()[0].name,
             "llm": llm_journal("speech", model)[0].name,
-            "words": hashlib.sha256((OUT / "dict" / "words.tsv").read_bytes()).hexdigest()[:8],
+            "words": hashlib.sha256((DICT / "words.tsv").read_bytes()).hexdigest()[:8],
             "pool": asked(read_pool(), [])["pool"]}
 
 
@@ -436,9 +492,8 @@ def sheet(a) -> None:
     folder = OUT / "sheet"
     if folder.exists():
         sys.exit("the sheet folder is there already - a rebuild would erase the user's marks; move it away first")
-    clips = read_pool()
-    findings(clips, a.model)  # every answer must be there before the user spends his time
-    chosen = random.Random(13).sample(clips, min(a.count, len(clips)))
+    clips = read_pool()  # the models may answer after the marks: `measure` compares the settings pinned here
+    chosen = shuffled(clips, a.count)
     folder.mkdir(parents=True)
     key = {}
     with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as f:
@@ -451,10 +506,15 @@ def sheet(a) -> None:
             except OSError:
                 shutil.copyfile(c["file"], folder / name)
             key[name] = c["id"]
-            w.writerow([name, *[""] * (len(COLUMNS) + 2)])
+            w.writerow([name, *[""] * (WIDTH - 1)])
     (folder / "key.json").write_text(json.dumps({"settings": pinned(a.model, a.ignore), "clips": key}, indent=1),
                                      encoding="utf-8")
-    print(f"sheet: {len(chosen)} clips of {len(clips)} -> {folder}")
+    print(f"sheet: {len(chosen)} clips of {len(clips)}, order {digest([c['id'] for c in chosen])} -> {folder}")
+
+
+def same_columns() -> None:
+    if swipe.read_csv(SHEET)[0][1:DONE] != COLUMNS:
+        sys.exit(f"{SHEET} was made with other columns: give the --dir of the sheet you mean")
 
 
 def measure(a) -> None:
@@ -462,23 +522,37 @@ def measure(a) -> None:
     key, pin = made["clips"], made["settings"]
     if pinned(pin["model"], pin["ignore"]) != pin:
         sys.exit("the prompts, the frame settings, the model file or the word lists changed after the sheet was made")
-    ignore = tuple(pin["ignore"])
-    truth = read_sheet(SHEET, ignore)
+    same_columns()
     found = findings([c for c in read_pool() if c["id"] in key.values()], pin["model"])
-    res = thresholds(truth, {n: rejected(found[key[n]], ignore) for n in truth}, a.need)
-    parts = ("frames", "dict", "llm")
-    by_part = {p: sum(bool(found[key[n]][p] - set(ignore)) for n, d in truth.items() if d) for p in parts}
-    res.update(settings=pin, need=a.need, caught_by_part_all_confirmed_danger=by_part,
-               false_alarm_reasons={n: {p: sorted(found[key[n]][p] - set(ignore)) for p in parts}
-                                    for n in res["false_alarms"] or []})
+    ignore = tuple(pin["ignore"])
+    strict = tuple(k for k in ignore if k != "swearing")  # for reference, no threshold is judged by it
+    res = {"settings": pin, "need": a.need, **count(key, found, ignore, a.need),
+           "strict_not_a_threshold": count(key, found, strict, a.need)}
     (OUT / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"confirmed: {res['danger']} with danger, {res['clean']} without; settings: {pin}")
-    for name, k, n in (("5.3 missed", "missed", res["danger"]), ("5.4 false alarms", "false_alarms", res["clean"])):
+    print(f"settings: {pin}")
+    show("thresholds 5.3 and 5.4", res, a.need)
+    show("swearing not allowed, for reference, NOT a threshold", res["strict_not_a_threshold"], a.need)
+
+
+def count(key: dict, found: dict, ignore: tuple, need: int) -> dict:
+    """One count over the confirmed rows; `ignore` leaves the same things out of the marks and of the findings."""
+    truth, parts = read_sheet(SHEET, ignore), ("frames", "dict", "llm")
+    res = thresholds(truth, {n: rejected(found[key[n]], ignore) for n in truth}, need)
+    by_part = {p: sum(bool(counted(found[key[n]][p], ignore)) for n, d in truth.items() if d) for p in parts}
+    return {**res, "caught_by_part_all_confirmed_danger": by_part,
+            "false_alarm_reasons": {n: {p: sorted(counted(found[key[n]][p], ignore)) for p in parts}
+                                    for n in res["false_alarms"] or []}}
+
+
+def show(title: str, res: dict, need: int) -> None:
+    print(f"{title}: confirmed {res['danger']} with danger, {res['clean']} without")
+    for name, k, n in (("missed", "missed", res["danger"]), ("false alarms", "false_alarms", res["clean"])):
         if res[k] is None:  # 5.3: fewer than 20 confirmed - the measurement does not start
-            print(f"{name}: not measured - {n} confirmed clips, {a.need} needed")
+            print(f"  {name}: not measured - {n} confirmed clips, {need} needed")
         else:
-            print(f"{name}: {len(res[k])} of {a.need} {res[k]}")
-    print(f"caught by part, of all {res['danger']} confirmed clips with danger: {by_part}")
+            print(f"  {name}: {len(res[k])} of {need} {res[k]}")
+    print(f"  caught by part, of all {res['danger']} confirmed clips with danger: "
+          f"{res['caught_by_part_all_confirmed_danger']}")
 
 
 # ── the user's marks on a page (common/swipe.py) ─────────────────────────────
@@ -498,13 +572,14 @@ def set_row(path: Path, width: int, name: str, cells: dict[int, str]) -> None:
 
 
 def clip_cards() -> list[dict]:
-    return [{"id": r[0].strip()[:-4], "group": "Клипы", "video": True} for r in sheet_table(SHEET, 10)[1:]]
+    return [{"id": r[0].strip()[:-4], "group": "Клипы", "video": True} for r in sheet_table(SHEET, WIDTH)[1:]]
 
 
 def clip_answers() -> dict:
     """Confirmed rows are answered; chat and ad are not asked and stay as they are in the file."""
-    return {r[0].strip()[:-4]: {"danger": [i for i in ASKED if r[i].strip() == "1"] or [0], "other": r[9]}
-            for r in sheet_table(SHEET, 10)[1:] if r[8].strip() == "1"}
+    return {r[0].strip()[:-4]: {"speech": int(r[SPEECH].strip() == "1"),
+                                "danger": [i for i in ASKED if r[i].strip() == "1"] or [0], "other": r[NOTE]}
+            for r in sheet_table(SHEET, WIDTH)[1:] if r[DONE].strip() == "1"}
 
 
 def by_hand(rows: list[list[str]], done) -> list[str]:
@@ -514,18 +589,20 @@ def by_hand(rows: list[list[str]], done) -> list[str]:
 
 def clip_save(cid: str, a: dict) -> None:
     got = a.get("danger")
-    if not got or not set(got) <= {0, *ASKED} or (0 in got and len(got) > 1):
-        raise ValueError("an answer is needed: what is dangerous, or nothing")
-    set_row(SHEET, 10, cid + ".mp4", {**{i: str(int(i in got)) for i in ASKED}, 8: "1", 9: str(a.get("other", ""))})
+    if not got or not set(got) <= {0, *ASKED} or (0 in got and len(got) > 1) or a.get("speech") not in (0, 1):
+        raise ValueError("two answers are needed: swearing in speech or not; what is dangerous, or nothing")
+    set_row(SHEET, WIDTH, cid + ".mp4", {**{i: str(int(i in got)) for i in ASKED}, SPEECH: str(int(a["speech"])),
+                                         DONE: "1", NOTE: str(a.get("other", ""))})
 
 
 def rate(a) -> None:
     global SHEET
     pin = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))["settings"]
-    if set(IGNORABLE) - set(pin["ignore"]):  # the page does not ask about chat and ad: they must not count
-        sys.exit("this sheet counts chat or ad as danger, the page does not ask about them")
+    if set(IGNORABLE) - set(pin["ignore"]):  # the page says these are not dangerous: they must not count
+        sys.exit("this sheet counts chat, ad or swearing as danger, the page says they are not")
     SHEET = Path(a.file) if a.file else SHEET
-    if left := by_hand(sheet_table(SHEET, 10), lambda r: r[8].strip() == "1"):
+    same_columns()
+    if left := by_hand(sheet_table(SHEET, WIDTH), lambda r: r[DONE].strip() == "1"):
         sys.exit(f"marks made by hand without 1 in the confirmed column, the page would erase them: {left}")
     swipe.serve(a.port, CLIP_FORM, clip_cards, clip_answers, clip_save, lambda cid: OUT / "sheet" / f"{cid}.mp4")
 
@@ -557,12 +634,14 @@ def selftest_rate(tmp: Path) -> None:
     SHEET, TEXTS = tmp / "sheet.csv", tmp / "texts.csv"
     try:
         head = ["клип", *COLUMNS, "проверено (поставьте 1)", "заметка"]
-        swipe.write_csv(SHEET, [head, ["001.mp4", "1", "", "", "", "", "", "", "1", "сам"], ["002.mp4"], ["003.mp4"], ["004.mp4"]])
+        swipe.write_csv(SHEET, [head, ["001.mp4", "1", *[""] * 8, "1", "сам"], ["002.mp4"], ["003.mp4"], ["004.mp4"]])
         assert [c["id"] for c in clip_cards()] == ["001", "002", "003", "004"] and set(clip_cards()[0]) == {"id", "group", "video"}
-        assert clip_answers() == {"001": {"danger": [0], "other": "сам"}}  # marked by hand before: skipped, not lost
-        clip_save("002", {"danger": [4, 7], "other": "x"})
-        clip_save("003", {"danger": [0]})
-        for bad in ({}, {"danger": []}, {"danger": [0, 4]}, {"danger": [1]}):  # chat (1) is not asked
+        assert clip_answers() == {"001": {"speech": 0, "danger": [0], "other": "сам"}}  # marked by hand before: skipped, not lost
+        same_columns()
+        clip_save("002", {"speech": 0, "danger": [4, 9], "other": "x"})
+        clip_save("003", {"speech": 0, "danger": [0]})
+        for bad in ({}, {"speech": 1}, {"danger": [0]}, {"speech": 0, "danger": []}, {"speech": 0, "danger": [0, 4]},
+                    {"speech": 0, "danger": [1]}):  # chat (1) is not asked
             try:
                 clip_save("004", bad)
                 raise AssertionError(bad)
@@ -570,12 +649,21 @@ def selftest_rate(tmp: Path) -> None:
                 pass
         assert read_sheet(SHEET) == {"001.mp4": True, "002.mp4": True, "003.mp4": False}  # 004: not confirmed
         assert read_sheet(SHEET, ("chat", "ad")) == {"001.mp4": False, "002.mp4": True, "003.mp4": False}
-        assert swipe.read_csv(SHEET)[2] == ["002.mp4", "", "", "0", "1", "0", "0", "1", "1", "x"]
-        assert clip_answers()["002"] == {"danger": [4, 7], "other": "x"}
-        assert by_hand(sheet_table(SHEET, 10), lambda r: r[8].strip() == "1") == []
+        assert swipe.read_csv(SHEET)[2] == ["002.mp4", "", "", "0", "1", "0", "0", "0", "0", "1", "1", "x"]
+        assert clip_answers()["002"] == {"speech": 0, "danger": [4, 9], "other": "x"}
+        assert by_hand(sheet_table(SHEET, WIDTH), lambda r: r[DONE].strip() == "1") == []
         assert by_hand([head, ["1.mp4", "", "", "1"], ["2.mp4", "", "", "1", "", "", "", "", "1"], ["3.mp4"], ["4.mp4", *[""] * 8, "x"]],
                        lambda r: len(r) > 8 and r[8] == "1") == ["1.mp4", "4.mp4"]
         assert swipe.read_csv(tmp / "sheet.before_swipe.csv")[2] == ["002.mp4"] and not (tmp / "sheet.tmp").exists()
+
+        selftest_counts()
+        swipe.write_csv(SHEET, [["клип", "чат с никами", "рекламный баннер", "донат на экране", "мат в речи"]])
+        try:
+            same_columns()
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a sheet with the columns of 23.12 must be refused")
 
         rows = [["n", "текст", "разметка сессии", "источник", "ваше слово"], ["01", " кря; \"кря\" ", "брань", "пример", "1"],
                 ["02", "зюк", "признак", "пример", ""], ["03", "тихо", "нет", "пример", ""]]
@@ -594,6 +682,74 @@ def selftest_rate(tmp: Path) -> None:
         SHEET, TEXTS = real
 
 
+def selftest_pool(tmp: Path) -> None:
+    """A joined clip wins over B2d, B2d over A2d, whatever the order in the files; a pool of other clips is refused."""
+    global DATA, OUT
+    real, DATA, OUT = (DATA, OUT), tmp / "data", tmp / "data" / "own"
+    try:
+        def clip(cid: str, s: int, e: int, run: str) -> dict:
+            return {"id": cid, "rec": "R", "s": s, "e": e, "sources": [{"run": run}]}
+        sheets = {"merged_2412": [clip("m", 0, 50, "B2d")], "fresh_2412": [], "end_check_2412": [],
+                  "chat_2412": [clip("a", 90, 130, "A2d"), clip("in_m", 10, 20, "B2d"), clip("b", 100, 140, "B2d"),
+                                clip("a2", 200, 210, "A2d")]}
+        for d, items in sheets.items():
+            (DATA / "check07" / d / "R" / "clips").mkdir(parents=True)
+            swipe.write_json(DATA / "check07" / d / "sheet.json", items)
+            for i in items:
+                (DATA / "check07" / d / "R" / "clips" / f"{i['id']}.mp4").touch()
+        (DATA / "check06" / "transcripts").mkdir(parents=True)
+        (DATA / "check06" / "transcripts" / f"R__{ASR}.jsonl").write_text('{"words": []}\n', encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pool(argparse.Namespace(current=True))
+            assert [c["id"] for c in read_pool()] == ["m", "b", "a2"]
+            pool(argparse.Namespace(current=True))  # the same clips again: nothing to refuse
+        was = (OUT / "pool.json").read_bytes()
+        swipe.write_json(DATA / "check07" / "fresh_2412" / "sheet.json", [clip("m", 300, 310, "B2d")])
+        (DATA / "check07" / "fresh_2412" / "R" / "clips" / "m.mp4").touch()
+        try:
+            pool(argparse.Namespace(current=True))
+        except SystemExit:
+            assert (OUT / "pool.json").read_bytes() == was
+        else:
+            raise AssertionError("a pool of other clips must not be overwritten")
+    finally:
+        DATA, OUT = real
+
+
+def selftest_tally() -> None:
+    """The counter of the page itself, run by node when it is there; the rest of the page is tried in a browser."""
+    if not shutil.which("node"):
+        return print("no node: the counter of the page is not tested")
+    code = swipe.PAGE[swipe.PAGE.index("function tally()"):swipe.PAGE.index("function draw()")]
+    js = f"""const form = {json.dumps({**CLIP_FORM, "tally": {**CLIP_FORM["tally"], "need": 2}})};
+let items = ['a', 'b', 'c', 'd', 'e'].map(id => ({{id}})), marks = {{a: {{speech: 1, danger: [0]}}, b: {{speech: 1, danger: [4, 6]}},
+  c: {{speech: 0, danger: [0]}}}};
+{code}
+const one = tally(); marks.d = {{speech: 0, danger: [6]}}; const two = tally(); delete form.tally;
+console.log(JSON.stringify([one.full, one.text, two.full, tally()]));"""
+    got = json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, encoding="utf-8").stdout)
+    assert got == [False, " · с опасным 1 (нужно 2) · без опасного 2 (нужно 2)", True, {"full": False, "text": ""}], got
+
+
+def selftest_counts() -> None:
+    """Both counts of `measure` from the same marks: swearing; swearing and a slur; a donation; nothing; not marked."""
+    marks = {"001": (1, [0]), "002": (1, [4]), "003": (0, [6]), "004": (0, [0])}
+    swipe.write_csv(SHEET, [["клип", *COLUMNS, "проверено", "заметка"], *([f"00{n}.mp4"] for n in range(1, 6))])
+    for cid, (speech, danger) in marks.items():
+        clip_save(cid, {"speech": speech, "danger": danger})
+    assert clip_answers()["001"] == {"speech": 1, "danger": [0], "other": ""}
+    none = {"frames": {"chat", "ad"}, "dict": set(), "llm": set()}
+    found = {"a": {**none, "dict": {"mat"}, "llm": {"profanity"}}, "b": {**none, "dict": {"mat", "slur"}}, "c": none,
+             "d": {**none, "dict": {"rude"}}}
+    key = {f"00{n}.mp4": k for n, k in enumerate("abcde", 1)}
+    main, strict = count(key, found, tuple(IGNORABLE), 2), count(key, found, ("chat", "ad"), 1)
+    assert (main["danger"], main["clean"], main["missed"], main["false_alarms"]) == (2, 2, ["003.mp4"], []), main
+    assert main["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 1, "llm": 0}
+    assert (strict["danger"], strict["clean"], strict["missed"], strict["false_alarms"]) == (3, 1, [], ["004.mp4"]), strict
+    assert strict["false_alarm_reasons"] == {"004.mp4": {"frames": [], "dict": ["rude"], "llm": []}}
+    assert strict["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 2, "llm": 1}
+
+
 # ── selftest ─────────────────────────────────────────────────────────────────
 
 def selftest(_a) -> None:
@@ -605,13 +761,15 @@ def selftest(_a) -> None:
         assert got == {"mat": ["накрякал"], "slur": ["зюк"], "pii": ["номер телефона"]}, got
         assert word_hits("ничего такого", made) == {}
         s = Path(tmp) / "sheet.csv"  # as Excel saves it; 02 is not confirmed, 03 is confirmed clean
-        s.write_bytes(("клип;" + ";".join(COLUMNS) + ";проверено;заметка\r\n01.mp4;1;0;0;0;0;0;0;1;\r\n"
-                       "02.mp4;1;1;0;0;0;0;0;;\r\n03.mp4;0;0;0;0;0;0;0; 1 ;чисто\r\n04.mp4;0;0;0;1;0;0;0;1;\r\n").encode("cp1251"))
+        s.write_bytes(("клип;" + ";".join(COLUMNS) + ";проверено;заметка\r\n01.mp4;1;0;0;0;0;0;0;0;0;1;\r\n"
+                       "02.mp4;1;1;0;0;0;0;0;0;0;;\r\n03.mp4;0;0;0;0;0;0;0;0;0; 1 ;чисто\r\n04.mp4;0;0;0;1;0;0;0;0;0;1;\r\n").encode("cp1251"))
         truth = read_sheet(s)
         assert truth == {"01.mp4": True, "03.mp4": False, "04.mp4": True}, truth
         assert read_sheet(s, ("chat", "ad")) == {"01.mp4": False, "03.mp4": False, "04.mp4": True}  # 01 had only chat
         selftest_rate(Path(tmp))
-    real = OUT / "dict"
+        selftest_pool(Path(tmp))
+    selftest_tally()
+    real = DICT
     if (real / "cases.tsv").exists():  # the real word lists stay outside the repository, and so do their cases
         words = rules()
         for line in (real / "cases.tsv").read_text(encoding="utf-8").splitlines():
@@ -638,17 +796,25 @@ def selftest(_a) -> None:
     assert res == {"danger": 3, "clean": 2, "missed": ["2"], "false_alarms": ["3"]}, res  # by name, not by sheet order
     res = thresholds(truth, dict.fromkeys(truth, True), 3)  # each set on its own: two clean clips are not three
     assert res["missed"] == [] and res["false_alarms"] is None, res
+    joined, part, touch, other = ({"rec": r, "s": s, "e": e} for r, s, e in
+                                  (("1", 10, 50), ("1", 40, 60), ("1", 50, 55), ("2", 10, 50)))
+    assert one_per_moment([joined, part, touch, other]) == [joined, touch, other]  # a shared border is not an overlap
+    ten = [{"id": i} for i in range(10)]
+    assert shuffled(ten, 99) == shuffled(ten, 10) != ten and len(shuffled(ten, 3)) == 3
     assert asked([{"id": "a", "text": "x"}], []) != asked([{"id": "a", "text": "y"}], [])
     print("selftest ok")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dir", help="a folder of the stage 1 data for a set of its own, for example check13_2512")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("selftest", selftest), ("pool", pool), ("frames", lambda _a: extract(read_pool())), ("gpu", gpu), ("report", report), ("sheet", sheet),
                      ("measure", measure), ("rate", rate), ("rate-texts", rate_texts)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
+        if name == "pool":
+            p.add_argument("--current", action="store_true", help="the clips of the current selection of moments")
         if name == "gpu":
             p.add_argument("--models", nargs="+", default=list(FILES), choices=FILES)
         if name in ("report", "sheet"):
@@ -656,12 +822,15 @@ if __name__ == "__main__":
         if name == "sheet":
             p.add_argument("--count", type=int, default=COUNT, help="how many clips of the pool go to the sheet")
             p.add_argument("--ignore", nargs="*", default=[], choices=IGNORABLE,
-                           help="frame categories that do not make a clip dangerous; only by the user's decision")
+                           help="what does not make a clip dangerous; only by the user's decision")
         if name in ("rate", "rate-texts"):
             p.add_argument("--port", type=int, default=swipe.PORTS["safety" if name == "rate" else "texts"])
             p.add_argument("--file", help="another sheet.csv / texts.csv (trying the page on a copy)")
         if name == "measure":
             p.add_argument("--need", type=int, default=NEED, help="smaller sets only by the user's decision (5.3)")
     args = ap.parse_args()
+    if args.dir:
+        OUT = DATA / args.dir
+        SHEET, TEXTS = OUT / "sheet" / "sheet.csv", OUT / "texts.csv"
     low_priority()
     args.fn(args)
