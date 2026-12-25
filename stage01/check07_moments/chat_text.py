@@ -371,14 +371,14 @@ def count(_a) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
 
-def chance(_a, n: int = 300) -> None:
+def chance(_a, n: int = 300, bases=(0.55, 0.6), rhos=(0.5, 0.7, 0.85)) -> None:
     """Scores drawn from normal curves on the real clips: half of the noise is common to a moment; "rho" - how alike
     the noise of a variant with the chat and of the starting point is (not known before the run)."""
     clips, rng = rated(), random.Random(1)
     ps, recs = pairs(clips)
     ws, ms = draws(recs, 300), ce.moments(clips)
-    for base in (0.55, 0.6):
-        for rho in (0.5, 0.7, 0.85):
+    for base in bases:
+        for rho in rhos:
             row = {}
             for true in (base, base + 0.05, base + 0.1, base + 0.15, base + 0.2):
                 shift = {v: NormalDist().inv_cdf(base if v == "v1" else true) * 2 ** 0.5 for v in VARIANTS}
@@ -397,22 +397,22 @@ def chance(_a, n: int = 300) -> None:
                         ok.append(better(sum(win(g, b, v) for *_, g, b in ps) / len(ps), d, lo))
                     one, both = one + ok[0], both + any(ok)
                 row[round(true, 2)] = [round(one / n, 2), round(both / n, 2)]
-            print(f"v1 {base}, rho {rho}: real AUC with the chat -> one variant passes, at least one of two:", row, flush=True)
+            print(f"v1 {base}, rho {rho}: real AUC of a variant -> one variant passes, at least one of two:", row, flush=True)
 
 
 # ── dry ──────────────────────────────────────────────────────────────────────
 
-def tokens(texts: list[str]) -> list[int]:
+def tokens(texts: list[str], model: str = ce.MODEL, end: str = "<|im_end|>", code: int = 248046) -> list[int]:
     """By the vocabulary of the model: llama-tokenize reads nothing else of the file, and the video card is hidden."""
     with tempfile.TemporaryDirectory() as tmp:
         f = Path(tmp) / "texts.txt"
-        f.write_text("<|im_end|>".join(texts), encoding="utf-8", newline="\n")
-        out = subprocess.run([str(r.SERVER.with_name("llama-tokenize.exe")), "-m", str(r.DEV / "models" / "llm" / r.MODELS[ce.MODEL]),
+        f.write_text(end.join(texts), encoding="utf-8", newline="\n")
+        out = subprocess.run([str(r.SERVER.with_name("llama-tokenize.exe")), "-m", str(r.DEV / "models" / "llm" / r.MODELS[model]),
                               "-f", str(f), "--ids", "--log-disable"], capture_output=True, text=True, check=True,
                              env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}).stdout
     n = [0]
     for x in json.loads(out[out.index("["):]):
-        n = [*n, 0] if x == 248046 else [*n[:-1], n[-1] + 1]  # <|im_end|>
+        n = [*n, 0] if x == code else [*n[:-1], n[-1] + 1]
     if len(n) != len(texts):
         raise SystemExit("the vocabulary does not know the separator")
     return n
