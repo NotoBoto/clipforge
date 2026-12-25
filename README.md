@@ -2,7 +2,14 @@
 
 Рабочее название. Приложение для Windows: следит за Twitch-каналами, находит интересные моменты, монтирует вертикальные клипы и ставит их в очередь публикации.
 
-Статус: концепция, кода нет.
+Статус: пустое приложение (окно без функций), дальше — этап 2.
+
+Нужны Windows и .NET SDK 10. Команды — из корня репозитория:
+
+- собрать: `dotnet build ClipForge.slnx`
+- запустить: `dotnet run --project src/ClipForge.App`
+- проверить: `dotnet test ClipForge.slnx` и `dotnet format ClipForge.slnx --verify-no-changes`
+- включить хуки в новом клоне: `git config core.hooksPath .githooks`
 
 - Что это и что решено — [docs/CONCEPT.md](docs/CONCEPT.md)
 - План этапов — [docs/DEV_PLAN.md](docs/DEV_PLAN.md)

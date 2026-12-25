@@ -1,5 +1,4 @@
-# Main CI: classifier of the change, secrets scan. Build and test jobs are added by
-# stage 0 once the stack is chosen (docs/CONCEPT.md, "Открытые вопросы").
+# Main CI: classifier of the change, secrets scan, Windows build with format and tests.
 # Security rules (docs/INVARIANTS.md, "CI"):
 #  - all third-party actions pinned by commit SHA;
 #  - minimal permissions; never pull_request_target;
@@ -25,7 +24,7 @@ concurrency:
 # Documents-only changes (tools/ci_changes.sh decides): the jobs that build and test are
 # skipped. A skipped job counts as passed for the required checks of main. A run cancelled
 # while "Changes" is going leaves the jobs skipped: tools/merge.ps1 therefore also wants
-# "Changes" itself green. The secrets scan and "PR rules" always run.
+# "Changes" itself green, and "Windows build" too unless only documents changed. The secrets scan and "PR rules" always run.
 jobs:
   changes:
     name: Changes
@@ -69,6 +68,29 @@ jobs:
       - name: Scan full history
         run: ./gitleaks git --config .gitleaks.toml --redact --no-banner -v .
 
-  # Stage 0 adds here: format, analyze, tests, Windows build — each with
-  #   needs: changes
-  #   if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+  build:
+    name: Windows build
+    needs: changes
+    # Skipped only on a clear "documents only": if "Changes" itself failed, the build runs.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The .NET SDK is the one in the image; global.json picks it.
+      - name: Build
+        run: dotnet build ClipForge.slnx
+      - name: Format
+        run: dotnet format ClipForge.slnx --verify-no-changes --no-restore --exclude third_party/
+      - name: Tests
+        # Finding no tests at all is a failure, not a success.
+        run: dotnet test ClipForge.slnx --no-build -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Self-test of the format check
+        shell: bash
+        run: sh tools/test/format_check_test.sh
+      - name: Self-test of the merge script
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/test/merge_test.ps1
