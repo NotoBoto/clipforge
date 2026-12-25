@@ -25,8 +25,8 @@ Everything stays in the data folder (check13). The word lists live there too (di
                                   data; the word lists stay common. `pool --current` fills it with the clips
                                   of the current selection of moments, one per moment
   frames, gpu --marked            only the clips the user has marked on the sheet
-  sheet --ignore chat ad swearing only by the user's decisions: what the channel shows all the time and plain
-                                  swearing in speech do not make a clip dangerous, neither in the marks nor in
+  sheet --ignore chat ad swearing donation   only by the user's decisions: what the channel shows all the time,
+                                  plain swearing in speech and a donation by itself do not make a clip dangerous, neither in the marks nor in
                                   the findings; `measure` takes the settings written with the sheet, for the set
                                   of FROZEN - the rule written there
 """
