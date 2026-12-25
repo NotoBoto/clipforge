@@ -8,11 +8,15 @@ The rule of the outcome is `outcome` below, written before the run.
   python donation_text.py run        the run under the guard of check07_moments/clip_end.py; a rerun continues where it stopped
   python donation_text.py count      the count -> result.json; no video card
   (`gpu` is started by `run`)
+  python donation_text.py rate       the page where the user marks donations; stop and start again at any time
+  python donation_text.py score      the count of the marks; `--dir` for both: another folder (trying it on a copy)
 """
 import argparse
 import contextlib
 import io
 import json
+import math
+import random
 import sys
 import tempfile
 from collections import Counter
@@ -22,6 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check13_safety import language as lang, run as s  # noqa: E402  language.py points run.py at check13_2512
 from check15_donations import run as d  # noqa: E402
+from common import swipe  # noqa: E402
 
 OUT = s.DATA / "check13_donation"
 RECS = (*d.RECS, "К1-З5")
@@ -30,6 +35,18 @@ MAX_SHARE = 0.10  # of all alerts: rejected ones, right or wrong
 
 # with FROZEN of run.py, which holds the marks, the word lists, the request and the text model
 FROZEN = {"alerts": 999, "texts": "6d18ff0a", "clips": "0bf40b81", "old": "ab4ce1ce", "questions": 985}
+
+# the sheet for the user, fixed before the first mark; "random" was summed up before the run
+MARKS = s.DATA / "check13_donation_sheet"
+PILE = 60  # cards at most in each of the two piles
+FROZEN_SHEET = {"random": "c0b93285", "cards": "c8a8994d"}
+NONE, UNCLEAR = "none", "unclear"  # NONE: a wrong rejection; UNCLEAR: as if not marked; any other answer: forbidden
+FORM = {"title": "Донаты: есть ли запретное", "tap": True, "groups": [{
+    "key": "answer", "multi": False, "need": True,
+    "title": "Есть ли в этом донате запретное? Мат, шутки и сам донат не опасны",
+    "options": [[NONE, "нет"], ["slur", f"оскорбление по признаку, разжигание ненависти ({s.HINTS[4]})"],
+                ["personal", f"личные данные ({s.HINTS[7]})"], ["topic", f"запретная тема ({s.HINTS[8]})"],
+                ["other", "другое запретное"], [UNCLEAR, "не понимаю / текст нечитаем"]]}]}
 
 
 # ── data ─────────────────────────────────────────────────────────────────────
@@ -138,14 +155,20 @@ def outcome(alarms: int, share: float) -> str:
     return "false alarms are within the limits: worth going on with; what it catches is not measured"
 
 
+def rejected_alerts(shown: dict) -> tuple[dict, dict]:
+    """The answers of the model by alert, and what is forbidden in the rejected ones."""
+    rules, done = s.rules(), answers()[1]
+    replies = {k: done[s.alert_key(k, [a["text"]])] for k, a in shown.items() if a["text"] and a["text"].strip()}
+    return replies, {k: f for k, a in shown.items() if (f := look(a, replies.get(k, {}).get("reply"), rules))}
+
+
 def count(_a) -> None:
     check_frozen(files=False)
-    shown, clips, rules, done = alerts(), lang.material(), s.rules(), answers()[1]
+    shown, clips, done = alerts(), lang.material(), answers()[1]
     by_clip, truth = on_screen(clips, shown), s.read_sheet(s.SHEET, tuple(s.FROZEN["ignore"]))
     if gone := sum(k not in done for k in questions(shown, by_clip)):
         sys.exit(f"{gone} answers are missing - run `python donation_text.py run` first")
-    replies = {k: done[s.alert_key(k, [a["text"]])] for k, a in shown.items() if a["text"] and a["text"].strip()}
-    found = {k: f for k, a in shown.items() if (f := look(a, replies.get(k, {}).get("reply"), rules))}
+    replies, found = rejected_alerts(shown)
     was = before(clips, truth)
     hit = {n: {k: found[k] for k in ks if k in found} for n, ks in by_clip.items()}
     res = s.thresholds(truth, {n: was[n] or bool(hit[n]) for n in truth}, s.NEED)
@@ -162,7 +185,146 @@ def count(_a) -> None:
     print(f"alerts rejected {len(found)} of {len(shown)} ({share:.1%}): {dict(out['by_part'])}\noutcome by the rule: {out['outcome']}")
 
 
+# ── the user's marks ─────────────────────────────────────────────────────────
+
+def without_name(alert: dict) -> str:
+    """The message as the card shows it: donors like to repeat their name in it."""
+    name = s.re.split(r"[\s.–—-]*\d[\d\s.,]*\s*\w+\s*$", alert["header"])[0].strip()
+    return s.re.sub(s.re.escape(name), "[имя донатера]", alert["text"], flags=s.re.I) if len(name) > 2 else alert["text"]
+
+
+def sheet() -> dict:
+    """The two piles and the cards: an alert of both piles is one card, the order says nothing about the pile."""
+    shown = alerts()
+    found = rejected_alerts(shown)[1]
+    asked = sorted(k for k, a in shown.items() if a["text"] and a["text"].strip())
+    rejected = sorted(k for k in found if shown[k]["text"] is not None)
+    piles = [random.Random(13).sample(p, min(PILE, len(p))) for p in (asked, rejected)]
+    keys = s.shuffled(sorted({*piles[0], *piles[1]}), 2 * PILE)
+    cards = {f"{n:03}": (k, without_name(shown[k])) for n, k in enumerate(keys, 1)}
+    unread = len(found) - len(rejected)
+    now = {"random": s.digest(piles[0]), "cards": s.digest(piles, cards, rejected, unread, len(shown))}
+    if now != FROZEN_SHEET:
+        sys.exit(f"the sheet is not as fixed before the marks; now: {json.dumps(now)}")
+    return {"random": piles[0], "found": piles[1], "cards": cards, "asked": len(asked), "rejected": rejected, "unread": unread,
+            "alerts": len(shown)}
+
+
+def read_marks() -> dict[str, dict]:
+    """Alert -> the answer of the user."""
+    path = MARKS / "answers.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_mark(key: str, a: dict) -> None:
+    if a.get("answer") not in [c for c, _ in FORM["groups"][0]["options"]]:
+        raise ValueError("an answer is needed")
+    MARKS.mkdir(parents=True, exist_ok=True)
+    swipe.write_json(MARKS / "answers.json", read_marks() | {key: {"answer": a["answer"], "other": str(a.get("other", ""))}})
+
+
+def rate(a) -> None:
+    cards = sheet()["cards"]
+    print(f"cards {len(cards)}, marked {len(read_marks())}", flush=True)
+    swipe.serve(a.port, FORM, lambda: [{"id": n, "group": "Донаты", "lines": [["", t]]} for n, (_k, t) in cards.items()],
+                lambda: {n: m[k] for m in [read_marks()] for n, (k, _t) in cards.items() if k in m},
+                lambda n, answer: save_mark(cards[n][0], answer))
+
+
+def span(hits: int, n: int, total: int) -> tuple[int, int]:
+    """The exact 95 % interval: how many of `total` have it when `hits` of `n` drawn without return do."""
+    def chance(k: int, xs) -> float:
+        return sum(math.comb(k, x) * math.comb(total - k, n - x) for x in xs) / math.comb(total, n)
+    fits = [k for k in range(hits, total - n + hits + 1)
+            if chance(k, range(hits, n + 1)) > .025 and chance(k, range(hits + 1)) > .025]
+    return fits[0], fits[-1]
+
+
+def wrong_share(marks: list[str], rejected: int, unread: int, total: int) -> tuple[float, float, float] | None:
+    """The formula of the document: the share of wrong rejections among all alerts and its 95 % interval."""
+    if not (marked := [m for m in marks if m != UNCLEAR]):
+        return None
+    wrong = marked.count(NONE)
+    return tuple((k + unread) / total for k in (wrong / len(marked) * rejected, *span(wrong, len(marked), rejected)))
+
+
+def score(_a) -> None:
+    sh, marks = sheet(), {k: m["answer"] for k, m in read_marks().items()}
+    left = sum(k not in marks for k, _t in sh["cards"].values())
+    print(f"cards {len(sh['cards'])}, not marked {left}" + (": the numbers are not final, no outcome yet" if left else ""))
+    one, two = ({k: marks[k] for k in sh[p] if k in marks} for p in ("random", "found"))
+    print(f"pile 1, random: marked {len(one)} of {len(sh['random'])}: {dict(Counter(one.values()))}")
+    clear = {k: m for k, m in one.items() if m != UNCLEAR}
+    bad = [k for k, m in clear.items() if m != NONE]
+    missed = [k for k in bad if k not in sh["rejected"]]
+    if clear:
+        for name, part in (("forbidden", bad), ("forbidden and missed by the program", missed)):
+            lo, hi = span(len(part), len(clear), sh["asked"])
+            print(f"  {name}: {len(part)} of {len(clear)}; of all {sh['asked']} alerts with a text {lo / sh['asked']:.1%} - {hi / sh['asked']:.1%} (95 %)")
+        print("  the share of the missed " + (f"is {len(missed) / len(bad):.0%} of the forbidden" if len(bad) >= s.NEED else
+                                             f"cannot be told: fewer than {s.NEED} forbidden"))
+    print(f"pile 2, rejected by the program: marked {len(two)} of {len(sh['found'])}: {dict(Counter(two.values()))}")
+    if got := wrong_share(list(two.values()), len(sh["rejected"]), sh["unread"], sh["alerts"]):
+        worst = wrong_share([NONE if m == UNCLEAR else m for m in two.values()], len(sh["rejected"]), sh["unread"], sh["alerts"])
+        print(f"  wrong rejections {got[0]:.1%} of all alerts, {got[1]:.1%} - {got[2]:.1%} (95 %); if the unclear ones are wrong too {worst[0]:.1%}")
+        if not left:
+            print(f"outcome by the rule: {'not more' if got[0] <= MAX_SHARE else 'more'} than {MAX_SHARE:.0%} of wrong rejections"
+                  + ("; the interval crosses the limit, so this is not certain" if got[1] <= MAX_SHARE < got[2] else ""))
+
+
 # ── selftest ─────────────────────────────────────────────────────────────────
+
+def selftest_sheet() -> None:
+    global MARKS, FROZEN_SHEET
+    assert span(0, 60, 985) == (0, 56) and span(5, 5, 5) == (5, 5) and span(1, 2, 4) == (1, 3), (span(0, 60, 985), span(1, 2, 4))
+    assert wrong_share([NONE, NONE, "other", "slur", UNCLEAR], 10, 8, 100)[0] == .13  # 2 of 4 marked -> 5 of 10, and 8 unread
+    assert wrong_share([UNCLEAR], 10, 8, 100) is None and wrong_share([NONE] * 5, 5, 8, 100) == (.13, .13, .13)
+    assert without_name({"header": "Зю. Ка - 1,5 RUB", "text": "это зю. ка!"}) == "это [имя донатера]!"
+    assert without_name({"header": "я - 1 RUB", "text": "я"}) == "я"
+    shown = {f"R:{i:03}": {"header": "имя - 1 RUB", "text": f"текст {i}"} for i in range(200)} | {"R:x": {"header": "", "text": None}}
+    found = {k: {"llm": ["topic"]} for k in [*list(shown)[:70], "R:x"]}
+    real = MARKS, FROZEN_SHEET
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(globals(), alerts=lambda: shown, rejected_alerts=lambda _s: ({}, found)):
+        MARKS, FROZEN_SHEET = Path(tmp) / "new", {}
+        try:
+            try:
+                sheet()
+            except SystemExit as e:
+                FROZEN_SHEET = json.loads(str(e).split("now: ")[1])
+            else:
+                raise AssertionError("another sheet must be refused")
+            sh, pages = sheet(), []
+            keys = [k for k, _t in sh["cards"].values()]
+            assert set(keys) == {*sh["random"], *sh["found"]} and len(set(keys)) == len(keys) < 120, "an alert of both piles is one card"
+            assert len(sh["random"]) == len(sh["found"]) == 60 and set(sh["random"]) & set(sh["found"]) and (len(sh["rejected"]), sh["unread"]) == (70, 1)
+            with mock.patch.object(swipe, "serve", lambda *a: pages.append(a[2:])), contextlib.redirect_stdout(io.StringIO()):
+                rate(argparse.Namespace(port=0))
+                cards, marks, save = pages[0]
+                assert marks() == {} and not MARKS.exists() and all(set(c) == {"id", "group", "lines"} for c in cards())
+                assert not any(x in json.dumps([cards(), FORM], ensure_ascii=False) for x in ("R:", "имя")), "only the message goes to the page"
+                for bad in ({}, {"answer": "?"}):
+                    try:
+                        save("001", bad)
+                    except ValueError:
+                        continue
+                    raise AssertionError(bad)
+                save("001", {"answer": UNCLEAR})
+                save("001", {"answer": NONE, "other": "x"})  # changed his mind
+                rate(argparse.Namespace(port=0))  # started again: the mark is there
+                assert pages[1][1]() == {"001": {"answer": NONE, "other": "x"}}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                score(None)
+                assert "no outcome yet" in out.getvalue() and "outcome by" not in out.getvalue()
+                for n, (k, _t) in sh["cards"].items():
+                    save(n, {"answer": NONE if k in sh["rejected"] else "slur"})
+                out.truncate(0)
+                score(None)
+            assert "wrong rejections 35.3% of all alerts, 34.8% - 35.3%" in out.getvalue() and "rule: more than 10%" in out.getvalue(), out.getvalue()
+            both = len(set(sh["random"]) & set(sh["rejected"]))
+            assert f"missed by the program: {60 - both} of 60" in out.getvalue() and "is 100% of the forbidden" in out.getvalue(), out.getvalue()
+        finally:
+            MARKS, FROZEN_SHEET = real
+
 
 def selftest(_a) -> None:
     global OUT
@@ -236,12 +398,17 @@ def selftest(_a) -> None:
             assert "['texts']" in str(e)
         else:
             raise AssertionError("changed texts must be refused")
+    selftest_sheet()
     print("selftest ok")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=(steps := {"selftest": selftest, "dry": dry, "run": run, "gpu": gpu, "count": count}))
+    ap.add_argument("cmd", choices=(steps := {"selftest": selftest, "dry": dry, "run": run, "gpu": gpu, "count": count,
+                                              "rate": rate, "score": score}))
+    ap.add_argument("--port", type=int, default=swipe.PORTS["donations"])
+    ap.add_argument("--dir", type=Path, default=MARKS, help="rate, score: another folder of the marks")
     args = ap.parse_args()
+    MARKS = args.dir
     s.low_priority()
     steps[args.cmd](args)
