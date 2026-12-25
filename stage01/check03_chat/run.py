@@ -3,15 +3,20 @@ docs/stage01/03_chat_client_id.md (one thread, .txt, no -E). Chat with nicknames
 
   python run.py download К1-З3 --tag d1      download (after the recording itself, never in parallel)
   python run.py stats    К1-З3 --tag d1      counts and the busiest minutes
-  python run.py compare  К1-З3 d1 d2         two downloads of one chat: counts only
+  python run.py compare  К1-З3 d1 2512       two downloads of one chat: counts only
+  python run.py selftest                     the comparison on a made-up chat; no data, no requests
+
+The first download (d1) lies in check03/<label>/, a repeat in a folder of its own: check03/repeat_<tag>/<label>/.
+What is compared and the rule of the verdict: docs/stage01/03_chat.md, "Повторное скачивание".
 """
 import argparse
 import re
 import subprocess
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "check05_video"))
@@ -21,11 +26,14 @@ from run import CLI, check_frames  # noqa: E402  (check05: the recording must be
 
 OUT = DATA / "check03"
 STAMP = re.compile(r"^\[(\d+):(\d\d):(\d\d)\]")
+LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:]*):(.*)$")  # [h:mm:ss] nickname: text
+MOVED = 60  # seconds: farther apart, the same words of one author are two messages
+SHARE, RUN, RUN_AUTHORS = 0.01, 20, 3  # the rule: at most 1 % on each side, and no 20 messages in a row of 3 and more authors
 CHAT_TIMEOUT = 3600  # seconds; a hang is a failure (chat frame 3): stop and report
 
 
 def chat_file(label: str, tag: str) -> Path:
-    return OUT / label / f"{label}_chat_{tag}.txt"
+    return (OUT if tag == "d1" else OUT / f"repeat_{tag}") / label / f"{label}_chat_{tag}.txt"
 
 
 def messages(label: str, tag: str) -> list:
@@ -75,20 +83,95 @@ def stats(label: str, tag: str):
               ", ".join(f"{m // 60}:{m % 60:02d} x{n}" for m, n in minutes.most_common(5)))
 
 
+def pair(a: list, b: list, key, near: int = 0) -> list[tuple[int, int]]:
+    """Pairs of rows (second, author, text) equal by the key and not more than `near` seconds apart; each row is used once."""
+    left = defaultdict(list)
+    for j, x in enumerate(b):
+        left[key(x)].append(j)
+    out = []
+    for i, x in enumerate(a):
+        js = left[key(x)]
+        j = min(js, key=lambda j: abs(b[j][0] - x[0]), default=None)
+        if j is not None and abs(b[j][0] - x[0]) <= near:
+            js.remove(j)
+            out.append((i, j))
+    return out
+
+
+def side(rows: list, only: list, other: list) -> dict:
+    """The messages found on one side only: how many, whose, and whether they lie in one piece."""
+    gone, authors = set(only), {x[1] for x in other}
+    run, best = [], []
+    for i in range(len(rows)):
+        run = run + [i] if i in gone else []
+        best = max(best, run, key=len)
+    minutes = Counter(rows[i][0] // 60 for i in only)
+    return {"only": len(only), "share": len(only) / len(rows), "authors": len({rows[i][1] for i in only}),
+            "of_absent_authors": sum(rows[i][1] not in authors for i in only),
+            "minutes": len(minutes), "minute_max": max(minutes.values(), default=0),
+            "run": len(best), "run_authors": len({rows[i][1] for i in best}), "run_at": rows[best[0]][0] if best else None}
+
+
+def difference(a: list, b: list) -> dict:
+    """Rows (second, author, text) of two downloads. The .txt has no message ids, so the three fields stand for the id."""
+    ia, ib, pairs = list(range(len(a))), list(range(len(b))), {}
+    for name, key, near in (("same", lambda x: x, 0), ("moved", lambda x: x[1:], MOVED),
+                            ("text", lambda x: x[:2], 0), ("author", lambda x: (x[0], x[2]), 0)):
+        found = [(ia[i], ib[j]) for i, j in pair([a[i] for i in ia], [b[j] for j in ib], key, near)]
+        used_a, used_b = {i for i, _ in found}, {j for _, j in found}
+        ia, ib, pairs[name] = [i for i in ia if i not in used_a], [j for j in ib if j not in used_b], found
+    shifts = [b[j][0] - a[i][0] for i, j in pairs["moved"]]
+    out = {**{k: len(v) for k, v in pairs.items()}, "shift": (min(shifts), median(shifts), max(shifts)) if shifts else None,
+           "lost": side(a, ia, b), "new": side(b, ib, a)}
+    out["repeats"] = all(x["share"] <= SHARE and not (x["run"] >= RUN and x["run_authors"] >= RUN_AUTHORS)
+                         for x in (out["lost"], out["new"]))
+    return out
+
+
 def compare(label: str, a: str, b: str):
-    ca, cb = Counter(messages(label, a)), Counter(messages(label, b))
-    print(f"{label}: {a} {sum(ca.values())} lines, {b} {sum(cb.values())} lines, "
-          f"only in {a}: {sum((ca - cb).values())}, only in {b}: {sum((cb - ca).values())}")
+    rows = []
+    for tag in (a, b):
+        lines = messages(label, tag)
+        found = [m for x in lines if (m := LINE.match(x))]
+        rows.append([(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), m[4], m[5]) for m in found])
+        print(f"{label} {tag}: {len(found)} messages, {len(lines) - len(found)} lines not read as a message")
+    for k, v in difference(*rows).items():
+        print(f"  {k}: {v}")
+
+
+def selftest():
+    a = [(i, f"a{i % 50}", f"t{i}") for i in range(3000)]
+    d = difference(a, a)
+    assert d["same"] == 3000 and d["repeats"] and d["lost"]["only"] == d["new"]["only"] == 0, d
+    b = [x for i, x in enumerate(a) if i % 300]  # ten messages lost one by one
+    b[0], b[10], b[20] = (b[0][0] + 4, *b[0][1:]), (*b[10][:2], "other"), (b[20][0], "renamed", b[20][2])
+    d = difference(a, b)
+    assert (d["moved"], d["text"], d["author"], d["shift"]) == (1, 1, 1, (4, 4, 4)), d
+    assert d["lost"]["only"] == 10 and d["lost"]["run"] == 1 and d["new"]["only"] == 0 and d["repeats"], d
+    d = difference(a, a[:600] + a[625:])  # a piece of 25 is under 1 % and still fails
+    assert d["lost"]["run"] == 25 and d["lost"]["run_at"] == 600 and d["lost"]["share"] < SHARE and not d["repeats"], d
+    assert not difference(a[:600] + a[625:], a)["repeats"]  # the same when the first download is the one with the hole
+    d = difference(a, [x for x in a if x[1] != "a7"])  # one author gone: scattered, over 1 %
+    assert d["lost"]["of_absent_authors"] == 60 and d["lost"]["run"] == 1 and not d["repeats"], d
+    d = difference([(5, "x", "42"), (5, "x", "42"), (500, "x", "42")], [(5, "x", "42"), (700, "x", "42")])  # repeats are counted
+    assert (d["same"], d["moved"], d["lost"]["only"], d["new"]["only"]) == (1, 0, 2, 1), d
+    assert LINE.match("[1:02:03] nick: a: b").groups() == ("1", "02", "03", "nick", " a: b")
+    assert chat_file("L", "d1").parent == OUT / "L" and chat_file("L", "2512").parent == OUT / "repeat_2512" / "L"
+    print("selftest ok")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["download", "stats", "compare"])
-    ap.add_argument("label")
+    ap.add_argument("mode", choices=["download", "stats", "compare", "selftest"])
+    ap.add_argument("label", nargs="?")
     ap.add_argument("tags", nargs="*")
     ap.add_argument("--tag", default="d1")
     a = ap.parse_args()
-    if a.mode == "download":
+    if a.mode == "selftest":
+        selftest()
+    elif not a.label:
+        ap.error("a label is needed")
+    elif a.mode == "download":
         with twitch_turn():
             download(a.label, a.tag)
     elif a.mode == "stats":
