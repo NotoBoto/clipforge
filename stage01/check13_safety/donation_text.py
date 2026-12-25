@@ -40,7 +40,7 @@ FROZEN = {"alerts": 999, "texts": "6d18ff0a", "clips": "0bf40b81", "old": "ab4ce
 
 # the check by the lists only: both limits are written before the count; the files are next to words.tsv
 MAX_WRONG, MAX_WORDS_SHARE = 1, 0.02  # rejected ones among the alerts marked "none"; all rejected ones, without the unread
-FROZEN_TOPICS = {"topics.tsv": "1510e308", "topics_cases.tsv": "a60a3d7d"}
+FROZEN_TOPICS = {"topics.tsv": "33f5e104", "topics_cases.tsv": "a60a3d7d"}
 
 # the sheet for the user, fixed before the first mark; "random" was summed up before the run
 MARKS = s.DATA / "check13_donation_sheet"
@@ -438,6 +438,19 @@ def selftest(_a) -> None:
             got = json.loads((OUT / "result.json").read_text(encoding="utf-8"))
         finally:
             OUT = real
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in (("topics.tsv", "drugs\tпродам кря"), ("topics_cases.tsv", "plain\tdrugs\tпродам кря")):
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+        found = {"a": {}, "b": {}, "c": {"alert": {"topic"}}}  # c: only the model on the text of a donation rejected it
+        with mock.patch.multiple(s, DICT=Path(tmp), rules=lambda: rules, read_sheet=lambda *_a: dict.fromkeys(list(clips)[:3], False),
+                                 findings=lambda *_a: {c: {**dict.fromkeys(s.PARTS, set()), **f} for c, f in found.items()}), \
+                mock.patch.dict(globals(), OUT=Path(tmp), check_frozen=lambda files: None, alerts=lambda: shown, read_marks=lambda: {"edge": {"answer": NONE}},
+                                FROZEN_TOPICS={p.name: s.file_sha(p)[:8] for p in Path(tmp).iterdir()}), \
+                mock.patch.object(lang, "material", lambda: clips), contextlib.redirect_stdout(io.StringIO()) as said:
+            words(None)
+            listed = json.loads((Path(tmp) / "words.json").read_text(encoding="utf-8"))
+    assert (list(listed["rejected"]), listed["unread"], listed["wrong"]) == (["edge"], ["bad"], ["edge"]), listed
+    assert "were rejected ['003.mp4'], now ['001.mp4']" in said.getvalue() and "limits: NOT passed" in said.getvalue(), said.getvalue()  # 002: unread only
     assert asked == ["зюк", "кря", "далеко", "до", "после", "ау"], asked  # the clips first, nothing twice
     assert got["false_alarms"] == got["all_alarms"] == ["001.mp4", "003.mp4"] and got["new"] == ["001.mp4", "002.mp4"], got
     assert got["unmarked"] == [] and got["rejected_alerts"] == 3 and got["by_part"] == {"dict: slur": 1, "llm: unparsed": 1, "read: unread": 1}, got
