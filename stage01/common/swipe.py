@@ -21,7 +21,9 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
                        "options": [[code, text], ...]}]}
   cards   () -> [{"id", "group", "video": true|false, "note": text, "lines": [[bold, text], ...],
                   (a line of a video may be [bold, text, start, end] in seconds: it is lit while it sounds)
-                  "right", "left": texts of the moves of this card, if not those of the form}]
+                  "right", "left": texts of the moves of this card, if not those of the form,
+                  "form": (optional) {"right", "left", "sides", "groups", "scroll"} of this card instead of those of the page;
+                  "scroll": true: the lines with times go into a box of their own that follows the sound}]
           in the order to show; whatever is put here is all the page can see; "id" goes into
           an address: latin letters, digits, "-" and "_" only
   answers () -> {id: answer} of the cards already rated: they are skipped
@@ -42,7 +44,7 @@ from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
 PORTS = {"moments": 8707, "frame": 8709, "place": 8710, "place_pairs": 8711, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723,
-         "donations": 8725, "captions": 8727}
+         "donations": 8725, "captions": 8727, "demo": 8729}
 # ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
         ["game", "игровой момент"], ["complete", "законченный эпизод"]]
@@ -62,6 +64,7 @@ body.ask video{max-height:32vh}
 #speed{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:2px 6px}
 #lines{font-size:1.1em;margin:6px 0;text-align:left}
 #lines .now{background:#246;border-radius:6px}
+.scroll{max-height:24vh;overflow-y:auto;border:1px solid #555;border-radius:6px;padding:4px}
 #lines.big{font-size:1.5em;padding:6vh 0}
 #hint,.hint{color:#bbb;font-size:.85em;margin:4px 0}
 button{font:inherit;color:inherit;background:#2a2d33;border:2px solid #555;border-radius:8px;padding:6px 12px;margin:3px;cursor:pointer}
@@ -97,6 +100,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const firstFree = (items, marks) => items.findIndex(i => !(i.id in marks));
 let form, items, marks, pos, m, step, free, since, busy = false;  // busy: an answer is on its way to the server; since: when the card was shown
+const KEYS = $('keys').textContent;
 const v = $('v'), other = $('other'), speed = $('speed'), SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 speed.innerHTML = SPEEDS.map(s => `<option value="${s}">×${String(s).replace('.', ',')}</option>`).join('');
 function setSpeed(s) {  // kept for the next clips and the next visit; the pitch of the sound stays (the browser's default)
@@ -106,8 +110,9 @@ function setSpeed(s) {  // kept for the next clips and the next visit; the pitch
 }
 try { setSpeed(localStorage.swipeSpeed); } catch (e) { setSpeed(1); }
 speed.addEventListener('change', () => { setSpeed(speed.value); speed.blur(); });
-const groups = () => form.groups.filter(g => !('when' in g) || g.when === m.ok);
-const asking = () => !form.right || 'ok' in m;
+const own = () => items[pos].form || form;  // the questions of this card
+const groups = () => own().groups.filter(g => !('when' in g) || g.when === m.ok);
+const asking = () => !own().right || 'ok' in m;
 
 function tally() {  // of the cards answered so far: with a finding and without
   const t = form.tally, got = t ? items.filter(i => i.id in marks).map(i => marks[i.id][t.key]) : [];
@@ -122,7 +127,7 @@ function draw() {
   $('left').setAttribute('aria-pressed', m.ok === false);
   $('right').setAttribute('aria-pressed', m.ok === true);
   $('ask').hidden = !asking();
-  document.body.classList.toggle('ask', asking() && groups().length > 1);  // one question: the video stays big
+  document.body.classList.toggle('ask', asking() && (groups().length > 1 || !!own().scroll));  // one question: the video stays big, unless there is a text to read
   step = Math.min(step, groups().length - 1);
   $('qs').innerHTML = groups().map((g, n) => `<fieldset class="${n === step ? 'act' : ''}"><legend>${esc(g.title)}${g.multi ? ' (можно несколько)' : ''}</legend>` +
     g.options.map(([code, text], k) => `<button type="button" data-g="${n}" data-k="${k}" aria-pressed="${g.multi ? (m[g.key] || []).includes(code) : m[g.key] === code}">` +
@@ -138,13 +143,16 @@ function load(p) {
   $('done').hidden = true; $('main').hidden = false; $('err').textContent = '';
   v.hidden = $('ctl').hidden = !it.video;
   $('lines').className = it.video ? '' : 'big';
-  $('lines').innerHTML = (it.lines || []).map(([b, t, s, e]) => `<div${e === undefined ? '' : ` data-s="${+s}" data-e="${+e}"`}><b>${esc(b)}</b> ${esc(t)}</div>`).join('');
+  const html = a => a.map(([b, t, s, e]) => `<div${e === undefined ? '' : ` data-s="${+s}" data-e="${+e}"`}><b>${esc(b)}</b> ${esc(t)}</div>`).join(''), all = it.lines || [];
+  $('lines').innerHTML = own().scroll ? html(all.filter(l => l.length < 4)) + `<div class="scroll" tabindex="0">${html(all.filter(l => l.length > 3))}</div>` : html(all);
   $('hint').hidden = true;
-  $('left').textContent = '← ' + (it.left || form.left || ''); $('right').textContent = (it.right || form.right || '') + ' →';
+  $('left').textContent = '← ' + (it.left || own().left || ''); $('right').textContent = (it.right || own().right || '') + ' →';
+  $('left').hidden = $('right').hidden = !own().right;
+  $('keys').textContent = (own().sides ? '← → — левая или правая · ' : '') + (own().right ? '← → — оценка · ' + KEYS : KEYS.replace('Enter или пробел', 'Enter'));
   if (it.video) { v.src = '/clip/' + it.id; v.play().catch(e => $('hint').hidden = e.name !== 'NotAllowedError'); } else v.removeAttribute('src');
   draw();
 }
-function rate(ok) { if (form.sides && $('done').hidden) pick(0, ok ? 1 : 0, true); else if (form.right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
+function rate(ok) { if (own().sides && $('done').hidden) pick(0, ok ? 1 : 0, true); else if (own().right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
 function pick(n, k, key) {
   const g = groups()[n];
   if (!g || !g.options[k] || form.tap && Date.now() - since < 400) return;  // the second half of a double tap is not for the next card
@@ -163,7 +171,7 @@ async function next() {
   const it = items[pos], miss = groups().find(g => g.need && ![].concat(m[g.key] ?? []).length);
   if (miss) return void ($('err').textContent = 'Выберите вариант: ' + miss.title);
   if (other.value || 'other' in m) m.other = other.value;
-  for (const g of form.groups) if ('when' in g && g.when !== m.ok) delete m[g.key];
+  for (const g of own().groups) if ('when' in g && g.when !== m.ok) delete m[g.key];
   busy = true;
   try {
     const r = await fetch('/rate', {method: 'POST', body: JSON.stringify({id: it.id, answer: m})});
@@ -219,7 +227,7 @@ document.addEventListener('keydown', e => {
   else if (!$('done').hidden) { if (go && free !== -1) load(free); else return; }
   else if (k === 'ArrowRight' || k === 'ArrowLeft') rate(k === 'ArrowRight');
   else if (!asking()) { if (k === ' ' && items[pos].video) toggle(); else return; }
-  else if (k === ' ' && !form.right && items[pos].video) toggle();  // no verdict: the questions are open at once, space still plays
+  else if (k === ' ' && !own().right && items[pos].video) toggle();  // no verdict: the questions are open at once, space still plays
   else if (go) next();
   else if (k === 'ArrowDown' || k === 'ArrowUp') { step = Math.max(0, Math.min(groups().length - 1, step + (k === 'ArrowDown' ? 1 : -1))); draw(); }
   else if (k >= '1' && k <= '9' && k.length === 1) pick(step, k - 1, true);
@@ -228,7 +236,7 @@ document.addEventListener('keydown', e => {
 });
 let x0 = null;
 const card = $('card');
-card.addEventListener('pointerdown', e => { if (busy) return; x0 = e.clientX; card.setPointerCapture(e.pointerId); });
+card.addEventListener('pointerdown', e => { if (busy || e.target.closest('.scroll')) return; x0 = e.clientX; card.setPointerCapture(e.pointerId); });
 card.addEventListener('pointermove', e => { if (x0 !== null) card.style.transform = `translateX(${e.clientX - x0}px) rotate(${(e.clientX - x0) / 40}deg)`; });
 card.addEventListener('pointerup', e => {
   if (x0 === null) return;
@@ -239,7 +247,11 @@ card.addEventListener('pointerup', e => {
 card.addEventListener('pointercancel', () => { x0 = null; card.style.transform = ''; });
 v.addEventListener('timeupdate', () => {
   if (v.duration) $('seek').value = 1000 * v.currentTime / v.duration;
-  for (const d of document.querySelectorAll('#lines [data-e]')) d.classList.toggle('now', v.currentTime >= +d.dataset.s && v.currentTime < +d.dataset.e);
+  for (const d of document.querySelectorAll('#lines [data-e]')) {
+    const now = v.currentTime >= +d.dataset.s && v.currentTime < +d.dataset.e, box = d.closest('.scroll');
+    if (now && box && !d.classList.contains('now')) box.scrollTop += d.getBoundingClientRect().top - box.getBoundingClientRect().top - 60;
+    d.classList.toggle('now', now);
+  }
 });
 $('seek').addEventListener('input', () => { if (v.duration) v.currentTime = $('seek').value / 1000 * v.duration; });
 $('seek').addEventListener('change', () => $('seek').blur());
@@ -247,8 +259,6 @@ $('seek').addEventListener('change', () => $('seek').blur());
 (async () => {
   ({form, items, marks} = await (await fetch('/items')).json());
   document.title = form.title || document.title;
-  $('left').hidden = $('right').hidden = !form.right;
-  $('keys').textContent = (form.sides ? '← → — левая или правая · ' : '') + (form.right ? '← → — оценка · ' + $('keys').textContent : $('keys').textContent.replace('Enter или пробел', 'Enter'));
   $('more').textContent = form.more || 'Дальше';
   if (!items.length) return void ($('bar').textContent = 'Оценивать нечего: список пуст.');
   free = firstFree(items, marks);
