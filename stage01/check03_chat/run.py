@@ -107,10 +107,11 @@ def side(rows: list, only: list, other: list) -> dict:
     for i in range(len(rows)):
         run = run + [i] if i in gone else []
         best = max(best, run, key=len)
-    minutes = Counter(rows[i][0] // 60 for i in only)
+    minutes, full = Counter(rows[i][0] // 60 for i in only), Counter(x[0] // 60 for x in rows)
     return {"only": len(only), "share": len(only) / len(rows), "authors": len({rows[i][1] for i in only}),
             "of_absent_authors": sum(rows[i][1] not in authors for i in only),
             "minutes": len(minutes), "minute_max": max(minutes.values(), default=0),
+            "worst_minute": round(max((n / full[m] for m, n in minutes.items()), default=0), 3),
             "run": len(best), "run_authors": len({rows[i][1] for i in best}), "run_at": rows[best[0]][0] if best else None}
 
 
@@ -140,12 +141,14 @@ def by_second(a: list, b: list) -> dict:
               and sum(both.get(t + k, 0) for k in range(-BUSY_SIDE, BUSY_SIDE + 1)) >= BUSY * 2 * BUSY_SIDE]
     only_a, only_b = list((Counter(a) - Counter(b)).elements()), list((Counter(b) - Counter(a)).elements())
     renamed = {(only_a[i][1], only_b[j][1]) for i, j in pair(only_a, only_b, lambda x: (x[0], x[2]))}
+    beside = {t + k for t in a_gone + b_gone for k in (-1, 1)} & set(ca) & set(cb)
     top = max(both.values())
     return {"empty_in_first": (len(a_gone), sum(cb[t] for t in a_gone)), "empty_in_second": (len(b_gone), sum(ca[t] for t in b_gone)),
             "empty_in_both_amid_busy": len(around), "busy_seconds": sum(n >= BUSY for n in both.values()),
             "top": top, "seconds_at": {n: sum(c == n for c in ca.values()) for n in range(top - 3, top + 1)},
             "at_top_share": round(sum(c == top for c in ca.values()) * top / len(a), 3),
-            "worst_minute": round(max(sum(x[0] // 60 == m for x in only_a) / n for m, n in Counter(x[0] // 60 for x in a).items()), 3),
+            "beside_empty_equal": (sum(ca[t] == cb[t] for t in beside), len(beside)),
+            "empty_at": [[f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" for t in sorted(x)] for x in (a_gone, b_gone)],
             "name_changes": len(renamed), "old_name_gone_new_appeared": sum(x not in names_b and y not in names_a for x, y in renamed)}
 
 
@@ -171,6 +174,11 @@ def selftest():
     assert d["lost"]["only"] == 10 and d["lost"]["run"] == 1 and d["new"]["only"] == 0 and d["repeats"], d
     d = difference(a, a[:600] + a[625:])  # a piece of 25 is under 1 % and still fails
     assert d["lost"]["run"] == 25 and d["lost"]["run_at"] == 600 and d["lost"]["share"] < SHARE and not d["repeats"], d
+    assert d["lost"]["worst_minute"] == round(25 / 60, 3), d
+    assert difference(a, a[:600] + a[619:])["repeats"] and not difference(a, a[:600] + a[620:])["repeats"]  # 19 and 20 in a row
+    two = [(t, f"b{t % 2}" if 600 <= t < 625 else who, x) for t, who, x in a]
+    assert difference(two, two[:600] + two[625:])["repeats"]  # 25 in a row of two authors only
+    assert [difference([(0, "x", "y")], [(t, "x", "y")])["moved"] for t in (60, 61)] == [1, 0]
     assert not difference(a[:600] + a[625:], a)["repeats"]  # the same when the first download is the one with the hole
     d = difference(a, [x for x in a if x[1] != "a7"])  # one author gone: scattered, over 1 %
     assert d["lost"]["of_absent_authors"] == 60 and d["lost"]["run"] == 1 and not d["repeats"], d
@@ -179,7 +187,8 @@ def selftest():
     busy = [(t, f"a{i}", "x") for t in range(100) for i in range(12)]
     d = by_second([x for x in busy if x[0] not in (20, 50)], [x for x in busy if x[0] not in (30, 50)])
     assert (d["empty_in_first"], d["empty_in_second"], d["empty_in_both_amid_busy"], d["top"]) == ((1, 12), (1, 12), 1, 12), d
-    assert d["worst_minute"] == round(12 / (58 * 12), 3) and d["name_changes"] == 0, d
+    assert d["beside_empty_equal"] == (4, 4) and d["empty_at"] == [["0:00:20"], ["0:00:30"]] and d["name_changes"] == 0, d
+    assert d["busy_seconds"] == 99 and d["seconds_at"] == {9: 0, 10: 0, 11: 0, 12: 98} and d["at_top_share"] == 1, d
     d = by_second(busy, [(t, "new" if who == "a3" else who, x) for t, who, x in busy])
     assert d["name_changes"] == d["old_name_gone_new_appeared"] == 1, d
     assert LINE.match("[1:02:03] nick: a: b").groups() == ("1", "02", "03", "nick", " a: b")
