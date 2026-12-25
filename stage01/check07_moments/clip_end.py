@@ -177,15 +177,15 @@ def run(_a) -> None:
     guard(OUT, "ask")
 
 
-def guard(out: Path, *cmd: str) -> None:
-    """This script with another command, under the watch over the video card."""
+def guard(out: Path, *cmd: str, script: str = __file__, sheet_sums=lambda: sheet_sums()) -> None:
+    """A script (this one by default) with another command, under the watch over the video card."""
     out.mkdir(parents=True, exist_ok=True)
     sums = sheet_sums()
     (before, hot), t = gpu(), time.time()
     if before > START_MIB:
-        sys.exit(f"not started: {before} MiB of video memory in use, the limit is {START_MIB}")
+        sys.exit(f"not started: {before} MiB of video memory in use, the limit is {START_MIB}: {before - START_MIB} MiB too many")
     peak, why = before, None
-    p = subprocess.Popen([sys.executable, "-X", "utf8", __file__, *cmd])
+    p = subprocess.Popen([sys.executable, "-X", "utf8", script, *cmd])
     try:
         while p.poll() is None and not why:
             mib, c = gpu()
