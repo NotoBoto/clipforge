@@ -303,9 +303,8 @@ def dry(_a) -> None:
 
 
 def run(_a) -> None:
-    ce.__file__ = __file__  # "guard" starts its own file again: here it must be this one
     sums = former()
-    ce.guard(OUT, "ask")
+    ce.guard(OUT, "ask", script=__file__)
     if former() != sums:
         raise SystemExit("the former sheets or ratings changed")
 
@@ -509,6 +508,9 @@ def selftest_steps() -> None:
             former=lambda: [], whole=lambda *_: True, burn=lambda src, dst, line: burned.update({dst.stem: line})), \
             mock.patch.multiple(sh, OUT=Path(d), swear_rules=lambda: [], cut=lambda c: None):
         put = lambda name, x: (Path(d) / name).write_text(json.dumps(x), encoding="utf-8")  # noqa: E731
+        with mock.patch.object(ce, "guard") as guard:
+            run(None)
+        guard.assert_called_once_with(Path(d), "ask", script=__file__)  # without "script" the guard starts clip_end.py
         refused(review, "not finished")
         rows = [{"id": i, "key": k, "reply": json.dumps({"needed": i != "good0", "quote": qs[i][1][0]["text"], "line": f"Фраза {i}."})}
                 for i, k in keys(qs).items()]
