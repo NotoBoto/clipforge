@@ -1,7 +1,9 @@
 # ── Secrets: never commit ─────────────────────────────────────────────
 # They live in %CLIPFORGE_SECRETS% outside the repository; these names catch a copy
 # that landed in a worktree by mistake.
-secrets/
+# "**/name/**", not "name/": a file cannot be brought back from an ignored folder
+# ("Source folders" below).
+**/secrets/**
 **/twitch.json
 **/tiktok.json
 **/accounts.json
@@ -21,11 +23,11 @@ secrets/
 *.db-wal
 *.db-shm
 *.log
-logs/
-data/
-recordings/
-clips/
-exports/
+**/logs/**
+**/data/**
+**/recordings/**
+**/clips/**
+**/exports/**
 *.mp4
 *.mkv
 *.ts
@@ -35,12 +37,30 @@ exports/
 !/test-media/**
 
 # ── AI models ─────────────────────────────────────────────────────────
-models/
+**/models/**
 *.onnx
 *.gguf
 *.ggml
 *.pt
 *.safetensors
+
+# ── Build results ─────────────────────────────────────────────────────
+**/publish/**
+**/dist/**
+
+# ── Source folders ────────────────────────────────────────────────────
+# Folders with the names above are normal here (Engine/Data, Core/Models; Windows ignores
+# case), so their source files, and only those, are not ignored. Must stay above the rules
+# for bin/, obj/ and the like.
+!/src/**/
+!/src/**/*.cs
+!/src/**/*.xaml
+!/tests/**/
+!/tests/**/*.cs
+!/worker/**/
+!/worker/**/*.py
+!/third_party/**/
+!/third_party/**/*.cs
 
 # ── .NET ──────────────────────────────────────────────────────────────
 bin/
@@ -49,7 +69,6 @@ obj/
 *.suo
 .vs/
 TestResults/
-publish/
 
 # ── Python ────────────────────────────────────────────────────────────
 __pycache__/
@@ -61,7 +80,6 @@ venv/
 
 # ── Node ──────────────────────────────────────────────────────────────
 node_modules/
-dist/
 
 # ── IDE / OS ──────────────────────────────────────────────────────────
 .idea/

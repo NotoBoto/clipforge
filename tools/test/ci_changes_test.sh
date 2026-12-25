@@ -32,6 +32,11 @@ check true tools/pr_rules.sh
 check true .github/workflows/ci.yml
 check true .githooks/pre-push
 check true .claude/settings.json
+check true plan/PROGRESS.md ClipForge.slnx
+check true global.json
+check true Directory.Build.props
+check true .gitignore
+check true tests/ClipForge.Engine.Tests/ProductTests.cs
 check true src/README.md
 check true app/README.md
 check true docs.md/x.cs

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ClipForge pre-push hook: process mechanics (plan/README.md, step 6, item 5) and
-# formatting of the changed files (once tools/format_check.sh exists for the chosen stack).
+# formatting of the changed files (tools/format_check.sh).
 # Enable once per clone:  git config core.hooksPath .githooks
 z=0000000000000000000000000000000000000000
 rules=tools/pr_rules.sh

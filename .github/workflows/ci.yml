@@ -1,5 +1,4 @@
-# Main CI: classifier of the change, secrets scan. Build and test jobs are added by
-# stage 0 once the stack is chosen (docs/CONCEPT.md, "Открытые вопросы").
+# Main CI: classifier of the change, secrets scan, Windows build with format and tests.
 # Security rules (docs/INVARIANTS.md, "CI"):
 #  - all third-party actions pinned by commit SHA;
 #  - minimal permissions; never pull_request_target;
@@ -69,6 +68,24 @@ jobs:
       - name: Scan full history
         run: ./gitleaks git --config .gitleaks.toml --redact --no-banner -v .
 
-  # Stage 0 adds here: format, analyze, tests, Windows build — each with
-  #   needs: changes
-  #   if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+  build:
+    name: Windows build
+    needs: changes
+    # Skipped only on a clear "documents only": if "Changes" itself failed, the build runs.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The .NET SDK is the one in the image; global.json picks it.
+      - name: Build
+        run: dotnet build ClipForge.slnx
+      - name: Format
+        run: dotnet format ClipForge.slnx --verify-no-changes --no-restore --exclude third_party/
+      - name: Tests
+        run: dotnet test ClipForge.slnx --no-build
+      - name: Self-test of the format check
+        shell: bash
+        run: sh tools/test/format_check_test.sh
