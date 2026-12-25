@@ -7,6 +7,7 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py chunks К1-З5           the recording in pieces of 5 minutes -> chunks_<recording>/*.rttm
                                        --offline, --onset X: other settings -> chunks_<recording>__offline__onset<X>
   python run.py pyannote К1-З5 --limit 300     the other model, pyannote community-1 -> pyannote_<recording>.rttm
+                                       --exclusive: one voice at every moment, --chunks: pieces of 5 minutes
   python run.py compare К1-З5          the numbers of every run without the ratings; changes no file
   python run.py compare К1-З5 --rated chunks_К1-З5__offline     one run against the rated sheet
   python run.py build К1-З5 --run pyannote_К1-З5 --dir pyannote_sheet
@@ -15,6 +16,10 @@ the recording -> RTTM -> a voice for every word of the check 6 transcript. Data 
   python run.py serve                  the page on http://127.0.0.1:8718; answers go to ratings.json
   python run.py result                 the answers against the criterion of the document
                                        serve and result: the first sheet, or another one with --dir
+  python run.py mark                   the page where the user marks who speaks in the excerpts rated "no" on both
+                                       sheets, on http://127.0.0.1:8718; answers go to voices_gold.json
+  python run.py trials К1-З5           the six variants of trials 1 and 2 of the document against the same marks
+  python run.py score К1-З5            every run against these marks and the excerpts rated "yes"; no model needed
 
 marked/<recording>.jsonl has the format of check 15: {"s", "e", "text", "speaker"}, speaker is "donation"
 or "voice N". The number is only a label of the model: which voice is the streamer is not known.
@@ -32,11 +37,12 @@ import threading
 import time
 import wave
 from collections import Counter
-from itertools import groupby
+from itertools import combinations, groupby
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check07_moments import run as moments  # noqa: E402
+from check18_voices import gold  # noqa: E402
 from common import swipe  # noqa: E402
 from common.paths import DATA, DEV, TOOLS  # noqa: E402
 
@@ -49,10 +55,14 @@ MAX_MIB, MAX_C = 11 * 1024, 83  # video memory in use and GPU temperature above 
 FAR = 1.0  # seconds: a word further than this from every segment gets no voice; the pause that starts a new line in check 7
 AROUND = 30  # seconds each side: the voice around a donation
 SHEET, RATINGS = OUT / "sheet.json", OUT / "ratings.json"
+SHEETS = {"1": OUT, "2": OUT / "pyannote_sheet"}  # both rated sheets; the key begins the id of an excerpt in GOLD
+GOLD = OUT / "voices_gold.json"
 # seconds: pieces for a recording with more people than the 8 voices of the model. The overlap is over 90 s, so a
 # window of check 7 lies in one piece whole; why 5 minutes: docs/stage01/18_voices.md
 CHUNK, CHUNK_STEP = 300, 180
 MAX_UNCLEAR = 5  # more excerpts "not clear by ear" than this: no conclusion
+MIN_RIGHT, MAX_SPOILED = 9, 4  # the bar of the trials: of the 18 excerpts marked by the user, of the 22 rated "yes"
+PRINT_MIN, PRINT_MAX = 1.5, 30  # seconds: the shortest line that has a voice print, the most sound in one print
 SEED, CLIP_MIN, CLIP_MAX = 18, 20, 40
 PLAN = (("many", 8), ("one", 6), ("any", 6))  # excerpts by what the program hears; the page does not show it
 FORM = {"title": "Разделение голосов", "group": "Запись", "right": "Фразы разделены верно", "left": "Нет",
@@ -68,25 +78,30 @@ def read_rttm(text: str) -> list[tuple[float, float, str]]:
     return sorted((float(r[3]), float(r[3]) + float(r[4]), r[7]) for r in rows)
 
 
-def word_voices(words: list[dict], segs: list) -> tuple[list[str | None], int]:
+def word_voices(words: list[dict], segs: list, late: bool = False) -> tuple[list[str | None], int]:
     """The voice with the largest overlap for every word. A word outside every segment takes the nearest one, but not
     further than FAR: then it stays without a voice (None); how many such words is returned. Of equal voices (people
-    talk at once) the voice of the word before."""
+    talk at once) the voice of the word before; with "late", for a word wholly inside both, the one who talks on longer:
+    who broke in and goes on gets the word, a short "uh-huh" inside another's phrase does not."""
     out, lo = [], 0
     for w in words:
         while lo < len(segs) and segs[lo][1] < w["s"] - FAR:
             lo += 1
-        over, gap, k, end = Counter(), {}, lo, max(w["e"], w["s"] + 0.01)  # the recognizer has words of zero length
+        over, gap, till, k, end = Counter(), {}, {}, lo, max(w["e"], w["s"] + 0.01)  # the recognizer has words of zero length
         while k < len(segs) and segs[k][0] <= end + FAR:
             common = round(min(end, segs[k][1]) - max(w["s"], segs[k][0]), 3)  # below zero: the distance
             if common > 0:
                 over[segs[k][2]] += common
+                till[segs[k][2]] = max(segs[k][1], till.get(segs[k][2], 0))
             elif -common <= FAR:
                 gap[segs[k][2]] = max(common, gap.get(segs[k][2], common))
             k += 1
         near = over or gap
         before = out[-1] if out else None
         best = max(near.values(), default=None)
+        if late and over and best >= round(end - w["s"], 3):
+            near = {v: till[v] for v, x in over.items() if x == best}
+            best = max(near.values())
         out.append(None if best is None else before if near.get(before) == best else max(near, key=near.get))
     return out, out.count(None)
 
@@ -178,13 +193,13 @@ def pick(pieces: list[dict], s: float, e: float) -> dict:
     return min(pieces, key=lambda p: abs(p["s"] + p["e"] - s - e))
 
 
-def pieces_of(words: list[dict], rttms: dict, size: float) -> list[dict]:
+def pieces_of(words: list[dict], rttms: dict, size: float, late: bool = False) -> list[dict]:
     """{start of a piece: its segments, seconds from that start} -> pieces for pick()."""
     out = []
     for t, segs in sorted(rttms.items()):
         idx = [i for i, w in enumerate(words) if t <= w["s"] < t + size]
         if idx:  # a silent piece has no words to give a voice to
-            voices = word_voices(words[idx[0]:idx[-1] + 1], [(s + t, e + t, v) for s, e, v in segs])[0]
+            voices = word_voices(words[idx[0]:idx[-1] + 1], [(s + t, e + t, v) for s, e, v in segs], late)[0]
             out.append({"s": t, "e": t + size, "at": idx[0], "voices": voices})
     return out
 
@@ -280,11 +295,20 @@ def sound(a) -> Path:
 
 def pyannote(a) -> None:
     wav, (python, model) = sound(a), PYANNOTE
-    name = f"pyannote_{wav.stem}"
-    guarded([str(python), "-X", "utf8", str(Path(__file__).with_name("pyannote_run.py")), str(model), str(wav), str(OUT / f"{name}.rttm"),
-             *([str(a.batch)] if a.batch else [])], OUT / f"{name}.log")
+    name = "pyannote_" + "exclusive_" * a.exclusive + "chunks_" * a.chunks + wav.stem
+    out, cut = OUT / f"{name}.rttm", []
+    if a.chunks:
+        with wave.open(str(wav)) as w:
+            cut = ["--size", str(CHUNK), "--starts", *map(str, starts(w.getnframes() / w.getframerate()))]
+        out = OUT / name
+        out.mkdir(exist_ok=True)
+        for old in out.glob("*.rttm"):
+            old.unlink()
+    guarded([str(python), "-X", "utf8", str(Path(__file__).with_name("pyannote_run.py")), str(model), str(wav), str(out), *cut,
+             *(["--batch", str(a.batch)] if a.batch else []), *(["--exclusive"] if a.exclusive else [])], OUT / f"{name}.log")
     print((OUT / f"{name}.log").read_text(encoding="utf-8").splitlines()[-1])
-    print_shares(OUT / f"{name}.rttm")
+    if not a.chunks:
+        print_shares(out)
 
 
 def diar(a) -> None:
@@ -496,6 +520,336 @@ def result(a) -> None:
     print(conclusion)
 
 
+def rated_excerpts() -> list[dict]:
+    """The excerpts of both rated sheets with their words and the labels the user saw."""
+    out, ws = [], {}
+    for key, folder in SHEETS.items():
+        marks = json.loads((folder / "ratings.json").read_text(encoding="utf-8"))
+        for x in json.loads((folder / "sheet.json").read_text(encoding="utf-8")):
+            if x["rec"] not in ws:
+                ws[x["rec"]] = moments.read_words(moments.transcript(x["rec"], None), marked=DATA / "check15" / "marked" / f"{x['rec']}.jsonl")
+            old = shown(ws[x["rec"]], x)
+            own = [w for w in ws[x["rec"]] if w["s"] >= x["s"]][:len(old)]
+            out.append({**x, "id": f"{key}-{x['id']}", "sheet": key, "ok": marks[x["id"]]["ok"], "words": own, "old": old,
+                        "clip": folder / "clips" / f"{x['id']}.mp4"})
+    return out
+
+
+def mark_cards(items: list[dict]) -> list[dict]:
+    """The excerpts rated "no": words with seconds from the start of the clip, lines as the user saw them."""
+    out = []
+    for x in items:
+        if not x["ok"]:
+            at, lines = 0, []
+            for label, text, *_ in x["lines"]:
+                lines.append([at, label.rstrip(":")])
+                at += len(text.split())
+            words = [[w["w"].strip(), round(w["s"] - x["s"], 2), round(w["e"] - x["s"], 2)] for w in x["words"]]
+            # a word of the transcript is one word of the line, or the lines would begin at wrong places
+            if at != len(words):
+                raise ValueError(f"{x['id']}: words with spaces inside")
+            out.append({"id": x["id"], "video": True, "words": words, "lines": lines})
+    return out
+
+
+def marked_voices() -> dict:
+    return json.loads(GOLD.read_text(encoding="utf-8")) if GOLD.exists() else {}
+
+
+def mark(a) -> None:
+    items = rated_excerpts()
+    cards, clips = mark_cards(items), {x["id"]: x["clip"] for x in items}
+    size = {c["id"]: len(c["words"]) for c in cards}
+
+    def keep(cid: str, answer: dict) -> None:
+        marks = marked_voices()
+        new = gold.accept(marks.get(cid), answer) if gold.valid(answer, size[cid]) else None
+        if not new:
+            raise ValueError("not an answer of the page, or a page that is behind")
+        swipe.write_json(GOLD, {**marks, cid: new})
+
+    print(f"{len(cards)} excerpts, {sum(len(c['lines']) for c in cards)} lines, {sum(size.values())} words, "
+          f"{sum(x['e'] - x['s'] for x in items if not x['ok']) / 60:.1f} min")
+    swipe.serve(a.port, {"labels": gold.LABELS}, lambda: cards, marked_voices, keep, clips.get, gold.PAGE)
+
+
+def reference(rec: str) -> tuple[list[dict], dict]:
+    """The 40 excerpts and the true voice of every word: {id: labels}."""
+    items, marks = [x for x in rated_excerpts() if x["rec"] == rec], marked_voices()
+    left = [x["id"] for x in items if not x["ok"] and not marks.get(x["id"], {}).get("done")]
+    if left:
+        sys.exit(f"no score: {len(left)} excerpts are not marked yet")
+    return items, {x["id"]: x["old"] if x["ok"] else gold.by_word(marks[x["id"]]["lines"], len(x["words"])) for x in items}
+
+
+def report(way: str, items: list[dict], truth: dict, voices: dict) -> tuple[int, int, int]:
+    """voices: {id: labels of the run}. Returns how many of the marked are right, how many of the rest are spoiled and
+    the words with the right voice in the marked ones."""
+    rows = [(x, m) for x in items if (m := gold.measure(truth[x["id"]], voices[x["id"]]))]
+    print(f"-- {way}\nall {len(rows)}: {gold.total([m for _, m in rows])}")
+    many = [m for _, m in rows if m["many"]]
+    print(f"several voices, {len(many)}: {gold.total(many)}")
+    hard, easy = ([m for x, m in rows if x["ok"] == ok] for ok in (False, True))
+    print(f"marked by the user, {len(hard)}: {gold.total(hard)}\nrated \"yes\", {len(easy)}: {gold.total(easy)}")
+    return sum(m["clean"] for m in hard), sum(not m["clean"] for m in easy), sum(m["right"] for m in hard)
+
+
+def score(a) -> None:
+    items, truth = reference(a.rec)
+    marks = marked_voices()
+    print(f"speech that the transcript lacks: {', '.join(i for i, m in marks.items() if m['missed']) or 'nowhere'}")
+    for key in SHEETS:  # the rule against the user: what he rated must come out as he rated it
+        own = [(x, gold.measure(truth[x["id"]], x["old"])) for x in items if x["sheet"] == key]
+        wrong = [x["id"] for x, m in own if m and m["clean"] != x["ok"]]
+        print(f"sheet {key}, the labels the user saw: the rule repeats his verdict in {len(own) - len(wrong)} of {len(own)}"
+              + (f", not in {', '.join(wrong)}" if wrong else ""))
+    ws, ways = runs(a.rec)
+    for way, pieces in ways.items():
+        report(way, items, truth, {x["id"]: heard(ws, pieces, x) for x in items})
+
+
+def heard(ws: list[dict], pieces: list[dict], x: dict) -> list[str]:
+    """Voices of a run for the words of an excerpt."""
+    return inside(ws, pieces, x["s"], x["e"] + 0.01)[:len(x["words"])]
+
+
+def lines_of(words: list[dict], voices: list[str]) -> list[dict]:
+    """Lines of check 7 by these voices: {"s", "e", "speaker", "i", "j"}, words i..j-1."""
+    out, i = [], 0
+    for r in moments.relines([{**w, "speaker": v} for w, v in zip(words, voices, strict=True)]):
+        n = len(r["text"].split())
+        out.append({"s": r["s"], "e": r["e"], "speaker": r["speaker"], "i": i, "j": i + n})
+        i += n
+    assert i == len(words), "a word with a space inside"
+    return out
+
+
+def spans(lines: list[dict]) -> tuple:
+    """What a print is made of: the longest lines from 1.5 s, up to 30 s together, in the order of time; () - no print."""
+    left, got = PRINT_MAX, []
+    for r in sorted((r for r in lines if r["e"] - r["s"] >= PRINT_MIN), key=lambda r: r["s"] - r["e"]):
+        if left > 0:
+            got.append((r["s"], round(min(r["e"], r["s"] + left), 3)))
+            left -= r["e"] - r["s"]
+    return tuple(sorted(got))
+
+
+class Prints:
+    """Voice prints by spans(). near() of prints not made yet is None and remembers them; make() makes them all at once."""
+
+    def __init__(self, rec: str):
+        self.rec, self.have, self.want = rec, {}, set()
+
+    def near(self, a: tuple, b: tuple) -> float | None:
+        self.want |= {x for x in (a, b) if x not in self.have}
+        return None if {a, b} & self.want else sum(p * q for p, q in zip(self.have[a], self.have[b]))
+
+    def make(self) -> bool:
+        """False: there was nothing to make."""
+        if not self.want:
+            return False
+        jobs, (python, model) = sorted(self.want), PYANNOTE
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            todo, out = Path(tmp) / "jobs.json", Path(tmp) / "prints.json"
+            todo.write_text(json.dumps(jobs), encoding="utf-8")
+            guarded([str(python), "-X", "utf8", str(Path(__file__).with_name("pyannote_run.py")), str(model),
+                     str(DATA / "check06" / "audio" / f"{self.rec}.wav"), str(out), "--prints", str(todo)], OUT / f"prints_{self.rec}.log")
+            for job, v in zip(jobs, json.loads(out.read_text(encoding="utf-8")), strict=True):
+                size = math.sqrt(sum(x * x for x in v))
+                self.have[job] = [x / size for x in v]
+        self.want = set()
+        return True
+
+
+def people(lines: list[dict]) -> dict:
+    """{voice: its lines}, voices with a print only."""
+    by = {}
+    for r in lines:
+        if r["speaker"] not in ("donation", None):
+            by.setdefault(r["speaker"], []).append(r)
+    return {v: x for v, x in by.items() if spans(x)}
+
+
+def merge(words: list[dict], voices: list[str], bar: float, near) -> list[str] | None:
+    """Variant 2a: the two nearest voices of a piece become one while they are not further than the bar. None: ask again."""
+    while True:
+        by = people(lines_of(words, voices))
+        pairs = [(near(spans(by[a]), spans(by[b])), a, b) for a, b in combinations(sorted(by), 2)]
+        if any(x[0] is None for x in pairs):
+            return None
+        best = max(pairs, default=(-2,))
+        if best[0] < bar:
+            return voices
+        voices = [best[1] if v == best[2] else v for v in voices]
+
+
+def recheck(words: list[dict], voices: list[str], i: int, j: int, bar: float, near) -> list[str] | None:
+    """Variant 2b: a line of the excerpt (words i..j-1) unlike the rest of its voice and like another voice heard there."""
+    lines, out, ask = lines_of(words, voices), list(voices), False
+    by = {v: x for v, x in people(lines).items() if v in voices[i:j]}
+    for r in lines:
+        if r["i"] >= j or r["j"] <= i or r["speaker"] not in by or not spans([r]):
+            continue
+        rest = spans([x for x in by[r["speaker"]] if x is not r])
+        if not rest:
+            continue
+        own = near(spans([r]), rest)
+        others = [(near(spans([r]), spans(x)), v) for v, x in sorted(by.items()) if v != r["speaker"]]
+        if own is None or any(x[0] is None for x in others):
+            ask = True
+        elif own < bar <= max(others, default=(-2,))[0]:
+            out[r["i"]:r["j"]] = [max(others)[1]] * (r["j"] - r["i"])
+    return None if ask else out
+
+
+def bar_of(rec: str, ws: list[dict], first: list[dict], second: list[dict], items: list[dict], prints: Prints) -> float:
+    """How near a line is to the rest of the same person: 5 % of such pairs lie below the bar. Only windows outside the
+    excerpts where two different models hear one voice."""
+    pairs = []
+    for w in moments.windows(moments.relines(ws)):
+        if any(w["s"] < x["e"] and x["s"] < w["e"] for x in items) or not all(
+                several(inside(ws, p, w["s"], w["e"])) == 1 for p in (first, second)):
+            continue
+        inner = [x for x in ws if w["s"] <= x["s"] < w["e"]]
+        lines = [r for r in lines_of(inner, inside(ws, first, w["s"], w["e"])) if r["speaker"] not in ("donation", None) and spans([r])]
+        pairs += [(spans([r]), spans([x for x in lines if x is not r])) for r in lines if len(lines) > 1]
+    alerts = json.loads((DATA / "check15" / f"alerts_{rec}.json").read_text(encoding="utf-8"))
+    other = []
+    for i, j in (x["words"] for x in alerts if x["words"]):
+        around = [w for w in ws if ws[i]["s"] - AROUND <= w["s"] and w["e"] <= ws[j]["e"] + AROUND]
+        lines = lines_of(around, [w.get("speaker") for w in around])
+        a, b = spans([{"s": ws[i]["s"], "e": ws[j]["e"]}]), spans([r for r in lines if not r["speaker"]])
+        other += [(a, b)] if a and b else []
+    for x in (*pairs, *other):
+        prints.near(*x)
+    prints.make()
+    same, diff = (sorted(prints.near(*x) for x in y) for y in (pairs, other))
+    bar = same[int(len(same) * 0.05)]
+    print(f"one person: {len(same)} pairs, median {same[len(same) // 2]:.3f}, 5 % below {bar:.3f}; "
+          f"a donation and the speech around it: {len(diff)} pairs, median {diff[len(diff) // 2]:.3f}, largest {diff[-1]:.3f}")
+    return bar
+
+
+def whole_to_pieces(pieces: list[dict], ws: list[dict]) -> list[dict]:
+    """A run on the whole recording cut as the runs in pieces are."""
+    if len(pieces) > 1:
+        return pieces
+    out = []
+    for t in starts(ws[-1]["e"]):
+        idx = [i for i, w in enumerate(ws) if t <= w["s"] < t + CHUNK]
+        if idx:
+            out.append({"s": t, "e": t + CHUNK, "at": idx[0], "final": pieces[0]["final"][idx[0]:idx[-1] + 1]})
+    return out
+
+
+def best_of(got: dict) -> str:
+    """{variant: what report() returned}, in the order of the list -> the best one by the rule of the document."""
+    fit = {k: v for k, v in got.items() if v[1] <= MAX_SPOILED} or got
+    return max(fit, key=lambda k: (fit[k][0], fit[k][2]))
+
+
+def trials(a) -> None:
+    items, truth = reference(a.rec)
+    ws, ways = runs(a.rec)
+    read = lambda f: read_rttm(f.read_text(encoding="utf-8"))  # noqa: E731
+    folder = lambda name: {int(p.stem): read(p) for p in (OUT / name).glob("*.rttm")}  # noqa: E731
+    crowd = read(OUT / f"pyannote_{a.rec}.rttm")
+    one = {"1a": pieces_of(ws, folder(f"chunks_{a.rec}__onset0.4"), CHUNK, True),
+           "1b": pieces_of(ws, {0: read(OUT / f"pyannote_exclusive_{a.rec}.rttm")}, ws[-1]["e"] + 1, True),
+           "1c": pieces_of(ws, folder(f"pyannote_exclusive_chunks_{a.rec}"), CHUNK, True)}
+    results = {}
+
+    def tell(name: str, voices: dict) -> None:
+        results[name] = report(name, items, truth, voices)
+        wrong = Counter()
+        for x in items:
+            talk = [len({v for s, e, v in crowd if s < w["e"] and w["s"] < e}) > 1 for w in x["words"]]
+            wrong += gold.errors(truth[x["id"]], voices[x["id"]], talk)
+        print(f"wrong words: {dict(wrong.most_common())}\nright {results[name][0]} of the marked, spoiled {results[name][1]}: "
+              f"{'PASSED' if results[name][0] >= MIN_RIGHT and results[name][1] <= MAX_SPOILED else 'not passed'}")
+
+    for name, pieces in one.items():
+        for p in pieces:
+            p["final"] = final(ws[p["at"]:p["at"] + len(p["voices"])], p["voices"])
+        tell(name, {x["id"]: heard(ws, pieces, x) for x in items})
+    best = best_of(results)
+    print(f"== the best of trial 1: {best}")
+    pieces, prints = whole_to_pieces(one[best], ws), Prints(a.rec)
+    bar = bar_of(a.rec, ws, ways[f"chunks_{a.rec}__onset0.4"], ways[f"pyannote_{a.rec}"], items, prints)
+
+    def second(x: dict, join: bool, check: bool) -> list[str] | None:
+        p = pick(pieces, x["s"], x["e"] + 0.01)
+        words, voices = ws[p["at"]:p["at"] + len(p["final"])], p["final"]
+        i = next(k for k, w in enumerate(words) if w["s"] >= x["s"])
+        j = i + len(x["words"])
+        if join:
+            voices = merge(words, voices, bar, prints.near)
+        if check and voices:
+            voices = recheck(words, voices, i, j, bar, prints.near)
+        return voices and voices[i:j]
+
+    for name, join, check in (("2a", True, False), ("2b", False, True), ("2c", True, True)):
+        voices = {x["id"]: second(x, join, check) for x in items}
+        while prints.make():
+            voices = {x["id"]: second(x, join, check) for x in items}
+        tell(name, voices)
+
+
+def selftest_mark() -> None:
+    """Both sheets -> the page -> answers -> the score, on made-up data."""
+    import urllib.error
+    import urllib.request
+    global SHEETS, GOLD, runs
+    real = SHEETS, GOLD, moments.transcript, moments.read_words, runs
+    ws = [{"s": i, "e": i + .5, "w": f" w{i}"} for i in range(8)]
+    with tempfile.TemporaryDirectory() as tmp:
+        SHEETS, GOLD = {"1": Path(tmp) / "a", "2": Path(tmp) / "b"}, Path(tmp) / "voices_gold.json"
+        for key, ok in (("1", False), ("2", True)):
+            SHEETS[key].mkdir()
+            s = 0 if key == "1" else 4
+            swipe.write_json(SHEETS[key] / "sheet.json", [{"id": "v01", "rec": "R", "s": s, "e": s + 3.5, "lines": [
+                ["ГОЛОС 1:", f"w{s} w{s + 1} w{s + 2}", 0, 2.5], ["ГОЛОС 2:", f"w{s + 3}", 3, 3.5]]}])
+            swipe.write_json(SHEETS[key] / "ratings.json", {"v01": {"ok": ok}})
+        moments.transcript, moments.read_words = lambda *_: None, lambda *_, **__: ws
+        cards = mark_cards(rated_excerpts())
+        assert cards == [{"id": "1-v01", "video": True, "lines": [[0, "ГОЛОС 1"], [3, "ГОЛОС 2"]],
+                          "words": [["w0", 0, .5], ["w1", 1, 1.5], ["w2", 2, 2.5], ["w3", 3, 3.5]]}]
+        serve_, got = swipe.serve, {}
+        swipe.serve = lambda _port, *rest: got.update(srv=swipe.server(0, *rest))
+        with contextlib.redirect_stdout(io.StringIO()):
+            mark(argparse.Namespace(port=0))
+        swipe.serve = serve_
+        threading.Thread(target=got["srv"].serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{got['srv'].server_address[1]}"
+        assert urllib.request.urlopen(url + "/").read().decode() == gold.PAGE
+        send = lambda x: urllib.request.urlopen(url + "/rate", json.dumps({"id": "1-v01", "answer": x}).encode())  # noqa: E731
+        good = {"lines": [[0, "ГОЛОС 1"], [1, "ГОЛОС 2"]], "missed": True, "done": False, "rev": 1}
+        send({**good, "was": 0})
+        for bad in ({"lines": [[1, "ГОЛОС 1"]], "was": 1}, {"missed": False, "rev": 1, "was": 0}):  # broken; from a tab that is behind
+            try:
+                send({**good, **bad})
+                raise AssertionError("must be refused")
+            except urllib.error.HTTPError as e:
+                assert e.code == 409
+        assert marked_voices() == {"1-v01": good}
+        got["srv"].shutdown()
+        got["srv"].server_close()
+        try:
+            score(argparse.Namespace(rec="R"))
+            raise AssertionError("not marked to the end: no score")
+        except SystemExit:
+            pass
+        swipe.write_json(GOLD, {"1-v01": {**good, "done": True}})
+        runs = lambda _rec: (ws, {"run": [{"s": 0, "e": 9, "at": 0, "final": list("ABBBAAAA")}]})
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            score(argparse.Namespace(rec="R"))
+    SHEETS, GOLD, moments.transcript, moments.read_words, runs = real
+    lines = said.getvalue().splitlines()
+    assert lines[1].endswith("in 1 of 1") and lines[2].endswith("in 1 of 1"), lines
+    assert lines[4] == ("all 2: words with the right voice 7 of 8 (87.5%); excerpts without an error 1 of 2; "
+                        "with an extra voice 0, with merged voices 1"), lines
+
+
 def selftest_verdict() -> None:
     two, one = [["ГОЛОС 1:"], ["ГОЛОС 2:"]], [["ГОЛОС 1:"], ["ДОНАТ:"], ["БЕЗ МЕТКИ:"]]  # neither of the two is a voice
     sheet = [{"id": f"v{i}", "lines": two if i < 12 else one} for i in range(20)]
@@ -574,6 +928,11 @@ def selftest(_a) -> None:
     assert word_voices(at((3.1, 3.3)), [(0, 3, "A"), (3.5, 4, "B"), (4.1, 5, "A")])[0] == ["A"]
     # both at once: the voice before wins even when the other one comes first in the list
     assert word_voices(at((0, 1), (3, 4)), [(0, 2, "B"), (3, 5, "A"), (3, 5, "B")]) == (["B", "B"], 0)
+    # late: who broke in and goes on gets the word, a short word inside another's phrase does not; half a word each: as before
+    late = lambda ws, sg: word_voices(at(*ws), sg, True)[0]  # noqa: E731
+    assert late([(0, 1), (3, 4)], [(0, 4.5, "A"), (3, 9, "B")]) == ["A", "B"] and late([(0, 1), (3, 4)], [(0, 9, "A"), (3, 4.5, "B")]) == ["A", "A"]
+    assert late([(0, 1), (3, 4)], [(0, 5, "B"), (3, 5, "A")]) == ["B", "B"] and late([(0, 1), (3, 5)], [(0, 4, "A"), (4, 9, "B")]) == ["A", "A"]
+    selftest_prints()
     d = "donation"
     row = lambda text: [{"s": i, "e": i + .5, "w": w} for i, w in enumerate(text.split())]  # noqa: E731
     even = lambda v: "".join(smooth(row("x " * len(v)), list(v)))  # noqa: E731
@@ -620,7 +979,33 @@ def selftest(_a) -> None:
     selftest_verdict()
     selftest_dir()
     selftest_page()
+    gold.selftest()
+    selftest_mark()
     print("selftest ok")
+
+
+def selftest_prints() -> None:
+    """Trial 2 on voices that are points on a circle: a print is the mean direction of its lines."""
+    ws = [{"s": 2 * i, "e": 2 * i + 1.9, "w": f"w{i}."} for i in range(8)]  # a line each
+    turn = [0, 5, 90, 95, 10, 92, 3, 88]  # degrees: two people
+    where = {w["s"]: t for w, t in zip(ws, turn)}
+
+    def near(a: tuple, b: tuple) -> float:
+        x, y = ([sum(math.cos(math.radians(where[s])) for s, _ in z), sum(math.sin(math.radians(where[s])) for s, _ in z)] for z in (a, b))
+        return (x[0] * y[0] + x[1] * y[1]) / math.hypot(*x) / math.hypot(*y)
+
+    assert "".join(merge(ws, list("AABBCBAB"), .8, near)) == "AABBABAB"  # C is A; A and B stay apart
+    assert "".join(merge(ws, list("AABBCBAB"), .999999, near)) == "AABBCBAB"
+    assert "".join(recheck(ws, list("AABBABBB"), 0, 8, .8, near)) == "AABBABAB"  # the seventh line is A's
+    assert "".join(recheck(ws, list("AABBABBB"), 0, 6, .8, near)) == "AABBABBB"  # it is outside the excerpt
+    assert "".join(recheck(ws, list("AABBABCB"), 0, 8, .8, near)) == "AABBABCB"  # nothing else of C: left alone
+    assert merge(ws, list("AABBCBAB"), .8, lambda *_: None) is None is recheck(ws, list("AABBABBB"), 0, 8, .8, lambda *_: None)
+    assert merge(ws, ["A", "donation", None] * 2 + ["A", "A"], 0, near) == ["A", "donation", None] * 2 + ["A", "A"]
+    row = lambda *x: [{"s": s, "e": e} for s, e in x]  # noqa: E731
+    assert spans(row((0, 1), (5, 25), (30, 45))) == ((5, 25), (30, 40)) and spans(row((0, 1.4))) == ()
+    assert best_of({"a": (5, 3, 9), "b": (7, 5, 9), "c": (5, 4, 10)}) == "c" and best_of({"a": (5, 5, 1), "b": (5, 6, 1)}) == "a"
+    cut = whole_to_pieces([{"final": list("x" * 400)}], [{"s": i, "e": i + .5, "w": "x"} for i in range(400)])
+    assert [(p["s"], p["at"], len(p["final"])) for p in cut] == [(0, 0, 300), (180, 180, 220)]
 
 
 def selftest_dir() -> None:
@@ -677,10 +1062,10 @@ def selftest_page() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
-    for fn in (selftest, diar, chunks, pyannote, words, compare, build, serve, result):
+    for fn in (selftest, diar, chunks, pyannote, words, compare, build, serve, result, mark, score, trials):
         s = sub.add_parser(fn.__name__)
         s.set_defaults(fn=fn)
-        if fn in (diar, chunks, pyannote, words, compare, build):
+        if fn in (diar, chunks, pyannote, words, compare, build, score, trials):
             s.add_argument("rec")
         if fn in (diar, pyannote):
             s.add_argument("--limit", type=int, default=0, help="only the first seconds")
@@ -688,6 +1073,8 @@ def main() -> None:
             s.add_argument("--device", default="vulkan:0", help="or cpu")
         if fn is pyannote:
             s.add_argument("--batch", type=int, help="smaller than the 32 of the model, to save video memory")
+            s.add_argument("--exclusive", action="store_true", help="one voice at every moment")
+            s.add_argument("--chunks", action="store_true", help="pieces of 5 minutes")
         if fn is chunks:
             s.add_argument("--offline", action="store_true", help="full attention instead of the preset")
             s.add_argument("--onset", type=float, help="the threshold of speech, both for its start and its end")
@@ -697,7 +1084,7 @@ def main() -> None:
             s.add_argument("--run", required=True, help="a run (its name in the list of compare)")
         if fn in (build, serve, result):
             s.add_argument("--dir", required=fn is build, help="folder of a sheet inside the folder of the check")
-        if fn is serve:
+        if fn in (serve, mark):
             s.add_argument("--port", type=int, default=swipe.PORTS["voices"])
     a = p.parse_args()
     a.fn(a)
