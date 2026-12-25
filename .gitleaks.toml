@@ -33,3 +33,15 @@ keywords = ["access_token", "refresh_token", "accesstoken", "refreshtoken"]
 [[rules.allowlists]]
 description = "Placeholders in examples"
 regexes = ['''(?i)^(your|example|placeholder|changeme|xxx)''']
+
+[[rules]]
+id = "bearer-token"
+description = "Token written after Bearer: in one string or as the next string argument"
+regex = '''(?i)\bbearer(?:\s+|\s*["']\s*[,:+]\s*["'])([0-9A-Za-z._~+/=-]{20,})'''
+secretGroup = 1
+entropy = 3
+keywords = ["bearer"]
+
+[[rules.allowlists]]
+description = "Placeholders in examples"
+regexes = ['''(?i)^(your|example|placeholder|changeme|xxx)''']

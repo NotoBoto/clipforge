@@ -6,6 +6,7 @@
 # shortcut: whitespace rules only and no .editorconfig, so that the hook needs no restore;
 # revisit when the repository gets an .editorconfig.
 set -u
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 skip() { echo "format_check: $*; formatting not checked." >&2; exit 0; }
 

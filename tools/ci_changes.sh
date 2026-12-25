@@ -1,9 +1,11 @@
 #!/bin/sh
 # Does a change touch code, or documents only? Used by the "Changes" job of
-# .github/workflows/ci.yml: on documents only the build and test jobs are skipped.
+# .github/workflows/ci.yml: on documents only the build and test jobs are skipped; and by
+# tools/merge.ps1: a skipped or missing build is accepted for documents only.
 #   ci_changes.sh event pull_request <base branch>    the change of this CI run (HEAD)
 #   ci_changes.sh event push <before sha>
 #   ci_changes.sh diff <base> <head>                  the change between two commits
+#   ci_changes.sh pr <owner/repo> <number>            a pull request, read with gh
 #   ci_changes.sh classify                            file names on stdin, one per line
 # Prints "code=true" or "code=false" on stdout, the reason on stderr.
 # Any doubt means code=true: an unknown event, no base commit, an empty list, a git
@@ -68,7 +70,19 @@ from_diff() {
   fi
 }
 
+# A renamed file is listed under both names. GitHub lists at most 3000 files.
+from_pr() {
+  if ! names=$(gh api --paginate "repos/$1/pulls/$2/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)'); then
+    all "cannot list the files of pull request '$2'"
+  elif [ "$(printf '%s\n' "$names" | wc -l)" -ge 3000 ]; then
+    all "the file list may be cut off"
+  else
+    printf '%s\n' "$names" | classify
+  fi
+}
+
 case "${1:-}" in
+  pr) from_pr "${2:-}" "${3:-}" ;;
   classify) classify ;;
   diff) from_diff "${2:-}" "${3:-}" ;;
   event)
@@ -93,6 +107,6 @@ case "${1:-}" in
       *) all "event '${2:-}'" ;;
     esac ;;
   *)
-    echo "usage: ci_changes.sh event pull_request <base> | event push <before> | diff <base> <head> | classify" >&2
+    echo "usage: ci_changes.sh event pull_request <base> | event push <before> | diff <base> <head> | pr <owner/repo> <number> | classify" >&2
     exit 2 ;;
 esac

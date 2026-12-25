@@ -1,6 +1,7 @@
 # Squash-merges a pull request by plan/README.md, step 7, and nothing else.
 # Checks: PR open, not a draft, base main, no check failing or running,
-# "PR rules", "Changes" and "Secrets scan (gitleaks)" green.
+# "PR rules", "Changes" and "Secrets scan (gitleaks)" green, "Windows build" green or,
+# for documents only, skipped.
 # Message: "<title> (#N)" and the PR's "## Summary" section, attribution trailers removed.
 # Review is NOT checked here: the session merges only after its review is done.
 # After the merge only the REMOTE branch is deleted. Local branches and worktrees are never
@@ -26,7 +27,8 @@ if ($pr.baseRefName -ne 'main') { Stop-Merge "PR #$Number targets $($pr.baseRefN
 # No branch protection here (private repository on the free GitHub plan), so GitHub has no
 # "required" checks: the script itself demands that no check is failing, cancelled or running
 # and that the three named ones are green. A skipped CI job counts as passed, which is why
-# "Changes" (it decides what is skipped) must have passed itself.
+# "Changes" (it decides what is skipped) must have passed itself and "Windows build" is
+# looked at separately below.
 # gh exits 8 while checks are running and 1 when one failed, still printing the JSON; any
 # other failure prints none. Windows PowerShell 5.1 emits a parsed JSON array as one object,
 # hence the ForEach-Object that unrolls it.
@@ -43,6 +45,17 @@ foreach ($name in 'PR rules', 'Changes', 'Secrets scan (gitleaks)') {
   $found = @($checks | Where-Object { $_.name -eq $name })
   if ($found.Count -eq 0 -or ($found | Where-Object { $_.bucket -ne 'pass' })) {
     Stop-Merge "'$name' check is missing or not green"
+  }
+}
+# The build may be missing (GitHub adds the job only when "Changes" ends) or skipped (also by
+# a cancelled run): fine for documents only, which the classifier of CI decides here again.
+# Git's own sh: it is not in the PATH of PowerShell. Any failure here means "code".
+$build = @($checks | Where-Object { $_.name -eq 'Windows build' })
+if ($build.Count -eq 0 -or ($build | Where-Object { $_.bucket -ne 'pass' })) {
+  $sh = Join-Path (git --exec-path) '..\..\..\bin\sh.exe'
+  $ownerRepo = $pr.url -replace '^https://[^/]+/([^/]+/[^/]+)/pull/\d+$', '$1'
+  if ((& $sh "$PSScriptRoot/ci_changes.sh" pr $ownerRepo $Number) -ne 'code=false') {
+    Stop-Merge "'Windows build' is missing or skipped, and the pull request is not documents only"
   }
 }
 

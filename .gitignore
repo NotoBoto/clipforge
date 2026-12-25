@@ -18,6 +18,9 @@
 # ── Personal data and media: databases, logs, streams, clips ──────────
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db3
 *.db
 *.db-journal
 *.db-wal
@@ -33,6 +36,12 @@
 *.ts
 *.m4a
 *.wav
+*.webm
+*.mov
+*.flv
+*.mp3
+*.aac
+*.opus
 # Small test media lives only under test-media/ and is added on purpose.
 !/test-media/**
 
