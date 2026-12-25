@@ -41,9 +41,10 @@ MAX_ALARMS = 5  # of the first 20 clean clips, threshold 5.4
 # with FROZEN of run.py, which holds the marks, the Russian lists, the request and the text model
 FROZEN = {
     "clips": 111, "texts": "db2f5c0b", "old": "f05fe94d",
-    "words_en": "072b43048b44dfe62b7b3e98f75d63ac39da3e781904ad21e82cfb2747919d2e",
+    "words_en": "288ff7d174d91b51419fdd0d7cc00ea86df477c5527e3ace979c7aa70965b4ac",
     "asr": ["asr_auto__50288ced.jsonl", "asr_en__6a282532.jsonl"],
-    "media": "ce253bff", "asr_files": "ab5117e3", "asr_libs": "a451777d"}
+    "media": "ce253bff", "asr_files": "ab5117e3", "asr_libs": "a451777d",
+    "ffmpeg": "9.0.2-full_build-www.gyan.dev"}
 
 
 # ── the second text: runs in the environment of check 6 ──────────────────────
@@ -144,6 +145,7 @@ def fixed(files: bool) -> dict:
         libs = ("faster_whisper-", "ctranslate2-", "onnxruntime-", "tokenizers-", "numpy-", "nvidia_")
         now |= {"media": s.digest([(n, s.file_sha(Path(c["file"]))) for n, c in clips.items()]),
                 "asr_files": s.digest([(p.name, s.file_sha(p)) for p in sorted(ASR_MODEL.iterdir())]),
+                "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout.split()[2],
                 "asr_libs": s.digest(sorted(p.name for p in (VENV / "Lib" / "site-packages").glob("*.dist-info") if p.name.startswith(libs)))}
     return now
 
@@ -190,6 +192,8 @@ def count(_a) -> None:
     found = s.findings([clips[n] for n in truth], s.LLM)
     first = {n: s.rejected(found[clips[n]["id"]], ignore) for n in truth}
     rest = [n for n in clips if n not in truth]
+    if any(c["id"] not in asr_journal(v)[1] for v in VARIANTS for c in clips.values()):
+        sys.exit("second texts are missing - run `python language.py run` first")
     if gone := [k for k in questions(clips, truth) if k not in done]:
         sys.exit(f"{len(gone)} answers are missing - run `python language.py run` first")
 
@@ -202,7 +206,8 @@ def count(_a) -> None:
         text = {n: texts[c["id"]]["text"] for n, c in clips.items()}
         parts = {n: seen(n, t) for n, t in text.items()}
         res[v] = tally(truth, before, parts, ignore)
-        for n, why in res[v]["new"].items():  # an unreadable answer has no quote
+        for n, why in res[v]["new"].items():  # what to compare with the clip by ear; an unreadable answer has no quote
+            why["words"] = sorted({w for k, hits in s.word_hits(text[n], rules).items() if k in why["dict"] for w in hits})
             why["quote"] = (done[question(clips[n], text[n])]["reply"] or {}).get("quote", "")
     (OUT / "result.json").write_text(json.dumps({"outcome": outcome(res), **res}, ensure_ascii=False, indent=1), encoding="utf-8")
     for v, r in res.items():
@@ -210,7 +215,7 @@ def count(_a) -> None:
               f"of all {r['clean']} clean {len(r['all_alarms'])} {r['all_alarms']}")
         print("  new in the second text, not marked by the user, for him to listen to: "
               + str({n: w["dict"] + w["llm"] for n, w in r["new"].items() if n not in truth}))
-    print(f"outcome by the rule: {outcome(res)}")
+    print(f"outcome by the rule, until the user confirms the place in {KNOWN}: {outcome(res)}")
 
 
 def tally(truth: dict, before: dict, parts: dict, ignore: tuple) -> dict:
@@ -258,30 +263,47 @@ def selftest(_a) -> None:
 
     # stopped in the middle and started again: nothing is asked twice; the first text is asked for unmarked clips only
     asked, starts, real = [], [], (OUT, material)
+    clips = {"001.mp4": {"id": "c", "text": "три"}, "002.mp4": {"id": "b", "text": "два"}, KNOWN: {"id": "a", "text": "раз"}}
+    second = {("auto", "a"): "зюк кря", ("auto", "b"): "", ("auto", "c"): "ау", ("en", "a"): "hm", ("en", "b"): "", ("en", "c"): "oh"}
+    rules = [("slur", s.re.compile("зюк")), ("mat", s.re.compile("кря"))]
 
     def ask(text, *_a):
         if len(asked) == 1 and len(starts) == 1:
             starts.append("stopped")
             raise KeyboardInterrupt
         asked.append(text)
-        return {"reply": {}, "sec": 0}
+        return {"reply": None if text == "oh" else {"topic": "none", "quote": ""}, "sec": 0}
 
     def recognize(cmd, **_k):
         starts.append(cmd[-1])
         for v in VARIANTS:
-            s.run_calls(*asr_journal(v), [(i, lambda v=v, i=i: {"text": "" if i == "b" else f"{v} {i}"}) for i in "ab"])
+            s.run_calls(*asr_journal(v), [(i, lambda v=v, i=i: {"text": second[v, i]}) for i in "abc"])
     with tempfile.TemporaryDirectory() as tmp:
-        OUT, material = Path(tmp), lambda: {"001.mp4": {"id": "a", "text": "раз"}, "002.mp4": {"id": "b", "text": "два"}}
+        OUT, material = Path(tmp), lambda: clips
         try:
-            with mock.patch.multiple(s, ask=ask, server=lambda *_a, **_k: contextlib.nullcontext(), read_sheet=lambda _p: {"001.mp4": False}), \
+            with mock.patch.multiple(s, ask=ask, server=lambda *_a, **_k: contextlib.nullcontext(), NEED=1, rules=lambda: rules,
+                                     read_sheet=lambda *_a: {"001.mp4": False, KNOWN: True}, check_frozen=lambda _f: None,
+                                     findings=lambda *_a: {"a": no, "c": no}), \
+                    mock.patch.dict(globals(), check_frozen=lambda files: None, words=lambda: rules), \
                     mock.patch.object(subprocess, "run", recognize), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    count(None)
+                except SystemExit as e:
+                    assert "second texts are missing" in str(e)
+                else:
+                    raise AssertionError("no count before the run")
                 with contextlib.suppress(KeyboardInterrupt):
                     gpu(None)
                 gpu(None)
                 gpu(None)
+                count(None)
+            got = json.loads((OUT / "result.json").read_text(encoding="utf-8"))
         finally:
             OUT, material = real
-    assert asked == ["auto a", "en a", "два"] and starts == ["asr", "stopped"], (asked, starts)
+    assert asked == ["ау", "зюк кря", "oh", "hm", "два"] and starts == ["asr", "stopped"], (asked, starts)
+    assert got["outcome"].startswith("auto: worth") and got["auto"]["false_alarms"] == [], got
+    assert got["auto"]["new"] == {KNOWN: {"dict": ["slur"], "llm": [], "words": ["зюк"], "quote": ""}}, got
+    assert got["en"]["all_alarms"] == ["001.mp4"] and not got["en"]["known_found"], got
     print("selftest ok")
 
 
