@@ -4,16 +4,16 @@ import sys
 import time
 from contextlib import contextmanager
 
-from common.paths import DATA
+from common.paths import BASE
 
 PAUSE = 30  # seconds between the end of one run and the start of the next
-LOCK = DATA / "twitch.lock"
-LAST = DATA / "twitch.last"
+LOCK = BASE / "twitch.lock"
+LAST = BASE / "twitch.last"
 
 
 @contextmanager
 def twitch_turn():
-    DATA.mkdir(parents=True, exist_ok=True)
+    BASE.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
