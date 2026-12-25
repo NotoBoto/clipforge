@@ -4,6 +4,7 @@ docs/stage01/03_chat_client_id.md (one thread, .txt, no -E). Chat with nicknames
   python run.py download К1-З3 --tag d1      download (after the recording itself, never in parallel)
   python run.py stats    К1-З3 --tag d1      counts and the busiest minutes
   python run.py compare  К1-З3 d1 2512       two downloads of one chat: counts only
+  python run.py seconds  К1-З3 d1 2512       added after the comparison: whole seconds missing, the ceiling of a second
   python run.py selftest                     the comparison on a made-up chat; no data, no requests
 
 The first download (d1) lies in check03/<label>/, a repeat in a folder of its own: check03/repeat_<tag>/<label>/.
@@ -29,6 +30,7 @@ STAMP = re.compile(r"^\[(\d+):(\d\d):(\d\d)\]")
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:]*):(.*)$")  # [h:mm:ss] nickname: text
 MOVED = 60  # seconds: farther apart, the same words of one author are two messages
 SHARE, RUN, RUN_AUTHORS = 0.01, 20, 3  # the rule: at most 1 % on each side, and no 20 messages in a row of 3 and more authors
+BUSY, BUSY_SIDE = 10, 3  # messages a second on average over 3 seconds each side: an empty second there is not a lull
 CHAT_TIMEOUT = 3600  # seconds; a hang is a failure (chat frame 3): stop and report
 
 
@@ -128,14 +130,33 @@ def difference(a: list, b: list) -> dict:
     return out
 
 
-def compare(label: str, a: str, b: str):
+def by_second(a: list, b: list) -> dict:
+    """Where the difference lies: seconds empty in one download, seconds empty in both amid a busy chat, messages per second."""
+    ca, cb = (Counter(x[0] for x in rows) for rows in (a, b))
+    names_a, names_b = {x[1] for x in a}, {x[1] for x in b}
+    a_gone, b_gone = [t for t in cb if t not in ca], [t for t in ca if t not in cb]
+    both = {t: max(ca[t], cb[t]) for t in ca | cb}
+    around = [t for t in range(BUSY_SIDE, max(both) - BUSY_SIDE) if t not in both
+              and sum(both.get(t + k, 0) for k in range(-BUSY_SIDE, BUSY_SIDE + 1)) >= BUSY * 2 * BUSY_SIDE]
+    only_a, only_b = list((Counter(a) - Counter(b)).elements()), list((Counter(b) - Counter(a)).elements())
+    renamed = {(only_a[i][1], only_b[j][1]) for i, j in pair(only_a, only_b, lambda x: (x[0], x[2]))}
+    top = max(both.values())
+    return {"empty_in_first": (len(a_gone), sum(cb[t] for t in a_gone)), "empty_in_second": (len(b_gone), sum(ca[t] for t in b_gone)),
+            "empty_in_both_amid_busy": len(around), "busy_seconds": sum(n >= BUSY for n in both.values()),
+            "top": top, "seconds_at": {n: sum(c == n for c in ca.values()) for n in range(top - 3, top + 1)},
+            "at_top_share": round(sum(c == top for c in ca.values()) * top / len(a), 3),
+            "worst_minute": round(max(sum(x[0] // 60 == m for x in only_a) / n for m, n in Counter(x[0] // 60 for x in a).items()), 3),
+            "name_changes": len(renamed), "old_name_gone_new_appeared": sum(x not in names_b and y not in names_a for x, y in renamed)}
+
+
+def compare(label: str, a: str, b: str, how):
     rows = []
     for tag in (a, b):
         lines = messages(label, tag)
         found = [m for x in lines if (m := LINE.match(x))]
         rows.append([(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), m[4], m[5]) for m in found])
         print(f"{label} {tag}: {len(found)} messages, {len(lines) - len(found)} lines not read as a message")
-    for k, v in difference(*rows).items():
+    for k, v in how(*rows).items():
         print(f"  {k}: {v}")
 
 
@@ -155,6 +176,12 @@ def selftest():
     assert d["lost"]["of_absent_authors"] == 60 and d["lost"]["run"] == 1 and not d["repeats"], d
     d = difference([(5, "x", "42"), (5, "x", "42"), (500, "x", "42")], [(5, "x", "42"), (700, "x", "42")])  # repeats are counted
     assert (d["same"], d["moved"], d["lost"]["only"], d["new"]["only"]) == (1, 0, 2, 1), d
+    busy = [(t, f"a{i}", "x") for t in range(100) for i in range(12)]
+    d = by_second([x for x in busy if x[0] not in (20, 50)], [x for x in busy if x[0] not in (30, 50)])
+    assert (d["empty_in_first"], d["empty_in_second"], d["empty_in_both_amid_busy"], d["top"]) == ((1, 12), (1, 12), 1, 12), d
+    assert d["worst_minute"] == round(12 / (58 * 12), 3) and d["name_changes"] == 0, d
+    d = by_second(busy, [(t, "new" if who == "a3" else who, x) for t, who, x in busy])
+    assert d["name_changes"] == d["old_name_gone_new_appeared"] == 1, d
     assert LINE.match("[1:02:03] nick: a: b").groups() == ("1", "02", "03", "nick", " a: b")
     assert chat_file("L", "d1").parent == OUT / "L" and chat_file("L", "2512").parent == OUT / "repeat_2512" / "L"
     print("selftest ok")
@@ -162,7 +189,7 @@ def selftest():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["download", "stats", "compare", "selftest"])
+    ap.add_argument("mode", choices=["download", "stats", "compare", "seconds", "selftest"])
     ap.add_argument("label", nargs="?")
     ap.add_argument("tags", nargs="*")
     ap.add_argument("--tag", default="d1")
@@ -177,4 +204,4 @@ if __name__ == "__main__":
     elif a.mode == "stats":
         stats(a.label, a.tag)
     else:
-        compare(a.label, *a.tags)
+        compare(a.label, *a.tags, difference if a.mode == "compare" else by_second)
