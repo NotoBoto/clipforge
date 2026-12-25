@@ -104,7 +104,7 @@ def found(ring: list[int], side: tuple, how: dict, signs=(1, -1)) -> tuple[list,
     chance = [top(excess(lambda k: ring[(k + m) % n], side, how["base"], signs), how["smooth"])[0] for m in moves]
     out = {"p": round((1 + sum(c >= peak for c in chance)) / (1 + SHIFTS), 3), "pairs": round(sum(x for _, x in real)),
            "peak": at, "peak_pairs": round(peak), "control_peak_max": round(max(chance))}
-    return real, {**out, "linked": (1 + sum(c >= peak for c in chance)) / (1 + SHIFTS) < LEVEL and out["pairs"] >= how["least"]}
+    return real, {**out, "linked": out["p"] < LEVEL and out["pairs"] >= how["least"]}
 
 
 def link(ring: list[int], blocks: list[Counter], side: tuple, how: dict, rnd: random.Random) -> dict:
@@ -131,15 +131,16 @@ def link(ring: list[int], blocks: list[Counter], side: tuple, how: dict, rnd: ra
     return out
 
 
-def marks(ring: list[int]) -> dict:
+def marks(ring: list[int], side=REACT, base=WORDS["base"], signs=(1, -1)) -> dict:
     """From a word to the mark of the burst: the mark stands at the start of its bin, 0..CHAT_BIN s before the message."""
-    ex = excess(lambda k: ring[k % len(ring)], REACT, WORDS["base"])
+    ex = excess(lambda k: ring[k % len(ring)], side, base, signs)
     out = Counter()
     for k, n in ex:
         for d in range(CHAT_BIN):
             out[k - d] += n / CHAT_BIN
     total = sum(out.values())
-    return {"quartiles": quartiles(sorted(out.items())), "before_cause": round(sum(n for k, n in out.items() if k < 0) / total, 2)}
+    return {"quartiles": quartiles(sorted(out.items())), "before_cause": round(sum(n for k, n in out.items() if k < 0) / total, 2),
+            "later_30": round(sum(n for k, n in out.items() if k > 30) / total, 2)}
 
 
 def clip_groups(clips: list[dict]) -> list[tuple[float, float]]:
@@ -204,15 +205,21 @@ def count() -> None:
 def parts() -> None:
     how = dict(base=(121, 300), smooth=5, least=30)  # the far level: the pairs of К1-З4 reach beyond a minute
     for rec in RECORDS:
-        _, heard, said, written = load(rec)
+        chat, heard, said, written = load(rec)
         pairs = word_pairs(said, written)
         for at in range(0, heard, 1800):
             out = found(table([x for x in pairs if at <= x[0] < at + 1800], heard)[0], BOTH, how)[1]
             print(rec, f"{at // 60} min:", f"peak at {out['peak']} s, {out['peak_pairs']} pairs" if out["linked"] else "no link", out)
         if rec == "К1-З4":
-            for a, b in ((0, 1800), (1800, heard)):
+            for at in range(1200, 2400, 300):
+                print(rec, f"{at // 60}-{at // 60 + 5} min:", found(table([x for x in pairs if at <= x[0] < at + 300], heard)[0], BOTH, how)[1])
+            for a, b in ((0, 1800), (1800, heard)):  # late stamps would move the reading from below zero to 15..30 s
                 ring = table([x for x in pairs if a <= x[0] < b], heard)[0]
-                print(rec, "read,", a, b, found(ring, (-30, 0), {**WORDS, "smooth": 5}, signs=(-1,))[1])
+                for side in ((-30, 0), (1, 30)):
+                    print(rec, a, b, side, found(ring, side, {**WORDS, "smooth": 5}, signs=(-1,))[1])
+            bins = {x["s"] for x in chat_bursts(chat)}
+            burst = word_pairs(said, [x for x in written if x[0] // CHAT_BIN * CHAT_BIN in bins])
+            print(rec, "marks after the jump:", marks(table([x for x in burst if x[0] >= 1800], heard)[0], (1, 120), WORDS["base"], (-1,)))
 
 
 def made_up(shift, linked=True) -> tuple:
@@ -242,6 +249,12 @@ def selftest() -> None:
     e = link(*made_up(lambda t: t / 2000), REACT, WORDS, rnd)  # 2.4 s from the first third to the last
     assert e["growth_ci"][0] > 0 and abs(e["growth"] - 2.4) <= 1, e
     assert not any(link(*made_up(lambda t: 0, linked=False), side, WORDS, rnd)["linked"] for side in (REACT, READ))
+    f, g = (link(*made_up(lambda t: t / 2000 - 2), side, WORDS, rnd) for side in (REACT, READ))  # drift is seen on both sides
+    assert f["growth_ci"][0] > 0 and g["growth_ci"][0] > 0, (f, g)
+    late, _ = table([(at, at + 20) for at in range(700, 6700, 100)], 7200)  # a burst 20 s after a clip is a positive lag
+    assert link(late, _, BOTH, CLIPS, rnd)["quartiles"][1] == 20
+    assert found(made_up(lambda t: 0)[0], (-30, 0), WORDS, signs=(-1,))[1]["linked"]
+    assert BOT.search("nightbot") and not BOT.search("robotnik")
     ring = [0] * 7200
     ring[5] = 60
     assert marks(ring)["before_cause"] == round(9 / 15, 2), marks(ring)  # 5 s after the word: 9 places of 15 put the mark before it
