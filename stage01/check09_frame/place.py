@@ -36,7 +36,7 @@ KEYS = ("crop", "cam_crop", "screen_crop")
 PAIRS = [("05", "donation"), ("10", "donation"), ("09", "wide"), ("03", "wide")]
 ASK = {"donation": "Донат сверху, стример на весь кадр: срезан по краям или виден целиком, а стример мельче.",
        "wide": "Широкий экран внизу: крупная часть или весь экран, но мельче."}
-PAIR_FORM = {"title": "Два варианта кадра", "group": "Вопрос", "tap": True, "groups": [
+PAIR_FORM = {"title": "Два варианта кадра", "group": "Вопрос", "sides": True, "tap": True, "groups": [
     {"key": "pick", "title": "Какой вариант лучше", "need": True,
      "options": [["left", "левый"], ["right", "правый"], ["same", "без разницы"], ["none", "оба не годятся"]]}]}
 
