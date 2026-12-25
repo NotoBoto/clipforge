@@ -107,7 +107,7 @@ def part_top() -> None:
     print(len(items), "clips,", round(sum(i["e"] - i["s"] for i in items)), "s")
 
 
-def part_render() -> None:
+def part_render(codec: str = "x264_veryfast_60") -> None:
     """Checks 9, 10 and 11 in one ffmpeg run per clip: layout, encoder and word subtitles are theirs."""
     sys.path.insert(0, str(STAGE / "check11_engine"))  # subs.py takes `run` of its own folder: before check 10 moves the path
     import subs
@@ -129,7 +129,7 @@ def part_render() -> None:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["start"]), "-t", str(seg["dur"]), "-i", str(DATA / VIDEO),
                         "-filter_complex", subs.sc.filtergraph(pieces) + f";[v]ass={seg['id']}.ass:fontsdir=fonts[vs]",
                         "-map", "[vs]", "-map", "0:a", "-map_chapters", "-1", "-map_metadata", "-1",
-                        *render.OWN["own_x264"], *render.AUDIO, str(part)], cwd=work, check=True)
+                        *render.VARIANTS["cpu"][codec], *render.AUDIO, str(part)], cwd=work, check=True)
         os.replace(part, out)
         add(work / "render.jsonl", {"id": seg["id"], "clip_s": seg["dur"], "sec": round(time.time() - t, 1)})
 
@@ -155,8 +155,9 @@ def part_judge() -> None:
     safety().gpu(None)  # the second texts are there: only the language model is left, one load for both texts
 
 
-def part_verdict() -> None:
-    """All parts together: frames, both texts, the donations by the word lists alone (the user's decision of 25.12.2026)."""
+def findings():
+    """All parts together: frames, both texts, the donations by the word lists alone (the user's decision of 25.12.2026).
+    -> check 13, what it ignores, clip -> [(part, what it found, the reply of the model or the alert)]."""
     from check13_safety import donation_text as don
     lang = safety()
     s, ignore = lang.s, tuple(lang.s.FROZEN["ignore"])
@@ -166,14 +167,21 @@ def part_verdict() -> None:
     on, (_, seen), (_, second), (_, said) = don.on_screen(clips, shown), s.vlm_journal(), lang.asr_journal("auto"), lang.answers()
     out = {}
     for i, c in clips.items():
-        texts = [c["text"], second[i]["text"]]
-        found = [lang.look(t, said.get(lang.question(c, t)), rules) for t in texts]
-        found.append({**dict.fromkeys(s.PARTS, set()),
-                      "frames": s.frame_cats([seen[f"{i}:{p.stem}"]["reply"] for p in s.frame_files(c)])})
-        donations = [set(s.word_hits(f"{shown[k]['header']} {shown[k]['text'] or ''}", rules)) | ({"unparsed"} if shown[k]["text"] is None else set())
-                     for k in on[i]]
-        found += [{**dict.fromkeys(s.PARTS, set()), "alert": d} for d in donations]
-        out[i] = any(s.rejected(f, ignore) for f in found)
+        out[i] = []
+        for name, t in (("first", c["text"]), ("second", second[i]["text"])):
+            reply = said.get(lang.question(c, t))
+            out[i].append((name, lang.look(t, reply, rules), reply))
+        out[i].append(("frames", {**dict.fromkeys(s.PARTS, set()),
+                                  "frames": s.frame_cats([seen[f"{i}:{p.stem}"]["reply"] for p in s.frame_files(c)])}, None))
+        for k in on[i]:
+            d = set(s.word_hits(f"{shown[k]['header']} {shown[k]['text'] or ''}", rules)) | ({"unparsed"} if shown[k]["text"] is None else set())
+            out[i].append(("alert", {**dict.fromkeys(s.PARTS, set()), "alert": d}, shown[k]))
+    return s, ignore, out
+
+
+def part_verdict() -> None:
+    s, ignore, found = findings()
+    out = {i: any(s.rejected(f, ignore) for _, f, _ in rows) for i, rows in found.items()}
     write_json(DATA / "verdict.json", out)
     print("rejected", sum(out.values()), "of", len(out))
 

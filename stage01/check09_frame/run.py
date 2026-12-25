@@ -26,6 +26,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.paths import DATA  # noqa: E402
+from common.swipe import write_json  # noqa: E402
 
 import scene as sc  # noqa: E402
 
@@ -170,7 +171,7 @@ def detect():
         seg["scene_ok"] = [s["label"] for s in seg["scenes"]] == seg["truth"] if "truth" in seg else None
         print(seg["id"], seg["rec"], "truth", seg.get("truth"), "found", [(s["label"], s["start"]) for s in seg["scenes"]],
               {True: "ok", False: "WRONG", None: "-"}[seg["scene_ok"]], flush=True)
-    (OUT / "detect.json").write_text(json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(OUT / "detect.json", segs)
     print("scene order right:", sum(s["scene_ok"] is True for s in segs), "of", sum("truth" in s for s in segs))
 
 
