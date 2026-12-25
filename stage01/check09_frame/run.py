@@ -6,6 +6,7 @@ Runs on the processor only. Needs mediapipe and OpenCV: use the python of the Op
   python run.py scan К1-З2   coarse scene timeline of a whole recording -> scan_<recording>.json
   python run.py detect       segments.json -> detect.json and frames/ (regions drawn on a source frame)
   python run.py render       detect.json -> clips/, sheets/ (source frame next to the clip frame), the rating sheet
+  python run.py selftest
 
 --data FOLDER: another folder instead of check09. If it has place.json ({"cams": [[x, y, w, h], ...]}, the camera windows
 marked once for the channel), detect takes the camera from there instead of looking for it in each segment.
@@ -100,6 +101,11 @@ def median_box(boxes):
     return tuple(int(v) for v in np.median(np.array(boxes), axis=0))
 
 
+def marked(lab, boxes):
+    """The window named by a label of sc.label_at; None for the other scenes and without marked windows."""
+    return boxes[int(lab[len("screen_cam"):])] if boxes and lab.startswith("screen_cam") else None
+
+
 def regions(lab, imgs, per, sp, W, H, place=None):
     """place: the marked camera window; without it the window is looked for around the face."""
     if lab == "face":
@@ -153,7 +159,7 @@ def detect():
         seg["scenes"] = []
         for k, (a, b, lab) in enumerate(runs):
             ia, ib = round(a / STEP), round(b / STEP)
-            place = boxes[int(lab[len("screen_cam"):])] if boxes and lab.startswith("screen_cam") else None
+            place = marked(lab, boxes)
             lab = "screen_cam" if place else lab
             s = {"start": round(cut_time(path, fps, seg["start"] + a - STEP) - seg["start"], 3) if k else 0, "end": seg["dur"], "label": lab}
             if k:
@@ -210,6 +216,17 @@ def render():
         w.writerows(rows)
 
 
+def selftest():
+    boxes = [[0, 0, 447, 312], [23, 251, 420, 319]]
+    assert marked("screen_cam1", boxes) == boxes[1] and marked("face", boxes) is None and marked("screen_cam", []) is None
+    imgs = [np.zeros((1080, 1920, 3), np.uint8)] * 3
+    r = regions("screen_cam", imgs, [[], [], []], None, 1920, 1080, marked("screen_cam1", boxes))  # no face in the window at all
+    assert r["cam_box"] == tuple(boxes[1]) and sc.inside(r["cam_crop"], boxes[1]) and r["cam_crop"][2] > 400, r
+    r = regions("screen_cam", imgs, [[(60, 300, 90, 90)], [(900, 500, 100, 100)], []], None, 1920, 1080, boxes[1])
+    assert r["face"] == (60, 300, 90, 90), r  # a face elsewhere is not the streamer
+    print("run: ok")
+
+
 if __name__ == "__main__":
     if "--data" in sys.argv:
         i = sys.argv.index("--data")
@@ -223,5 +240,7 @@ if __name__ == "__main__":
         detect()
     elif cmd == "render":
         render()
+    elif cmd == "selftest":
+        selftest()
     else:
         sys.exit(__doc__)
