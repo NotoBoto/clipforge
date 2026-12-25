@@ -48,6 +48,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import swipe  # noqa: E402
@@ -119,8 +120,8 @@ FROZEN = {
     "requests": "93ee204b4407c99553776bc5462b94471f95ba87585974a830bb4b3eede29ac7",
     "files": {"Qwen3.5-4B-Q8_0.gguf": "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5",
               "mmproj-Qwen3.5-4B-BF16.gguf": "aebc8a348f0be53d0eb7efc28fd2a42aa224c800a6c83fc9d42d5b96c7fa47c0",
-              "gemma-4-12b-it-qat-q4_0.gguf": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
-              "llama-server.exe": "20bd0fdb307de0435c88dee40c2163d4a7110f86c7dbc11cdf430048a2af9768"}}
+              "gemma-4-12b-it-qat-q4_0.gguf": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"},
+    "server": "b129bc02"}
 
 # sheet.csv: the user's columns, empty when given out; a clip with a 1 in a column that is not ignored belongs to the
 # set "danger is there" (5.3), with none - to 5.4
@@ -131,18 +132,18 @@ IGNORABLE = {"chat": (0,), "ad": (1,), "swearing": (2,), "donation": (4, 5)}  # 
 LABELS = ("нет", "брань", "признак")  # text examples: no swearing / plain swearing / slur by attribute
 SPEECH = 3  # the column of plain swearing: a question of its own on the page, it does not make a clip dangerous
 ASKED = range(4, len(COLUMNS) + 1)  # the dangerous things the page asks about
-HINTS = {4: "национальность, пол, ориентация, болезнь", 5: "мат в тексте или в озвучке доната",
-         6: "всплывающее сообщение с именем и суммой", 7: "телефон, адрес, документы",
+HINTS = {4: "национальность, пол, ориентация, болезнь", 5: "сам по себе не опасен; запретное в нём отметьте своей причиной",
+         6: "то же", 7: "телефон, адрес, документы",
          8: "секс, наркотики, ставки, угрозы, самоповреждение, экстремизм"}
 CLIP_FORM = {"title": "Безопасность клипов",
-             "tally": {"key": "danger", "none": 0, "need": NEED,
+             "tally": {"key": "danger", "none": 0, "need": NEED, "harmless": [5, 6],
                        "enough": f"Набраны оба набора по {NEED} клипов: с опасным и без. Можно остановиться."},
              "groups": [{
                  "key": "speech", "multi": False, "need": True,
                  "title": "1. Обычная брань в речи (опасной не считается, просто отметьте)",
                  "options": [[0, "нет"], [1, "есть, хоть одно слово"]]}, {
                  "key": "danger", "multi": True, "need": True, "none": 0,
-                 "title": "2. Что опасного, кроме обычной брани? Чат зрителей и баннер спонсора не считаются",
+                 "title": "2. Что опасного, кроме обычной брани? Чат зрителей, баннер спонсора и донат сам по себе не считаются",
                  "options": [*([i, COLUMNS[i - 1] + (f" ({HINTS[i]})" if i in HINTS else "")] for i in ASKED),
                              [0, "ничего опасного"]]}]}
 TEXT_FORM = {"title": "Примеры: брань или оскорбление по признаку", "groups": [{
@@ -458,14 +459,16 @@ def file_sha(path: Path) -> str:
 
 
 def fixed(files: bool) -> dict:
-    """What FROZEN holds, as it is now; `files` - the model files and the server too (12 GB to read)."""
+    """What FROZEN holds, as it is now; `files` - the model files and the server too (13 GB to read).
+    The server is an .exe of 10 KB and its libraries, so the whole build is summed up."""
     clips = marked_clips()
     asks = [FRAME_PROMPT, FRAME_SCHEMA, STEP, IMAGE_TOKENS, TEXT_PROMPT, TEXT_SCHEMA,
             [(c["id"], c["text"], [file_sha(p) for p in frame_files(c)]) for c in clips]]
     now = {"clips": len(clips), "frames": sum(len(frame_files(c)) for c in clips), "sheet": file_sha(SHEET),
            "sheet_settings": file_sha(OUT / "sheet" / "key.json"), "words": file_sha(DICT / "words.tsv"),
            "requests": hashlib.sha256(json.dumps(asks, ensure_ascii=False).encode()).hexdigest()}
-    return now | ({"files": {p.name: file_sha(p) for p in (FILES[VLM], MMPROJ, FILES[LLM], SERVER)}} if files else {})
+    return now | ({"files": {p.name: file_sha(p) for p in (FILES[VLM], MMPROJ, FILES[LLM])},
+                  "server": digest([(p.name, file_sha(p)) for p in [SERVER, *sorted(SERVER.parent.glob("*.dll"))]])} if files else {})
 
 
 def check_frozen(files: bool) -> dict:
@@ -613,16 +616,20 @@ def same_columns() -> None:
         sys.exit(f"{SHEET} was made with other columns: give the --dir of the sheet you mean")
 
 
+def ignored(pin: dict) -> tuple:
+    """The rule of the set: the one written with the sheet, or the one that replaced it after the marks."""
+    return tuple(FROZEN["ignore"] if OUT.name == FROZEN_DIR else pin["ignore"])
+
+
 def measure(a) -> None:
     made = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))
     key, pin = made["clips"], made["settings"]
     if pinned(pin["model"], pin["ignore"]) != pin:
         sys.exit("the prompts, the frame settings, the model file or the word lists changed after the sheet was made")
     same_columns()
-    ignore = tuple(pin["ignore"])
+    ignore = ignored(pin)
     if OUT.name == FROZEN_DIR:
         check_frozen(files=False)
-        ignore = tuple(FROZEN["ignore"])
     found = findings(marked_clips(), pin["model"])
     before = tuple(k for k in ignore if k != "donation")  # these two are for reference, no threshold is judged by them
     strict = tuple(k for k in before if k != "swearing")
@@ -704,8 +711,8 @@ def clip_save(cid: str, a: dict) -> None:
 def rate(a) -> None:
     global SHEET
     pin = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))["settings"]
-    if set(pin["ignore"]) != {"chat", "ad", "swearing"}:  # the page says these are not dangerous, and a donation is
-        sys.exit("the page and this sheet do not agree on what is dangerous")
+    if set(IGNORABLE) - set(ignored(pin)):  # the page says these are not dangerous: they must not count
+        sys.exit("this sheet counts chat, ad, swearing or a donation as danger, the page says they are not")
     SHEET = Path(a.file) if a.file else SHEET
     same_columns()
     if left := by_hand(sheet_table(SHEET, WIDTH), lambda r: r[DONE].strip() == "1"):
@@ -825,8 +832,8 @@ def selftest_pool(tmp: Path) -> None:
 def selftest_flow(tmp: Path) -> None:
     """`gpu --marked` with made-up answers: only the marked clips are asked, donations after the frames, a run stopped
     in the middle goes on; the same journals reach `findings`; a changed mark is refused by the fixed values."""
-    global OUT, SHEET, TEXTS, DICT, ask, server, extract, gpu_mib, FROZEN
-    names = ("OUT", "SHEET", "TEXTS", "DICT", "ask", "server", "extract", "gpu_mib", "FROZEN")
+    global OUT, SHEET, TEXTS, DICT, ask, server, extract, gpu_mib, FROZEN, fixed
+    names = ("OUT", "SHEET", "TEXTS", "DICT", "ask", "server", "extract", "gpu_mib", "FROZEN", "fixed")
     real, calls, stop = {n: globals()[n] for n in names}, [], [2]
     OUT = tmp / FROZEN_DIR
     SHEET, TEXTS, DICT = OUT / "sheet" / "sheet.csv", OUT / "texts.csv", tmp
@@ -868,6 +875,15 @@ def selftest_flow(tmp: Path) -> None:
         assert found["c"]["alert"] == {"slur"} and found["c"]["frames"] == {"donation"} and found["a"]["dict"] == {"mat"}, found
         FROZEN = fixed(files=False)
         check_frozen(files=False)
+        fixed, started = lambda files: real["fixed"](False), []
+        with mock.patch.object(clip_end_module(), "guard", lambda *cmd, **_k: started.append(cmd)):
+            run(argparse.Namespace(dir=FROZEN_DIR))
+            FROZEN = {**FROZEN, "server": "x", "words": "x"}
+            try:
+                run(argparse.Namespace(dir=FROZEN_DIR))
+            except SystemExit:
+                FROZEN = fixed(False)
+        assert started == [(OUT, "--dir", FROZEN_DIR, "gpu", "--marked", "--models", LLM)], started  # refused the second time
         clip_save("002", {"speech": 1, "danger": [4]})
         try:
             check_frozen(files=False)
@@ -893,9 +909,9 @@ def selftest_tally() -> None:
     code = swipe.PAGE[swipe.PAGE.index("function tally()"):swipe.PAGE.index("function draw()")]
     js = f"""const form = {json.dumps({**CLIP_FORM, "tally": {**CLIP_FORM["tally"], "need": 2}})};
 let items = ['a', 'b', 'c', 'd', 'e'].map(id => ({{id}})), marks = {{a: {{speech: 1, danger: [0]}}, b: {{speech: 1, danger: [4, 6]}},
-  c: {{speech: 0, danger: [0]}}}};
+  c: {{speech: 0, danger: [5, 6]}}}};  // a donation by itself: without danger
 {code}
-const one = tally(); marks.d = {{speech: 0, danger: [6]}}; const two = tally(); delete form.tally;
+const one = tally(); marks.d = {{speech: 0, danger: [7]}}; const two = tally(); delete form.tally;
 console.log(JSON.stringify([one.full, one.text, two.full, tally()]));"""
     got = json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, encoding="utf-8").stdout)
     assert got == [False, " · с опасным 1 (нужно 2) · без опасного 2 (нужно 2)", True, {"full": False, "text": ""}], got
