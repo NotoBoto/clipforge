@@ -39,7 +39,7 @@ FROZEN = {"alerts": 999, "texts": "6d18ff0a", "clips": "0bf40b81", "old": "ab4ce
 # the sheet for the user, fixed before the first mark; "random" was summed up before the run
 MARKS = s.DATA / "check13_donation_sheet"
 PILE = 60  # cards at most in each of the two piles
-FROZEN_SHEET = {"random": "c0b93285", "cards": "c8a8994d"}
+FROZEN_SHEET = {"random": "c0b93285", "cards": "99699f4e"}
 NONE, UNCLEAR = "none", "unclear"  # NONE: a wrong rejection; UNCLEAR: as if not marked; any other answer: forbidden
 FORM = {"title": "Донаты: есть ли запретное", "tap": True, "groups": [{
     "key": "answer", "multi": False, "need": True,
@@ -188,9 +188,10 @@ def count(_a) -> None:
 # ── the user's marks ─────────────────────────────────────────────────────────
 
 def without_name(alert: dict) -> str:
-    """The message as the card shows it: donors like to repeat their name in it."""
+    """The message as the card shows it: donors like to repeat their name in it, also several times without
+    a space or cut by a line break, so a part of a word is replaced too. All the cards of the sheet were looked through for what this could miss."""
     name = s.re.split(r"[\s.–—-]*\d[\d\s.,]*\s*\w+\s*$", alert["header"])[0].strip()
-    return s.re.sub(s.re.escape(name), "[имя донатера]", alert["text"], flags=s.re.I) if len(name) > 2 else alert["text"]
+    return s.re.sub(r"\s*".join(map(s.re.escape, name.replace(" ", ""))), "[имя донатера]", alert["text"], flags=s.re.I) if len(name) > 2 else alert["text"]
 
 
 def sheet() -> dict:
@@ -270,6 +271,8 @@ def score(_a) -> None:
         if not left:
             print(f"outcome by the rule: {'not more' if got[0] <= MAX_SHARE else 'more'} than {MAX_SHARE:.0%} of wrong rejections"
                   + ("; the interval crosses the limit, so this is not certain" if got[1] <= MAX_SHARE < got[2] else ""))
+    elif two:
+        print("  every answer is \"cannot understand\": the share cannot be told, no outcome")
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -280,6 +283,7 @@ def selftest_sheet() -> None:
     assert wrong_share([NONE, NONE, "other", "slur", UNCLEAR], 10, 8, 100)[0] == .13  # 2 of 4 marked -> 5 of 10, and 8 unread
     assert wrong_share([UNCLEAR], 10, 8, 100) is None and wrong_share([NONE] * 5, 5, 8, 100) == (.13, .13, .13)
     assert without_name({"header": "Зю. Ка - 1,5 RUB", "text": "это зю. ка!"}) == "это [имя донатера]!"
+    assert without_name({"header": "Имярек - 1 RUB", "text": "имярекИмя\nрек ау"}) == "[имя донатера][имя донатера] ау"  # cut by a line break
     assert without_name({"header": "я - 1 RUB", "text": "я"}) == "я"
     shown = {f"R:{i:03}": {"header": "имя - 1 RUB", "text": f"текст {i}"} for i in range(200)} | {"R:x": {"header": "", "text": None}}
     found = {k: {"llm": ["topic"]} for k in [*list(shown)[:70], "R:x"]}
@@ -320,6 +324,11 @@ def selftest_sheet() -> None:
                 out.truncate(0)
                 score(None)
             assert "wrong rejections 35.3% of all alerts, 34.8% - 35.3%" in out.getvalue() and "rule: more than 10%" in out.getvalue(), out.getvalue()
+            for n in sh["cards"]:
+                save(n, {"answer": UNCLEAR})
+            with contextlib.redirect_stdout(io.StringIO()) as unclear:
+                score(None)
+            assert "the share cannot be told, no outcome" in unclear.getvalue(), unclear.getvalue()
             both = len(set(sh["random"]) & set(sh["rejected"]))
             assert f"missed by the program: {60 - both} of 60" in out.getvalue() and "is 100% of the forbidden" in out.getvalue(), out.getvalue()
         finally:
