@@ -7,6 +7,7 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            "right": text of the right move, "left": text of the left move (no "right": no
            verdict, the questions are shown at once), "closed": text shown when a group is
            done ("{g}" is the group name), "more": text of the button to the next group,
+           "tap": (optional) true: a tap on an answer of a not "multi" group saves the card at once and goes on,
            "tally": (optional) {"key": a "multi" group with "none", "none", "need": size of each set, "enough": text,
                      "harmless": (optional) answers that are not a finding by themselves}:
                      the counter shows how many cards have a finding and how many none; "enough" is shown
@@ -39,7 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
-PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723}
+PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723,
+         "donations": 8725}
 # ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
         ["game", "игровой момент"], ["complete", "законченный эпизод"]]
@@ -93,7 +95,7 @@ kbd{font:inherit;color:#9cf;margin-right:4px}
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const firstFree = (items, marks) => items.findIndex(i => !(i.id in marks));
-let form, items, marks, pos, m, step, free, busy = false;  // busy: an answer is on its way to the server
+let form, items, marks, pos, m, step, free, since, busy = false;  // busy: an answer is on its way to the server; since: when the card was shown
 const v = $('v'), other = $('other'), speed = $('speed'), SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 speed.innerHTML = SPEEDS.map(s => `<option value="${s}">×${String(s).replace('.', ',')}</option>`).join('');
 function setSpeed(s) {  // kept for the next clips and the next visit; the pitch of the sound stays (the browser's default)
@@ -126,7 +128,7 @@ function draw() {
       `<kbd>${k + 1}</kbd>${esc(text)}</button>`).join('') + '</fieldset>').join('');
 }
 function load(p) {
-  pos = p; step = 0;
+  pos = p; step = 0; since = Date.now();
   const it = items[pos];
   m = structuredClone(marks[it.id] || {});
   other.value = m.other || '';
@@ -144,7 +146,7 @@ function load(p) {
 function rate(ok) { if (form.right && $('done').hidden) { m.ok = ok; step = 0; draw(); } }
 function pick(n, k, key) {
   const g = groups()[n];
-  if (!g || !g.options[k]) return;
+  if (!g || !g.options[k] || form.tap && Date.now() - since < 400) return;  // the second half of a double tap is not for the next card
   $('err').textContent = '';
   const code = g.options[k][0];
   if (g.multi) {
@@ -153,6 +155,7 @@ function pick(n, k, key) {
     m[g.key] = 'none' in g ? a.filter(c => (c === g.none) === (code === g.none)) : a;  // "nothing" and the rest exclude each other
   } else { m[g.key] = code; if (key) n++; }  // one answer by key: the next question is next
   step = n; draw();
+  if (form.tap && !g.multi) next();
 }
 async function next() {
   if (!asking() || !$('done').hidden) return;
@@ -198,7 +201,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();  // a held key must not run through cards
+  if (busy || e.repeat && (e.key === 'Enter' || e.key === ' ' || form.tap && e.target !== other && e.key >= '1' && e.key <= '9')) return e.preventDefault();  // a held key must not run through cards
   const k = e.key, go = k === 'Enter' || k === ' ';
   if (e.target === speed) {  // the list of speeds keeps the keys that move in it; any other key is for the card again
     if (['ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'].includes(k)) return;
