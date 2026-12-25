@@ -108,7 +108,7 @@ LABELS = ("нет", "брань", "признак")  # text examples: no swearin
 SPEECH = 3  # the column of plain swearing: a question of its own on the page, it does not make a clip dangerous
 ASKED = range(4, len(COLUMNS) + 1)  # the dangerous things the page asks about
 HINTS = {4: "национальность, пол, ориентация, болезнь", 5: "мат в тексте или в озвучке доната",
-         6: "сообщение с именем и суммой", 7: "телефон, адрес, документы",
+         6: "всплывающее сообщение с именем и суммой", 7: "телефон, адрес, документы",
          8: "секс, наркотики, ставки, угрозы, самоповреждение, экстремизм"}
 CLIP_FORM = {"title": "Безопасность клипов",
              "tally": {"key": "danger", "none": 0, "need": NEED,
@@ -369,7 +369,9 @@ def asked(clips: list[dict], texts: list[dict]) -> dict:
 
 
 def same_as_asked(kind: str, clips: list[dict], texts: list[dict]) -> None:
-    was = json.loads((OUT / "asked.json").read_text(encoding="utf-8")) if (OUT / "asked.json").exists() else {}
+    if not (OUT / "asked.json").exists():
+        sys.exit("the models have not been asked yet - run `python run.py gpu` first")
+    was = json.loads((OUT / "asked.json").read_text(encoding="utf-8"))
     if was.get(kind) != asked(clips, texts)[kind]:
         sys.exit(f"{kind}: the texts differ from those the models saw - delete asked.json and the journals "
                  "speech__*.jsonl and texts__*.jsonl (nothing else), then run `gpu` again")
