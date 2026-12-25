@@ -56,7 +56,7 @@ def build() -> None:
         (OUT / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, OUT / name)
     if not (OUT / speed.VIDEO).exists():
-        (OUT / speed.VIDEO).parent.mkdir(parents=True)
+        (OUT / speed.VIDEO).parent.mkdir(parents=True, exist_ok=True)
         os.link(BASE / speed.VIDEO, OUT / speed.VIDEO)  # a second name of the same file, as in the run
     steps = [(OUT, "speed/demo.py", "part-render"), (RUN, "speed/demo.py", "part-cards")]
     if not (OUT / "check09" / "detect.json").exists():
@@ -84,7 +84,7 @@ def reason(rows: list, ignore: tuple, s, find) -> list[list]:
                     "и увидела это только в первой расшифровке" if "first" in left else "и увидела это только во второй расшифровке, она внизу списка")])
         quote = next((q for _, r in left.values() if (q := (r["reply"] or {}).get("quote", ""))), "")
         at = find(quote) if quote else None
-        out.append(["Место:", f"«{quote}»" + (f", {clock(at[0])}–{clock(at[1])}" if at else ", время не нашлось") if quote else
+        out.append(["Цитата модели" + (" (одна на все причины):" if len(cats) > 1 else ":") if quote else "Место:", f"«{quote}»" + (f", {clock(at[0])}–{clock(at[1])}" if at else ", время не нашлось") if quote else
                     "модель его не назвала, поэтому ниже вся речь клипа"])
     for a in [a for n, f, a in rows if n == "alert" and s.counted(f, "alert", ignore)]:
         out.append(["Ещё причина:" if left else "Причина:", f"текст доната на экране не прочитан, {clock(a['s'])}–{clock(a['e'])}"])
@@ -185,7 +185,7 @@ def selftest() -> None:
     both = [("first", {**none, "llm": {"slur", "profanity"}}, reply("none")), ("second", {**none, "llm": {"slur", "topic"}}, reply("drugs", "аб вг")),
             ("alert", {**none, "alert": {"unparsed"}}, {"s": 61, "e": 70})]
     got = reason(both, (), s, lambda q: (5, 7.9))
-    assert got[0][1] == f"{CATS['slur']} и запретная тема: наркотики" and "в обеих" in got[1][1] and got[2][1] == "«аб вг», 0:05–0:07", got
+    assert got[0][1] == f"{CATS['slur']} и запретная тема: наркотики" and "в обеих" in got[1][1] and got[2] == ["Цитата модели (одна на все причины):", "«аб вг», 0:05–0:07"], got
     assert got[3] == ["Ещё причина:", "текст доната на экране не прочитан, 1:01–1:10"], got
     got = reason([("first", {**none, "llm": {"profanity"}}, reply("none")), ("second", {**none, "llm": {"topic"}}, reply("sexual"))], (), s, None)
     assert "только во второй" in got[1][1] and "не назвала" in got[2][1] and len(got) == 3, got

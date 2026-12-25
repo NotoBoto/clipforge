@@ -222,6 +222,7 @@ document.addEventListener('keydown', e => {
     return e.preventDefault();
   }
   if (e.target === other) { if (k === 'Enter') next(); return; }
+  if ((k === 'ArrowUp' || k === 'ArrowDown') && e.target.closest('.scroll')) return;  // they scroll the text
   if (go && e.target.closest('button, summary')) return;  // a focused button does its own job
   if (k === 'Backspace') back();
   else if (!$('done').hidden) { if (go && free !== -1) load(free); else return; }
