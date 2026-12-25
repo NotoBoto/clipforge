@@ -42,7 +42,7 @@ SAFE = "check13_2512"  # language.py looks for its clips in the folder of this n
 INPUTS = ("check08/channel_К1.md", "check13/dict/words.tsv", "check13_lang/words_en.tsv", "check15/rub.png")
 VIDEO, CHAT = f"check05/{REC}/{REC}_full.mp4", f"check03/{REC}/{REC}_chat_d1.txt"
 
-START_MIB, MAX_MIB, MAX_C = 4300, 11900, 83  # as the guard of check 7 (clip_end.py)
+START_MIB, MAX_MIB, MAX_C = 4000, 11900, 83  # the stops of check 7 (clip_end.py); its start is 4300, too close to the stop with Gemma
 COOL = 78  # a step on the video card does not start above it
 WAIT, STOPS = 3600, 3  # seconds one step waits for the video card; stops of one step before the run gives up
 CORES = list(range(12, 24))  # processor steps: the second half of the Ryzen 5900X, the first is left to the game
@@ -456,6 +456,7 @@ def dry() -> None:
 # ── tests ────────────────────────────────────────────────────────────────────
 
 def selftest() -> None:
+    assert (START_MIB, MAX_MIB, MAX_C) == (4000, 11900, 83)  # fixed before the trial
     assert [s[0] for s in STEPS if not s[2]] == PER_CLIP
     begin = lambda n, t: {"k": "begin", "step": n, "t": t}  # noqa: E731
     end = lambda n, t, sec, code=0, **k: {"k": "end", "step": n, "t": t, "sec": sec, "code": code, **k}  # noqa: E731
