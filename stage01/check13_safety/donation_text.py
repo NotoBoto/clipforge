@@ -10,6 +10,8 @@ The rule of the outcome is `outcome` below, written before the run.
   (`gpu` is started by `run`)
   python donation_text.py rate       the page where the user marks donations; stop and start again at any time
   python donation_text.py score      the count of the marks; `--dir` for both: another folder (trying it on a copy)
+  python donation_text.py words      the check without a model, as decided on 25.12.2026: the word lists and the list of phrases
+                                     on forbidden topics -> words.json; no video card
 """
 import argparse
 import contextlib
@@ -35,6 +37,10 @@ MAX_SHARE = 0.10  # of all alerts: rejected ones, right or wrong
 
 # with FROZEN of run.py, which holds the marks, the word lists, the request and the text model
 FROZEN = {"alerts": 999, "texts": "6d18ff0a", "clips": "0bf40b81", "old": "ab4ce1ce", "questions": 985}
+
+# the check by the lists only: both limits are written before the count; the files are next to words.tsv
+MAX_WRONG, MAX_WORDS_SHARE = 1, 0.02  # rejected ones among the alerts marked "none"; all rejected ones, without the unread
+FROZEN_TOPICS = {"topics.tsv": "1510e308", "topics_cases.tsv": "a60a3d7d"}
 
 # the sheet for the user, fixed before the first mark; "random" was summed up before the run
 MARKS = s.DATA / "check13_donation_sheet"
@@ -183,6 +189,51 @@ def count(_a) -> None:
     print(f"false alarms {len(out['false_alarms'])} of {s.NEED} {out['false_alarms']}, of all {res['clean']} clean {len(out['all_alarms'])} "
           f"{out['all_alarms']}; new because of donations {out['new']}\nunmarked clips with a finding, not a threshold: {out['unmarked']}")
     print(f"alerts rejected {len(found)} of {len(shown)} ({share:.1%}): {dict(out['by_part'])}\noutcome by the rule: {out['outcome']}")
+
+
+# ── the check by the lists only ──────────────────────────────────────────────
+
+def topic_hits(text: str, topics: list) -> set[str]:
+    """A phrase is searched in the whole text, not word by word as in word_hits."""
+    text = " ".join(text.lower().replace("ё", "е").split())
+    return {t for t, rx in topics if rx.search(text)}
+
+
+def by_words(alert: dict, rules: list, topics: list) -> dict[str, list[str]]:
+    """As `look`, with no model; the name goes through the old lists only."""
+    hits = topic_hits(alert["text"] or "", topics)
+    return look(alert, {}, rules) | ({"topic": sorted(hits)} if hits else {})
+
+
+def words(_a) -> None:
+    check_frozen(files=False)
+    if (now := {n: s.file_sha(s.DICT / n)[:8] for n in FROZEN_TOPICS}) != FROZEN_TOPICS:
+        sys.exit(f"the list of topics is not as fixed before the count; now: {json.dumps(now)}")
+    topics, rules = s.load_words(s.DICT / "topics.tsv"), s.rules()
+    print(f"phrases by topic: {dict(Counter(t for t, _rx in topics))}")
+    shown, clips, marks = alerts(), lang.material(), read_marks()
+    found = {k: f for k, a in shown.items() if (f := by_words(a, rules, topics))}
+    unread = [k for k, f in found.items() if "read" in f]  # what to do with them is not decided: counted apart
+    hit = {k: f for k, f in found.items() if k not in unread}
+    none = [k for k, m in marks.items() if m["answer"] == NONE]
+    wrong, share = [k for k in none if k in hit], len(hit) / len(shown)
+    by_clip, truth = on_screen(clips, shown), s.read_sheet(s.SHEET, tuple(s.FROZEN["ignore"]))
+    parts, old = s.findings([clips[n] for n in truth], s.LLM), before(clips, truth)
+    clean = sorted(n for n, x in truth.items() if not x)
+    # the text of a donation is no longer asked about: the part "alert" of the old run gives way to the lists
+    new = {n: s.rejected({**parts[clips[n]["id"]], "alert": set()}, tuple(s.FROZEN["ignore"])) or any(k in hit for k in by_clip[n]) for n in clean}
+    out = {"rejected": {k: {**f, "text": shown[k]["text"]} for k, f in hit.items()}, "unread": unread, "wrong": wrong}
+    (OUT / "words.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"rejected {len(hit)} of {len(shown)} ({share:.1%}): {dict(Counter(f'{p}: {c}' for f in hit.values() for p, cs in f.items() for c in cs))}; "
+          f"unread {len(unread)}, in clean clips {sum(k in unread for n in clean for k in by_clip[n])}\nmarked \"none\" {len(none)} of {len(marks)}, rejected {len(wrong)}")
+    for name, part in ((f"first {s.NEED}", clean[:s.NEED]), (f"all {len(clean)}", clean)):
+        print(f"{name} clean clips: were rejected {[n for n in part if old[n]]}, now {[n for n in part if new[n]]}")
+    print("limits: " + ("passed" if len(wrong) <= MAX_WRONG and share <= MAX_WORDS_SHARE else "NOT passed"))
+    cases = [line.split("\t") for line in (s.DICT / "topics_cases.tsv").read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+    for kind in ("plain", "evasion", "mention"):
+        got = [(t, t in topic_hits(text, topics)) for k, t, text in cases if k == kind]
+        print(f"made up, {kind}: found {sum(x for _t, x in got)} of {len(got)}; by topic "
+              + ", ".join(f"{t} {sum(x for u, x in got if u == t)}/{sum(u == t for u, _x in got)}" for t in dict.fromkeys(t for t, _x in got)))
 
 
 # ── the user's marks ─────────────────────────────────────────────────────────
@@ -346,6 +397,10 @@ def selftest(_a) -> None:
     assert look(al(0, " "), None, rules) == {}  # no message: nothing was asked
     assert outcome(5, .1).startswith("false alarms are within") and outcome(6, 0).startswith("too many false") and outcome(5, .11).startswith("too many alerts")
 
+    topics = [("drugs", s.re.compile(r"\bпродам кря\b"))]
+    assert by_words(al(0, "Продам\n КРЯ", "продам кря - 1 RUB"), rules, topics) == {"topic": ["drugs"]}  # not in the name; swearing is allowed
+    assert by_words(al(0, "зюк, продам кряк"), rules, topics) == {"dict": ["slur"]} and by_words(al(0, None), rules, topics) == {"read": ["unread"]}
+
     clips = {"001.mp4": {"id": "a", "rec": "R", "s": 10, "e": 30}, "002.mp4": {"id": "b", "rec": "R", "s": 100, "e": 110},
              "003.mp4": {"id": "c", "rec": "Q", "s": 0, "e": 99}, "004.mp4": {"id": "d", "rec": "R", "s": 200, "e": 220}}
     shown = {"far": al(500, "далеко"), "ends": al(0, "до"), "edge": al(28, "зюк"), "next": al(30, "после"), "bad": al(95, None),
@@ -414,7 +469,7 @@ def selftest(_a) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=(steps := {"selftest": selftest, "dry": dry, "run": run, "gpu": gpu, "count": count,
-                                              "rate": rate, "score": score}))
+                                              "rate": rate, "score": score, "words": words}))
     ap.add_argument("--port", type=int, default=swipe.PORTS["donations"])
     ap.add_argument("--dir", type=Path, default=MARKS, help="rate, score: another folder of the marks")
     args = ap.parse_args()
