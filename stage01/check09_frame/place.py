@@ -29,7 +29,6 @@ from common.paths import DATA  # noqa: E402
 import rate  # noqa: E402
 
 BASE, OUT, AUTO = DATA / "check09", DATA / "check09_place", DATA / "check09_place_auto"
-PORT, PORT_PAIRS = 8710, 8711
 RECS = [f"К1-З{n}" for n in range(1, 6)]
 SEED, DUR, GAP = 9, 30, 60  # GAP: seconds between a new segment and any other one
 KEYS = ("crop", "cam_crop", "screen_crop")
@@ -163,7 +162,7 @@ def render() -> None:
 def serve(a) -> None:
     rate.RATINGS = Path(a.ratings) if a.ratings else OUT / "ratings.json"
     items = [{"id": cid, "group": "1", "video": True} for cid in read(OUT / "cards.json")["cards"]]
-    swipe.serve(a.port or PORT, {**rate.FORM, "group": "Лист"}, lambda: items, rate.answers, rate.save, lambda cid: OUT / "clips" / f"{cid}.mp4")
+    swipe.serve(a.port or swipe.PORTS["place"], {**rate.FORM, "group": "Лист"}, lambda: items, rate.answers, rate.save, lambda cid: OUT / "clips" / f"{cid}.mp4")
 
 
 def save_pair(path: Path, cid: str, a: dict) -> None:
@@ -175,7 +174,7 @@ def save_pair(path: Path, cid: str, a: dict) -> None:
 def serve_pairs(a) -> None:
     path = Path(a.ratings) if a.ratings else OUT / "ratings_pairs.json"
     items = [{"id": pid, "group": "1", "video": True, "lines": [["", ASK[p["ask"]]]]} for pid, p in read(OUT / "cards.json")["pairs"].items()]
-    swipe.serve(a.port or PORT_PAIRS, PAIR_FORM, lambda: items, lambda: read(path) if path.exists() else {},
+    swipe.serve(a.port or swipe.PORTS["place_pairs"], PAIR_FORM, lambda: items, lambda: read(path) if path.exists() else {},
                 lambda cid, got: save_pair(path, cid, got), lambda cid: OUT / "clips" / f"{cid}.mp4")
 
 

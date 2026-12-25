@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # every sheet has its own port, so two can be open at once; 8706, 8713 and 8080 are taken by the model servers
-PORTS = {"moments": 8707, "frame": 8709, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723,
+PORTS = {"moments": 8707, "frame": 8709, "place": 8710, "place_pairs": 8711, "wordless": 8712, "texts": 8714, "asr": 8716, "voices": 8718, "safety": 8723,
          "donations": 8725}
 # ready answers about a clip, shared by the sheets that ask "is this moment good"
 GOOD = [["funny", "смешно"], ["emotion", "эмоция / реакция"], ["story", "интересная мысль или история"],
