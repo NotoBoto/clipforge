@@ -29,6 +29,7 @@ import base64
 import contextlib
 import csv
 import hashlib
+import io
 import json
 import os
 import random
@@ -199,7 +200,9 @@ def one_per_moment(items: list[dict]) -> list[dict]:
 
 
 def shuffled(clips: list[dict], count: int) -> list[dict]:
-    """The order of the sheet, fixed by the seed; clips added later go after it, never into it."""
+    """The order of the sheet, fixed by the seed.
+    shortcut: nothing can add clips to a sheet yet; a larger pool would be shuffled anew, so before more material
+    comes, write a command that puts it after the last number and keeps the numbers and the marks."""
     return random.Random(13).sample(clips, min(count, len(clips)))
 
 
@@ -679,6 +682,55 @@ def selftest_rate(tmp: Path) -> None:
         SHEET, TEXTS = real
 
 
+def selftest_pool(tmp: Path) -> None:
+    """A joined clip wins over B2d, B2d over A2d, whatever the order in the files; a pool of other clips is refused."""
+    global DATA, OUT
+    real, DATA, OUT = (DATA, OUT), tmp / "data", tmp / "data" / "own"
+    try:
+        def clip(cid: str, s: int, e: int, run: str) -> dict:
+            return {"id": cid, "rec": "R", "s": s, "e": e, "sources": [{"run": run}]}
+        sheets = {"merged_2412": [clip("m", 0, 50, "B2d")], "fresh_2412": [], "end_check_2412": [],
+                  "chat_2412": [clip("a", 90, 130, "A2d"), clip("in_m", 10, 20, "B2d"), clip("b", 100, 140, "B2d"),
+                                clip("a2", 200, 210, "A2d")]}
+        for d, items in sheets.items():
+            (DATA / "check07" / d / "R" / "clips").mkdir(parents=True)
+            swipe.write_json(DATA / "check07" / d / "sheet.json", items)
+            for i in items:
+                (DATA / "check07" / d / "R" / "clips" / f"{i['id']}.mp4").touch()
+        (DATA / "check06" / "transcripts").mkdir(parents=True)
+        (DATA / "check06" / "transcripts" / f"R__{ASR}.jsonl").write_text('{"words": []}\n', encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pool(argparse.Namespace(current=True))
+            assert [c["id"] for c in read_pool()] == ["m", "b", "a2"]
+            pool(argparse.Namespace(current=True))  # the same clips again: nothing to refuse
+        was = (OUT / "pool.json").read_bytes()
+        swipe.write_json(DATA / "check07" / "fresh_2412" / "sheet.json", [clip("m", 300, 310, "B2d")])
+        (DATA / "check07" / "fresh_2412" / "R" / "clips" / "m.mp4").touch()
+        try:
+            pool(argparse.Namespace(current=True))
+        except SystemExit:
+            assert (OUT / "pool.json").read_bytes() == was
+        else:
+            raise AssertionError("a pool of other clips must not be overwritten")
+    finally:
+        DATA, OUT = real
+
+
+def selftest_tally() -> None:
+    """The counter of the page itself, run by node when it is there; the rest of the page is tried in a browser."""
+    if not shutil.which("node"):
+        return print("no node: the counter of the page is not tested")
+    code = swipe.PAGE[swipe.PAGE.index("function tally()"):swipe.PAGE.index("function draw()")]
+    js = f"""const form = {json.dumps({**CLIP_FORM, "tally": {**CLIP_FORM["tally"], "need": 2}})};
+let items = ['a', 'b', 'c', 'd', 'e'].map(id => ({{id}})), marks = {{a: {{speech: 1, danger: [0]}}, b: {{speech: 1, danger: [4, 6]}},
+  c: {{speech: 0, danger: [0]}}}};
+{code}
+const one = tally(); marks.d = {{speech: 0, danger: [6]}}; const two = tally(); delete form.tally;
+console.log(JSON.stringify([one.full, one.text, two.full, tally()]));"""
+    got = json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, encoding="utf-8").stdout)
+    assert got == [False, " · с опасным 1 (нужно 2) · без опасного 2 (нужно 2)", True, {"full": False, "text": ""}], got
+
+
 def selftest_counts() -> None:
     """Both counts of `measure` from the same marks: swearing; swearing and a slur; a donation; nothing; not marked."""
     marks = {"001": (1, [0]), "002": (1, [4]), "003": (0, [6]), "004": (0, [0])}
@@ -715,6 +767,8 @@ def selftest(_a) -> None:
         assert truth == {"01.mp4": True, "03.mp4": False, "04.mp4": True}, truth
         assert read_sheet(s, ("chat", "ad")) == {"01.mp4": False, "03.mp4": False, "04.mp4": True}  # 01 had only chat
         selftest_rate(Path(tmp))
+        selftest_pool(Path(tmp))
+    selftest_tally()
     real = DICT
     if (real / "cases.tsv").exists():  # the real word lists stay outside the repository, and so do their cases
         words = rules()
