@@ -5,7 +5,8 @@
   python muted.py show           numbers, labels only
 
 Only `info` of the tool, once a recording, no login, one at a time with the pause of twitch_turn; nothing is
-downloaded. A refusal is written down as "not checked" and not worked around; two in a row stop the run.
+downloaded. A refusal is written down as "not checked" and not worked around; two in a row stop the run. The next
+run asks again only for recordings without an answer.
 Results: check05/muted.json; the answer of the tool itself is not kept.
 """
 import json
@@ -29,6 +30,13 @@ SHORT = 600  # seconds: shorter recordings are tests and drops of the stream, as
 
 def judge(raw: str, now: datetime) -> dict:
     """What the output of `info --format raw` says."""
+    try:
+        return _judge(raw, now)
+    except (KeyError, TypeError, ValueError, AttributeError, StopIteration):  # an error of the API, a cut-off answer
+        return {"why": "refused: unreadable answer"}
+
+
+def _judge(raw: str, now: datetime) -> dict:
     if "{" not in raw:
         return {"why": "refused: no answer"}
     video, _, playlist = parse_raw(raw)
@@ -74,12 +82,14 @@ def main(what: list[str]) -> None:
         return show(done)
     if what == ["last"]:
         todo = last_ones()
+        for x in done.values():
+            x["last"] = False  # "last" of an earlier run
     else:
         todo = [(k.split("-")[0], re.search(r"\d{6,}", labels()[k]).group()) for k in what]
     names = {re.search(r"\d{6,}", v).group(): k for k, v in labels().items() if "-З" in k}
     refused = 0
     for n, (label, video_id) in enumerate(todo, 1):
-        if video_id not in done:  # once a recording, also after a restart
+        if "muted" not in done.get(video_id, {}):  # an answer is asked once, also after a restart; a refusal again
             done[video_id] = {"channel": label, "name": names.get(video_id), "asked": time.time(), **ask(video_id)}
         x = done[video_id]
         x["last"] = x.get("last", False) or what == ["last"]
@@ -110,6 +120,8 @@ def _selfcheck():
     assert "unclear" in judge(raw("RECORDED", "index-muted-AB1", "index-dvr"), now)["why"]
     assert "not finished" in judge(raw("RECORDING", "index-dvr"), now)["why"]
     assert judge("error", now)["why"].startswith("refused")
+    for bad in ('{"data":null}', '{"errors":[]}', "x {", "{", raw("RECORDED", "index-dvr").rsplit("\n", 1)[0]):
+        assert judge(bad, now) == {"why": "refused: unreadable answer"}, bad
     assert judge('{"data":{"video":null}}\n{"data":null}\n', now)["why"].startswith("refused")
 
 

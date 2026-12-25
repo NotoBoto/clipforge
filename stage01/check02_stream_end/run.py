@@ -152,7 +152,7 @@ def show(state: dict) -> None:
         head = f"{x['channel']} start {rfc(x['started'])}, first seen +{mins(x['first_live'] - x['started'])} min"
         if off:
             head += f"; off after {mins(x['last_live'] - x['started'])}-{mins(off - x['started'])} min"
-            head += ", IN A GAP" if off - x["last_live"] > GAP else ""
+            head += ", IN A GAP" if any(a < off and x["last_live"] < b for a, b in gaps) else ""
         head += ", dropped from the check" if x["channel"] in DROPPED else ""
         print(head + (f", returns {x['returns']}" if "returns" in x else ""))
         if v:
