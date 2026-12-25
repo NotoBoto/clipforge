@@ -39,7 +39,7 @@ VARIANTS = ("v1", "v2", "v3")
 LAG = 10  # seconds the chat is behind the picture: an assumption of check 12, not a measurement
 PART = 30  # seconds of messages shown together
 SHOWN, READ = 6, 20  # messages of one part that the rating and the summary get
-ECHO, ECHOES = 3, 2  # the same text so many times is a reaction of the crowd; at most so many of them in a part
+ECHO, ECHOES = 3, 2  # the same text so many times is a reaction of the crowd; so many of them go first in a part
 MAX_CHARS, MAX_SUMMARY = 100, 400
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:]*):(.*)")  # [h:mm:ss] nickname: text
 BOT = re.compile(r"bot(ik)?$|^bot_|^stream(elements|labs)$", re.I)
@@ -47,7 +47,7 @@ URL = re.compile(r"\S*(?:https?:|www\.|\w\.(?:com|ru|tv|gg|me|net|org|be)\b)\S*"
 FORBIDDEN = re.compile(r"[\[\]{}<>«»\"“”„|=`#·]")  # what the marks of the requests and of the model are made of
 
 # the bar, set before the run (a proposal of the author, not words of the user)
-MIN_GAIN, MIN_AUC, LEVEL = 0.05, 0.60, 0.95
+MIN_GAIN, MIN_AUC, LEVEL = 0.05, 0.60, 0.95  # two variants, but one side of the interval matters: 2.5 % each
 
 RATE = """Ты отбираешь клипы из записи стрима для коротких вертикальных роликов.
 Тебе дают отрывок расшифровки речи. В начале каждой строки — [начало–конец] строки в секундах от начала записи. \
