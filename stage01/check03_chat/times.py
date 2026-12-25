@@ -2,6 +2,7 @@
 
   python times.py selftest       made-up chats with a known shift; no data needed
   python times.py count          К1-З1..З5: numbers only; the same goes to check03/times_2512/result.json
+  python times.py parts          added after the count: the lag by half-hours, and the reading side of К1-З4 around its jump
 
 The way of matching and the rule of the verdicts: docs/stage01/03_chat.md, step 3.4 (written before the first count).
 No message, word, nickname or id is printed or kept.
@@ -61,9 +62,9 @@ def table(pairs: list, length: int) -> tuple[list[int], list[Counter]]:
     return ring, blocks
 
 
-def excess(h, side: tuple, base: tuple) -> list[tuple[int, float]]:
+def excess(h, side: tuple, base: tuple, signs=(1, -1)) -> list[tuple[int, float]]:
     """Pairs of every lag of the side above the level of the lags farther away."""
-    level = sum(h(s * k) for k in range(base[0], base[1] + 1) for s in (1, -1)) / (2 * (base[1] - base[0] + 1))
+    level = sum(h(s * k) for k in range(base[0], base[1] + 1) for s in signs) / (len(signs) * (base[1] - base[0] + 1))
     return [(k, h(k) - level) for k in range(side[0], side[1] + 1)]
 
 
@@ -94,16 +95,21 @@ def interval(xs: list) -> list[float] | None:
     return [round(xs[int(len(xs) * 0.025)], 1), round(xs[int(len(xs) * 0.975)], 1)] if len(xs) > BOOT * 0.9 else None
 
 
-def link(ring: list[int], blocks: list[Counter], side: tuple, how: dict, rnd: random.Random) -> dict:
-    """Is there a link on this side, where it lies, and has it moved from the first third to the last one."""
+def found(ring: list[int], side: tuple, how: dict, signs=(1, -1)) -> tuple[list, dict]:
+    """The pairs above the level and their peak against the peaks of the moved chat."""
     n = len(ring)
-    real = excess(lambda k: ring[k % n], side, how["base"])
+    real = excess(lambda k: ring[k % n], side, how["base"], signs)
     peak, at = top(real, how["smooth"])
     moves = [FAR + i * (n - 2 * FAR) // SHIFTS for i in range(SHIFTS)]
-    chance = [top(excess(lambda k: ring[(k + m) % n], side, how["base"]), how["smooth"])[0] for m in moves]
+    chance = [top(excess(lambda k: ring[(k + m) % n], side, how["base"], signs), how["smooth"])[0] for m in moves]
     out = {"p": round((1 + sum(c >= peak for c in chance)) / (1 + SHIFTS), 3), "pairs": round(sum(x for _, x in real)),
            "peak": at, "peak_pairs": round(peak), "control_peak_max": round(max(chance))}
-    out["linked"] = out["p"] < LEVEL and out["pairs"] >= how["least"]
+    return real, {**out, "linked": (1 + sum(c >= peak for c in chance)) / (1 + SHIFTS) < LEVEL and out["pairs"] >= how["least"]}
+
+
+def link(ring: list[int], blocks: list[Counter], side: tuple, how: dict, rnd: random.Random) -> dict:
+    """Is there a link on this side, where it lies, and has it moved from the first third to the last one."""
+    real, out = found(ring, side, how)
     if not out["linked"]:
         return out
 
@@ -159,16 +165,22 @@ def clock(clips: list[dict], created: float, length: float, rnd: random.Random) 
     return out
 
 
+def load(rec: str) -> tuple[Path, int, list, list]:
+    """The chat file, the seconds transcribed, the words and the messages of these seconds."""
+    chat = DATA / "check03" / rec / f"{rec}_chat_d1.txt"
+    with wave.open(str(DATA / "check06" / "audio" / f"{rec}.wav")) as w:
+        heard = w.getnframes() // w.getframerate()  # of К1-З5 only the first three hours were transcribed
+    rows = [m for x in chat.read_text(encoding="utf-8").splitlines() if (m := LINE.match(x)) and not BOT.search(m[4].strip())]
+    written = [(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), m[4], m[5]) for m in rows]
+    written = [x for x in written if x[0] < heard]
+    said = [(w["s"], w["w"]) for w in read_words(DATA / "check06" / "transcripts" / f"{rec}__large-v3__b8.jsonl", heard)]
+    return chat, heard, said, written
+
+
 def count() -> None:
     known, result = json.loads((DATA / "check04" / "К1.json").read_text(encoding="utf-8")), {}
     for rec in RECORDS:
-        rnd, chat = random.Random(rec), DATA / "check03" / rec / f"{rec}_chat_d1.txt"
-        with wave.open(str(DATA / "check06" / "audio" / f"{rec}.wav")) as w:
-            heard = w.getnframes() // w.getframerate()  # of К1-З5 only the first three hours were transcribed
-        rows = [m for x in chat.read_text(encoding="utf-8").splitlines() if (m := LINE.match(x)) and not BOT.search(m[4].strip())]
-        written = [(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), m[4], m[5]) for m in rows]
-        written = [x for x in written if x[0] < heard]
-        said = [(w["s"], w["w"]) for w in read_words(DATA / "check06" / "transcripts" / f"{rec}__large-v3__b8.jsonl", heard)]
+        rnd, (chat, heard, said, written) = random.Random(rec), load(rec)
         bins = [b["s"] for b in chat_bursts(chat)]
         in_burst = [x for x in written if x[0] // CHAT_BIN * CHAT_BIN in set(bins)]
         starts = [b for b in bins if b - CHAT_BIN not in set(bins)]
@@ -187,6 +199,20 @@ def count() -> None:
     out = DATA / "check03" / "times_2512" / "result.json"
     out.parent.mkdir(exist_ok=True)
     write_json(out, result)
+
+
+def parts() -> None:
+    how = dict(base=(121, 300), smooth=5, least=30)  # the far level: the pairs of К1-З4 reach beyond a minute
+    for rec in RECORDS:
+        _, heard, said, written = load(rec)
+        pairs = word_pairs(said, written)
+        for at in range(0, heard, 1800):
+            out = found(table([x for x in pairs if at <= x[0] < at + 1800], heard)[0], BOTH, how)[1]
+            print(rec, f"{at // 60} min:", f"peak at {out['peak']} s, {out['peak_pairs']} pairs" if out["linked"] else "no link", out)
+        if rec == "К1-З4":
+            for a, b in ((0, 1800), (1800, heard)):
+                ring = table([x for x in pairs if a <= x[0] < b], heard)[0]
+                print(rec, "read,", a, b, found(ring, (-30, 0), {**WORDS, "smooth": 5}, signs=(-1,))[1])
 
 
 def made_up(shift, linked=True) -> tuple:
@@ -227,4 +253,4 @@ def selftest() -> None:
 
 
 if __name__ == "__main__":
-    {"selftest": selftest, "count": count}[sys.argv[1] if len(sys.argv) == 2 else "selftest"]()
+    {"selftest": selftest, "count": count, "parts": parts}[sys.argv[1] if len(sys.argv) == 2 else "selftest"]()
