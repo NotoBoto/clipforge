@@ -3,7 +3,7 @@ rated already. The request, the clips and the measure are "v1" of chat_text.py. 
 
   python model_compare.py selftest                 no model, no data needed
   python model_compare.py dry                      builds every request; numbers only; tokens by the vocabularies, on the processor
-  python model_compare.py chance                   how often the bar is passed, by the real AUC; about 15 minutes, no model
+  python model_compare.py chance                   how often the bar is passed, by the real AUC; about 20 minutes, no model
   python model_compare.py chosen                   what the choice of the clips by Qwen alone does to two equal models
   python model_compare.py run --model qwen3.5-9b   one model under the guard of clip_end.py; a rerun continues where it stopped
   python model_compare.py count                    the bar; refuses while an answer of any model is missing
