@@ -13,7 +13,6 @@ The rules, the bar and the reasons: docs/stage01/07_model_compare.md.
 import argparse
 import hashlib
 import json
-import math
 import random
 import tempfile
 import time
@@ -79,8 +78,9 @@ def rate(question: str) -> dict:
         return seen[-1]
     row = ct.rate(question, chat)
     top = seen[0]["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
-    p = {w: sum(math.exp(x["logprob"]) for x in top if x["token"].strip().lower() == w) for w in ("да", "нет")}
-    return {**row, "both": all(p.values()), "mass": round(sum(p.values()), 4)}
+    words = [x["token"].strip().lower() for x in top]
+    first = max(top, key=lambda x: x["logprob"])["token"].strip().lower()
+    return {**row, "both": {"да", "нет"} <= set(words), "asked": first in ("да", "нет")}  # asked: the likeliest token is one of the two
 
 
 def ask(a) -> None:
@@ -163,7 +163,7 @@ def count(_a) -> None:
             "Qwen in the run of the chat": {"auc": ct.within(before, "saved"), "largest difference": max(abs(c["saved"] - c[BASE]) for c in before)},
             "answers": {m: {"yes more likely, good / bad": [sum(c[m] > 0 for c in clips if c["good"] is g) for g in (True, False)],
                             "only one of the words listed": sum(not x["both"] for x in rows[m] if x["id"] in ids),
-                            "another word more likely than both": sum(x["mass"] < 0.5 for x in rows[m] if x["id"] in ids),
+                            "another word the likeliest": sum(not x["asked"] for x in rows[m] if x["id"] in ids),
                             "distinct scores": len({c[m] for c in clips})} for m in MODELS}}})
     (OUT / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=1))
@@ -245,6 +245,12 @@ def selftest(_a) -> None:
         assert len(said) == len(clips) + 2 + 1 and len(r.read_journal(journal(a.model))) == len(clips) + 2
         assert r.server_size() == ["-c", str(ct.CTX), "-np", "1"] and said[0][0]["content"] == ct.RATE
         refused(count, "not finished", None)
+        lp = lambda *xs: mock.patch.object(r, "chat", lambda *_, **more: {"choices": [{"logprobs": {"content": [{"top_logprobs": [  # noqa: E731
+            {"token": t, "logprob": p} for t, p in xs]}]}}], "usage": {"prompt_tokens": 1}})
+        with lp(("Клип", -0.9), (" да", -1.5), ("ДА", -1.6)):
+            assert (x := rate("т"))["both"] is False and x["asked"] is False
+        with lp(("Клип", -1.5), ("Нет", -0.9), ("Да", -2)):
+            assert (x := rate("т"))["both"] is True and x["asked"] is True
         for a.model in (BASE, "gemma4-12b"):
             ask(a)
         assert port == ["t-lite-2.1", "t-lite-2.1", BASE, "gemma4-12b"]
