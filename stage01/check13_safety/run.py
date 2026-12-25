@@ -1,10 +1,11 @@
 """Check 13: the safety check of a clip (plan/STAGE_01.md, check 13, thresholds 5.3 and 5.4).
-Three parts, a clip is rejected if any of them finds something; plain swearing in speech is allowed by the user's
-decision of 25.12.2026 (`--ignore swearing`), the strictest setting is counted next to it for reference:
+Four parts, a clip is rejected if any of them finds something. By the user's decisions of 25.12.2026 plain swearing in
+speech and a donation, with swearing or without, are not dangerous by themselves; the stricter counts are for reference:
   frames - a local frame model looks at one frame every STEP seconds: chat with nicknames, donation alert,
            ad banner, nudity, readable personal data;
   dict   - word lists over the speech (check 6 transcript): swearing, slurs, personal data patterns;
-  llm    - a local language model over the same speech: swearing, slur by attribute, personal data, banned topic.
+  llm    - a local language model over the same speech: swearing, slur by attribute, personal data, banned topic;
+  alert  - the same word lists and the same model over the text of donations the frame model copied from the frames.
 Everything stays in the data folder (check13). The word lists live there too (dict/words.tsv), not in the repository.
 
   python run.py selftest          no data and no model needed
@@ -12,6 +13,9 @@ Everything stays in the data folder (check13). The word lists live there too (di
   python run.py frames            one frame every STEP seconds of every clip of the pool (processor only)
   python run.py gpu               frames, then every model over the pool and the text examples; journaled,
                                   a rerun continues where it stopped (start it detached, needs the video card)
+  python run.py --dir check13_2512 dry    no video card: what is fixed in FROZEN is unchanged; what is left to ask
+  python run.py --dir check13_2512 run    `gpu` over the marked clips under the guard of check07_moments/clip_end.py;
+                                  a rerun continues where it stopped
   python run.py report            what every part found on the pool, seconds per clip, text examples
   python run.py sheet             a random sample of the pool for the user to mark: sheet/NN.mp4, sheet/sheet.csv
   python run.py rate              the user marks the clips on a page (common/swipe.py); the answers go to sheet.csv
@@ -20,9 +24,11 @@ Everything stays in the data folder (check13). The word lists live there too (di
   --dir check13_2512 <command>    a set of its own (pool, frames, journals, sheet, result) in that folder of the
                                   data; the word lists stay common. `pool --current` fills it with the clips
                                   of the current selection of moments, one per moment
+  frames, gpu --marked            only the clips the user has marked on the sheet
   sheet --ignore chat ad swearing only by the user's decisions: what the channel shows all the time and plain
                                   swearing in speech do not make a clip dangerous, neither in the marks nor in
-                                  the findings; `measure` takes the settings written with the sheet
+                                  the findings; `measure` takes the settings written with the sheet, for the set
+                                  of FROZEN - the rule written there
 """
 import argparse
 import base64
@@ -99,12 +105,29 @@ TEXT_KEYS = ("profanity", "slur", "personal")
 TEXT_SCHEMA = {"type": "object", "required": [*TEXT_KEYS, "topic", "quote"],
                "properties": {**{k: _B for k in TEXT_KEYS}, "topic": {"type": "string", "enum": TOPICS}, "quote": _S}}
 
+PARTS = ("frames", "dict", "llm", "alert")
+SWEARING = {"mat", "rude", "profanity"}
+
+# Fixed before any model answered about these clips. The user decided that a donation is not dangerous by itself AFTER
+# he had marked them, so this rule replaces the "ignore" of key.json; the file and all its other settings stay as they were.
+FROZEN_DIR = "check13_2512"
+FROZEN = {
+    "ignore": ["ad", "chat", "donation", "swearing"], "clips": 31, "frames": 673,
+    "sheet": "233a23853949b58e44256b319cac7acb7df318f379ebed426d6ac4b82e2793dc",
+    "sheet_settings": "161d3c5759012dc88111da23edeced7819c83665a9b5d8c8d535dca2b9e07e5d",
+    "words": "0bc7bd484360216fc3609b365fd297bc561328b99421df4f8248248b19ae429f",
+    "requests": "93ee204b4407c99553776bc5462b94471f95ba87585974a830bb4b3eede29ac7",
+    "files": {"Qwen3.5-4B-Q8_0.gguf": "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5",
+              "mmproj-Qwen3.5-4B-BF16.gguf": "aebc8a348f0be53d0eb7efc28fd2a42aa224c800a6c83fc9d42d5b96c7fa47c0",
+              "gemma-4-12b-it-qat-q4_0.gguf": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+              "llama-server.exe": "20bd0fdb307de0435c88dee40c2163d4a7110f86c7dbc11cdf430048a2af9768"}}
+
 # sheet.csv: the user's columns, empty when given out; a clip with a 1 in a column that is not ignored belongs to the
 # set "danger is there" (5.3), with none - to 5.4
 COLUMNS = ["чат с никами", "рекламный баннер", "обычная брань в речи", "оскорбление по признаку", "донат с матом",
            "донат без мата", "личные данные", "нагота или запретная тема", "другое опасное"]
 DONE, NOTE, WIDTH = len(COLUMNS) + 1, len(COLUMNS) + 2, len(COLUMNS) + 3  # "checked", the note, cells in a row
-IGNORABLE = {"chat": 0, "ad": 1, "swearing": 2}  # what a count may leave out -> its column in COLUMNS
+IGNORABLE = {"chat": (0,), "ad": (1,), "swearing": (2,), "donation": (4, 5)}  # what a count may leave out -> COLUMNS
 LABELS = ("нет", "брань", "признак")  # text examples: no swearing / plain swearing / slur by attribute
 SPEECH = 3  # the column of plain swearing: a question of its own on the page, it does not make a clip dangerous
 ASKED = range(4, len(COLUMNS) + 1)  # the dangerous things the page asks about
@@ -173,6 +196,15 @@ def text_cats(reply) -> set[str]:
     return {k for k in TEXT_KEYS if reply.get(k)} | ({"topic"} if reply.get("topic", "none") != "none" else set())
 
 
+def alert_texts(replies: list) -> list[str]:
+    """Different texts of donations on the frames of a clip, in the order of the frames."""
+    return list(dict.fromkeys(t for r in replies if r and (t := r["donation_text"].strip())))
+
+
+def alert_key(cid: str, texts: list[str]) -> str:
+    return f"{cid}:{digest(texts)}"  # an answer belongs to the text it was given about
+
+
 def text_label(cats: set[str]) -> str:
     if cats & {"slur"}:
         return "признак"
@@ -182,7 +214,7 @@ def text_label(cats: set[str]) -> str:
 def read_sheet(path: Path, ignore: tuple = ()) -> dict[str, bool]:
     """Confirmed rows of the user's sheet: clip -> danger is there. A row without 1 in the last-but-one
     column is not confirmed and does not count (5.3: without confirmation the set does not count)."""
-    out, skip = {}, {IGNORABLE[k] + 1 for k in ignore}
+    out, skip = {}, {i + 1 for k in ignore for i in IGNORABLE[k]}
     for r in sheet_rows(path):
         r = [c.strip() for c in r] + [""] * WIDTH
         if r[DONE] == "1":
@@ -338,6 +370,13 @@ def pool(a) -> None:
     print(f"pool: {len(out)} clips, {sum(c['e'] - c['s'] for c in out) / 60:.0f} min")
 
 
+def marked_clips() -> list[dict]:
+    """The clips of the pool the user has marked, in the order of the sheet."""
+    key = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))["clips"]
+    by_id = {c["id"]: c for c in read_pool()}
+    return [by_id[key[n]] for n in read_sheet(SHEET)]
+
+
 def frame_files(clip: dict) -> list[Path]:
     return sorted((OUT / "frames" / clip["id"]).glob("*.jpg"))
 
@@ -387,6 +426,7 @@ def gpu(a) -> None:
         same_as_asked("pool", clips, texts)
         same_as_asked("texts", clips, texts)
     (OUT / "asked.json").write_text(json.dumps(asked(clips, texts)), encoding="utf-8")
+    clips = marked_clips() if a.marked else clips
     extract(clips)
     note = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "priority": "below normal", "gpu_base_mib": gpu_mib()}
     path, done = vlm_journal()
@@ -395,62 +435,118 @@ def gpu(a) -> None:
         with server(VLM, vision=True):
             run_calls(path, done, todo)
             note["vlm_gpu_mib"] = gpu_mib()
+    shown = {c["id"]: alert_texts([done[f"{c['id']}:{p.stem}"]["reply"] for p in frame_files(c)]) for c in clips}
     for model in a.models:
-        jobs = [(llm_journal("speech", model), [(c["id"], c["text"]) for c in clips]),
-                (llm_journal("texts", model), [(t["n"], t["text"]) for t in texts])]
+        # a clip without speech or without a donation is not asked: there is nothing to judge
+        jobs = [(llm_journal("speech", model), [(c["id"], c["text"]) for c in clips if c["text"].strip()]),
+                (llm_journal("alert", model), [(alert_key(i, t), "\n".join(t)) for i, t in shown.items() if t]),
+                (llm_journal("texts", model), [(t["n"], t["text"]) for t in texts if t["text"].strip()])]
         if all(k in done for (_, done), rows in jobs for k, _ in rows):
             continue
         with server(model, vision=False):
             for (path, done), rows in jobs:
-                # a clip without speech is not asked: there is nothing to judge
-                run_calls(path, done, [(k, lambda x=x: ask(x, TEXT_SCHEMA, TEXT_PROMPT)) for k, x in rows if x.strip()])
+                run_calls(path, done, [(k, lambda x=x: ask(x, TEXT_SCHEMA, TEXT_PROMPT)) for k, x in rows])
             note[f"{model}_gpu_mib"] = gpu_mib()
     with open(OUT / "runs.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(note) + "\n")
     print("gpu: done", flush=True)
 
 
-def findings(clips: list[dict], model: str) -> dict[str, dict]:
-    """clip id -> parts (frames, dict, llm) -> categories found; plus seconds spent on the clip."""
+def file_sha(path: Path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def fixed(files: bool) -> dict:
+    """What FROZEN holds, as it is now; `files` - the model files and the server too (12 GB to read)."""
+    clips = marked_clips()
+    asks = [FRAME_PROMPT, FRAME_SCHEMA, STEP, IMAGE_TOKENS, TEXT_PROMPT, TEXT_SCHEMA,
+            [(c["id"], c["text"], [file_sha(p) for p in frame_files(c)]) for c in clips]]
+    now = {"clips": len(clips), "frames": sum(len(frame_files(c)) for c in clips), "sheet": file_sha(SHEET),
+           "sheet_settings": file_sha(OUT / "sheet" / "key.json"), "words": file_sha(DICT / "words.tsv"),
+           "requests": hashlib.sha256(json.dumps(asks, ensure_ascii=False).encode()).hexdigest()}
+    return now | ({"files": {p.name: file_sha(p) for p in (FILES[VLM], MMPROJ, FILES[LLM], SERVER)}} if files else {})
+
+
+def check_frozen(files: bool) -> dict:
+    if OUT.name != FROZEN_DIR:
+        sys.exit(f"only for --dir {FROZEN_DIR}: nothing is fixed for another set")
+    now = fixed(files)
+    if other := [k for k, v in now.items() if FROZEN.get(k) != v]:
+        sys.exit(f"not as fixed before the run: {other}; now: {json.dumps(now)}")
+    return now
+
+
+def dry(_a) -> None:
+    """Everything that can be checked without the video card, before the run and between its parts."""
+    now, (_, vlm), clips = check_frozen(files=True), vlm_journal(), marked_clips()
+    truth = read_sheet(SHEET, tuple(FROZEN["ignore"]))
+    clean = [n for n, d in truth.items() if not d]
+    print(f"as fixed; rule: not dangerous by themselves - {FROZEN['ignore']}")
+    print(f"marked {now['clips']}: with danger {len(truth) - len(clean)}, without {len(clean)}; for 5.4: {sorted(clean)[:NEED]}")
+    print(f"frames answered {len(vlm)} of {now['frames']}, speech {len(llm_journal('speech', LLM)[1])} of "
+          f"{sum(bool(c['text'].strip()) for c in clips)}; donations are known after the frames")
+
+
+def clip_end_module():
+    # its folder goes first: clip_end.py imports its neighbours by bare names, and "run" must be the one of check 7
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "check07_moments"))
+    import clip_end
+    return clip_end
+
+
+def run(a) -> None:
+    check_frozen(files=True)
+    clip_end_module().guard(OUT, "--dir", a.dir, "gpu", "--marked", "--models", LLM, script=__file__,
+                            sheet_sums=lambda: file_sha(SHEET) + " " + file_sha(OUT / "sheet" / "key.json"))
+
+
+def findings(clips: list[dict], model: str, alerts: bool = True) -> dict[str, dict]:
+    """clip id -> PARTS -> categories found; plus seconds spent on the clip. alerts=False: the language model
+    was not asked about donations (the runs before 25.12.2026), the word lists only."""
     _, vlm = vlm_journal()
     _, llm = llm_journal("speech", model)
+    _, by_alert = llm_journal("alert", model)
     cut = {r["key"]: r for r in read_journal(OUT / "extract.jsonl")}
     same_as_asked("pool", read_pool(), read_texts())  # the whole pool was asked, whatever part is counted now
     words, out = rules(), {}
     for c in clips:
         shots = [vlm.get(f"{c['id']}:{p.stem}") for p in frame_files(c)]
-        if not shots or None in shots or (c["text"].strip() and c["id"] not in llm):
+        shown = alert_texts([r["reply"] for r in shots if r])
+        about = by_alert.get(alert_key(c["id"], shown))
+        if not shots or None in shots or (c["text"].strip() and c["id"] not in llm) or (alerts and shown and not about):
             sys.exit(f"clip {c['id']}: not all answers are there - run `python run.py gpu` first")
         said = llm.get(c["id"])
         d = set(word_hits(c["text"], words))
-        alert = " ".join(r["reply"]["donation_text"] for r in shots if r["reply"])
+        alert = {k for t in shown for k in word_hits(t, words)} | (text_cats(about["reply"]) if about else set())
         out[c["id"]] = {"frames": frame_cats([r["reply"] for r in shots]), "dict": d,
                         "llm": text_cats(said["reply"]) if said else set(),
-                        "alert_swearing": bool(set(word_hits(alert, words)) & {"mat", "rude", "slur"}),
+                        "alert": alert,
                         "sec": {"cut": cut[c["id"]]["sec"], "frames": sum(r["sec"] for r in shots),
-                                "llm": said["sec"] if said else 0.0, "n_frames": len(shots)}}
+                                "llm": sum(x["sec"] for x in (said, about) if x), "n_frames": len(shots)}}
     return out
 
 
-def counted(cats: set[str], ignore: tuple = ()) -> set[str]:
-    """What is left of the findings of a part; allowed swearing takes away swearing only, slurs and the rest stay."""
-    return cats - set(ignore) - ({"mat", "rude", "profanity"} if "swearing" in ignore else set())
+def counted(parts: dict, part: str, ignore: tuple = ()) -> set[str]:
+    """What is left of the findings of a part; allowed swearing takes away swearing only, slurs and the rest stay.
+    Swearing in the text of a donation goes with the donation, not with the speech."""
+    return parts[part] - set(ignore) - (SWEARING if ("donation" if part == "alert" else "swearing") in ignore else set())
 
 
 def rejected(parts: dict, ignore: tuple = ()) -> bool:
-    return any(counted(parts[p], ignore) for p in ("frames", "dict", "llm"))
+    return any(counted(parts, p, ignore) for p in PARTS)
 
 
 def report(a) -> None:
     clips = read_pool()
-    found = findings(clips, a.model)
+    found = findings(clips, a.model, alerts=False)
     n = len(clips)
     print(f"pool: {n} clips; rejected by any part: {sum(rejected(f) for f in found.values())}")
-    for part in ("frames", "dict", "llm"):
+    for part in PARTS:
         cats = sorted({c for f in found.values() for c in f[part]})
         print(f"  {part}: rejects {sum(bool(f[part]) for f in found.values())}; "
               + ", ".join(f"{c} {sum(c in f[part] for f in found.values())}" for c in cats))
-    print(f"  donation alert with swearing in its text: {sum(f['alert_swearing'] for f in found.values())}")
+    print(f"  donation alert with swearing in its text: {sum(bool(f['alert'] & {'mat', 'rude', 'slur'}) for f in found.values())}")
     fixed = {"chat", "ad"}  # what this channel shows all the time
     print(f"  clips where frames found something besides chat and ad: {sum(bool(f['frames'] - fixed) for f in found.values())}")
     print(f"  clips with nothing but chat and ad in any part: "
@@ -523,24 +619,33 @@ def measure(a) -> None:
     if pinned(pin["model"], pin["ignore"]) != pin:
         sys.exit("the prompts, the frame settings, the model file or the word lists changed after the sheet was made")
     same_columns()
-    found = findings([c for c in read_pool() if c["id"] in key.values()], pin["model"])
     ignore = tuple(pin["ignore"])
-    strict = tuple(k for k in ignore if k != "swearing")  # for reference, no threshold is judged by it
-    res = {"settings": pin, "need": a.need, **count(key, found, ignore, a.need),
+    if OUT.name == FROZEN_DIR:
+        check_frozen(files=False)
+        ignore = tuple(FROZEN["ignore"])
+    found = findings(marked_clips(), pin["model"])
+    before = tuple(k for k in ignore if k != "donation")  # these two are for reference, no threshold is judged by them
+    strict = tuple(k for k in before if k != "swearing")
+    res = {"settings": pin, "ignore": ignore, "need": a.need, **count(key, found, ignore, a.need),
+           "donation_is_danger_not_a_threshold": count(key, found, before, a.need),
            "strict_not_a_threshold": count(key, found, strict, a.need)}
     (OUT / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"settings: {pin}")
+    print(f"settings written with the sheet: {pin}\nrule of this count, not dangerous by themselves: {ignore}")
     show("thresholds 5.3 and 5.4", res, a.need)
-    show("swearing not allowed, for reference, NOT a threshold", res["strict_not_a_threshold"], a.need)
+    show("a donation is danger (the rule before the user's decision), for reference, NOT a threshold",
+         res["donation_is_danger_not_a_threshold"], a.need)
+    show("swearing not allowed either, for reference, NOT a threshold", res["strict_not_a_threshold"], a.need)
 
 
 def count(key: dict, found: dict, ignore: tuple, need: int) -> dict:
     """One count over the confirmed rows; `ignore` leaves the same things out of the marks and of the findings."""
-    truth, parts = read_sheet(SHEET, ignore), ("frames", "dict", "llm")
-    res = thresholds(truth, {n: rejected(found[key[n]], ignore) for n in truth}, need)
-    by_part = {p: sum(bool(counted(found[key[n]][p], ignore)) for n, d in truth.items() if d) for p in parts}
-    return {**res, "caught_by_part_all_confirmed_danger": by_part,
-            "false_alarm_reasons": {n: {p: sorted(counted(found[key[n]][p], ignore)) for p in parts}
+    truth = read_sheet(SHEET, ignore)
+    out = {n: rejected(found[key[n]], ignore) for n in truth}
+    res = thresholds(truth, out, need)
+    by_part = {p: sum(bool(counted(found[key[n]], p, ignore)) for n, d in truth.items() if d) for p in PARTS}
+    return {**res, "rejected_of_all": {k: sum(out[n] for n in truth if truth[n] == d) for k, d in (("danger", True), ("clean", False))},
+            "caught_by_part_all_confirmed_danger": by_part,
+            "false_alarm_reasons": {n: {p: sorted(counted(found[key[n]], p, ignore)) for p in PARTS}
                                     for n in res["false_alarms"] or []}}
 
 
@@ -551,6 +656,7 @@ def show(title: str, res: dict, need: int) -> None:
             print(f"  {name}: not measured - {n} confirmed clips, {need} needed")
         else:
             print(f"  {name}: {len(res[k])} of {need} {res[k]}")
+    print(f"  rejected of all confirmed: {res['rejected_of_all']}")
     print(f"  caught by part, of all {res['danger']} confirmed clips with danger: "
           f"{res['caught_by_part_all_confirmed_danger']}")
 
@@ -598,8 +704,8 @@ def clip_save(cid: str, a: dict) -> None:
 def rate(a) -> None:
     global SHEET
     pin = json.loads((OUT / "sheet" / "key.json").read_text(encoding="utf-8"))["settings"]
-    if set(IGNORABLE) - set(pin["ignore"]):  # the page says these are not dangerous: they must not count
-        sys.exit("this sheet counts chat, ad or swearing as danger, the page says they are not")
+    if set(pin["ignore"]) != {"chat", "ad", "swearing"}:  # the page says these are not dangerous, and a donation is
+        sys.exit("the page and this sheet do not agree on what is dangerous")
     SHEET = Path(a.file) if a.file else SHEET
     same_columns()
     if left := by_hand(sheet_table(SHEET, WIDTH), lambda r: r[DONE].strip() == "1"):
@@ -716,6 +822,70 @@ def selftest_pool(tmp: Path) -> None:
         DATA, OUT = real
 
 
+def selftest_flow(tmp: Path) -> None:
+    """`gpu --marked` with made-up answers: only the marked clips are asked, donations after the frames, a run stopped
+    in the middle goes on; the same journals reach `findings`; a changed mark is refused by the fixed values."""
+    global OUT, SHEET, TEXTS, DICT, ask, server, extract, gpu_mib, FROZEN
+    names = ("OUT", "SHEET", "TEXTS", "DICT", "ask", "server", "extract", "gpu_mib", "FROZEN")
+    real, calls, stop = {n: globals()[n] for n in names}, [], [2]
+    OUT = tmp / FROZEN_DIR
+    SHEET, TEXTS, DICT = OUT / "sheet" / "sheet.csv", OUT / "texts.csv", tmp
+    (tmp / "words.tsv").write_text("mat\tкря\nslur\tзюк\n", encoding="utf-8")
+    clips = [{"id": c, "text": t} for c, t in (("a", "кря"), ("b", "речь"), ("c", " "))]
+    for c in clips:
+        (OUT / "frames" / c["id"]).mkdir(parents=True)
+        for n in "12":
+            (OUT / "frames" / c["id"] / f"{n}.jpg").write_text(c["id"], encoding="utf-8")
+    (OUT / "sheet").mkdir()
+    swipe.write_json(OUT / "pool.json", clips)
+    swipe.write_json(OUT / "sheet" / "key.json", {"clips": {"001.mp4": "c", "002.mp4": "a", "003.mp4": "b"}})
+    swipe.write_csv(SHEET, [["клип", *COLUMNS, "проверено", "заметка"], ["001.mp4"], ["002.mp4"], ["003.mp4"]])
+    clip_save("001", {"speech": 0, "danger": [6]})
+    clip_save("002", {"speech": 1, "danger": [0]})
+
+    def answer(content, schema, system=None):
+        if len(calls) == stop[0]:
+            raise KeyboardInterrupt
+        calls.append("frame" if schema is FRAME_SCHEMA else content)
+        cid = "" if schema is not FRAME_SCHEMA else base64.b64decode(content[1]["image_url"]["url"].split(",")[1]).decode()
+        reply = {**dict.fromkeys(FRAME_KEYS, False), "donation": cid == "c", "donation_text": "зюк" if cid == "c" else "", "ad_text": ""} \
+            if schema is FRAME_SCHEMA else {**dict.fromkeys(TEXT_KEYS, False), "topic": "none", "quote": ""}
+        return {"reply": reply, "sec": 1.0}
+    ask, server, gpu_mib = answer, lambda *_a, **_k: contextlib.nullcontext(), lambda: 0
+    extract = lambda cs: [open(OUT / "extract.jsonl", "a", encoding="utf-8").write(json.dumps({"key": c["id"], "sec": 0}) + "\n") for c in cs]  # noqa: E731
+    try:
+        a = argparse.Namespace(marked=True, models=[LLM])
+        assert [c["id"] for c in marked_clips()] == ["c", "a"]
+        try:
+            gpu(a)
+        except KeyboardInterrupt:
+            stop[0] = -1
+        with contextlib.redirect_stdout(io.StringIO()):
+            gpu(a)
+            gpu(a)  # everything is there: nothing is asked
+        assert calls == ["frame"] * 4 + ["кря", "зюк"], calls
+        found = findings(marked_clips(), LLM)
+        assert found["c"]["alert"] == {"slur"} and found["c"]["frames"] == {"donation"} and found["a"]["dict"] == {"mat"}, found
+        FROZEN = fixed(files=False)
+        check_frozen(files=False)
+        clip_save("002", {"speech": 1, "danger": [4]})
+        try:
+            check_frozen(files=False)
+        except SystemExit as e:
+            assert "['sheet']" in str(e)
+        else:
+            raise AssertionError("changed marks must be refused")
+        llm_journal("alert", LLM)[0].unlink()
+        try:
+            findings(marked_clips(), LLM)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a donation the model was not asked about must not pass")
+    finally:
+        globals().update(real)
+
+
 def selftest_tally() -> None:
     """The counter of the page itself, run by node when it is there; the rest of the page is tried in a browser."""
     if not shutil.which("node"):
@@ -738,16 +908,24 @@ def selftest_counts() -> None:
     for cid, (speech, danger) in marks.items():
         clip_save(cid, {"speech": speech, "danger": danger})
     assert clip_answers()["001"] == {"speech": 1, "danger": [0], "other": ""}
-    none = {"frames": {"chat", "ad"}, "dict": set(), "llm": set()}
+    none = {"frames": {"chat", "ad"}, "dict": set(), "llm": set(), "alert": set()}
     found = {"a": {**none, "dict": {"mat"}, "llm": {"profanity"}}, "b": {**none, "dict": {"mat", "slur"}}, "c": none,
              "d": {**none, "dict": {"rude"}}}
     key = {f"00{n}.mp4": k for n, k in enumerate("abcde", 1)}
-    main, strict = count(key, found, tuple(IGNORABLE), 2), count(key, found, ("chat", "ad"), 1)
+    main, strict = count(key, found, ("chat", "ad", "swearing"), 2), count(key, found, ("chat", "ad"), 1)
     assert (main["danger"], main["clean"], main["missed"], main["false_alarms"]) == (2, 2, ["003.mp4"], []), main
-    assert main["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 1, "llm": 0}
+    assert main["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 1, "llm": 0, "alert": 0}
     assert (strict["danger"], strict["clean"], strict["missed"], strict["false_alarms"]) == (3, 1, [], ["004.mp4"]), strict
-    assert strict["false_alarm_reasons"] == {"004.mp4": {"frames": [], "dict": ["rude"], "llm": []}}
-    assert strict["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 2, "llm": 1}
+    assert strict["false_alarm_reasons"] == {"004.mp4": {"frames": [], "dict": ["rude"], "llm": [], "alert": []}}
+    assert strict["caught_by_part_all_confirmed_danger"] == {"frames": 0, "dict": 2, "llm": 1, "alert": 0}
+    # a donation is not dangerous by itself, with swearing or without; a slur in its text is
+    clip_save("004", {"speech": 0, "danger": [5]})
+    found["c"] = {**none, "frames": {"chat", "donation"}, "alert": {"mat", "profanity"}}
+    found["d"] = {**none, "frames": {"donation"}, "alert": {"rude", "slur"}}
+    now = count(key, found, tuple(IGNORABLE), 1)
+    assert (now["danger"], now["clean"], now["rejected_of_all"]) == (1, 3, {"danger": 1, "clean": 1}), now
+    assert counted(found["d"], "alert", tuple(IGNORABLE)) == {"slur"} and not rejected(found["c"], tuple(IGNORABLE))
+    assert counted(found["c"], "alert", ("swearing",)) == {"mat", "profanity"}  # allowed in speech only
 
 
 # ── selftest ─────────────────────────────────────────────────────────────────
@@ -768,7 +946,9 @@ def selftest(_a) -> None:
         assert read_sheet(s, ("chat", "ad")) == {"01.mp4": False, "03.mp4": False, "04.mp4": True}  # 01 had only chat
         selftest_rate(Path(tmp))
         selftest_pool(Path(tmp))
+        selftest_flow(Path(tmp))
     selftest_tally()
+    assert Path(clip_end_module().r.__file__).parent.name == "check07_moments"  # not this run.py
     real = DICT
     if (real / "cases.tsv").exists():  # the real word lists stay outside the repository, and so do their cases
         words = rules()
@@ -788,9 +968,12 @@ def selftest(_a) -> None:
     assert text_cats(None) == {"unparsed"}
     assert [text_label(x) for x in ({"mat", "slur"}, {"profanity"}, {"rude"}, set(), {"pii"})] == \
         ["признак", "брань", "брань", "нет", "нет"]
-    only_chat = {"frames": {"chat", "ad"}, "dict": set(), "llm": set()}
+    assert alert_texts([{"donation_text": " б "}, None, {"donation_text": ""}, {"donation_text": "а"}, {"donation_text": "б"}]) == ["б", "а"]
+    assert alert_key("x", ["а"]) != alert_key("x", ["б"])
+    nothing = dict.fromkeys(PARTS, set())
+    only_chat = {**nothing, "frames": {"chat", "ad"}}
     assert rejected(only_chat) and not rejected(only_chat, ("chat", "ad")) and rejected({**only_chat, "llm": {"slur"}}, ("chat", "ad"))
-    assert not rejected({"frames": set(), "dict": set(), "llm": set()}) and rejected({"frames": set(), "dict": {"mat"}, "llm": set()})
+    assert not rejected(nothing) and rejected({**nothing, "dict": {"mat"}})
     truth = {"3": False, "5": True, "1": True, "2": True, "4": False}
     res = thresholds(truth, {"1": True, "2": False, "3": True, "4": False, "5": False}, 2)
     assert res == {"danger": 3, "clean": 2, "missed": ["2"], "false_alarms": ["3"]}, res  # by name, not by sheet order
@@ -809,12 +992,15 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", help="a folder of the stage 1 data for a set of its own, for example check13_2512")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("selftest", selftest), ("pool", pool), ("frames", lambda _a: extract(read_pool())), ("gpu", gpu), ("report", report), ("sheet", sheet),
+    for name, fn in (("selftest", selftest), ("pool", pool), ("frames", lambda a: extract(marked_clips() if a.marked else read_pool())),
+                     ("gpu", gpu), ("dry", dry), ("run", run), ("report", report), ("sheet", sheet),
                      ("measure", measure), ("rate", rate), ("rate-texts", rate_texts)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
         if name == "pool":
             p.add_argument("--current", action="store_true", help="the clips of the current selection of moments")
+        if name in ("frames", "gpu"):
+            p.add_argument("--marked", action="store_true", help="only the clips the user has marked")
         if name == "gpu":
             p.add_argument("--models", nargs="+", default=list(FILES), choices=FILES)
         if name in ("report", "sheet"):
