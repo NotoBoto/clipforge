@@ -223,7 +223,7 @@ def second_bar(items: list[dict], got: dict) -> dict:
         n["better"][name(a["which"]) if a["which"] in ("left", "right") else a["which"]] += 1
         for side in a["false"]:
             n["false"][name(side)] += 1
-    parts = {"no more false": n["false"]["new"] <= n["false"]["old"], "not worse": n["better"]["new"] >= n["better"]["old"]}
+    parts = {"no more false": n["false"]["new"] <= n["false"]["old"], "not worse": n["better"]["new"] >= max(1, n["better"]["old"])}
     return {**n, **parts, "answer": "passed" if all(parts.values()) else "not passed"}
 
 
@@ -326,6 +326,8 @@ def selftest(_a) -> None:
         assert res["better"] == {"new": 19, "old": 0, "same": 0, "bad": 1} and res["false"] == {"new": 0, "old": 19} and res["answer"] == "passed"
         save(items[0]["id"], {"which": other[items[0]["new"]], "false": [items[0]["new"]]})
         assert second_bar(items[:1], marks())["answer"] == "not passed"
+        save(items[0]["id"], {"which": "same"})
+        assert second_bar(items[:1], marks())["answer"] == "not passed"  # nobody preferred the new one
         try:
             save("c2", {"which": "maybe"})
             raise AssertionError("an unknown answer must not be saved")
