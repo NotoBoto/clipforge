@@ -160,6 +160,12 @@ def bar(d: dict) -> str:
     return "does not fit" if d["interval"][1] < MIN_DIFF else "not known"
 
 
+def answer(a: dict, b2d_less_a2d: float) -> str:
+    """The bar of "a"; the user has put B2d above A2d, a yardstick that says the opposite does not fit without question."""
+    got = bar(a)
+    return "not known" if got == "fits" and b2d_less_a2d < 0 else got
+
+
 def best(clips: list[dict], n: int | None = 10) -> list[dict]:
     return sorted(clips, key=lambda c: -c["score"])[:n]
 
@@ -195,18 +201,21 @@ def key(c: dict) -> tuple:
 
 
 def rated(sheets=None) -> list[dict]:
-    """Every clip the user has rated once, by its borders, with the last answer."""
+    """Every clip the user has rated once, by its borders, with the last answer; other answers of former sheets are in "earlier"."""
     by = {}
     for d in sheets or SHEETS:
         marks = load(d / "ratings.json")
         for c in load(d / "sheet.json"):
             if "ok" in (m := marks.get(c["id"], {})):
-                old = by.pop(key(c), {"how": [], "sheets": 0, "changed": False})
+                old = by.pop(key(c), {"how": [], "sheets": 0, "changed": False, "earlier": []})
                 how = old["how"] + [h for x in c["sources"] if (h := f"{x['run']} {x['model']}") not in old["how"]]
-                by[key(c)] = {"rec": c["rec"], "s": c["s"], "e": c["e"], "good": m["ok"], "kind": "moment", "how": how, "sheet": d.name,
+                said = {"good": m["ok"], "sheet": d.name, **{k: m[k] for k in ("bounds", "tags", "captions", "why") if k in m},
+                        "captions_shown": {str(n): x["caption"] for n, x in enumerate(c["sources"])}}
+                was = {k: old[k] for k in ("good", "sheet", "bounds", "tags", "captions", "why", "captions_shown") if k in old}
+                differs = was and {**was, "sheet": ""} != {**said, "sheet": ""}  # a copy of a mark in another sheet is not an answer
+                by[key(c)] = {"rec": c["rec"], "s": c["s"], "e": c["e"], "kind": "moment", "how": how, **said,
                               "sheets": old["sheets"] + 1, "changed": old["changed"] or m["ok"] != old.get("good", m["ok"]),
-                              **{k: m[k] for k in ("bounds", "tags", "captions", "why") if k in m},
-                              "captions_shown": {str(n): x["caption"] for n, x in enumerate(c["sources"])}}
+                              "earlier": old["earlier"] + ([was] if differs else [])}
     return list(by.values())
 
 
@@ -353,7 +362,7 @@ def short(x):
 
 def count(_a) -> None:
     result = answers(fields())
-    result = {"answer a": bar(result["a"]["moments"]), **result, "beside the bar": {
+    result = {"answer a": answer(result["a"]["moments"], result["c"]["B2d less A2d"]["diff"]), **result, "beside the bar": {
         "noticed places only": answers(fields(only=noticed)), **{k: answers(fields(k), wide=False) for k in RULES if k != "main"}}, "files": sums()}
     OUT.mkdir(parents=True, exist_ok=True)
     write_json(OUT / "result.json", short(result))
@@ -403,6 +412,7 @@ def selftest(_a) -> None:
     assert heart(clip(0, 60)) == (30, 60) and heart(clip(0, 10)) == (0, 10)
     ev = places([clip(100, 160, 5), clip(110, 170, 1), clip(115, 175, 1), clip(300, 330, 3), clip(140, 200, 2)])
     assert [(e["s"], e["clips"], e["views"]) for e in ev] == [(100, 3, 7), (300, 1, 3), (140, 1, 2)]  # 140 matches 115, not the first: no chain
+    assert len(places([clip(100, 160, 5), clip(116, 176)])) == 2  # 14 seconds of 30 in common: two places
     e = [clip(100, 160, 1, clips=1)]  # its last half a minute: 130-160
     f = Field(e, 1000, [(0, 1000)])
     for s, end, ok in ((85, 145, True), (84, 144, False), (145, 205, True), (146, 206, False), (100, 130, False), (135, 145, True), (125, 135, True), (124, 134, False)):
@@ -416,12 +426,26 @@ def selftest(_a) -> None:
     bad = against_chance(many, {"x": [clip(s, s + 30) for s in range(200, 5000, 500)]}, 300)
     assert good["found"] == 10 and good["p"] < 0.01 and bad["found"] == 0 and bad["p"] == 1 and 0.2 < bad["random"] < 1.2 and good["of"] == 20
     assert against_chance(many, {"x": [clip(0, 30), clip(5, 35)]}, 10)["found"] == 1  # one place found twice
+    try:
+        f.random_list([600, 600], random.Random(1))
+        raise AssertionError("pieces of a random list overlap")
+    except ValueError:
+        pass
+    assert not any(Field(e, 1000, [(500, 900)]).random_list([60], random.Random(n)) for n in range(300))  # only where there is speech
+    assert versus({"x": f}, {"x": [clip(100, 160)]}, {"x": [clip(500, 560)]})["diff"] == 1
     row = lambda rec, s, yes, over: {"rec": rec, "s": s, "e": s + 30, "yes": yes, "over": over}  # noqa: E731
     clear = difference([row(rec, 100 * i, i % 2 == 0, float(i % 2 == 0)) for rec in "xy" for i in range(20)], 200)
     assert clear == {"diff": 1.0, "interval": [1.0, 1.0]} and bar(clear) == "fits"
+    # one pair with a difference of 1 against nine pairs with none: the weights are the pairs
+    assert abs(difference([row("x", 0, True, 1.0), row("x", 50, False, 0.0), *(row("y", 50 * i, i < 3, 0.5) for i in range(6))], 50)["diff"] - 0.1) < 1e-9
+    noisy = [row("x", 100 * i, i % 2 == 0, float(i % 3 == 0)) for i in range(20)]
+    lo, hi = difference(noisy, 300)["interval"]  # the same clips three times are the same moments: nothing new is known
+    assert hi - lo > 0.3 and max(abs(a - b) for a, b in zip((lo, hi), difference(noisy * 3, 300)["interval"])) < 1e-9
     # recordings differ, the clips inside them do not: no difference
     assert abs(difference([row(rec, 100 * i, i < n, v) for rec, n, v in (("x", 9, 0.9), ("y", 1, 0.1)) for i in range(10)], 200)["diff"]) < 1e-9
     assert [bar({"diff": d, "interval": [lo, hi]}) for d, lo, hi in ((0.2, 0.01, 0.4), (0.2, -0.01, 0.4), (0.1, 0.01, 0.2), (0.0, -0.1, 0.14))] == ["fits", "not known", "not known", "does not fit"]
+    fine = {"diff": 0.2, "interval": [0.01, 0.4]}
+    assert (answer(fine, 0.1), answer(fine, -0.1), answer({"diff": 0, "interval": [-0.1, 0.1]}, -0.1)) == ("fits", "not known", "does not fit")
     assert alike([clip(70, 100)], [clip(0, 50)]) == [clip(50, 100)] and [c["score"] for c in best([{"score": x} for x in (1, 3, 2)], 2)] == [3, 2]
     assert [e["views"] for e in missed([clip(0, 10, 1), clip(20, 30, 5), clip(40, 50, 9)], [clip(45, 60)])] == [5, 1]
     assert noticed({"clips": 1, "views": 10}) and noticed({"clips": 2, "views": 2}) and not noticed({"clips": 1, "views": 9}) and hms(3725) == "1:02:05"
@@ -433,7 +457,8 @@ def selftest(_a) -> None:
             write_json(p / "sheet.json", [{"id": "1", "rec": "x", "s": 1, "e": 2, "sources": src}, {"id": "2", "rec": "x", "s": 5, "e": 6, "sources": src}])
             write_json(p / "ratings.json", {"1": {"ok": ok, "tags": ["funny"]}, "2": {"bounds": ["ok"]}})
         (one,) = rated(dirs)  # the last answer; a clip without a verdict is not rated
-        assert one["good"] is False and one["sheets"] == 2 and one["changed"] and one["how"] == ["A m"] and one["sheet"] == "two"
+        assert one["good"] is False and one["sheets"] == 2 and one["changed"] and one["how"] == ["A m"] and one["sheet"] == "two" and [x["good"] for x in one["earlier"]] == [True]
+        assert rated([dirs[0], dirs[0]])[0]["earlier"] == []  # a copied mark
         # the whole way over a small recording: the files are read, the results land in one folder, the sources stay
         base = Path(d) / "data"
         run = {"windows": [{"s": 0, "e": 5000, "score": 50}], "clips": [{"s": 100 * i, "e": 100 * i + 40, "score": 90 - i} for i in range(12)]}
@@ -442,8 +467,8 @@ def selftest(_a) -> None:
             def put(path, x):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 write_json(path, x)
-            put(base / "check04" / "К1.json", {"videos": [{"id": str(100000 + n), "length": 5000} for n in range(5)], "clips": [
-                {"video": str(100000 + n), "offset": s, "length": 30, "views": s} for n in range(5) for s in (110, 210, 4000)] + [{"video": "100000", "offset": None, "length": 30, "views": 1}]})
+            put(base / "check04" / "К1.json", {"videos": [{"id": str(100000 + n), "length": 12000 if n == 4 else 5000} for n in range(5)], "clips": [
+                {"video": str(100000 + n), "offset": s, "length": 30, "views": s} for n in range(5) for s in (110, 210, 1010, 4000)] + [{"video": "100004", "offset": 11000, "length": 30, "views": 1}, {"video": "100000", "offset": None, "length": 30, "views": 1}]})
             for k in LISTS:
                 for rec in LISTS[k][1]:
                     put(run_file(k, rec), run)
@@ -461,10 +486,11 @@ def selftest(_a) -> None:
                 count(None)
                 save(None)
             got, ref, gone = (load(base / "out" / f"{x}.json") for x in ("result", "reference", "missed"))
-            assert sums() == before == got["files"] and got["answer a"] == "fits" and got["b"]["B2d"]["found"] == 10 and got["b"]["B2d"]["of"] == 15
+            assert sums() == before == got["files"] and got["answer a"] == "fits" and got["b"]["B2d"]["found"] == 10 and got["b"]["B2d"]["of"] == 20
+            assert got["b"]["B2d, wide"]["found"] == 15 and ref["recordings"]["К1-З5"] == {"seconds": 10800}  # the 11th clip; the end the selection has not read
             assert got["a"]["moments"]["good"] == {"clips": 15, "matched": 10, "by luck": got["a"]["moments"]["good"]["by luck"]} and got["a"]["moments"]["bad"]["matched"] == 0
             assert got["c"]["B2d less A2d"]["diff"] == 0 and got["b"]["chat"]["found"] == 0
-            assert len(ref["clips"]) == 58 and len(ref["events"]) == 15 and [e["s"] for e in gone] == [4000] * 5 and gone[0]["from"] == "1:06:40"
+            assert len(ref["clips"]) == 58 and len(ref["events"]) == 20 and [e["s"] for e in gone] == [4000] * 5 and gone[0]["from"] == "1:06:40"
     print("selftest ok")
 
 
