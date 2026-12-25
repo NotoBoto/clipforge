@@ -47,7 +47,7 @@ COOL = 78  # a step on the video card does not start above it
 WAIT, STOPS = 3600, 3  # seconds one step waits for the video card; stops of one step before the run gives up
 CORES = list(range(12, 24))  # processor steps: the second half of the Ryzen 5900X, the first is left to the game
 LIMIT, HOURS = 8 * 3600, 8
-ONE_COPY = 8716  # a local port held while running
+ONE_COPY = 8727  # a local port held while running
 
 # name, kind (net / cpu / gpu), grows with the length of the recording, python, script and its arguments
 STEPS = [
@@ -363,6 +363,8 @@ def report(folder: Path) -> dict:
     chosen = read_json(found)["run"] if found.exists() else {}
     sheet = folder / "check07" / "sheet.json"
     res = count(rows, samples, chosen.get("p1_s", 0), read_json(folder / "settings.json")["seconds"], len(read_json(sheet)) if sheet.exists() else 0)
+    if read_json(folder / "settings.json")["minutes"]:
+        res |= {"trial": True, "passed": None, "for_8_hours_s": None}  # a piece is no measurement of the threshold
     begins = {r["step"]: r["others"] for r in rows if r["k"] == "begin"}
     for name, x in res["steps"].items():
         mine = [s for s in samples if s["step"] == name]
@@ -405,6 +407,7 @@ def prepare(folder: Path, how: str, minutes: int = 0, video: Path = BASE / VIDEO
     if how == "saved":
         saved = saved or saved_seconds()
         if minutes:
+            saved = dict.fromkeys(saved, 0)  # the time of the whole download says nothing about a piece
             subprocess.run(["ffmpeg", "-v", "error", "-t", str(minutes * 60), "-i", str(video), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
                             "-map_chapters", "-1", str(folder / VIDEO)], check=True)
         else:
@@ -472,6 +475,9 @@ def selftest() -> None:
     assert full["finished"] and full["passed"] and full["per_clip_s"] == 9.0
     slow = [end("video", 0, LIMIT + 1)]
     assert count(slow, [], 0, 1, 0)["passed"] is False  # not finished, but over the limit already
+    by_hand = subprocess.run([str(PY), __file__, "part", "none"], capture_output=True, text=True,
+                             env={k: v for k, v in os.environ.items() if k != "CLIPFORGE_STAGE01_DATA"})
+    assert "only started by" in by_hand.stderr, by_hand.stderr
     show = "import psutil, subprocess, sys; p = psutil.Process(); print(p.cpu_affinity(), int(p.nice()), flush=True)"
     child = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {show!r}])"
     for cores in (CORES, None):  # what the processes started by a step get
@@ -528,6 +534,8 @@ if __name__ == "__main__":
     if a.minutes and a.video == "download":
         ap.error("--minutes is for the saved recording")
     if a.cmd == "part":
+        if DATA == BASE:  # started by hand it would write over the sheet and the segments of checks 7 and 9
+            sys.exit("a part is only started by `run`, over the folder of the run")
         from check07_moments.run import low_priority
         low_priority()
         globals()[f"part_{a.name}"]()
