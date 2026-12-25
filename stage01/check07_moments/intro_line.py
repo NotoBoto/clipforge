@@ -16,12 +16,18 @@
 No command prints which clip is in which group: the user must not see it.
 """
 import argparse
+import contextlib
+import io
 import json
 import random
 import re
 import subprocess
+import sys
+import tempfile
 import time
 import zlib
+from pathlib import Path
+from unittest import mock
 
 import check_pass as cp
 import clip_end as ce
@@ -41,7 +47,7 @@ CODES = {"ok": "верно и поясняет завязку", "idle": "вер�
 # the bars, set before the run (a proposal of the author, not words of the user)
 MIN_LINES, MAX_FALSE = 30, 0.10  # the first: lines checked at least; "wrong" and "spoils" among them at most
 MIN_PAIRS = 8  # the second: pairs of unclear clips
-GOOD_SHOWN, MAX_SPOILED = 6, 1 / 3  # accepted clips shown with the line; the share of them that became bad, at most
+GOOD_SHOWN, MIN_GOOD, MAX_SPOILED = 6, 4, 1 / 3  # accepted clips shown with the line; fewer say nothing about harm; the share turned bad, at most
 MAX_VIDEO = 17 * 60  # seconds of video in the sheet; with the answers about 20 minutes
 
 SYSTEM = f"""Ты пишешь вводную фразу к короткому клипу из записи стрима. Её покажут поверх первых секунд клипа, чтобы \
@@ -64,7 +70,7 @@ SYSTEM = f"""Ты пишешь вводную фразу к короткому �
 Ответь только JSON: {{"needed": true или false, "quote": "...", "line": "..."}}""" + r.DONATION
 SCHEMA = {"type": "object", "required": ["needed", "quote", "line"],
           "properties": {"needed": {"type": "boolean"}, "quote": r._STR, "line": r._STR}}
-FIRST = re.compile(r"\b(я|мне|меня|мной|мы|нас|нам|нами|мой|моя|моё|мое|мои|моего|моей|моих|наш|наша|наше|наши)\b", re.I)
+FIRST = re.compile(r"\b(я|мне|меня|мной|мною|мы|нас|нам|нами|мо(й|я|ё|е|и|ю|его|ей|ему|им|ими|ём|ем|их)|наш(а|е|и|у|ей|его|ему|ем|им|ими|их)?)\b", re.I)
 
 
 # ── the clips ────────────────────────────────────────────────────────────────
@@ -96,6 +102,11 @@ def clips() -> tuple[list[dict], list[dict]]:
         rated += [{**{k: c[k] for k in ("id", "rec", "s", "e", "sources")}, "ok": m["ok"], "tags": m.get("tags", [])}
                   for c in ec.load(d / "sheet.json") if "ok" in (m := marks.get(c["id"], {}))]
     return chosen(rated)
+
+
+def former() -> list[str]:
+    """Checksums of every sheet and rating read here; "ce.sheet_sums" leaves two of the folders out."""
+    return [ec.digest(d / f) for d in [*ec.RATED, ec.OUT] for f in ("sheet.json", "ratings.json")]
 
 
 def texts(words: list[dict], c: dict) -> tuple[list[dict], list[dict]]:
@@ -266,7 +277,8 @@ def second_bar(rows: list[dict]) -> dict:
     spoiled = n["good"]["of"] - n["good"]["ok"]
     parts = {"fewer unclear": n["none"]["unclear"] - n["line"]["unclear"] >= min_fewer(n["line"]["of"]), "no fewer good": n["line"]["ok"] >= n["none"]["ok"],
              "accepted clips not spoiled": spoiled <= MAX_SPOILED * n["good"]["of"]}
-    return {**n, "spoiled": spoiled, **parts, "answer": "passed" if all(parts.values()) else "not passed"}
+    good = "passed" if n["good"]["of"] >= MIN_GOOD else "benefit seen, harm not measured"
+    return {**n, "spoiled": spoiled, **parts, "answer": good if all(parts.values()) else "not passed"}
 
 
 # ── steps ────────────────────────────────────────────────────────────────────
@@ -292,7 +304,10 @@ def dry(_a) -> None:
 
 def run(_a) -> None:
     ce.__file__ = __file__  # "guard" starts its own file again: here it must be this one
+    sums = former()
     ce.guard(OUT, "ask")
+    if former() != sums:
+        raise SystemExit("the former sheets or ratings changed")
 
 
 def ask(_a) -> None:
@@ -364,7 +379,7 @@ def sheet(_a) -> None:
     random.Random(SEED + " order").shuffle(items)
     items.sort(key=lambda c: c["rec"])  # the page goes by recordings
     groups = {c["id"]: c["group"] for c in items}
-    sums, sh.OUT = ce.sheet_sums(), OUT / "cut"
+    sums, sh.OUT = former(), OUT / "cut"
     for c in items:
         (sh.OUT / c["rec"]).mkdir(parents=True, exist_ok=True)
         want = c["id"]
@@ -376,7 +391,7 @@ def sheet(_a) -> None:
             raise SystemExit(f"a clip is not whole: {clip.name}")
     items = [{**{k: c[k] for k in ("id", "rec", "s", "e")}, "sources": c["sources"][:1]} for c in items]  # the former caption in both groups
     sh.drop_swearing(items, rules)
-    if ce.sheet_sums() != sums:
+    if former() != sums:
         raise SystemExit("the former sheets or ratings changed")
     sh.swipe.write_json(OUT / "groups.json", groups)
     sh.swipe.write_json(OUT / "sheet.json", items)
@@ -435,7 +450,7 @@ def selftest(_a) -> None:
     assert say(needed=False)[1] == say(line=" ")[1] == "not needed" and accept("нет", before, clip, rules)[1] == "not parsed"
     assert say(quote="купил елку за 600 рублей")[1] == say(quote="купил елку")[1] == say(quote="теперь 7 котов на ней")[1] == "no such quote"
     assert say(quote="упил елку за 500 рублей")[1] == "no such quote" and say(line="Это бяка.")[1] == "swearing"  # not from the middle of a word
-    assert say(line="Стример купил 7 ёлок.")[1] == "number" and say(line="Мы купили ёлку.")[1] == "first person"
+    assert say(line="Стример купил 7 ёлок.")[1] == "number" and say(line="Мы купили ёлку.")[1] == say(line="Стример искал мою ёлку.")[1] == "first person"
     assert say(line="а" * 91)[1] == say(line="Купил ёлку. Она упала.")[1] == "long"
 
     mark = lambda i, s, ok=True, tags=(): {"id": i, "rec": "x", "s": s, "e": s + 20, "ok": ok, "tags": list(tags)}  # noqa: E731
@@ -456,12 +471,14 @@ def selftest(_a) -> None:
         pass
 
     assert first_bar(["ok"] * 27 + ["wrong", "spoils", "wrong"])["answer"] == "passed" and first_bar(["idle"] * 29)["answer"] == "too few"
-    assert first_bar(["ok"] * 26 + ["wrong"] * 4)["answer"] == "not passed"
+    assert first_bar(["ok"] * 26 + ["wrong"] * 4)["answer"] == first_bar(["ok"] * 26 + ["spoils"] * 4)["answer"] == "not passed"
     rows = lambda line, none, bad, pairs=10: [{"group": g, "unclear": k < u, "ok": k >= u if g != "good" else k >= bad}  # noqa: E731
                                     for g, u, m in (("line", line, pairs), ("none", none, pairs), ("good", 0, 6)) for k in range(m)]
     assert second_bar(rows(4, 8, 2))["answer"] == "passed"
     assert [second_bar(x)["answer"] for x in (rows(5, 8, 0), rows(4, 8, 3), rows(8, 4, 0))] == ["not passed"] * 3
     assert [second_bar(rows(4, none, 0, 9))["answer"] for none in (7, 6)] == ["passed", "not passed"]
+    fewer = lambda left: [x for k, x in enumerate(rows(4, 8, 0)) if k < 20 + left]  # noqa: E731
+    assert [second_bar(fewer(k))["answer"] for k in (4, 3, 0)] == ["passed"] + ["benefit seen, harm not measured"] * 2
     worse = [{**x, "ok": x["ok"] and x["group"] != "line"} for x in rows(4, 8, 0)]
     assert second_bar(worse)["fewer unclear"] and second_bar(worse)["answer"] == "not passed"
 
@@ -469,7 +486,59 @@ def selftest(_a) -> None:
     assert "Dialogue" not in ass("", 1280, 720) and "0:00:05.00,I,(б)" in ass("(б)" + " " * 53, 1280, 720)
     order = numbered({str(k): ("фраза" if k % 3 else "", "") for k in range(30)})
     assert list(order) == [str(k) for k in range(1, 21)] and list(order.values()) != sorted(order.values())
+    selftest_steps()
     print("selftest ok")
+
+
+def selftest_steps() -> None:
+    """From the answers of a model to the count, in a folder of its own: invented clips and answers, no video."""
+    def refused(step, part):
+        try:
+            step(None)
+        except SystemExit as e:
+            assert part in str(e), e
+        else:
+            raise AssertionError(f"{step.__name__} must refuse: {part}")
+
+    word = lambda i: [{"s": 0, "e": 1, "text": f"до клипа {i} была покупка", "speaker": None}]  # noqa: E731
+    qs = {f"{kind}{k}": ({"id": f"{kind}{k}", "rec": "x", "s": 0, "e": 20 + k, "kind": kind, "sources": [{"caption": "тема"}, {}]}, word(k), word(k))
+          for kind in ("unclear", "good") for k in range(24)}
+    burned, quiet = {}, contextlib.redirect_stdout(io.StringIO())
+    with tempfile.TemporaryDirectory() as d, quiet, mock.patch.multiple(
+            sys.modules[__name__], OUT=Path(d), JOURNAL=Path(d) / "calls.jsonl", questions=lambda: qs, user_text=lambda b, c: b[0]["text"],
+            former=lambda: [], whole=lambda *_: True, burn=lambda src, dst, line: burned.update({dst.stem: line})), \
+            mock.patch.multiple(sh, OUT=Path(d), swear_rules=lambda: [], cut=lambda c: None):
+        put = lambda name, x: (Path(d) / name).write_text(json.dumps(x), encoding="utf-8")  # noqa: E731
+        refused(review, "not finished")
+        rows = [{"id": i, "key": k, "reply": json.dumps({"needed": i != "good0", "quote": qs[i][1][0]["text"], "line": f"Фраза {i}."})}
+                for i, k in keys(qs).items()]
+        JOURNAL.write_text("".join(json.dumps({**x, "reply": x["reply"].replace(x["id"], "была")}) + "\n" for x in rows), encoding="utf-8")
+        review(None)
+        of = numbered(lines_of(qs))
+        assert len(of) == 47 and "good0" not in of.values()
+        text = (Path(d) / "review.md").read_text(encoding="utf-8")
+        assert text.count("ФРАЗА:") == 47 and "good" not in text and "unclear" not in text  # the checker sees no kind
+        marks = dict.fromkeys(of, "ok")
+        for bad in ({k: v for k, v in marks.items() if k != "1"}, {**marks, "48": "ok"}, {**marks, "1": "maybe"}):
+            put("review_marks.json", bad)
+            refused(gate, "one known code")
+        put("review_marks.json", {**marks, **dict.fromkeys("12345", "spoils")})  # 5 of 47 give the ending away
+        refused(sheet, "first bar")
+        put("review_marks.json", {**marks, "1": "wrong"})
+        gate(None)
+        sheet(None)
+        refused(sheet, "is there")
+        groups, items = ec.load(Path(d) / "groups.json"), ec.load(Path(d) / "sheet.json")
+        assert groups.keys() == burned.keys() == {c["id"] for c in items} and of["1"] not in groups
+        assert all(bool(burned[i]) == (g != "none") for i, g in groups.items()) and "none" in groups.values()
+        assert all(c.keys() == {"id", "rec", "s", "e", "sources"} and len(c["sources"]) == 1 for c in items)  # nothing names the group
+        refused(count, "not rated")
+        done = {i: {"ok": g != "none", "bounds": ["ok"], "tags": ["context"] * (g == "none")} for i, g in groups.items()}
+        put("ratings.json", {i: m for i, m in done.items() if i != items[0]["id"]})
+        refused(count, "1 clips of")
+        put("ratings.json", done)
+        count(None)
+        assert ec.load(Path(d) / "result.json")["answer"] == "passed"
 
 
 if __name__ == "__main__":
