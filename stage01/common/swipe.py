@@ -7,7 +7,8 @@ The page is one HTML with plain JS, nothing is loaded from the network; the serv
            "right": text of the right move, "left": text of the left move (no "right": no
            verdict, the questions are shown at once), "closed": text shown when a group is
            done ("{g}" is the group name), "more": text of the button to the next group,
-           "tally": (optional) {"key": a "multi" group with "none", "none", "need": size of each set, "enough": text}:
+           "tally": (optional) {"key": a "multi" group with "none", "none", "need": size of each set, "enough": text,
+                     "harmless": (optional) answers that are not a finding by themselves}:
                      the counter shows how many cards have a finding and how many none; "enough" is shown
                      once, when both sets are full,
            "groups": [{"key", "title", "multi": true|false,
@@ -107,7 +108,7 @@ const asking = () => !form.right || 'ok' in m;
 
 function tally() {  // of the cards answered so far: with a finding and without
   const t = form.tally, got = t ? items.filter(i => i.id in marks).map(i => marks[i.id][t.key]) : [];
-  const no = got.filter(a => a.includes(t.none)).length, yes = got.length - no;
+  const no = got.filter(a => a.every(x => x === t.none || (t.harmless || []).includes(x))).length, yes = got.length - no;
   return t ? {full: Math.min(yes, no) >= t.need, text: ` · с опасным ${yes} (нужно ${t.need}) · без опасного ${no} (нужно ${t.need})`}
     : {full: false, text: ''};
 }
