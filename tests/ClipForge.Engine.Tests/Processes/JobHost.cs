@@ -14,6 +14,8 @@ internal static class JobHost
     {
         if (args is ["loop", var folder, var step, var where, var marker])
             return await Pipeline.LoopTests.RunToBeKilledAsync(folder, Enum.Parse<StepName>(step), where, marker);
+        if (args is ["info" or "videodownload" or "chatdownload", ..])
+            return Sources.FakeTwitchDownloader.Run(args);
         await using var program = RunningProgram.Start(
             new ProgramStart(args[0], args[1..]) { OnOutput = Console.WriteLine, OnError = Console.WriteLine }, log: null);
         Console.WriteLine($"process {program.Id}");
