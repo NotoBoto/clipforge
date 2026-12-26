@@ -1,0 +1,283 @@
+using System.Text.Json;
+using ClipForge.Engine.Montage;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace ClipForge.Engine.Tests.Montage;
+
+/// <summary>The whole way of a clip: the renderer of the application, a real ffmpeg, a drawn recording.</summary>
+[TestClass]
+public class ClipRendererTests
+{
+    private static readonly Style Look = Style.Load();
+    private static readonly Crop Left = new(0, 0, 606, 1080);
+    private static readonly Crop Right = new(1314, 0, 606, 1080);
+
+    private readonly DrawnVideo _video = new();
+
+    [TestCleanup]
+    public void Clean() => _video.Dispose();
+
+    private static EditList Sheet(double start, double end, params Scene[] scenes) =>
+        new(EditList.CurrentVersion, Guid.Parse("11111111-2222-3333-4444-555555555555"), start, end, scenes, [], Look);
+
+    private static string Canvas(string color, double seconds = 60, int fps = 60) => $"color={color}:s=1920x1080:r={fps}:d={seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    private static string Box(Crop c, string color, string more = "") => $",drawbox={c.X}:{c.Y}:{c.Width}:{c.Height}:{color}:fill{more}";
+
+    [TestMethod]
+    public async Task Lay3_AFaceFillsTheClip()
+    {
+        var crop = new Crop(656, 0, 606, 1080);
+        var clip = await _video.Render(await _video.Draw(Canvas("0x0000FF") + Box(crop, "0xFF0000"), DrawnVideo.Silence, 1), Sheet(0, 1, new Scene(0, 1, SceneKind.Face, crop)));
+        var frame = (await _video.Frames(clip, 108, 192))[15];
+        foreach (var (x, y) in new[] { (1, 1), (106, 1), (1, 190), (106, 190), (54, 96) })
+        {
+            Assert.AreEqual('r', frame.Color(x, y), $"{x}, {y}");
+        }
+    }
+
+    [TestMethod]
+    public async Task Lay3_TheFaceIsAboveTheScreen()
+    {
+        Crop cam = new(0, 0, 438, 312), screen = new(894, 0, 1012, 1080);
+        var video = await _video.Draw(Canvas("0x0000FF") + Box(cam, "0x00FF00") + Box(screen, "0xFF0000"), DrawnVideo.Silence, 1);
+        var sheet = Sheet(0, 1, new Scene(0, 1, SceneKind.ScreenCam, CamCrop: cam, ScreenCrop: screen));
+
+        var frame = (await _video.Frames(await _video.Render(video, sheet), 1080, 1920, 15))[0];
+        foreach (var x in new[] { 3, 540, 1076 })
+        {
+            CollectionAssert.AreEqual("ggrr".ToCharArray(), new[] { 3, 764, 772, 1916 }.Select(y => frame.Color(x, y)).ToArray());
+        }
+
+        // EDL-2, the other way to show a wide screen: 1080x608 in the middle of the lower block
+        frame = (await _video.Frames(await _video.Render(video, sheet with { Style = Look with { WideScreen = WideScreen.Whole } }), 1080, 1920, 15))[0];
+        CollectionAssert.AreEqual("gbr".ToCharArray(), new[] { frame.Color(540, 760), frame.Color(300, 1344), frame.Color(700, 1344) });
+        Assert.AreEqual('g', frame.Color(10, 1050), "the camera corner of the whole screen");
+    }
+
+    [TestMethod]
+    public async Task Lay3_AScreenIsShownWholeOverItsBlurredCopy()
+    {
+        var video = await _video.Draw(Canvas("0xFF0000") + Box(new(960, 0, 960, 1080), "0x00FF00"), DrawnVideo.Silence, 1);
+        var frame = (await _video.Frames(await _video.Render(video, Sheet(0, 1, new Scene(0, 1, SceneKind.Screen))), 1080, 1920, 15))[0];
+        CollectionAssert.AreEqual("rgrg".ToCharArray(), new[] { frame.Color(3, 960), frame.Color(1076, 960), frame.Color(3, 100), frame.Color(1076, 100) });
+        Assert.AreEqual('g', frame.Color(560, 960), "sharp inside the picture");
+        Assert.AreEqual('?', frame.Color(560, 100), "blurred above it");
+    }
+
+    [TestMethod]
+    public async Task Lay4_TheLayoutChangesOnTheFrameOfTheCut()
+    {
+        // the cut is on an odd frame of 60: between two frames of the clip
+        var video = await _video.Draw(
+            $"{Canvas("0xFF0000", 1.35)}{Box(Right, "0xFFFFFF")}[a];{Canvas("0x00FF00", 2)}{Box(Right, "0x0000FF")}[b];[a][b]concat", DrawnVideo.Silence, 3);
+        var clip = await _video.Render(video, Sheet(0.5, 2.5, new Scene(0.5, 1.35, SceneKind.Face, Left), new Scene(1.35, 2.5, SceneKind.Face, Right)));
+        var seen = string.Concat((await _video.Frames(clip, 108, 192)).Select(f => f.Color(54, 96)));
+        Assert.AreEqual(new string('r', 26) + new string('b', 34), seen);
+    }
+
+    [TestMethod]
+    public async Task Lay9_TheCropFollowsThePointsOfTheSheet()
+    {
+        // a white "face" of 240 goes 120 pixels a second; in the second scene it stands elsewhere
+        var video = await _video.Draw($"{Canvas("0x000000")}[b];color=0xFFFFFF:s=240x1080:r=60[f];[b][f]overlay=x='if(lt(t,5),200+120*t,1500)'", DrawnVideo.Silence, 7);
+        Scene[] scenes =
+        [
+            // stands 1 s, then goes with the face; the points begin before the clip
+            new(1, 5, SceneKind.Face, new(0, 0, 606, 1080), [new(0, 137), new(2, 137), new(4.999, 137 + 120 * 2.999)]),
+            new(5, 7, SceneKind.Face, new(1314, 0, 606, 1080), [new(5, 1314)]),
+        ];
+        var edges = (await _video.Frames(await _video.Render(video, Sheet(1, 7, scenes)), 1080, 4))
+            .Select(f => (First: Enumerable.Range(0, 1080).First(x => f.Color(x, 2) == 'w'), Last: Enumerable.Range(0, 1080).Last(x => f.Color(x, 2) == 'w'))).ToList();
+
+        Assert.HasCount(180, edges);
+        Assert.IsTrue(edges.All(e => e.First > 5 && e.Last < 1075 && Math.Abs(e.Last - e.First - 427) < 8), "the face is whole in every frame");
+        Assert.AreEqual(120 * 1.78, edges[29].First - edges[0].First, 12, "the crop stands: the face moves in it");
+        Assert.IsTrue(edges[32..119].All(e => Math.Abs(e.First - edges[32].First) <= 6), "the crop moves evenly with the face");
+        Assert.IsTrue(edges[120..].All(e => Math.Abs(e.First - (1500 - 1314) * 1.782) < 4), "the next scene starts at its own place");
+
+        // switched off: the still crop of the scene, the face leaves its place
+        var still = await _video.Frames(await _video.Render(video, Sheet(1, 7, scenes) with { Style = Look with { FaceTracking = false } }), 1080, 4);
+        Assert.AreEqual('w', still[0].Color((int)((320 + 60) * 1.782), 2));
+        Assert.AreEqual('k', still[100].Color((int)((320 + 60) * 1.782), 2));
+    }
+
+    [TestMethod]
+    public async Task Lay9_APathOfHundredsOfMovesIsDrawn()
+    {
+        // 3 minutes with a move at every sample are 360 points; here they are closer in time. The face goes there and back.
+        static double At(int i) => 100.123 + (i < 180 ? i : 360 - i) * 5.0123;
+        var path = Enumerable.Range(0, 361).Select(i => new CropPoint(i / 90.0, At(i))).ToList();
+        var video = await _video.Draw(
+            $"{Canvas("0x000000")}[b];color=0xFFFFFF:s=240x1080:r=60[f];[b][f]overlay=x='283+90*5.0123*if(lt(t,2),t,4-t)'", DrawnVideo.Silence, 4);
+        var sheet = Sheet(0, 4, new Scene(0, 4, SceneKind.Face, Left, path));
+
+        var frames = await _video.Frames(await _video.Render(video, sheet), 1080, 4);
+        Assert.HasCount(120, frames);
+        foreach (var (frame, i) in frames.Select((f, i) => (f, i)))
+        {
+            var first = Enumerable.Range(0, 1080).First(x => frame.Color(x, 2) == 'w');
+            Assert.AreEqual((283 - 100) * 1.782, first, 8, $"frame {i}: the crop goes with the face");
+        }
+
+        // the command line of Windows ends at 32767; the longest numbers a sheet may have
+        var far = path.Select((p, i) => new CropPoint(34000.123 + i * 0.5, i % 2 == 0 ? 0.123456 : 1313.654321)).ToList();
+        var arguments = FfmpegClipRenderer.Arguments(video, Sheet(34000.123, 34180.123, new Scene(34000.123, 34180.123, SceneKind.Face, Left, far)), "a.ass", "a.mp4");
+        Assert.IsLessThan(25000, arguments.Sum(a => a.Length + 3));
+    }
+
+    [TestMethod]
+    public async Task Sub4_TheTextStaysInItsPlace()
+    {
+        var font = new FontWidth(Path.Combine(Style.FontFolder, Look.FontFile));
+        string[] lines = ["ЩЁЙЦ ДЖУЩЖ ЦЩЁ", "ЮЩУЙ, ФЦЩЁ ДЩЖЮ"];
+        Assert.IsTrue(lines.All(l => font.Measure(l, 100) is > 700 and < 828), "both nearly fill the line");
+        List<Word> words = [];
+        foreach (var (text, from) in new[] { (lines[0], 0.0), (string.Join(' ', lines), 2.0), (new string('Щ', 30), 4.0) })
+        {
+            var parts = text.Split(' ');
+            words.AddRange(parts.Select((w, i) => new Word(10 + from + i * 0.2, 10 + from + (i + 1) * 0.2, w)));
+        }
+        var video = await _video.Draw(Canvas("0x000000"), DrawnVideo.Silence, 16);
+        var frames = await _video.Frames(await _video.Render(video, Sheet(10, 15, new Scene(10, 15, SceneKind.Face, Left)) with { Words = words }), 1080, 1920, 5, 45, 65, 122);
+
+        var (one, two, narrow) = (Bounds(frames[0]), Bounds(frames[2]), Bounds(frames[3]));
+        foreach (var box in new[] { one, two, narrow })
+        {
+            // the outline is black here: the letters are 6 pixels inside of it
+            Assert.IsTrue(box.Left - Look.Outline >= 120 && box.Right + Look.Outline < 960 && box.Bottom + Look.Outline < 1260, $"{box}");
+        }
+        Assert.AreEqual(font.Measure(lines[0], 100), one.Right - one.Left, 15, "drawn with the font that was measured");
+        Assert.AreEqual(one.Bottom, two.Bottom, 3);
+        Assert.IsTrue(two.Top < one.Top - 80, "the second line grows up");
+        Assert.IsTrue(narrow.Right - narrow.Left > 750, "a long word is narrowed to the line, not more");
+        Assert.AreEqual(0, frames[1].Bytes.Count(b => b > 100), "nothing is left in a pause");
+    }
+
+    private static (int Left, int Top, int Right, int Bottom) Bounds(Frame frame)
+    {
+        var lit = Enumerable.Range(0, frame.Bytes.Length / 3).Where(i => frame.Bytes[3 * i] > 100).Select(i => (X: i % frame.Width, Y: i / frame.Width)).ToList();
+        return (lit.Min(p => p.X), lit.Min(p => p.Y), lit.Max(p => p.X), lit.Max(p => p.Y));
+    }
+
+    [TestMethod]
+    public async Task Ren2_TheFormatAndNothingOfTheRecordingInTheTags()
+    {
+        var tags = _video.PathOf("tags.txt");
+        await File.WriteAllTextAsync(tags, ";FFMETADATA1\ntitle=secret title\ncomment=secret link\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=2\ntitle=secret chapter\n");
+        var video = await _video.Draw(Canvas("0x808080"), DrawnVideo.Silence, 2, tags);
+        StringAssert.Contains(await Probe(video), "secret chapter");
+        StringAssert.Contains(await Probe(video), "secret stream");
+
+        var clip = await _video.Render(video, Sheet(0, 2, new Scene(0, 2, SceneKind.Screen)));
+        var probe = await Probe(clip);
+        Assert.DoesNotContain("secret", probe);
+        using var json = JsonDocument.Parse(probe);
+        Assert.AreEqual(0, json.RootElement.GetProperty("chapters").GetArrayLength());
+        var streams = json.RootElement.GetProperty("streams").EnumerateArray().ToList();
+        CollectionAssert.AreEqual(new[] { "h264", "aac" }, streams.Select(s => s.GetProperty("codec_name").GetString()).ToArray());
+        Assert.AreEqual("60", streams[0].GetProperty("nb_frames").GetString());
+        Assert.AreEqual("30/1", streams[0].GetProperty("r_frame_rate").GetString());
+        Assert.AreEqual("yuv420p", streams[0].GetProperty("pix_fmt").GetString());
+
+        static Task<string> Probe(string file) =>
+            DrawnVideo.Run("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", file], default);
+    }
+
+    [TestMethod]
+    public async Task Ren3_SoundAndPictureStayTogetherToTheEnd()
+    {
+        var video = await _video.Draw(Canvas("0x000000") + Box(new(0, 0, 1920, 1080), "0xFFFFFF", ":enable='between(t,1.2,1.3)+between(t,9.5,9.6)'"), Beeps(1.2, 9.5), 12);
+        // two scenes: a joint must not move the picture
+        await Together(video, Sheet(1.1, 9.7, new Scene(1.1, 4.017, SceneKind.Screen), new Scene(4.017, 9.7, SceneKind.Face, Left)), 0.1, 8.4);
+    }
+
+    [TestMethod]
+    public async Task Ren4_AVariableFrameRateDoesNotMoveTheSound()
+    {
+        // 60 frames a second, then 25; the sound has a hole of a second
+        var video = await _video.Draw(
+            $"{Canvas("0x000000", 3)}[a];{Canvas("0x000000", 6, 25)}[b];[a][b]concat,settb=1/1000{Box(new(0, 0, 1920, 1080), "0xFFFFFF", ":enable='between(t,1.2,1.3)+between(t,7,7.1)'")}",
+            Beeps(1.2, 7) + ",aselect='not(between(t,4,5))'", 9);
+        await Together(video, Sheet(1, 8, new Scene(1, 8, SceneKind.Screen)), 0.2, 6);
+    }
+
+    private static string Beeps(double first, double second) => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"aevalsrc='if(between(t,{first},{first}+0.1)+between(t,{second},{second}+0.1),0.8*sin(2*PI*1000*t),0)':s=48000");
+
+    private async Task Together(string video, EditList sheet, params double[] expected)
+    {
+        var clip = await _video.Render(video, sheet);
+        var lit = (await _video.Frames(clip, 8, 8)).Select(f => f.Color(4, 4) == 'w').ToList();
+        var flashes = Enumerable.Range(0, lit.Count).Where(i => lit[i] && (i == 0 || !lit[i - 1])).Select(i => i / 30.0).ToList();
+        var clicks = await _video.Clicks(clip);
+        Assert.HasCount(expected.Length, flashes);
+        Assert.HasCount(expected.Length, clicks);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.AreEqual(expected[i], flashes[i], 0.034, "picture");
+            Assert.AreEqual(flashes[i], clicks[i], 0.034, "sound against picture");
+        }
+    }
+
+    [TestMethod]
+    public async Task Edl1_Ren1_TheSameSheetGivesTheSameFramesAndAMovedBorderAnotherClip()
+    {
+        var video = await _video.Draw("testsrc2=s=1920x1080:r=60", DrawnVideo.Silence, 4);
+        var sheet = Sheet(0.5, 2.5, new Scene(0.5, 1.5, SceneKind.Face, Left), new Scene(1.5, 2.5, SceneKind.Screen)) with
+        {
+            Words = [new(0.6, 0.9, "раз"), new(2.4, 2.8, "два")],
+        };
+        var first = await Hash(await _video.Render(video, sheet));
+        Assert.AreEqual(1, _video.Started.Count(p => p == "ffmpeg"), "REN-1: one run of ffmpeg for a clip, here of two scenes");
+        Assert.IsFalse(File.Exists(_video.PathOf("subs.part.ass")), "FILE-2");
+        Assert.AreEqual(first, await Hash(await _video.Render(video, EditList.Parse(sheet.ToJson()))), "the file of the sheet is enough");
+
+        var longer = sheet with { End = 3 };
+        Assert.AreNotEqual(first, await Hash(await _video.Render(video, longer)));
+        Assert.AreEqual(sheet.Clip, EditList.Parse(longer.ToJson()).Clip);
+        StringAssert.Contains(await File.ReadAllTextAsync(_video.PathOf("subs.ass")), "ДВА", "a word that became whole inside the borders");
+
+        static Task<string> Hash(string clip) => DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-i", clip, "-f", "framemd5", "-"], default);
+    }
+
+    [TestMethod]
+    [DataRow("source.mp4", 3.0)] // the sound goes on for a second after the picture
+    [DataRow("source.mkv", 4.0)] // Matroska has no length of the picture alone
+    public async Task File3_AClipAtTheEdgeOfTheRecordingEndsWithIt(string name, double pictureEnd)
+    {
+        var video = await _video.Draw(Canvas("0x808080", pictureEnd), DrawnVideo.Silence, 4, name: name);
+        var clip = await _video.Render(video, Sheet(1, 5.5, new Scene(1, 2, SceneKind.Face, Left), new Scene(2, 5.5, SceneKind.Screen)));
+        Assert.AreEqual((pictureEnd - 1) * 30, (await _video.Frames(clip, 8, 8)).Count, 1);
+    }
+
+    [TestMethod]
+    public async Task File3_ARecordingThatEndsLongBeforeTheClipIsRefused()
+    {
+        var video = await _video.Draw(Canvas("0x808080"), DrawnVideo.Silence, 2);
+        foreach (var (start, end) in new[] { (0.0, 7.5), (2.5, 4.0) })
+        {
+            var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => _video.Render(video, Sheet(start, end, new Scene(start, end, SceneKind.Screen))));
+            Assert.AreEqual("recording: ends before the clip", error.Message);
+        }
+        Assert.DoesNotContain("ffmpeg", _video.Started);
+    }
+
+    [TestMethod]
+    public void File3_EveryPropertyIsChecked()
+    {
+        const string Good = """
+            {"streams": [{"codec_type": "video", "width": 1080, "height": 1920, "avg_frame_rate": "30/1", "duration": "20.15"},
+                         {"codec_type": "audio", "avg_frame_rate": "0/0", "duration": "19.85"}]}
+            """;
+        Assert.IsNull(ClipCheck.Problem(Good, 20, 30));
+        foreach (var (from, to, problem) in new[]
+        {
+            ("\"video\"", "\"data\"", "no picture"), ("\"audio\"", "\"data\"", "no sound"), ("1920", "1080", "frame size"),
+            ("30/1", "60/1", "frame rate"), ("30/1", "0/0", "frame rate"), ("20.15", "20.25", "length of the picture"), ("19.85", "19.75", "length of the sound"),
+        })
+        {
+            Assert.AreEqual(problem, ClipCheck.Problem(Good.Replace(from, to), 20, 30));
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "font_file": "Montserrat-ExtraBold.ttf",
+  "font_name": "Montserrat ExtraBold",
+  "font_size": 100,
+  "outline": 6,
+  "text_color": "#FFFFFF",
+  "spoken_color": "#FFE500",
+  "outline_color": "#000000",
+  "side_margin": 120,
+  "bottom_margin": 660,
+  "max_lines": 2,
+  "face_tracking": true,
+  "wide_screen": "crop",
+  "fps": 30,
+  "crf": 20
+}
