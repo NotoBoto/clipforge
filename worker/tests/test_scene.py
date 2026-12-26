@@ -30,6 +30,7 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(seen[1], 1)
         self.assertLess(seen[0], 0.5)
         self.assertEqual(sc.edges_seen(np.zeros((H, W), np.uint8), BOXES[0]), 0)
+        self.assertEqual(sc.edges_seen(gray, (0, 0, W, H)), 0)  # a place as large as the frame has no border
         self.assertEqual(sc.label_at([], seen, BOXES, W), "screen_cam1")  # the window is there, the face is covered
 
     def test_LAY_2_the_label_of_a_frame(self):
@@ -104,7 +105,29 @@ class FollowTest(unittest.TestCase):
         self.assertEqual([f[0] for f in sc.one_face(faces, 900, W)], [800 + 5 * i for i in range(10)])
         self.assertEqual([f[0] for f in sc.one_face(faces, 1600, W)], [1500] * 10)
         # A much smaller one beside it is not the streamer, and no face is no face.
-        self.assertEqual(sc.one_face([[(100, 0, 160, 160), BIG], [], [BIG]], 200, W), [BIG, None, BIG])
+        self.assertEqual(sc.one_face([[(1000, 0, 160, 160), BIG], [], [BIG]], 1080, W), [BIG, None, BIG])
+
+    def test_LAY_9_a_lost_face_is_not_changed_for_another(self):
+        his, other = (447, 300, 300, 300), (1500, 300, 250, 250)
+        for lost in (1, 2, 3):
+            for at in range(21 - lost):
+                with self.subTest(lost=lost, at=at):
+                    faces = [[other] if at <= i < at + lost else [his, other] for i in range(20)]
+                    expected = [None if at <= i < at + lost else his for i in range(20)]
+                    self.assertEqual(sc.one_face(faces, 597, W), expected)
+        # Lost twice, and a sample with nobody in between: never four in a row.
+        faces = [[his, other], [other], [other], [], [other], [his, other], [other], [other], [his]]
+        self.assertEqual([i for i, f in enumerate(sc.one_face(faces, 597, W)) if f], [0, 5, 8])
+
+    def test_LAY_9_a_far_move_is_followed_from_its_first_sample(self):
+        faces = [(x, 300, 300, 300) for x in (100, 100, 700, 1200, 1500, 1500)]
+        self.assertEqual(sc.one_face([[f] for f in faces], 250, W), faces)
+        # The one who moved, not the one who stands on the other side.
+        other = (0, 300, 250, 250)
+        faces = [(x, 300, 300, 300) for x in (600, 1050, 1300, 1400, 1400)]
+        self.assertEqual(sc.one_face([[f, other] for f in faces], 750, W), faces)
+        # Too few samples to tell.
+        self.assertEqual(sc.one_face([[BIG]] * 3, 200, W), [None] * 3)
 
     def test_LAY_9_stands_while_there_is_no_face(self):
         path = self.follow([960] * 4 + [None] * 6 + [1400] * 6)

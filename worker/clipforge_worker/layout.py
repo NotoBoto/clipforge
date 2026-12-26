@@ -71,9 +71,10 @@ def middle(faces):
 def face_scene(job, start, faces, times):
     big = [face for f in faces if (face := sc.big_face(f, job["width"]))]
     crop = sc.crop_face(middle(big), job["width"], job["height"])
-    one = sc.one_face(faces, crop[0] + crop[2] / 2, job["width"])
+    still = crop[0] + crop[2] / 2
+    one = sc.one_face(faces, still, job["width"])
     seen = [(time, sc.centre(face)[0]) for time, face in zip(times, one, strict=True) if face]
-    path = sc.follow(seen, start, crop[2], job["width"])
+    path = sc.follow(seen or [(start, still)], start, crop[2], job["width"])
     return {"kind": "face", "crop": named(crop), "path": [{"time": time, "x": x} for time, x in path]}
 
 

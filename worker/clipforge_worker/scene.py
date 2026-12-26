@@ -16,6 +16,7 @@ SMALL = 0.035  # smaller "faces" are emoji and avatars
 MIN_SCENE = 1.5  # seconds; shorter runs of a label are detection misses, not scenes
 SLACK = 0.15  # of the width of the crop: how far the face may go from its centre before the crop moves
 ALIKE = 0.7  # of the width of the biggest face: a face this wide may be the streamer as well
+AWAY = 4  # samples without a face near the last place before a face further away is taken for the same one
 RIDE = 1.0  # seconds in which the crop comes to the face
 
 
@@ -49,7 +50,7 @@ def edges_seen(gray, box, thr=10, slack=2):
 
     sides = [side(gray[rows, max(0, v - slack - 1) : v + slack + 1], 1) for v in (x, x + w) if 0 < v < width]
     sides += [side(gray[max(0, v - slack - 1) : v + slack + 1, cols], 0) for v in (y, y + h) if 0 < v < height]
-    return float(min(sides))
+    return float(min(sides, default=0))  # a window as large as the frame has no border to see
 
 
 def label_at(faces, seen, boxes, frame_w, min_seen=0.5, faint=0.2):
@@ -128,15 +129,33 @@ def crop_screen(energy, frame_w, frame_h):
 
 def one_face(faces, x, frame_w):
     """The big face of every sample or None: of several alike the one nearest to the last, at first to x. Otherwise the
-    crop would go to and fro between two people, or a person and a picture, whichever is found wider."""
-    result = []
-    for found in faces:
+    crop would go to and fro between two people, or a person and a picture, whichever is found wider.
+
+    A face further than its own width from the last place may be another person while the streamer is not seen. It counts
+    as not seen until there are AWAY such samples in a row; then it was the streamer who moved, from the first of them."""
+    result = [None] * len(faces)
+    far = []  # [(number of the sample, face)] since a face was last seen near x
+    for i, found in enumerate(faces):
         biggest = big_face(found, frame_w)
-        alike = (f for f in found if biggest and f[2] >= max(ALIKE * biggest[2], BIG * frame_w))
-        face = min(alike, key=lambda f: abs(centre(f)[0] - x), default=None)
-        x = centre(face)[0] if face else x
-        result.append(face)
+        alike = [f for f in found if biggest and f[2] >= max(ALIKE * biggest[2], BIG * frame_w)]
+        if not alike:
+            continue
+        face = _nearest(alike, x)
+        if abs(centre(face)[0] - x) <= face[2]:
+            far = []
+        else:
+            face = _nearest(alike, centre(far[-1][1])[0] if far else x)
+            far.append((i, face))
+            if len(far) < AWAY:
+                continue
+        for k, seen in [*far, (i, face)]:
+            result[k] = seen
+        x, far = centre(face)[0], []
     return result
+
+
+def _nearest(faces, x):
+    return min(faces, key=lambda f: abs(centre(f)[0] - x))
 
 
 def follow(seen, start, width, frame_w):

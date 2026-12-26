@@ -3,6 +3,7 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
+using ClipForge.Engine.Processes;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Processes;
@@ -120,6 +121,70 @@ public sealed class WorkStepsTests : IDisposable
         File.Delete(custom);
         var (code, output) = await RunAsync();
         Assert.AreEqual(0, code, output + Log());
+    }
+
+    [TestMethod]
+    [Timeout(180_000)]
+    public async Task Gpu2_SpeechIsUnderTheGuardOfTheCard_AndRun5_TheLayoutTakesHalfOfTheCores()
+    {
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        var stubs = Path.Combine(Data.Root, "stubs");
+        // Every step writes down its cores; the first speech hangs, and without the guard it ends as a failed attempt.
+        File.WriteAllText(Path.Combine(stubs, "sitecustomize.py"), $"""
+            import ctypes, os, sys, time
+            from ctypes import wintypes
+            stubs, step = {JsonSerializer.Serialize(stubs)}, sys.orig_argv[3]
+            kernel, mine, all = ctypes.WinDLL("kernel32"), ctypes.c_size_t(), ctypes.c_size_t()
+            kernel.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p]
+            assert kernel.GetProcessAffinityMask(kernel.GetCurrentProcess(), ctypes.byref(mine), ctypes.byref(all))
+            first = not os.path.exists(os.path.join(stubs, step))
+            with open(os.path.join(stubs, step), "w") as file:
+                file.write(str(mine.value))
+            if step == "speech" and first:
+                time.sleep(20)
+                os._exit(1)
+            """);
+        var full = false;
+        bench.Card = () =>
+        {
+            if (full || !File.Exists(Path.Combine(stubs, "speech")))
+                return new(900, 45);
+            full = true;
+            return new(11900, 45);
+        };
+
+        var (code, output) = await RunAsync();
+        Assert.AreEqual(0, code, output + Log());
+        Assert.Contains("остановлен: занято 11900 МиБ", output);
+        Assert.AreEqual(1L, bench.Step(StepName.Speech).Attempts);
+
+        // Not the cores of this process: another test that starts a program halves them for a moment.
+        var all = (nint)((1UL << Environment.ProcessorCount) - 1);
+        string Cores(string step) => File.ReadAllText(Path.Combine(stubs, step));
+        Assert.AreEqual(RunningProgram.UpperHalf(all).ToString(), Cores("layout"));
+        Assert.AreEqual(all.ToString(), Cores("speech"));
+    }
+
+    [TestMethod]
+    [Timeout(180_000)]
+    public async Task Step10_AHeldJobFileDoesNotSpoilTheStepAndIsRemovedLater()
+    {
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        var file = Path.Combine(Data.Temp, "layout.json");
+        var run = RunAsync();
+        while (!File.Exists(file) && !run.IsCompleted)
+            await Task.Delay(1);
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) // not to be deleted
+        {
+            var (code, output) = await run;
+            Assert.AreEqual(0, code, output + Log());
+            Assert.AreEqual((StepState.Done, 1L), (bench.Step(StepName.Layout).State, bench.Step(StepName.Layout).Attempts));
+            Assert.IsTrue(File.Exists(file));
+        }
+
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
     }
 
     [TestMethod]

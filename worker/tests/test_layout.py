@@ -10,6 +10,9 @@ from unittest import mock
 
 WORKER = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(WORKER), str(WORKER / "tests" / "stubs")]  # stubs: an imitation of mediapipe, its face is red
+import numpy as np
+
+from clipforge_worker import layout
 from clipforge_worker.runner import main
 
 FPS = 30
@@ -47,7 +50,7 @@ class LayoutTest(unittest.TestCase):
         program = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "concat", "-i", str(parts), "-c", "copy"]
         subprocess.run([*program, str(self.folder / "video.mkv")], check=True)
 
-    def step(self, start: float, end: float) -> dict:
+    def step(self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg") -> dict:
         given = {
             "version": 1,
             "clip": "id",
@@ -58,7 +61,7 @@ class LayoutTest(unittest.TestCase):
         }
         out = self.folder / "sheet.part.json"
         size = {"width": 1920, "height": 1080, "fps": FPS}
-        job = {"video": str(self.folder / "video.mkv"), "ffmpeg": "ffmpeg", "cameras": [CAMERA], "sheet": given, **size}
+        job = {"video": str(self.folder / "video.mkv"), "ffmpeg": ffmpeg, "cameras": cameras, "sheet": given, **size}
         file = self.folder / "job.json"
         file.write_text(json.dumps({**job, "out": str(out)}), encoding="utf-8")
         self.said = io.StringIO()
@@ -122,11 +125,68 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual([[p["x"] for p in s["path"]] for s in scenes[::2]], [[0], [1314]])
         self.assertEqual(scenes[2]["path"][0]["time"], scenes[2]["start"])
 
+    def test_LAY_2_LAY_3_the_window_that_is_there_is_taken(self):
+        self.draw((SCREEN, 3))
+        for cameras in ([CAMERA, [1000, 700, 400, 300]], [[1000, 700, 400, 300], CAMERA]):
+            (scene,) = self.step(0, 3, cameras)["scenes"]
+            self.assertEqual(scene["cam_crop"], {"x": 0, "y": 0, "width": 438, "height": 312})
+
+    def test_LAY_2_a_place_as_large_as_the_frame(self):
+        self.draw((face("1000"), 3), ("color=c=0x303030:s=1920x1080:r=30", 3))
+        scenes = self.step(0, 6, [[0, 0, 1920, 1080]])["scenes"]
+        self.assertEqual([s["kind"] for s in scenes], ["face", "screen"])
+
+    def test_an_error_of_ffmpeg_after_good_frames_is_a_failure_of_the_step(self):
+        self.draw((face("1000"), 3))
+        broken = self.folder / "ffmpeg.cmd"
+        broken.write_text("@ffmpeg %*\n@exit /b 3\n", encoding="ascii")
+        said = io.StringIO()
+        with self.assertRaises(AssertionError), mock.patch("sys.stderr", said):
+            self.step(0, 3, ffmpeg=str(broken))
+        self.assertIn("CalledProcessError", said.getvalue())
+        self.assertFalse((self.folder / "sheet.part.json").exists())
+
     def test_a_broken_video_is_a_failure_of_the_step(self):
         (self.folder / "video.mkv").write_bytes(b"not a video")
         with self.assertRaises(AssertionError), mock.patch("sys.stderr", io.StringIO()):
             self.step(0, 3)
         self.assertFalse((self.folder / "sheet.part.json").exists())
+
+
+class PartsTest(unittest.TestCase):
+    """Parts of the step on made-up pictures and faces."""
+
+    def setUp(self):
+        self.job = {"width": 1920, "height": 1080}
+
+    def test_LAY_1_faces_are_looked_for_in_the_quarters_too(self):
+        image = np.zeros((1080, 1920, 3), np.uint8)
+        image[100:200, 150:250] = image[700:900, 1300:1500] = (0, 0, 255)
+        found = layout.detector()(image)  # the imitation takes everything red in a picture for one face
+        self.assertEqual(found, [(150, 100, 1350, 800), (150, 100, 100, 100), (1300, 700, 200, 200)])
+
+    def test_LAY_6_the_camera_window_is_not_the_screen(self):
+        grays = [np.zeros((1080, 1920), np.uint8) for _ in range(4)]
+        for gray in grays[::2]:
+            gray[:312, :446] = 255  # the streamer waves
+            gray[400:450, 1500:1700] = 100  # a little thing moves on the screen
+        scene = layout.window_scene(self.job, CAMERA, [[]] * 4, grays)
+        left = scene["screen_crop"]["x"]
+        self.assertTrue(left <= 1500 and 1700 <= left + scene["screen_crop"]["width"], left)
+
+    def test_LAY_9_a_scene_begins_with_the_face_of_the_still_crop(self):
+        for wide, other in (
+            ((200, 300, 310, 310), (1400, 300, 300, 300)),
+            ((1400, 300, 310, 310), (200, 300, 300, 300)),
+        ):
+            scene = layout.face_scene(self.job, 0, [[other, wide]] * 6, [0.25 + i / 2 for i in range(6)])
+            self.assertEqual([p["x"] for p in scene["path"]], [wide[0] + 155 - 303])
+
+    def test_LAY_9_no_face_near_the_still_crop_it_stands_there(self):
+        scene = layout.face_scene(
+            self.job, 0, [[(0, 300, 300, 300)], [(1600, 300, 300, 300)], [], []], [0.25, 0.75, 1.25, 1.75]
+        )
+        self.assertEqual(scene["path"], [{"time": 0, "x": scene["crop"]["x"]}])
 
 
 if __name__ == "__main__":
