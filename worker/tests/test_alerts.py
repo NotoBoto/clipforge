@@ -140,6 +140,13 @@ class AlertsTest(unittest.TestCase):
         self.assertEqual(self.step()[0], 1)
         self.assertFalse(Path(self.job["out"]).exists())
 
+    def test_ffmpeg_stopped_halfway_is_a_failure(self):  # a part of a recording is not a whole one
+        script, program = self.folder / "ffmpeg.py", self.folder / "ffmpeg.cmd"
+        script.write_text(f"import sys; sys.stdout.buffer.write(bytes({3 * 1320 * 260 * 3})); sys.exit(1)", "utf-8")
+        program.write_text(f'@"{sys.executable}" "{script}" %*\n', "utf-8")
+        self.job["ffmpeg"] = str(program)
+        self.assertEqual(self.step()[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
