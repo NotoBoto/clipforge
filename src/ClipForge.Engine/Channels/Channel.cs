@@ -1,0 +1,97 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClipForge.Engine.Data;
+
+namespace ClipForge.Engine.Channels;
+
+public static class Channel
+{
+    /// <summary>`channel set`: creates or changes a channel; the former and the new value go to the journal (CH-1, DB-6).</summary>
+    /// <returns>False: nothing changed.</returns>
+    public static bool Set(Database database, Profile profile) => database.Write(transaction =>
+    {
+        var connection = database.Connection;
+        var (id, before) = connection.Query("SELECT id, profile FROM channels WHERE name = $name",
+            r => (r.GetString(0), (string?)r.GetString(1)), ("$name", profile.Name)).SingleOrDefault();
+        var after = profile.ToJson();
+        if (before == after)
+            return false;
+
+        if (id is null)
+            connection.Execute("INSERT INTO channels (id, name, profile) VALUES ($id, $name, $profile)",
+                ("$id", id = Guid.NewGuid().ToString()), ("$name", profile.Name), ("$profile", after));
+        else
+            connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
+
+        var (old, now) = (before is null ? null : JsonNode.Parse(before), JsonNode.Parse(after)!);
+        Log(JournalEvent.ProfileChanged, before is null ? "канал добавлен" : "профиль изменён", old, now);
+        if (!JsonNode.DeepEquals(old?["camera"], now["camera"]))
+            Log(JournalEvent.CameraChanged, "отметка камеры изменена", old?["camera"], now["camera"]);
+        return true;
+
+        void Log(JournalEvent what, string reason, JsonNode? from, JsonNode? to) =>
+            Journal.Write(transaction, database.Clock, new JournalEntry(Actor.User, what, reason)
+            {
+                ChannelId = id,
+                Details = JsonSerializer.Serialize(new { before = from, after = to }, Journal.Json),
+            });
+    });
+
+    /// <summary>Puts a recording into the queue with all its steps.</summary>
+    /// <returns>False: it is already there, nothing changed.</returns>
+    public static bool AddRecording(Database database, string channel, string recording)
+    {
+        _ = database.Folder.Recording(recording); // refuses a number that is not one
+        return database.Write(transaction =>
+        {
+            var connection = database.Connection;
+            var id = connection.Scalar<string>("SELECT id FROM channels WHERE name = $name", ("$name", channel.ToLowerInvariant()))
+                ?? throw new RefusedException("такого канала нет; сначала channel set");
+            if (connection.Execute(
+                    "INSERT INTO recordings (id, channel_id, added_at) VALUES ($id, $channel, $at) ON CONFLICT (id) DO NOTHING",
+                    ("$id", recording), ("$channel", id), ("$at", database.Now())) == 0)
+                return false;
+            Steps.Add(transaction, recording, null, StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows,
+                StepName.AlertTexts, StepName.Selection);
+            return true;
+        });
+    }
+
+    /// <summary>CH-5, before the first launch of speech: language and donations of this recording no longer change.</summary>
+    public static void FixForSpeech(Database database, string recording) => Fix(database, recording, "profile_speech");
+
+    /// <summary>CH-5, before the selection: nor does the rest. The camera must be answered by then (CH-4).</summary>
+    public static void FixForSelection(Database database, string recording)
+    {
+        if (Current(database, recording).Camera is null)
+            throw new InvalidOperationException("the camera is not answered (CH-4)");
+        Fix(database, recording, "profile_selection");
+    }
+
+    /// <summary>The profile a step of this recording works by: the fixed parts as they were, the rest as it is now.</summary>
+    public static Profile Current(Database database, string recording) => database.Connection.Query(
+        """
+        SELECT coalesce(r.profile_selection, c.profile), coalesce(r.profile_speech, c.profile)
+        FROM recordings r JOIN channels c ON c.id = r.channel_id WHERE r.id = $id
+        """,
+        row =>
+        {
+            var speech = Profile.Parse(row.GetString(1));
+            return Profile.Parse(row.GetString(0)) with
+            {
+                Language = speech.Language,
+                DonationArea = speech.DonationArea,
+                DonationTemplate = speech.DonationTemplate,
+            };
+        }, ("$id", recording)).Single();
+
+    // The whole profile is copied both times; Current takes from each copy only its part.
+    private static void Fix(Database database, string recording, string column) => database.Write(_ =>
+    {
+        database.Connection.Execute(
+            $"""
+            UPDATE recordings SET {column} = (SELECT profile FROM channels WHERE id = channel_id)
+            WHERE id = $id AND {column} IS NULL
+            """, ("$id", recording));
+    });
+}
