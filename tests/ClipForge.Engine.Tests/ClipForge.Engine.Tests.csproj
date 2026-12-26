@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ClipForge.Engine\ClipForge.Engine.csproj" />
+    <ProjectReference Include="..\..\third_party\TwitchDownloader\TwitchDownloaderCore\TwitchDownloaderCore.csproj" />
   </ItemGroup>
 </Project>

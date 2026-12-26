@@ -70,33 +70,12 @@ namespace TwitchDownloaderCore
 
         public static async Task<string> GetVideoPlaylist(long videoId, string token, string sig)
         {
-            HttpRequestMessage request;
-            HttpResponseMessage response;
-            try
+            var request = new HttpRequestMessage()
             {
-                request = new HttpRequestMessage()
-                {
-                    RequestUri = new Uri($"https://usher.ttvnw.net/vod/v2/{videoId}.m3u8?sig={sig}&token={token}&allow_source=true&allow_audio_only=true&include_unavailable=true&platform=web&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=av1,h265,h264"),
-                    Method = HttpMethod.Get
-                };
-                response = await httpClient.SendAsync(request);
-            }
-            catch (Exception ex)
-            {
-                if (IsAuthException(ex))
-                {
-                    request = new HttpRequestMessage()
-                    {
-                        RequestUri = new Uri($"https://twitch-downloader-proxy.twitcharchives.workers.dev/v2/{videoId}.m3u8?sig={sig}&token={token}&allow_source=true&allow_audio_only=true&include_unavailable=true&platform=web&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=av1,h265,h264"),
-                        Method = HttpMethod.Get
-                    };
-                    response = await httpClient.SendAsync(request);
-                }
-                else
-                {
-                    throw;
-                }
-            }
+                RequestUri = new Uri($"https://usher.ttvnw.net/vod/v2/{videoId}.m3u8?sig={sig}&token={token}&allow_source=true&allow_audio_only=true&platform=web&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=av1,h265,h264"),
+                Method = HttpMethod.Get
+            };
+            var response = await httpClient.SendAsync(request);
 
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
@@ -113,19 +92,6 @@ namespace TwitchDownloaderCore
             response.EnsureSuccessStatusCode();
 
             return await response.Content.ReadAsStringAsync();
-        }
-
-        private static bool IsAuthException(Exception ex)
-        {
-            while (ex != null)
-            {
-                if (ex is System.Security.Authentication.AuthenticationException)
-                {
-                    return true;
-                }
-                ex = ex.InnerException;
-            }
-            return false;
         }
 
         public static async Task<GqlClipResponse> GetClipInfo(object clipId)

@@ -8,7 +8,7 @@
 
 - собрать: `dotnet build ClipForge.slnx`
 - запустить: `dotnet run --project src/ClipForge.App`
-- проверить: `dotnet test ClipForge.slnx` и `dotnet format ClipForge.slnx --verify-no-changes`
+- проверить: `dotnet test ClipForge.slnx` и `dotnet format ClipForge.slnx --verify-no-changes --exclude third_party/`
 - проверить Python: `C:\dev\clipforge-data\tools\worker-venv\Scripts\python -m unittest discover -s worker/tests` (окружение ставится по `worker/requirements.txt`, нужен и `ffmpeg` в PATH), `python -m ruff check worker` и `python -m ruff format --check worker` (`ruff` ставится из `worker/requirements-dev.txt`)
 - включить хуки в новом клоне: `git config core.hooksPath .githooks`
 
