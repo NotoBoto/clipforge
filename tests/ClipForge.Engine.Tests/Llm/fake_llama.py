@@ -10,10 +10,11 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 
 folder, args = Path(sys.argv[1]), sys.argv[2:]
-option = {a: b for a, b in zip(args, args[1:], strict=False) if a.startswith("-")}
+option = {a: b for a, b in pairwise(args) if a.startswith("-")}
 rules = json.loads((folder / "rules.json").read_text(encoding="utf-8"))
 gate = threading.Lock()
 answered = 0

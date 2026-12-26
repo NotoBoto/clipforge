@@ -139,6 +139,26 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Db4_FailureInTheMiddleOfSavingMakesNoSecondClipsAndNoNewQuestions()
+    {
+        GiveClips();
+        await bench.FillAsync();
+        using (var database = bench.Folder.Open())
+            database.Write(_ => database.Connection.Execute($"""
+                CREATE TRIGGER fails BEFORE INSERT ON clips
+                WHEN (SELECT attempts FROM steps WHERE name = 'Selection') = 1 AND (SELECT count(*) FROM clips) = 1
+                BEGIN SELECT RAISE(ABORT, '{Bait}'); END
+                """));
+
+        var output = await RunAsync();
+
+        Assert.Contains("ошибка программы: SqliteException", output);
+        Assert.AreEqual((3, 7), Read("SELECT (SELECT count(*) FROM clips), (SELECT count(*) FROM candidates)", r => (r.GetInt32(0), r.GetInt32(1))).Single());
+        Assert.HasCount(10 + 5 + 1 + 3, fake.Requests());
+        Assert.DoesNotContain(Bait, output + string.Concat(Directory.EnumerateFiles(bench.Folder.Data.Logs).Select(File.ReadAllText)));
+    }
+
+    [TestMethod]
     [DataRow(11)]
     [DataRow(16)]
     public async Task Step6_AfterAFallOnlyTheUnansweredIsAsked(int answers)
