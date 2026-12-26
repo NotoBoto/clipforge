@@ -1,1 +1,6 @@
-<Project Sdk="Microsoft.NET.Sdk" />
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <None Update="Montage\style.json;Montage\*.txt;Montage\Fonts\*" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="ClipForge.Engine.Tests" />
+  </ItemGroup>
+</Project>
