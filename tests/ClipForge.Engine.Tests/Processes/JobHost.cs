@@ -1,0 +1,19 @@
+using ClipForge.Engine.Processes;
+
+namespace ClipForge.Engine.Tests.Processes;
+
+/// <summary>
+/// RUN-2: the main process to be killed. The tests start this very program; by hand, with real programs:
+/// <c>ClipForge.Engine.Tests.exe &lt;program&gt; &lt;arguments&gt;</c> starts it as the application does,
+/// prints its process id and its output, and waits.
+/// </summary>
+internal static class JobHost
+{
+    private static async Task<int> Main(string[] args)
+    {
+        await using var program = RunningProgram.Start(
+            new ProgramStart(args[0], args[1..]) { OnOutput = Console.WriteLine, OnError = Console.WriteLine }, log: null);
+        Console.WriteLine($"process {program.Id}");
+        return (await program.Completion).ExitCode ?? 1;
+    }
+}
