@@ -12,6 +12,7 @@ namespace ClipForge.Engine.Tests;
 
 /// <summary>SRC-2: what our copy of TwitchDownloader no longer does.</summary>
 [TestClass]
+[DoNotParallelize] // the tests share the stub and its list of requests
 public class TwitchDownloaderTests
 {
     // Stays for the whole run: a client remembers the proxy it started with.
