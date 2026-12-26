@@ -11,11 +11,13 @@ internal sealed class DrawnVideo : IDisposable
 
     private readonly string _folder = Directory.CreateTempSubdirectory("clip's, [папка]; ").FullName;
 
+    public List<string> Started { get; } = [];
+
     public string PathOf(string name) => Path.Combine(_folder, name);
 
-    public async Task<string> Draw(string picture, string sound, double seconds, string? tags = null)
+    public async Task<string> Draw(string picture, string sound, double seconds, string? tags = null, string name = "source.mkv")
     {
-        var video = PathOf("source.mkv");
+        var video = PathOf(name);
         string[] input = tags is null ? [] : ["-i", tags];
         string[] marks = tags is null ? [] : ["-map_metadata", "0", "-map_chapters", "0", "-metadata:s:v", "title=secret stream"];
         await Run("ffmpeg", ["-v", "error", "-nostdin", "-y", .. input, "-filter_complex", $"{picture}[v];{sound}[a]", "-map", "[v]", "-map", "[a]",
@@ -27,7 +29,12 @@ internal sealed class DrawnVideo : IDisposable
     public async Task<string> Render(string video, EditList sheet, string name = "clip.part.mp4")
     {
         var clip = PathOf(name);
-        await new FfmpegClipRenderer("ffmpeg", "ffprobe", Run).RenderAsync(video, sheet, PathOf("subs.ass"), clip, default);
+        RunTool run = (program, arguments, cancel) =>
+        {
+            Started.Add(program);
+            return Run(program, arguments, cancel);
+        };
+        await new FfmpegClipRenderer("ffmpeg", "ffprobe", run).RenderAsync(video, sheet, PathOf("subs.ass"), clip, default);
         return clip;
     }
 

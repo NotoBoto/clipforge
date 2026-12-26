@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 
 namespace ClipForge.Engine.Montage;
 
@@ -23,15 +24,60 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
     public const int Height = 1920;
     private const int FaceHeight = 768; // the face block of ScreenCam, the screen takes the rest
 
+
+    // Of 60 frames a second every other one is exactly between two frames of the clip, and rounding took now the one, now
+    // the other: the motion jerked. The shift is more than the error of times rounded to a millisecond and, not being a
+    // multiple of 1/3 ms, does not bring other frames of a recording cut at whole milliseconds to the same point.
+    private const double FrameShift = 0.0012;
+    private const double LostTail = 5; // a recording may be this much shorter than Twitch said (FILE-3)
+
     public async Task RenderAsync(string video, EditList sheet, string subtitles, string clip, CancellationToken cancel)
     {
-        sheet.Checked();
+        sheet = sheet.Checked() with { End = await EndAsync(video, sheet, cancel) };
         var fontFile = Path.Combine(Style.FontFolder, sheet.Style.FontFile);
         var words = sheet.Words.Where(w => sheet.Start <= w.Start && w.End <= sheet.End)
             .Select(w => w with { Start = w.Start - sheet.Start, End = w.End - sheet.Start });
-        await File.WriteAllTextAsync(subtitles, Subtitles.ToAss(words, sheet.Style, new FontWidth(fontFile)), cancel);
+        await WriteAsync(subtitles, Subtitles.ToAss(words, sheet.Style, new FontWidth(fontFile)), cancel);
         await run(ffmpeg, Arguments(video, sheet, subtitles, clip), cancel);
         await ClipCheck.RunAsync(ffprobe, run, clip, sheet, cancel);
+    }
+
+    /// <summary>The end of the clip, or of the picture if the recording stops a little earlier: such a clip would be refused at every try.</summary>
+    private async Task<double> EndAsync(string video, EditList sheet, CancellationToken cancel)
+    {
+        var json = await run(ffprobe,
+            ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time,duration:format=start_time,duration", "-of", "json", Path.GetFullPath(video)], cancel);
+        using var answer = JsonDocument.Parse(json);
+        var file = answer.RootElement.GetProperty("format");
+        var picture = answer.RootElement.GetProperty("streams").EnumerateArray().FirstOrDefault();
+        if (picture.ValueKind == JsonValueKind.Undefined)
+        {
+            throw new InvalidDataException("recording: no picture");
+        }
+        // Matroska knows only the length of the whole file
+        var end = Seconds(picture, "duration") is { } length
+            ? length + (Seconds(picture, "start_time") ?? 0) - (Seconds(file, "start_time") ?? 0)
+            : Seconds(file, "duration") ?? throw new InvalidDataException("recording: no length");
+        if (sheet.End - end > LostTail || end <= sheet.Start)
+        {
+            throw new InvalidDataException("recording: ends before the clip");
+        }
+        return Math.Min(sheet.End, end);
+
+        static double? Seconds(JsonElement of, string name) =>
+            of.TryGetProperty(name, out var value) && double.TryParse(value.GetString(), CultureInfo.InvariantCulture, out var seconds) ? seconds : null;
+    }
+
+    /// <summary>FILE-2: under the ready name there is a whole file or the old one.</summary>
+    private static async Task WriteAsync(string path, string text, CancellationToken cancel)
+    {
+        var part = Path.ChangeExtension(path, ".part" + Path.GetExtension(path));
+        await using (var file = File.Create(part))
+        {
+            await file.WriteAsync(Encoding.UTF8.GetBytes(text), cancel);
+            file.Flush(flushToDisk: true);
+        }
+        File.Move(part, path, overwrite: true);
     }
 
     public static IReadOnlyList<string> Arguments(string video, EditList sheet, string subtitles, string clip) =>
@@ -47,8 +93,8 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
     private static string Graph(EditList sheet, string subtitles)
     {
         var fps = sheet.Style.Fps;
-        // The first frame of the clip that shows the moment. 0.52 and not 0.5: times in the sheet are rounded to a millisecond.
-        int Frame(double time) => (int)Math.Floor((time - sheet.Start) * fps + 0.52);
+        // The first frame of the clip that shows the moment, by the rule of the fps filter below.
+        int Frame(double time) => (int)Math.Floor((time - sheet.Start + FrameShift) * fps + 0.5);
 
         var frames = Frame(sheet.End);
         var pieces = new List<(Scene Scene, int From, int To)>();
@@ -65,7 +111,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
         // Even frames first: scenes are then cut by frame numbers, also in a recording with a variable frame rate (REN-4).
         // A few repeated frames at the end cover a recording whose picture stops just before the border.
         var graph = new StringBuilder().Append(CultureInfo.InvariantCulture,
-            $"[0:v:0]fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.2,split={pieces.Count}{Labels("i", pieces.Count)}");
+            $"[0:v:0]settb=AVTB,setpts=PTS+{Number(FrameShift)}/TB,fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.2,split={pieces.Count}{Labels("i", pieces.Count)}");
         for (var k = 0; k < pieces.Count; k++)
         {
             var (scene, from, to) = pieces[k];
@@ -106,15 +152,17 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
         {
             return Cut(scene.Crop!);
         }
-        // A sum of ramps and not nested conditions: ffmpeg limits their depth.
-        var x = new StringBuilder(Number(path[0].X));
-        foreach (var (a, b) in path.Zip(path.Skip(1)).Where(p => p.First.X != p.Second.X))
-        {
-            x.Append(CultureInfo.InvariantCulture, $"+({Number(b.X - a.X)})*clip((t-({Number(a.Time - from)}))/{Number(b.Time - a.Time)},0,1)");
-        }
+        // A sum of ramps, one for every move of the crop.
+        List<string> ramps = [Number(path[0].X), .. path.Zip(path.Skip(1)).Where(p => p.First.X != p.Second.X).Select(p => string.Create(CultureInfo.InvariantCulture,
+            $"({Number(p.Second.X - p.First.X)})*clip((t-({Number(p.First.Time - from)}))/{Number(p.Second.Time - p.First.Time)},0,1)"))];
         // exact=1: without it the crop moves by two pixels at a time
-        return string.Create(CultureInfo.InvariantCulture, $"crop={scene.Crop!.Width}:{scene.Crop.Height}:'{x}':{scene.Crop.Y}:exact=1");
+        return string.Create(CultureInfo.InvariantCulture, $"crop={scene.Crop!.Width}:{scene.Crop.Height}:'{Sum(ramps)}':{scene.Crop.Y}:exact=1");
     }
+
+    /// <summary>Added in pairs: a plain a+b+c is as deep as it is long, and ffmpeg refuses an expression deeper than about a hundred.</summary>
+    private static string Sum(IReadOnlyList<string> terms) => terms.Count == 1
+        ? terms[0]
+        : $"({Sum([.. terms.Take(terms.Count / 2)])}+{Sum([.. terms.Skip(terms.Count / 2)])})";
 
     private static string Labels(string name, int count) => string.Concat(Enumerable.Range(0, count).Select(k => $"[{name}{k}]"));
 

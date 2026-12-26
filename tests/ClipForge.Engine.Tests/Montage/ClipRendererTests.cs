@@ -103,6 +103,30 @@ public class ClipRendererTests
     }
 
     [TestMethod]
+    public async Task Lay9_APathOfHundredsOfMovesIsDrawn()
+    {
+        // 3 minutes with a move at every sample are 360 points; here they are closer in time. The face goes there and back.
+        static double At(int i) => 100.123 + (i < 180 ? i : 360 - i) * 5.0123;
+        var path = Enumerable.Range(0, 361).Select(i => new CropPoint(i / 90.0, At(i))).ToList();
+        var video = await _video.Draw(
+            $"{Canvas("0x000000")}[b];color=0xFFFFFF:s=240x1080:r=60[f];[b][f]overlay=x='283+90*5.0123*if(lt(t,2),t,4-t)'", DrawnVideo.Silence, 4);
+        var sheet = Sheet(0, 4, new Scene(0, 4, SceneKind.Face, Left, path));
+
+        var frames = await _video.Frames(await _video.Render(video, sheet), 1080, 4);
+        Assert.HasCount(120, frames);
+        foreach (var (frame, i) in frames.Select((f, i) => (f, i)))
+        {
+            var first = Enumerable.Range(0, 1080).First(x => frame.Color(x, 2) == 'w');
+            Assert.AreEqual((283 - 100) * 1.782, first, 8, $"frame {i}: the crop goes with the face");
+        }
+
+        // the command line of Windows ends at 32767; the longest numbers a sheet may have
+        var far = path.Select((p, i) => new CropPoint(34000.123 + i * 0.5, i % 2 == 0 ? 0.123456 : 1313.654321)).ToList();
+        var arguments = FfmpegClipRenderer.Arguments(video, Sheet(34000.123, 34180.123, new Scene(34000.123, 34180.123, SceneKind.Face, Left, far)), "a.ass", "a.mp4");
+        Assert.IsLessThan(25000, arguments.Sum(a => a.Length + 3));
+    }
+
+    [TestMethod]
     public async Task Sub4_TheTextStaysInItsPlace()
     {
         var font = new FontWidth(Path.Combine(Style.FontFolder, Look.FontFile));
@@ -197,7 +221,7 @@ public class ClipRendererTests
     }
 
     [TestMethod]
-    public async Task Edl1_TheSameSheetGivesTheSameFramesAndAMovedBorderAnotherClip()
+    public async Task Edl1_Ren1_TheSameSheetGivesTheSameFramesAndAMovedBorderAnotherClip()
     {
         var video = await _video.Draw("testsrc2=s=1920x1080:r=60", DrawnVideo.Silence, 4);
         var sheet = Sheet(0.5, 2.5, new Scene(0.5, 1.5, SceneKind.Face, Left), new Scene(1.5, 2.5, SceneKind.Screen)) with
@@ -205,6 +229,8 @@ public class ClipRendererTests
             Words = [new(0.6, 0.9, "раз"), new(2.4, 2.8, "два")],
         };
         var first = await Hash(await _video.Render(video, sheet));
+        Assert.AreEqual(1, _video.Started.Count(p => p == "ffmpeg"), "REN-1: one run of ffmpeg for a clip, here of two scenes");
+        Assert.IsFalse(File.Exists(_video.PathOf("subs.part.ass")), "FILE-2");
         Assert.AreEqual(first, await Hash(await _video.Render(video, EditList.Parse(sheet.ToJson()))), "the file of the sheet is enough");
 
         var longer = sheet with { End = 3 };
@@ -216,11 +242,25 @@ public class ClipRendererTests
     }
 
     [TestMethod]
-    public async Task File3_AClipShorterThanItsBordersIsRefused()
+    [DataRow("source.mp4", 3.0)] // the sound goes on for a second after the picture
+    [DataRow("source.mkv", 4.0)] // Matroska has no length of the picture alone
+    public async Task File3_AClipAtTheEdgeOfTheRecordingEndsWithIt(string name, double pictureEnd)
+    {
+        var video = await _video.Draw(Canvas("0x808080", pictureEnd), DrawnVideo.Silence, 4, name: name);
+        var clip = await _video.Render(video, Sheet(1, 5.5, new Scene(1, 2, SceneKind.Face, Left), new Scene(2, 5.5, SceneKind.Screen)));
+        Assert.AreEqual((pictureEnd - 1) * 30, (await _video.Frames(clip, 8, 8)).Count, 1);
+    }
+
+    [TestMethod]
+    public async Task File3_ARecordingThatEndsLongBeforeTheClipIsRefused()
     {
         var video = await _video.Draw(Canvas("0x808080"), DrawnVideo.Silence, 2);
-        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => _video.Render(video, Sheet(0, 4, new Scene(0, 4, SceneKind.Screen))));
-        Assert.AreEqual("clip: length of the picture", error.Message);
+        foreach (var (start, end) in new[] { (0.0, 7.5), (2.5, 4.0) })
+        {
+            var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => _video.Render(video, Sheet(start, end, new Scene(start, end, SceneKind.Screen))));
+            Assert.AreEqual("recording: ends before the clip", error.Message);
+        }
+        Assert.DoesNotContain("ffmpeg", _video.Started);
     }
 
     [TestMethod]

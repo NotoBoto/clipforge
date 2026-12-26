@@ -38,6 +38,9 @@ public class EditListTests
     [DataRow("\"cam_crop\"", "\"cam\"")]
     [DataRow("\"time\": 101", "\"time\": 100")]
     [DataRow("\"max_lines\": 2", "\"max_lines\": 3")]
+    [DataRow("\"scenes\": [", "\"scenes\": [null, ")]
+    [DataRow("\"words\": [", "\"words\": [null, ")]
+    [DataRow("\"path\": [", "\"path\": [null, ")]
     [DataRow("#FFE500", "yellow")]
     [DataRow("\"Montserrat-ExtraBold.ttf\"", "\"../x.ttf\"")]
     public void Edl1_AWrongSheetIsRefused(string from, string to)

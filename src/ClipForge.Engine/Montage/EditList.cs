@@ -38,6 +38,8 @@ public sealed record Scene(
 /// EDL-1: everything a clip is made of besides the video. All times are seconds of the recording, so a moved border
 /// changes only <see cref="Start"/> or <see cref="End"/>: the outer scenes are stretched or cut to the borders, words
 /// that are not whole inside them are left out.
+/// <para><see cref="Words"/> are shown as they are written here. Whoever puts them into the sheet (the layout step,
+/// session 2.12) must first pass them through <see cref="Subtitles.Replace"/> with the list of the channel (SUB-7).</para>
 /// </summary>
 public sealed record EditList(
     int Version,
@@ -59,7 +61,8 @@ public sealed record EditList(
     {
         Require(Version == CurrentVersion, "unknown version");
         Require(Start >= 0 && End > Start, "borders");
-        Require(Scenes.Count > 0, "no scenes");
+        // a null inside a list passes the reader: it checks only the properties
+        Require(Scenes.Count > 0 && Scenes.All(s => s is not null && s.Path?.Contains(null!) != true), "no scenes");
         for (var i = 0; i < Scenes.Count; i++)
         {
             var scene = Scenes[i];
@@ -69,7 +72,7 @@ public sealed record EditList(
             Require(scene.Kind != SceneKind.ScreenCam || (Fits(scene.CamCrop) && Fits(scene.ScreenCrop)), $"scene {i}: crops");
             Require(scene.Path is null || scene.Path.Zip(scene.Path.Skip(1)).All(p => p.Second.Time > p.First.Time), $"scene {i}: path");
         }
-        Require(Words.All(w => w.End >= w.Start && w.Text is not null), "words");
+        Require(Words.All(w => w is not null && w.End >= w.Start), "words");
         Style.Checked();
         return this;
     }
