@@ -1,0 +1,49 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using ClipForge.Engine.Processes;
+
+namespace ClipForge.Engine.Tests.Processes;
+
+/// <summary>The imitation of a Python step, worker/tests/fake_worker.py, in a temporary folder.</summary>
+internal sealed class FakeStep : IDisposable
+{
+    public const string Python = "python";
+    public const string Module = "tests.fake_worker";
+
+    public string Folder { get; } = Directory.CreateTempSubdirectory("clipforge-test-").FullName;
+
+    public string Out => Path.Combine(Folder, "out.txt");
+
+    public static string Worker { get; } = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "..", "worker"));
+
+    /// <summary>Started the way the application starts a step; only the module is another one.</summary>
+    public ProgramStart Start(string what, int seconds = 0)
+    {
+        var job = Path.Combine(Folder, "job.json");
+        File.WriteAllText(job, JsonSerializer.Serialize(new { @do = what, @out = Out, seconds }));
+        return ProgramStart.Python(Python, Worker, "fake", job, Module);
+    }
+
+    /// <summary>The processes of the "tree" and "orphan" imitations: the step and its child.</summary>
+    public async Task<Process[]> TreeAsync()
+    {
+        await Until(() => File.Exists(Out), "the imitation has not started its child");
+        return [.. (await File.ReadAllTextAsync(Out)).Split(' ').Select(id => Process.GetProcessById(int.Parse(id)))];
+    }
+
+    public static async Task Until(Func<bool> done, string otherwise)
+    {
+        for (var clock = Stopwatch.StartNew(); !done(); await Task.Delay(50))
+        {
+            if (clock.Elapsed > TimeSpan.FromSeconds(30))
+            {
+                throw new TimeoutException(otherwise);
+            }
+        }
+    }
+
+    public void Dispose() => Directory.Delete(Folder, recursive: true);
+
+    private static string Here([CallerFilePath] string path = "") => path;
+}
