@@ -90,9 +90,6 @@ jobs:
         run: python -m ruff check worker
       - name: Python format
         run: python -m ruff format --check worker
-      - name: Python tests
-        # Python 3.12 and newer: finding no tests is exit code 5.
-        run: python -m unittest discover -s worker/tests
       - name: Install ffmpeg 9.0.2 (checksum pinned)
         shell: bash
         # The build used on the PC, from the releases of gyan.dev, which ffmpeg.org links to.
@@ -104,6 +101,16 @@ jobs:
           "$RUNNER_TEMP/ffmpeg/ffmpeg.exe" -version | head -1
           "$RUNNER_TEMP/ffmpeg/ffprobe.exe" -version | head -1
           cygpath -w "$RUNNER_TEMP/ffmpeg" >>"$GITHUB_PATH"
+      - name: Install numpy and opencv-python (versions and checksums of worker/requirements.txt)
+        shell: bash
+        # The other libraries are imported inside their steps; tests do without them (CI-1).
+        run: |
+          grep -E '^(numpy|opencv-python)==' worker/requirements.txt >"$RUNNER_TEMP/requirements.txt"
+          python -m pip install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+          python -c "import cv2, numpy; print(cv2.__version__, numpy.__version__)"
+      - name: Python tests
+        # Python 3.12 and newer: finding no tests is exit code 5.
+        run: python -m unittest discover -s worker/tests
       - name: Build
         run: dotnet build ClipForge.slnx
       - name: Format

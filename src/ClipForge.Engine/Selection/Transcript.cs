@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace ClipForge.Engine.Selection;
 
 /// <param name="Donation">The word belongs to a donation read aloud: a viewer's text, not the streamer's.</param>
@@ -12,6 +15,19 @@ public sealed record Line(double Start, double End, string Text, bool Donation)
 
 public static class Transcript
 {
+    private sealed record SavedSegment([property: JsonRequired, JsonPropertyName("words")] SavedWord[] Words);
+
+    private sealed record SavedWord(
+        [property: JsonRequired, JsonPropertyName("s")] double Start,
+        [property: JsonRequired, JsonPropertyName("e")] double End,
+        [property: JsonRequired, JsonPropertyName("w")] string Text);
+
+    /// <summary>ASR-2: the words of transcript.jsonl, which the step "speech" writes. No words: no speech (ASR-4).</summary>
+    public static List<Word> Read(string path) =>
+        [.. File.ReadLines(path)
+            .SelectMany(line => JsonSerializer.Deserialize<SavedSegment>(line)!.Words)
+            .Select(word => new Word(word.Start, word.End, word.Text))];
+
     /// <summary>
     /// A line ends at the end of a sentence, at a pause over 1 s, after 15 s, or where a donation begins or ends (SEL-1).
     /// </summary>
