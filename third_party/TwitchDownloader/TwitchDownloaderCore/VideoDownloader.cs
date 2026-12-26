@@ -584,26 +584,9 @@ namespace TwitchDownloaderCore
             _progress.ReportProgress(Math.Clamp(percent, 0, 100));
         }
 
-        [GeneratedRegex(@"-muted-\w+(?=\.m3u8$)")]
-        private static partial Regex MutedHighlightRegex { get; }
-
         private async Task<(M3U8 playlist, DateTimeOffset airDate)> GetVideoPlaylist(string playlistUrl, CancellationToken cancellationToken)
         {
-            string playlistString;
-            try
-            {
-                playlistString = await _httpClient.GetStringAsync(playlistUrl, cancellationToken);
-            }
-            catch (HttpRequestException ex) when (ex.StatusCode.HasValue)
-            {
-                // Hacky workaround for old highlights that were muted
-                var newUrl = MutedHighlightRegex.Replace(playlistUrl, "");
-                if (playlistUrl == newUrl)
-                    throw;
-
-                _progress.LogError($"Received {(int)ex.StatusCode}: {ex.StatusCode} when fetching playlist. Attempting workaround...");
-                playlistString = await _httpClient.GetStringAsync(newUrl, cancellationToken);
-            }
+            var playlistString = await _httpClient.GetStringAsync(playlistUrl, cancellationToken);
 
             var playlist = M3U8.Parse(playlistString);
 

@@ -6,4 +6,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/ClipForge.Engine.Tests/ClipForge.Engine.Tests.csproj" />
   </Folder>
+  <Folder Name="/third_party/">
+    <Project Path="third_party/TwitchDownloader/TwitchDownloaderCLI/TwitchDownloaderCLI.csproj" />
+    <Project Path="third_party/TwitchDownloader/TwitchDownloaderCore/TwitchDownloaderCore.csproj" />
+  </Folder>
 </Solution>
