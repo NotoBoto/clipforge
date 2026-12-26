@@ -29,6 +29,8 @@ public sealed class CommandsTests : IDisposable
     [DataRow("1000000001")]
     [DataRow("https://www.twitch.tv/videos/1000000001?t=1h2m")]
     [DataRow("twitch.tv/videos/1000000001/")]
+    [DataRow("0001000000001")]
+    [DataRow("twitch.tv/videos/01000000001")]
     public async Task Cmd2_SecondAddOfTheSameRecordingAddsNothing(string address)
     {
         await bench.FillAsync();
@@ -40,6 +42,7 @@ public sealed class CommandsTests : IDisposable
     [DataRow("add channel_one https://example.com/videos/1000000002")]
     [DataRow("add channel_one ../1000000002")]
     [DataRow("add channel_two 1000000002")]
+    [DataRow("add channel_one 000")]
     [DataRow("retry 1000000002")]
     [DataRow("cancel 1000000002")]
     [DataRow("retry 1000000001")]
@@ -202,6 +205,46 @@ public sealed class CommandsTests : IDisposable
         Assert.AreEqual(RecordingState.InQueue, bench.Row().State);
         Assert.AreEqual((0L, 0L, 0L), (bench.Step(StepName.Speech).Attempts, bench.Step(StepName.Speech).SpaceStops, bench.Step(StepName.Speech).Round));
         CollectionAssert.AreEqual(new[] { "ProfileChanged", "CameraChanged", "RecordingCancelled", "RecordingRequeued" }, bench.Look(TestFolder.Events));
+    }
+
+    /// <summary>The selection needs the windows of donations, and these, once they have to be made again, need the video.</summary>
+    [TestMethod]
+    public async Task Cmd2_RetryFindsLostFilesOneBehindTheOther()
+    {
+        await bench.FillAsync();
+        using (var database = bench.Folder.Open())
+            database.Write(_ => { database.Connection.Execute("UPDATE steps SET state = iif(name = 'Selection', 'Failed', 'Done')"); });
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        CollectionAssert.AreEqual(new[] { StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.Selection },
+            bench.Row().Steps.Where(s => s.State == StepState.Queued).Select(s => s.Name).ToArray());
+    }
+
+    /// <summary>`run` saves the clips while `status` is between its reads.</summary>
+    [TestMethod]
+    public async Task Cmd4_StatusShowsOneMoment()
+    {
+        await bench.FillAsync();
+        using var other = bench.Folder.Open();
+        TestFolder.Complete(other, StepName.Video);
+        bench.OnFiles = () =>
+        {
+            bench.OnFiles = null;
+            SelectionResult.Save(other, TestFolder.Step(other, StepName.Selection), [TestFolder.Clip(1)], TestFolder.Settings);
+        };
+        Assert.DoesNotContain("балл", (await bench.DoAsync("status")).Output);
+        Assert.IsNull(bench.OnFiles);
+        Assert.Contains("балл", (await bench.DoAsync("status")).Output);
+    }
+
+    [TestMethod]
+    public async Task Cmd4_StatusWhileTheBaseIsBeingCreated()
+    {
+        using var creating = Database.Connect(bench.Folder.Data.Database);
+        creating.Execute("PRAGMA journal_mode=WAL");
+        using var transaction = creating.BeginTransaction();
+        creating.Execute("CREATE TABLE channels (id)");
+        var (code, output) = await bench.DoAsync("status");
+        Assert.AreEqual((0, "записей нет"), (code, output.Trim()));
     }
 
     /// <summary>DB-6: no row in the journal, no change.</summary>

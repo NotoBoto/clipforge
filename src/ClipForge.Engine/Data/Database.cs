@@ -63,7 +63,16 @@ public sealed class Database : IDisposable
         try
         {
             connection = Connect(folder.Database, SqliteOpenMode.ReadOnly);
-            if (connection.Scalar<long>("PRAGMA application_id") != BaseMark)
+            // The tables first: the mark comes in one transaction with them, and that may end between the two reads.
+            var isEmpty = connection.Scalar<long>("SELECT count(*) FROM sqlite_master") == 0;
+            var mark = connection.Scalar<long>("PRAGMA application_id");
+            if (isEmpty && mark == 0) // another command is creating the base right now
+            {
+                connection.Dispose();
+                return null;
+            }
+
+            if (mark != BaseMark)
                 throw new RefusedException("clipforge.db — не база ClipForge");
             if (Version(connection) != Migrations.Count)
                 throw new RefusedException("база другой версии: старую обновит run, для новой обновите программу");
