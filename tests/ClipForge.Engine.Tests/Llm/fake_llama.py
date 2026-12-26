@@ -23,7 +23,7 @@ looks = 0
 
 def kind(body: dict) -> str:
     fields = body["response_format"]["json_schema"]["schema"]["properties"]
-    return next(k for k in ("clips", "same_topic", "caption", "score") if k in fields)
+    return next(k for k in ("clips", "same_topic", "caption", "score", "header") if k in fields)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,7 +50,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         global answered
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        what, user = kind(body), body["messages"][1]["content"]
+        what, user = kind(body), body["messages"][-1]["content"]
+        if not isinstance(user, str):  # a question with a picture
+            user = user[0]["text"] + user[1]["image_url"]["url"]
         row = {"path": self.path, "key": self.headers["Authorization"] == f"Bearer {os.environ['LLAMA_API_KEY']}", "kind": what, "body": body}
         with gate:
             with open(folder / "requests.jsonl", "a", encoding="utf-8") as file:
