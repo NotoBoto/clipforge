@@ -236,12 +236,14 @@ public sealed class RestoreCommandTests : IDisposable
         Assert.AreEqual(RecordingState.WaitsForUser, bench.Row().State);
     }
 
-    /// <summary>For a moment `restore` holds the base alone (DB-8, step 3).</summary>
+    /// <summary>For a moment `restore` holds each file of the base alone (DB-8, step 3); the -wal is SQLite's to open: SQLITE_CANTOPEN.</summary>
     [TestMethod]
-    public async Task Cmd4_StatusWhileTheBaseIsHeld()
+    [DataRow("")]
+    [DataRow("-wal")]
+    public async Task Cmd4_StatusWhileTheBaseIsHeld(string suffix)
     {
-        await bench.FillAsync();
-        using var held = new FileStream(bench.Folder.Data.Database, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await CopyThenKillAsync();
+        using var held = new FileStream(bench.Folder.Data.Database + suffix, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var (code, output) = await bench.DoAsync("status");
         Assert.AreEqual(1, code);
         Assert.Contains("базу сейчас не открыть", output);

@@ -20,9 +20,12 @@ public static class Restore
             throw new RefusedException($"такой копии нет; нужен путь к файлу из {folder.Backups}");
         if (Read(() => Database.Mark(copy)) != Database.CopyMark)
             throw new RefusedException("это не копия базы ClipForge");
+        var ready = folder.Database + ".restore";
+        // Prepare clears these places first, and the copy itself is never changed.
+        if (Suffixes.Any(s => Path.GetFullPath(copy).Equals(ready + s, StringComparison.OrdinalIgnoreCase)))
+            throw new RefusedException("это место занимает сам restore; переименуйте файл копии и повторите restore");
         RefuseIfBusy(folder);
 
-        var ready = folder.Database + ".restore";
         try
         {
             Prepare(copy, ready, clock);
@@ -31,6 +34,11 @@ public static class Restore
         {
             Backup.Clean(ready);
             throw e as RefusedException ?? new RefusedException("копия повреждена, или на диске нет места", e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RefusedException($"не записать {Path.GetFileName(ready)}: файл занят другой программой, или на диске нет места; "
+                + "исправьте и повторите restore", e);
         }
 
         string? target = null;
@@ -98,7 +106,15 @@ public static class Restore
                     || !File.Exists(Path.Combine(last, Path.GetFileName(folder.Database) + s))))))
             return last;
         var path = DataFolder.Free(Path.Combine(folder.Backups, $"replaced-{Database.FileStamp(clock)}"));
-        Directory.CreateDirectory(path);
+        try
+        {
+            Directory.CreateDirectory(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RefusedException($"для прежней базы не создать папку {path}; исправьте и повторите restore", e);
+        }
+
         return path;
     }
 

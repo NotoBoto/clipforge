@@ -66,12 +66,16 @@ public sealed partial class KeepingTests : IDisposable
     [TestMethod]
     public void Safe1_NothingCanSayItWasChecked() => Assert.IsEmpty(Sources().Where(s => SetsSafety().IsMatch(s.Text)).Select(s => s.Name));
 
-    /// <summary>Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.</summary>
+    /// <summary>
+    /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
+    /// VideoStep is here for recordings.video_path, a column of the same name.
+    /// </summary>
     [TestMethod]
     public void Safe2_ClipsGoNowhere()
     {
+        Assert.MatchesRegex(KnowsClipFiles(), "File.Copy(folder.Clip(clip), to)");
         CollectionAssert.IsSubsetOf(Sources().Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
@@ -89,7 +93,7 @@ public sealed partial class KeepingTests : IDisposable
     [GeneratedRegex(@"\bsafety\s*=\s*['$]|INSERT INTO clips[^)]*\bsafety\b")]
     private static partial Regex SetsSafety();
 
-    [GeneratedRegex(@"Folder\.Clips?\b|\bvideo_path\b")]
+    [GeneratedRegex(@"\.Clip\(|[Ff]older\.Clips\b|\bvideo_path\b")]
     private static partial Regex KnowsClipFiles();
 
     [GeneratedRegex("tiktok|zernio|upload|publish|recipient", RegexOptions.IgnoreCase)]
