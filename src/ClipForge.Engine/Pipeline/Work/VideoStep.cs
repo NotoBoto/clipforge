@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Processes;
 using ClipForge.Engine.Sources;
 using Microsoft.Data.Sqlite;
 
@@ -18,6 +19,11 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
     // What Twitch said about a recording the last time it was asked: before the download or in the check of a stranger's file.
     private readonly ConcurrentDictionary<string, RecordingInfo> said = new();
 
+    // The last download as ffprobe saw it: the check of the loop does not start it again.
+    private readonly ConcurrentDictionary<string, VideoCheck?> seen = new();
+
+    internal HangLimit ProbeHang { get; init; } = HangLimit.Ffmpeg;
+
     public StepName Name => StepName.Video;
     public bool TakesWholeFiles => true;
 
@@ -26,13 +32,34 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
 
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
+        try
+        {
+            TwitchDownloader.Program(job.Folder);
+            job.Folder.Program("ffmpeg");
+            job.Folder.Program("ffprobe"); // needed only after hours of downloading
+        }
+        catch (RefusedException e)
+        {
+            return new StepResult.Error(e.Message);
+        }
+
         var info = await AskAsync(job, cancel);
         if (info.Best is not { } quality)
             return new StepResult.Error(NoQuality);
         job.RequireSpaceFor(info.Bytes);
         var age = job.Database.Clock.GetUtcNow() - info.StartedAt.AddSeconds(info.Seconds);
         job.Log?.Write($"recording: {info.Seconds:0} s, {quality.Height}p, {quality.Fps:0} fps, about {info.Bytes >> 20} MiB");
-        var refused = await Source(job).VideoAsync(job.Recording, quality, ReadyFile.Part(job.Folder.Video(job.Recording)), cancel);
+        var part = ReadyFile.Part(job.Folder.Video(job.Recording));
+        var refused = await Source(job).VideoAsync(job.Recording, quality, part, cancel);
+        try
+        {
+            seen[job.Recording] = await ProbeAsync(job, part, cancel);
+        }
+        catch (RefusedException e)
+        {
+            return new StepResult.Error(e.Message); // another attempt would download it all again
+        }
+
         return new StepResult.Done(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
     }
 
@@ -51,13 +78,17 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
 
     private async Task<string?> CheckAsync(StepJob job, string path, CancellationToken cancel)
     {
-        if (await VideoCheck.ProbeAsync(job.Folder.Setting("ffprobe"), path, cancel) is not { } file)
+        var isPart = path == ReadyFile.Part(job.Folder.Video(job.Recording));
+        if ((isPart ? seen[job.Recording] : await ProbeAsync(job, path, cancel)) is not { } file)
             return "не читается как видео";
         // What was just downloaded is compared with the answer before the download: the recording may be gone by now, and
         // that must not let a cut file through. For a stranger's file Twitch has not been asked yet.
-        var info = path == ReadyFile.Part(job.Folder.Video(job.Recording)) ? said[job.Recording] : await AskAsync(job, cancel);
+        var info = isPart ? said[job.Recording] : await AskAsync(job, cancel);
         return file.Problem(info.Seconds, info.Best ?? throw new RefusedException(NoQuality));
     }
+
+    private Task<VideoCheck?> ProbeAsync(StepJob job, string file, CancellationToken cancel) =>
+        VideoCheck.ProbeAsync(job.Folder.Program("ffprobe"), file, ProbeHang, cancel);
 
     private async Task<RecordingInfo> AskAsync(StepJob job, CancellationToken cancel) =>
         said[job.Recording] = await Source(job).AskAsync(job.Recording, cancel);

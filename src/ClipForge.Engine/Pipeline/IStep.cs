@@ -60,7 +60,11 @@ public sealed record StepFile(string Path, Func<string, CancellationToken, Task<
 /// compared with what Twitch said before the download (FILE-3).
 /// </summary>
 /// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
-public sealed class RecordingGoneException(string reason) : Exception(reason);
+/// <param name="sure">False: a failure of Twitch looks just the same (SRC-3).</param>
+public sealed class RecordingGoneException(string reason, bool sure = true) : Exception(reason)
+{
+    public bool Sure => sure;
+}
 
 public abstract record StepResult
 {

@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 
@@ -12,19 +14,28 @@ internal sealed record VideoCheck(double Picture, double Whole, int Height, doub
 {
     private const double Seconds = 5, Frames = 2;
 
-    /// <summary>Null: the file cannot be read as a video.</summary>
-    public static async Task<VideoCheck?> ProbeAsync(string ffprobe, string file, CancellationToken cancel)
+    /// <summary>Null: the file cannot be read as a video. <see cref="RefusedException"/>: ffprobe did not work, nothing is known about the file.</summary>
+    public static async Task<VideoCheck?> ProbeAsync(string ffprobe, string file, HangLimit hang, CancellationToken cancel)
     {
         var answer = new StringBuilder();
-        // No log: ffprobe repeats the path and the tags of the file.
-        var result = await RunningProgram.RunAsync(new ProgramStart(ffprobe,
-            ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height,avg_frame_rate,duration:format=duration", "-of", "json", file])
+        ProgramResult result;
+        try
         {
-            Hang = HangLimit.Ffmpeg,
-            OnOutput = line => answer.AppendLine(line),
-        }, log: null, cancel);
+            // No log: ffprobe repeats the path and the tags of the file.
+            result = await RunningProgram.RunAsync(new ProgramStart(ffprobe,
+                ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height,avg_frame_rate,duration:format=duration", "-of", "json", file])
+            {
+                Hang = hang,
+                OnOutput = line => answer.AppendLine(line),
+            }, log: null, cancel);
+        }
+        catch (Win32Exception e)
+        {
+            throw new RefusedException("файл по пути ffprobe в settings.json не запускается", e);
+        }
+
         if (StepResult.Of(result) is not null)
-            return result.End == ProgramEnd.Exited ? null : throw new TimeoutException("ffprobe");
+            return result.End == ProgramEnd.Exited ? null : throw new RefusedException("ffprobe завис на проверке видео и закрыт");
         try
         {
             using var json = JsonDocument.Parse(answer.ToString());

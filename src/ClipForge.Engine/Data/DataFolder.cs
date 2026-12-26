@@ -45,6 +45,11 @@ public sealed record DataFolder(string Root)
         throw new RefusedException($"в settings.json нет пути {name}");
     }
 
+    /// <summary>The full path to a program that is there.</summary>
+    public string Program(string name) =>
+        Setting(name) is var path && Path.IsPathFullyQualified(path) && File.Exists(path) ? path
+        : throw new RefusedException($"путь {name} в settings.json не ведёт к программе");
+
     /// <summary>The path as the database keeps it.</summary>
     public string Relative(string path) => Path.GetRelativePath(Root, path);
 

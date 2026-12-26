@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
+using ClipForge.Engine.Processes;
 using ClipForge.Engine.Sources;
 using ClipForge.Engine.Tests.Pipeline;
 
@@ -19,14 +20,24 @@ public sealed class DownloadTests : IDisposable
         Higher = Path.Combine(Drawn, "higher.mp4"), Slower = Path.Combine(Drawn, "slower.mp4"), SoundOnly = Path.Combine(Drawn, "sound.mp4"),
         Chat = Path.Combine(Drawn, "chat.txt"), Empty = Path.Combine(Drawn, "empty.txt");
 
+    private const string Gone = "Twitch не отдал запись: удалена, закрыта или сбой";
+    private const string NoAnswer = "{\"data\":{\"video\":null},\"extensions\":null}\nnull\n";
+
     private readonly Bench bench = new();
 
     private DataFolder Data => bench.Folder.Data;
 
     /// <summary>`info -f Raw` about a recording of 20 seconds that ended an hour before the clock of the tests.</summary>
-    internal static string Answer(int seconds = 20, string created = "2026-12-26T10:59:40Z", string status = "RECORDED", string? playlist = null) =>
-        $$$"""{"data":{"video":{"title":"{{{Bait}}} vod_manifest_restricted","createdAt":"{{{created}}}","lengthSeconds":{{{seconds}}},"owner":{"login":"{{{Bait}}}"},"status":"{{{status}}}"} } }"""
+    internal static string Answer(int seconds = 20, string created = "2026-12-26T10:59:40Z", string status = "RECORDED", string? playlist = null,
+        bool details = true) =>
+        (!details ? "{\"data\":{\"video\":null}}" : $$$"""{"data":{"video":{"title":"{{{Bait}}} vod_manifest_restricted","createdAt":"{{{created}}}","lengthSeconds":{{{seconds}}},"owner":{"login":"{{{Bait}}}"},"status":"{{{status}}}"} } }""")
         + "\n{\"data\":null}\n" + (playlist ?? "#EXTM3U\n" + TwitchAnswerTests.Stream("160p30", "284x160", "30.000", bandwidth: 300000));
+
+    /// <summary>An exception as .NET prints it, with the request that failed in the stack.</summary>
+    private static Act Refused(int code, string request) => new(Code: -532462766, Error:
+        $"Unhandled exception. System.Net.Http.HttpRequestException: Response status code does not indicate success: {code} (Reason).\n"
+        + "   at System.Net.Http.HttpResponseMessage.EnsureSuccessStatusCode()\n"
+        + $"   at TwitchDownloaderCore.TwitchHelper.{request}(Int64 videoId, String {Bait}) in C:\\{Bait}\\TwitchHelper.cs:line 92\n");
 
     [ClassInitialize]
     public static void Draw(TestContext _)
@@ -56,12 +67,12 @@ public sealed class DownloadTests : IDisposable
     private void Prepare(Act[] info, Act[] video, params Act[] chat) =>
         FakeTwitchDownloader.Prepare(Data, ("info", info), ("videodownload", video), ("chatdownload", chat.Length > 0 ? chat : [new Act(File: Chat)]));
 
-    private async Task<(int Code, string Output)> RunAsync(CancellationToken cancel = default)
+    private async Task<(int Code, string Output)> RunAsync(CancellationToken cancel = default, HangLimit? probeHang = null)
     {
         using var output = new StringWriter();
         var code = await Commands.RunAsync(["run"], Data.Root, output, cancel, bench.Around with
         {
-            Steps = [new VideoStep(), new ChatStep(), .. bench.Around.Steps.Skip(2)],
+            Steps = [new VideoStep { ProbeHang = probeHang ?? HangLimit.Ffmpeg }, new ChatStep(), .. bench.Around.Steps.Skip(2)],
         });
         return (code, output.ToString());
     }
@@ -128,12 +139,15 @@ public sealed class DownloadTests : IDisposable
     {
         await bench.FillAsync();
         Prepare([new Act($"{{\"data\": {Bait}"), new Act(Bait, $"Unhandled exception. {Bait}: 503 (Service Unavailable)", 1), new Act(Answer())],
-            [new Act($"[ERROR] - {Bait}\n", $"System.Exception: {Bait} https://video.invalid/{Bait}", 1)]);
+            [new Act($"[ERROR] - {Bait}\n[ERROR] - Failed to finalize video (code -22), retrying in 5 seconds...\n",
+                $"Unhandled exception. System.IO.IOException: {Bait} https://video.invalid/{Bait}\n ---> System.InvalidOperationException: {Bait}\n   at {Bait}Exception", 1)]);
         var (code, output) = await RunAsync();
         Assert.AreEqual(1, code);
-        Assert.AreEqual((StepState.Failed, 3L, "TwitchDownloader (videodownload): программа закончилась с кодом 1"), Step(StepName.Video));
+        Assert.AreEqual((StepState.Failed, 3L, "TwitchDownloader (videodownload): программа закончилась с кодом 1: System.IO.IOException, System.InvalidOperationException"),
+            Step(StepName.Video));
         var logs = string.Concat(Directory.GetFiles(Data.Logs).Select(File.ReadAllText));
-        Assert.Contains("HTTP answer 503", logs);
+        Assert.Contains("Twitch ответил кодом 503", logs);
+        Assert.Contains("errors 2, warnings 0, second pass no, stubs 0, given up 0, refused with sound 0, ffmpeg code -22", logs); // although it failed
         Assert.DoesNotContain(Bait, logs + output + (await bench.DoAsync("status")).Output);
         Assert.DoesNotContain("video.invalid", logs + output);
     }
@@ -161,18 +175,19 @@ public sealed class DownloadTests : IDisposable
     public async Task File3_VideoOfARecordingGoneMeanwhileIsCompared(bool cut)
     {
         await bench.FillAsync();
-        Prepare([new Act(Answer()), new Act("{\"data\":{\"video\":null}}\nnull\n")], [new Act(File: cut ? Cut : Whole)]);
+        Prepare([new Act(Answer()), new Act(NoAnswer)], [new Act(File: cut ? Cut : Whole)]);
         Assert.AreEqual(cut ? 3 : 0, (await RunAsync()).Code);
         Assert.AreEqual(1, Count("videodownload"));
         if (cut)
         {
-            Assert.AreEqual((StepState.Unavailable, 1L, "запись удалена"), Step(StepName.Video));
+            Assert.AreEqual((StepState.Unavailable, 1L, $"{Gone}; можно повторить"), Step(StepName.Video));
             NothingIsLeft();
         }
         else
         {
             Assert.IsTrue(File.Exists(Data.Video(Bench.First)));
-            Assert.AreEqual(("none", 0), (bench.Row().Chat, Count("chatdownload"))); // SRC-6: at once, without attempts
+            Assert.AreEqual(("none", 0, 4), (bench.Row().Chat, Count("chatdownload"), Count("info"))); // SRC-6: after three attempts
+            Assert.AreEqual(TimeSpan.FromMinutes(11), bench.Waited);
         }
     }
 
@@ -210,17 +225,98 @@ public sealed class DownloadTests : IDisposable
     }
 
     [TestMethod]
-    [DataRow(403, true)]
-    [DataRow(404, true)]
-    [DataRow(429, false)]
-    [DataRow(503, false)]
-    public async Task Src3_RefusalIsNotAFailureOfTheServer(int http, bool gone)
+    [DataRow(403, "GetVideoPlaylist", true)]
+    [DataRow(404, "GetVideoPlaylist", true)]
+    [DataRow(429, "GetVideoPlaylist", false)]
+    [DataRow(503, "GetVideoPlaylist", false)]
+    [DataRow(403, "GetVideoInfo", false)]
+    [DataRow(404, "GetVideoToken", false)]
+    [DataRow(403, "GetVideoChapters", false)]
+    public async Task Src3_RefusalIsNotAFailureOfTheServer(int http, string request, bool gone)
     {
         await bench.FillAsync();
-        Prepare([new Act(Error: $"System.AggregateException: (Response status code does not indicate success: {http} (Reason).)", Code: 1)], []);
+        Prepare([Refused(http, request)], []);
         Assert.AreEqual(gone ? 3 : 1, (await RunAsync()).Code);
         Assert.AreEqual((gone ? StepState.Unavailable : StepState.Failed, gone ? 0L : 3L), (Step(StepName.Video).State, Step(StepName.Video).Attempts));
+        Assert.AreEqual(gone ? $"{Gone}; можно повторить" : $"TwitchDownloader (info): программа закончилась с кодом -532462766: Twitch ответил кодом {http}",
+            Step(StepName.Video).Reason);
         Assert.AreEqual(gone ? 1 : 3, Count("info"));
+    }
+
+    /// <summary>No details, but the playlist is there: one request failed, the recording is not gone.</summary>
+    [TestMethod]
+    public async Task Src3_NoDetailsButAPlaylistIsAFailedAttempt()
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer(details: false)), new Act(Answer())], [new Act(File: Whole)]);
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual("info info videodownload info chatdownload", Starts());
+    }
+
+    /// <summary>SRC-6: one answer that may be a failure does not cost the recording its chat.</summary>
+    [TestMethod]
+    [DataRow("nothing")]
+    [DataRow("no details")]
+    [DataRow("playlist refused")]
+    [DataRow("details refused")]
+    public async Task Src3_ChatIsAskedAgainAfterAnUnclearAnswer(string what)
+    {
+        await bench.FillAsync();
+        var answer = what switch
+        {
+            "nothing" => new Act(NoAnswer),
+            "no details" => new Act(Answer(details: false)),
+            "playlist refused" => Refused(404, "GetVideoPlaylist"),
+            _ => Refused(403, "GetVideoInfo"),
+        };
+        Prepare([new Act(Answer()), answer, answer, new Act(Answer())], [new Act(File: Whole)]);
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual(("yes", 4, 1), (bench.Row().Chat, Count("info"), Count("chatdownload")));
+        Assert.AreEqual(TimeSpan.FromMinutes(11), bench.Waited);
+    }
+
+    /// <summary>A clear answer: asking again is of no use.</summary>
+    [TestMethod]
+    public async Task Src6_ClosedRecordingHasNoChatAtOnce()
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer()), new Act(Answer(playlist: "vod_manifest_restricted"))], [new Act(File: Whole)]);
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual(("none", 2, 0), (bench.Row().Chat, Count("info"), Count("chatdownload")));
+    }
+
+    [TestMethod]
+    [DataRow("twitch_downloader")]
+    [DataRow("ffmpeg")]
+    [DataRow("ffprobe")]
+    public async Task Src4_WrongPathIsAnErrorBeforeAnythingIsStarted(string name)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        foreach (var path in new[] { null, name, Path.Combine(Data.Root, "none.exe"), Data.Root })
+        {
+            FakeTwitchDownloader.Settings(Data, name, path);
+            Assert.AreEqual(1, (await RunAsync()).Code);
+            Assert.AreEqual((StepState.Failed, 1L), (Step(StepName.Video).State, Step(StepName.Video).Attempts));
+            Assert.Contains(name, Step(StepName.Video).Reason!);
+            Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        }
+
+        Assert.IsEmpty(FakeTwitchDownloader.Started(Data));
+    }
+
+    /// <summary>The video is not downloaded again because of a program of ours.</summary>
+    [TestMethod]
+    [DataRow(true, "ffprobe завис на проверке видео и закрыт")]
+    [DataRow(false, "файл по пути ffprobe в settings.json не запускается")]
+    public async Task Run3_FfprobeThatDoesNotWorkIsAnErrorAtOnce(bool hangs, string reason)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        FakeTwitchDownloader.Settings(Data, "ffprobe", hangs ? FakeTwitchDownloader.Program : Chat);
+        Assert.AreEqual(1, (await RunAsync(probeHang: new HangLimit(TimeSpan.FromSeconds(2)))).Code);
+        Assert.AreEqual((StepState.Failed, 1L, reason), Step(StepName.Video));
+        Assert.AreEqual(1, Count("videodownload"));
     }
 
     [TestMethod]
@@ -310,11 +406,11 @@ public sealed class DownloadTests : IDisposable
     public async Task File2_StrangersVideoOfAGoneRecordingStays()
     {
         await bench.FillAsync();
-        Prepare([new Act("{\"data\":{\"video\":null}}\nnull\n")], []);
+        Prepare([new Act(NoAnswer)], []);
         Directory.CreateDirectory(Data.Recording(Bench.First));
         File.Copy(Whole, Data.Video(Bench.First));
         Assert.AreEqual(3, (await RunAsync()).Code);
-        Assert.AreEqual((StepState.Unavailable, 0L, "запись удалена"), Step(StepName.Video));
+        Assert.AreEqual((StepState.Unavailable, 0L, $"{Gone}; можно повторить"), Step(StepName.Video));
         CollectionAssert.AreEqual(new[] { Data.Video(Bench.First) }, Directory.GetFiles(Data.Recording(Bench.First)));
     }
 

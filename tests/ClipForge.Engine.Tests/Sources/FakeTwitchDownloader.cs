@@ -18,13 +18,24 @@ internal static class FakeTwitchDownloader
 
     public static string Program { get; } = Path.ChangeExtension(typeof(FakeTwitchDownloader).Assembly.Location, ".exe");
 
+    public static string Ffprobe { get; } = Environment.GetEnvironmentVariable("PATH")!.Split(';')
+        .Select(folder => Path.Combine(folder.Trim('"'), "ffprobe.exe")).First(File.Exists);
+
     /// <summary>The n-th start of a command does the n-th act, or the last one.</summary>
     public static void Prepare(DataFolder folder, params (string Command, Act[] Acts)[] scenario)
     {
         File.WriteAllText(Path.Combine(folder.Root, Scenario), JsonSerializer.Serialize(scenario.ToDictionary(s => s.Command, s => s.Acts)));
         // Any file will do for ffmpeg: the imitation does not start it.
-        File.WriteAllText(Path.Combine(folder.Root, "settings.json"),
-            JsonSerializer.Serialize(new { twitch_downloader = Program, ffmpeg = Program, ffprobe = "ffprobe" }));
+        Settings(folder);
+    }
+
+    /// <param name="wrong">The name of the path that is <paramref name="path"/> instead of the right one; null: not given at all.</param>
+    public static void Settings(DataFolder folder, string wrong = "", string? path = null)
+    {
+        var paths = new Dictionary<string, string?> { ["twitch_downloader"] = Program, ["ffmpeg"] = Program, ["ffprobe"] = Ffprobe };
+        if (wrong != "")
+            paths[wrong] = path;
+        File.WriteAllText(Path.Combine(folder.Root, "settings.json"), JsonSerializer.Serialize(paths));
     }
 
     public static List<string[]> Started(DataFolder folder) => Path.Combine(folder.Root, Starts) is var file && !File.Exists(file) ? []

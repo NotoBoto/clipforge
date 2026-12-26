@@ -1,6 +1,7 @@
 using System.Text;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Processes;
 using ClipForge.Engine.Sources;
 using ClipForge.Engine.Tests.Data;
 using TwitchDownloaderCore.Models;
@@ -43,6 +44,10 @@ public sealed class TwitchAnswerTests
         ["the order does not matter", new[] { P480, P720, P1080 }, "1080p60"],
         ["two of one name", new[] { P1080, Stream("1080p60", "1920x1080", folder: "other"), P720 }, "720p60"],
         ["a name the tool would make for another", new[] { P1080, Stream("chunked", "1920x1080"), P720 }, "720p60"],
+        ["a folder of this name, and no height", new[] { P720, Stream("other", "", "30.000", folder: "720p60"), P480 }, "480p30"],
+        ["the same height and no frame rate", new[] { P1080, Stream("other", "1920x1080", null), P720 }, "720p60"],
+        ["the same height and nearly the same frame rate", new[] { P1080, Stream("other", "1920x1080", "50.100"), P720 }, "720p60"],
+        ["the same height and another frame rate", new[] { P1080, Stream("other", "1920x1080", "50.000"), P720 }, "1080p60"],
         ["only key words", new[] { Stream("chunked", "1920x1080"), Audio }, null],
         ["only above 1080p", new[] { P1440 }, null],
         ["portrait", new[] { Stream("720p60", "720x1280", more: ",IVS-GROUPS=\"portrait\""), P480 }, "480p30"],
@@ -62,18 +67,23 @@ public sealed class TwitchAnswerTests
     [DataRow("RECORDING", "#EXTM3U", "стрим ещё идёт, или запись не готова")]
     [DataRow("RECORDED", """[{"error":"Manifest is restricted","error_code":"vod_manifest_restricted"}]""", "запись только для подписчиков")]
     [DataRow("RECORDED", "unauthorized_entitlements", "запись только для подписчиков")]
-    public void Src3_ClosedRecording(string status, string playlist, string? gone)
+    [DataRow(null, "unauthorized_entitlements", "запись только для подписчиков")] // the details failed, the refusal is still clear
+    public void Src3_ClosedRecording(string? status, string playlist, string? gone)
     {
-        var answer = DownloadTests.Answer(status: status, playlist: playlist).Split('\n');
+        var answer = DownloadTests.Answer(status: status ?? "", playlist: playlist, details: status is not null).Split('\n');
         if (gone is null)
             Assert.AreEqual(20, TwitchDownloader.Parse(answer).Seconds);
         else
-            Assert.AreEqual(gone, Assert.ThrowsExactly<RecordingGoneException>(() => TwitchDownloader.Parse(answer)).Message);
+        {
+            var e = Assert.ThrowsExactly<RecordingGoneException>(() => TwitchDownloader.Parse(answer));
+            Assert.AreEqual((gone, true), (e.Message, e.Sure));
+        }
     }
 
     [TestMethod]
-    public void Src3_DeletedRecording() =>
-        Assert.ThrowsExactly<RecordingGoneException>(() => TwitchDownloader.Parse(["""{"data":{"video":null},"extensions":null}""", "null", ""]));
+    public void Src3_DeletedRecordingOrAFailure() =>
+        Assert.IsFalse(Assert.ThrowsExactly<RecordingGoneException>(() =>
+            TwitchDownloader.Parse(["""{"data":{"video":null},"extensions":null}""", "null", ""])).Sure);
 
     /// <summary>Not a clear answer: an attempt, not "unavailable".</summary>
     [TestMethod]
@@ -84,6 +94,10 @@ public sealed class TwitchAnswerTests
     [DataRow("""{"data":{"video":{"status":"RECORDED","lengthSeconds":20,"createdAt":"2026-12-26T10:00:00Z"}}}""")] // no playlist
     [DataRow("{\"data\":{\"video\":{\"status\":\"RECORDED\",\"lengthSeconds\":0,\"createdAt\":\"2026-12-26T10:00:00Z\"}}}\nnull\n#EXTM3U")]
     [DataRow("{\"data\":{\"video\":")]
+    [DataRow("{\"data\":{\"video\":null}}\n{\"data\":null}\n#EXTM3U")]
+    [DataRow("{\"data\":{\"video\":null}}\n{\"data\":null}\n")]
+    [DataRow("{\"data\":{\"video\":null}}\nnull\nsomething else")]
+    [DataRow("{\"data\":{\"video\":null}}")]
     public void Src3_UnclearAnswer(string answer) =>
         Assert.ThrowsExactly<RefusedException>(() => TwitchDownloader.Parse(answer.Split('\n')));
 
@@ -103,6 +117,54 @@ public sealed class TwitchAnswerTests
     }
 
     [TestMethod]
+    [DataRow(95, 95, 58, null)]
+    [DataRow(105, 105, 62, null)]
+    [DataRow(94.9, 100, 60, "длина 95 с")]
+    [DataRow(105.1, 100, 60, "длина 105 с")]
+    [DataRow(100, 94.9, 60, "длина картинки 95 с")]
+    [DataRow(100, 100, 57.9, "кадров в секунду 57.9")]
+    [DataRow(100, 100, 62.1, "кадров в секунду 62.1")]
+    public void File3_LimitsOfTheCheck(double whole, double picture, double fps, string? wrong)
+    {
+        var problem = new VideoCheck(picture, whole, 1080, fps).Problem(100, new Quality("1080p60", 1080, 60, 0));
+        if (wrong is null)
+            Assert.IsNull(problem);
+        else
+            Assert.StartsWith(wrong + ",", problem!);
+    }
+
+    /// <summary>The limit itself and the look at the files have their tests in Processes.</summary>
+    [TestMethod]
+    public void Run3_DownloadsAreWatched()
+    {
+        using var folder = new TestFolder();
+        var tool = new TwitchDownloader(folder.Data, null);
+        var video = tool.Start("x", tool.VideoArguments("1", new Quality("1080p60", 1080, 60, 0), "video.part", "ffmpeg"));
+        var chat = tool.Start("x", tool.ChatArguments("1", "chat.part"));
+        var info = tool.Start("x", TwitchDownloader.InfoArguments("1"));
+        foreach (var start in new[] { video, chat, info })
+            Assert.AreEqual(new HangLimit(TimeSpan.FromMinutes(10)), start.Hang);
+        CollectionAssert.AreEqual(new[] { folder.Data.Temp, "video.part" }, video.Growing.ToArray());
+        CollectionAssert.AreEqual(new[] { folder.Data.Temp, "chat.part" }, chat.Growing.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("Unhandled exception. System.Net.Http.HttpRequestException: x| ---> System.Net.Sockets.SocketException (11001): x", ": нет связи с Twitch")]
+    [DataRow("Unhandled exception. System.Exception: Failed to finalize video. The download cache x", ": ffmpeg не собрал файл")]
+    [DataRow("Unhandled exception. System.Exception: Too many parts are missing or corrupt (9/10), aborting.", ": не скачалось слишком много кусков")]
+    [DataRow("Unhandled exception. System.Exception: Twitch kept limiting chat requests and x", ": Twitch ограничивает частоту запросов чата")]
+    [DataRow("ERROR(S):|  Option 'x' is unknown.", ": программа не приняла параметры запуска")]
+    [DataRow("Unhandled exception. System.NullReferenceException: x|   at System.Bait.BaitException()", ": System.NullReferenceException")]
+    [DataRow("something x", "")]
+    public void Src5_ReasonOfAFailure(string errors, string reason)
+    {
+        var trouble = new Trouble();
+        foreach (var line in errors.Split('|'))
+            trouble.Take(line);
+        Assert.AreEqual(reason, trouble.ToString());
+    }
+
+    [TestMethod]
     public async Task Src4_OnlyThreeCommandsAreEverStarted()
     {
         CollectionAssert.AreEqual(new[] { "info", "videodownload", "chatdownload" }, TwitchDownloader.Commands.ToArray());
@@ -110,7 +172,7 @@ public sealed class TwitchAnswerTests
         FakeTwitchDownloader.Prepare(folder.Data);
         foreach (var other in new[] { "update", "cache", "clipdownload", "chatupdate", "INFO", "" })
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
-                new TwitchDownloader(folder.Data, null).RunAsync([other], [], null, null, default));
+                new TwitchDownloader(folder.Data, null).RunAsync([other], null, null, default));
         Assert.IsEmpty(FakeTwitchDownloader.Started(folder.Data));
     }
 
@@ -140,7 +202,7 @@ public sealed class TwitchAnswerTests
         var core = Path.Combine(folder.Data.Root, "TwitchDownloaderCore.dll");
         Task<RefusedException> Refused() =>
             Assert.ThrowsExactlyAsync<RefusedException>(() => new TwitchDownloader(folder.Data, null).AskAsync(TestFolder.Recording, default));
-        Assert.Contains("нет там", (await Refused()).Message);
+        Assert.Contains("twitch_downloader", (await Refused()).Message);
         File.WriteAllBytes(core, [1, .. Encoding.Unicode.GetBytes("&include_unavailable=true"), 2]);
         Assert.Contains("нужна своя копия", (await Refused()).Message);
     }

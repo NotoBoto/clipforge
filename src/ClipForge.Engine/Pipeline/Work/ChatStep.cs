@@ -17,7 +17,15 @@ public sealed class ChatStep(Func<StepJob, IRecordingSource>? source = null) : I
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
         var twitch = source?.Invoke(job) ?? new TwitchDownloader(job.Folder, job.Log);
-        await twitch.AskAsync(job.Recording, cancel); // gone or closed: no chat at once
+        try
+        {
+            await twitch.AskAsync(job.Recording, cancel); // surely closed: no chat at once
+        }
+        catch (RecordingGoneException e) when (!e.Sure)
+        {
+            throw new RefusedException(TwitchDownloader.NotGiven); // SRC-6: an attempt, `retry` does not bring the chat back
+        }
+
         await twitch.ChatAsync(job.Recording, ReadyFile.Part(job.Folder.Chat(job.Recording)), cancel);
         return new StepResult.Done(transaction => SaveTaken(transaction, job));
     }
