@@ -13,6 +13,7 @@ public static partial class Commands
     private const string Help = """
         channel set <файл.json>          создать или изменить профиль канала
         add <канал> <номер или ссылка>   поставить запись в очередь
+        run                              обрабатывать, пока есть что делать; остановить — Ctrl+C
         status                           записи, шаги, клипы и чего они ждут
         retry <запись>                   повторить после ошибки, отмены или возврата к копии
         cancel <запись>                  снять с очереди незаконченную запись
@@ -40,6 +41,7 @@ public static partial class Commands
                 Queue.Cancel(database, Number(recording));
                 output.WriteLine("запись отменена; вернуть — retry");
             }),
+            ["run"] => database => LoopAsync(database, around, output, cancel),
             ["status"] => Now(database => Status.Write(database, around.Steps, output)),
             _ => null,
         };
@@ -92,6 +94,22 @@ public static partial class Commands
         command(database);
         return Task.FromResult(Ok);
     };
+
+    private static async Task<int> LoopAsync(Database database, Surroundings around, TextWriter output, CancellationToken cancel)
+    {
+        using var log = TechLog.Daily(database.Folder.Logs, around.Clock);
+        await new Loop(database, around, log, output.WriteLine).RunAsync(cancel);
+
+        var recordings = Queue.Read(database);
+        output.WriteLine("итог: " + (recordings.Count == 0 ? "записей нет"
+            : string.Join(", ", recordings.CountBy(r => r.State).OrderBy(s => s.Key).Select(s => $"{Words.Of(s.Key)} — {s.Value}"))));
+        foreach (var recording in recordings)
+            if (Words.WhatToDo(recording) is { } todo)
+                output.WriteLine($"  {recording.Id}, {Words.Of(recording.State)}: {todo}");
+        return recordings.Any(r => r.State == RecordingState.Failed) ? Error
+            : recordings.Any(r => r.State is RecordingState.WaitsForUser or RecordingState.Unavailable) ? WaitsForUser
+            : Ok;
+    }
 
     /// <summary>CMD-4: Windows lets go of the file even when the process is killed. The file itself stays.</summary>
     private static FileStream Lock(DataFolder folder)

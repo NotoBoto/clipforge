@@ -14,7 +14,7 @@ public sealed class CommandsTests : IDisposable
     [TestMethod]
     [DataRow("")]
     [DataRow("start")]
-    [DataRow("status now")]
+    [DataRow("run now")]
     [DataRow("add channel_one")]
     [DataRow("channel get x")]
     public async Task Cmd1_UnknownCommandIsCode2AndChangesNothing(string command)
@@ -60,9 +60,40 @@ public sealed class CommandsTests : IDisposable
     public async Task Cmd3_WithoutTheFolderNothingIsWritten(string? data)
     {
         using var output = new StringWriter();
-        Assert.AreEqual(1, await Commands.RunAsync(["add", "channel_one", Bench.First], data, output, CancellationToken.None, bench.Around));
+        Assert.AreEqual(1, await Commands.RunAsync(["run"], data, output, CancellationToken.None, bench.Around));
         Assert.Contains("CLIPFORGE_DATA", output.ToString());
         Assert.IsFalse(Directory.Exists(data));
+    }
+
+    [TestMethod]
+    public async Task Cmd4_NextToRunOnlyStatusWorks()
+    {
+        await bench.FillAsync();
+        using var stop = new CancellationTokenSource();
+        var going = new TaskCompletionSource();
+        bench.Behaviors[StepName.Chat] = async (_, _, cancel) =>
+        {
+            going.SetResult();
+            await Task.Delay(Timeout.Infinite, cancel);
+            return null;
+        };
+        var run = bench.DoAsync("run", stop.Token);
+        await going.Task;
+        var before = bench.Result();
+        foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "run",
+            $"channel set {Path.Combine(bench.Folder.Data.Root, "profile.json")}" })
+        {
+            var (code, output) = await bench.DoAsync(command);
+            Assert.AreEqual(1, code, command);
+            Assert.Contains("уже запущено; остановите run (Ctrl+C) и повторите", output);
+        }
+
+        var status = await bench.DoAsync("status");
+        Assert.AreEqual(0, status.Code);
+        Assert.Contains("чат: идёт", status.Output);
+        Assert.AreEqual(before, bench.Result());
+        await stop.CancelAsync();
+        Assert.AreEqual(4, (await run).Code);
     }
 
     [TestMethod]
@@ -97,6 +128,65 @@ public sealed class CommandsTests : IDisposable
         Assert.Contains(Bench.First, (await bench.DoAsync("status")).Output);
         CollectionAssert.AreEqual(before, File.ReadAllBytes(bench.Folder.Data.Database));
         Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => bench.Look(d => d.Connection.Execute("DELETE FROM steps")));
+    }
+
+    [TestMethod]
+    public async Task Cmd5_StopIsNotAnAttemptAndTheWorkGoesOn()
+    {
+        await bench.FillAsync();
+        using var stop = new CancellationTokenSource();
+        bench.Behaviors[StepName.Speech] = async (job, start, cancel) =>
+        {
+            if (start > 1)
+                return null;
+            File.WriteAllText(ReadyFile.Part(job.Folder.Transcript(job.Recording)), "поло");
+            await stop.CancelAsync();
+            await Task.Delay(Timeout.Infinite, cancel);
+            return null;
+        };
+        Assert.AreEqual(4, (await bench.DoAsync("run", stop.Token)).Code);
+        Assert.AreEqual((StepState.Queued, 0L), (bench.Step(StepName.Speech).State, bench.Step(StepName.Speech).Attempts));
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(1, bench.Count(StepName.Video));
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+    }
+
+    [TestMethod]
+    [DataRow(StepState.Queued)]
+    [DataRow(StepState.Running)]
+    [DataRow(StepState.WaitsForGpu)]
+    [DataRow(StepState.WaitsForSpace)]
+    [DataRow(StepState.WaitsForCamera)]
+    [DataRow(StepState.WaitsForClipLook)]
+    [DataRow(StepState.WaitsForSwearWords)]
+    [DataRow(StepState.WaitsAfterRestore)]
+    [DataRow(StepState.Failed)]
+    [DataRow(StepState.Unavailable)]
+    public async Task Cmd6_CancelledInAnyStateAndBackByRetry(StepState state)
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Render] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+        await bench.DoAsync("run");
+        using (var database = bench.Folder.Open())
+            database.Write(_ => { database.Connection.Execute("UPDATE steps SET state = $s WHERE name = 'Render'", ("$s", state.ToString())); });
+        var files = Files();
+        bench.Started.Clear();
+        bench.Behaviors.Clear();
+
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(RecordingState.Cancelled, bench.Row().State);
+        Assert.IsEmpty(bench.Started);
+        CollectionAssert.AreEqual(files, Files());
+        Assert.AreEqual(1, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+        CollectionAssert.AreEqual(new[] { (Bench.First, StepName.Render), (Bench.First, StepName.Render) }, bench.Started);
+        CollectionAssert.IsSubsetOf(new[] { "RecordingCancelled", "RecordingRequeued" }, bench.Look(TestFolder.Events));
+
+        List<string> Files() => [.. Directory.EnumerateFiles(bench.Folder.Data.Recordings, "*", SearchOption.AllDirectories)];
     }
 
     [TestMethod]

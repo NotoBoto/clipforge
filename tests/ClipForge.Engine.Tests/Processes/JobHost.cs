@@ -1,3 +1,4 @@
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Tests.Processes;
@@ -11,6 +12,8 @@ internal static class JobHost
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["loop", var folder, var step, var where, var marker])
+            return await Pipeline.LoopTests.RunToBeKilledAsync(folder, Enum.Parse<StepName>(step), where, marker);
         await using var program = RunningProgram.Start(
             new ProgramStart(args[0], args[1..]) { OnOutput = Console.WriteLine, OnError = Console.WriteLine }, log: null);
         Console.WriteLine($"process {program.Id}");
