@@ -30,7 +30,11 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
             await (bench.OnCheck?.Invoke(cancel) ?? Task.CompletedTask);
             return File.ReadAllText(path) == "видео" ? null : "не то";
         })],
-        StepName.Chat => [new(job.Folder.Chat(job.Recording), _ => null)],
+        StepName.Chat => [new(job.Folder.Chat(job.Recording), async (_, cancel) =>
+        {
+            await (bench.OnCheck?.Invoke(cancel) ?? Task.CompletedTask);
+            return null;
+        })],
         StepName.Speech => [new(job.Folder.Transcript(job.Recording), ReadyFile.CheckJsonLines)],
         StepName.AlertWindows => [new(job.Folder.Alerts(job.Recording), ReadyFile.CheckJson), new(job.Folder.AlertFrames(job.Recording), async (_, cancel) =>
         {
@@ -120,7 +124,7 @@ internal sealed class Bench : IDisposable, ICardMeter
     public Dictionary<StepName, Behavior> Behaviors { get; } = [];
     public Action? OnFiles { get; set; }
 
-    /// <summary>In the checks of the video and of the frames of donations, the second file of its step.</summary>
+    /// <summary>In the checks of the video, of the chat and of the frames of donations, the second file of its step.</summary>
     public Func<CancellationToken, Task>? OnCheck { get; set; }
     public Action? OnWait { get; set; }
     public Func<long> Free { get; set; } = () => 1000 * GiB;

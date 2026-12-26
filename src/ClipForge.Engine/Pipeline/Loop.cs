@@ -83,7 +83,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     /// <summary>An end in the future: the clock was moved back, nothing says how much of the pause is over, so it begins anew.</summary>
     private void RestartPauses() => database.Write(_ =>
     {
-        database.Connection.Execute("UPDATE steps SET finished_at = $now WHERE finished_at > $now AND state IN ('Queued', 'WaitsForSpace')",
+        database.Connection.Execute("UPDATE steps SET finished_at = $now WHERE finished_at > $now AND state IN ('Queued', 'WaitsForSpace', 'WaitsForGpu')",
             ("$now", database.Now()));
     });
 
@@ -161,7 +161,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             var wrongs = new Dictionary<string, string?>();
             if (step.TakesWholeFiles && !row.Begun)
                 foreach (var file in files.Where(f => File.Exists(f.Path)))
-                    wrongs[file.Path] = await file.Check!(file.Path, cancel);
+                    wrongs[file.Path] = await CheckAsync(file, file.Path, takeIfGone: row.Name == StepName.Chat, cancel);
             if (!Steps.Begin(database, row.Id, [.. files.Select(f => f.Path)], step.TakesWholeFiles ? path => wrongs[path] : null))
             {
                 Complete(row, transaction => step.SaveTaken(transaction, job));
@@ -256,7 +256,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     }
 
     /// <summary>FILE-2: check, flush, rename. Null or what is wrong.</summary>
-    private static async Task<string?> CommitAsync(IReadOnlyList<StepFile> files, CancellationToken cancel)
+    private async Task<string?> CommitAsync(IReadOnlyList<StepFile> files, CancellationToken cancel)
     {
         foreach (var file in files)
         {
@@ -266,12 +266,26 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 return $"{name}: файла нет";
             if (file.Check is null)
                 continue;
-            if (await file.Check(made, cancel) is { } wrong)
+            if (await CheckAsync(file, made, takeIfGone: true, cancel) is { } wrong)
                 return $"{name}: {wrong}";
             ReadyFile.Commit(file.Path, _ => null);
         }
 
         return null;
+    }
+
+    /// <param name="takeIfGone">The file itself is in order and cannot be got again: better taken than lost.</param>
+    private async Task<string?> CheckAsync(StepFile file, string path, bool takeIfGone, CancellationToken cancel)
+    {
+        try
+        {
+            return await file.Check!(path, cancel);
+        }
+        catch (RecordingGoneException e) when (takeIfGone)
+        {
+            log.Write($"{Path.GetFileName(path)}: taken without comparing: {e.Message}");
+            return null;
+        }
     }
 
     private bool IsDone(StepRow row) =>

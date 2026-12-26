@@ -407,11 +407,12 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual((3, TimeSpan.FromMinutes(11)), (bench.Count(StepName.Video), bench.Waited));
     }
 
-    /// <summary>Ctrl+C in the second attempt; a crash in it, which counts it; the clock moved an hour back in the pause.</summary>
+    /// <summary>Ctrl+C in the second attempt; a crash in it, which counts it; the clock moved an hour back in the pause or in a wait for the card.</summary>
     [TestMethod]
     [DataRow("stop", 2)]
     [DataRow("crash", 10)]
     [DataRow("clock", 2)]
+    [DataRow("card", 0)]
     public async Task Src5_PauseIsNotLost(string how, int minutes)
     {
         await bench.FillAsync();
@@ -423,7 +424,7 @@ public sealed class LoopTests : IDisposable
             starts.Add(bench.Folder.Clock.Time);
             if (start == 2 && how == "stop")
                 stop.Cancel();
-            return Task.FromResult<StepResult?>(how != "crash" && start == 1 || how == "stop" && start == 2 ? new StepResult.Failed("обрыв") : null);
+            return Task.FromResult<StepResult?>(how is "stop" or "clock" && start == 1 || how == "stop" && start == 2 ? new StepResult.Failed("обрыв") : null);
         };
         if (how == "clock")
             bench.OnWait = () =>
@@ -433,6 +434,9 @@ public sealed class LoopTests : IDisposable
             };
         if (how == "crash")
             SetSteps("state = 'Running', attempts = 2, begun = 1", "name = 'Video'");
+
+        if (how == "card")
+            SetSteps("state = 'WaitsForGpu', gpu_stops = 1, finished_at = '2026-12-26T13:00:00.000Z'", "name = 'Video'");
 
         var code = (await bench.DoAsync("run", stop.Token)).Code;
         if (how == "stop")
@@ -637,6 +641,31 @@ public sealed class LoopTests : IDisposable
         await bench.DoAsync($"retry {Bench.First}");
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.AreEqual(0, bench.Count(StepName.Video));
+    }
+
+    /// <summary>The recording disappears during the download: what has been got is not thrown away.</summary>
+    [TestMethod]
+    public async Task File3_DownloadedFilesOfAGoneRecordingAreTaken()
+    {
+        await bench.FillAsync();
+        bench.OnCheck = _ => throw new RecordingGoneException("запись удалена");
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(("видео", "yes"), (File.ReadAllText(bench.Folder.Data.Video(Bench.First)), bench.Row().Chat));
+        Assert.AreEqual((1, 1), (bench.Count(StepName.Video), bench.Count(StepName.Chat)));
+    }
+
+    [TestMethod]
+    public async Task File2_StrangersChatOfAGoneRecordingIsTaken()
+    {
+        await bench.FillAsync();
+        var chat = bench.Folder.Data.Chat(Bench.First);
+        Directory.CreateDirectory(Path.GetDirectoryName(chat)!);
+        File.WriteAllText(chat, "чужой чат");
+        bench.OnCheck = _ => throw new RecordingGoneException("запись удалена");
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual("чужой чат", File.ReadAllText(chat));
+        Assert.AreEqual(0, bench.Count(StepName.Chat));
+        Assert.AreNotEqual("none", bench.Row().Chat);
     }
 
     [TestMethod]

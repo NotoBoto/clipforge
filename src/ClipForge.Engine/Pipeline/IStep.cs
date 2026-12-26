@@ -54,9 +54,9 @@ public sealed record StepFile(string Path, Func<string, CancellationToken, Task<
 }
 
 /// <summary>
-/// From a check: there is nothing to compare the file with, Twitch no longer gives the recording. The same as
-/// <see cref="StepResult.Unavailable"/>: no attempt is spent, and a file the base does not know stays where it is.
-/// Not for the .part just downloaded: it would be removed, so it is compared with what Twitch said before the download.
+/// From a check, only when everything that can be seen in the file itself is in order: there is nothing to compare it
+/// with, Twitch no longer gives the recording. What was just downloaded, and any chat, is taken as it is. A video the base
+/// does not know stays where it is, and the end is as with <see cref="StepResult.Unavailable"/>: no attempt is spent.
 /// </summary>
 /// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
 public sealed class RecordingGoneException(string reason) : Exception(reason);
