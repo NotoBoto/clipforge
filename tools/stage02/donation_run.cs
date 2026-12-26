@@ -85,6 +85,7 @@ var around = new Surroundings
         {
             var words = AlertTextsStep.Mark(job, Transcript.Read(job.Folder.Transcript(job.Recording)));
             File.WriteAllText(Path.Combine(job.Folder.Recording(job.Recording), "marked.json"), JsonSerializer.Serialize(words, json));
+            File.WriteAllText(Path.Combine(job.Folder.Recording(job.Recording), "shown.json"), JsonSerializer.Serialize(AlertTextsStep.Shown(job), json));
             return Task.FromResult<StepResult>(new StepResult.Error("the end of the run"));
         }),
         // Without the model the recording stops before its texts, which a later full run asks.

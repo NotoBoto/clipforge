@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -62,6 +63,11 @@ class LineTest(unittest.TestCase):
         self.assertTrue(alerts.is_shown(image, rouble_template(), True))
         self.assertFalse(alerts.is_shown(image, None, True))
         self.assertFalse(alerts.is_shown(area(drawn("NAME - 5 USD")), rouble_template(), False))
+
+    def test_DON_2_the_score_is_rounded_as_in_stage_1(self):
+        for score, shown in ((0.5996, True), (0.5994, False)):
+            with mock.patch("cv2.matchTemplate", return_value=np.array([[score]], np.float32)):
+                self.assertEqual(alerts.is_shown(area(drawn("")), rouble_template(), False), shown)
 
 
 class AlertsTest(unittest.TestCase):

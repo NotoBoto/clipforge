@@ -53,12 +53,15 @@ public sealed class AlertTextsStep : IStep
         }
     }
 
-    /// <summary>DON-5, for <see cref="SelectionStep.MarkDonations"/>: the answers are already saved, nothing is asked.</summary>
-    public static List<Word> Mark(StepJob job, List<Word> words)
+    /// <summary>DON-5, for <see cref="SelectionStep.MarkDonations"/>.</summary>
+    public static List<Word> Mark(StepJob job, List<Word> words) => Donations.Mark(words, Shown(job));
+
+    /// <summary>The donations with a sum and a text (DON-4); the answers are already saved, nothing is asked.</summary>
+    public static List<ShownDonation> Shown(StepJob job)
     {
         var asked = Questions(job);
         if (asked.Count == 0)
-            return words;
+            return [];
         // The first seed: the question was never asked, for example the model in settings.json is another one now.
         using var answers = new Answers(job, StepName.AlertTexts, job.Folder.Setting(ModelSetting), (_, _, seed, _) =>
             throw (seed == 1 ? new InvalidOperationException("a window without an answer") : new UnreadableException()));
@@ -76,7 +79,7 @@ public sealed class AlertTextsStep : IStep
             }
         }
 
-        return Donations.Mark(words, shown);
+        return shown;
     }
 
     private static bool IsReadable(string reply) => Donations.Reply(reply) is not null;

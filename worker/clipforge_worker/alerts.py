@@ -62,7 +62,8 @@ def is_shown(image, template, any_currency: bool) -> bool:
     if template is None:
         return False
     # an even picture has no score
-    return np.nan_to_num(cv2.matchTemplate(mask, template, cv2.TM_CCOEFF_NORMED), posinf=0, neginf=0).max() >= HIT
+    score = np.nan_to_num(cv2.matchTemplate(mask, template, cv2.TM_CCOEFF_NORMED), posinf=0, neginf=0).max()
+    return round(float(score), 3) >= HIT  # rounded as in stage 1: over a white page the score is 0.5996
 
 
 def pictures(ffmpeg: str, video: str, area: list[int]):

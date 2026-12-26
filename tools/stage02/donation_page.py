@@ -4,7 +4,7 @@
   python donation_page.py serve [folder]    the page on http://127.0.0.1:8733, this PC only; Ctrl+C to stop
   python donation_page.py count             after the answers: how many of the new windows are not donations
 
-The cards are the new windows (found by the program, unseen by the template "RUB"); places left over go to bright lines the
+The cards are the new windows (found by the program, unseen by the template "RUB"), and among them 12 bright lines the
 program did not take, so that the page itself does not tell the answer. What is what lies in key.json, which the page never
 sends. Everything lies in app-dev/donations/page; an answer is written at once, and the page goes on where it stopped.
 """
@@ -21,7 +21,7 @@ from common.paths import BASE  # noqa: E402
 from donation_check import LISTED, new_windows, overlaps, read, windows  # noqa: E402
 
 OUT = BASE.parent / "app-dev" / "donations" / "page"
-PORT, CARDS = 8733, 40
+PORT, CARDS, OTHERS = 8733, 40, 12
 FORM = {
     "title": "Донаты",
     "group": "Канал",
@@ -47,9 +47,10 @@ def make(own: Path) -> None:
     picked = [(rec, w, "new") for rec, w in (new if len(new) <= CARDS else chance.sample(new, CARDS))]
     found = {rec: windows(own, rec) for rec in "12345"}
     others = [(rec, w, "not taken") for rec, w in read(LISTED)["other"] if not any(overlaps(w, f) for f in found[rec])]
-    picked += chance.sample(others, min(len(others), CARDS - len(picked)))
+    picked += chance.sample(others, min(len(others), OTHERS, CARDS - len(picked)))
     chance.shuffle(picked)
     (OUT / "clips").mkdir(parents=True, exist_ok=True)
+    donations = {rec: [(d["Start"], d["End"]) for d in read(own / "recordings" / rec / "shown.json")] for rec in "12345"}
     cards, key = [], {}
     for n, (rec, (start, end), kind) in enumerate(picked):
         name = f"c{n:02}"
@@ -61,7 +62,7 @@ def make(own: Path) -> None:
         )
         line = ["Вверху по центру кадра", "есть оповещение о донате: имя, сумма и валюта?"]
         cards.append({"id": name, "group": "К1", "video": True, "lines": [line]})
-        key[name] = {"rec": rec, "start": start, "end": end, "kind": kind}
+        key[name] = {"rec": rec, "start": start, "end": end, "kind": kind, "marks": (start, end) in donations[rec]}
     swipe.write_json(OUT / "key.json", key)
     swipe.write_json(OUT / "cards.json", cards)
     print(len(cards), "cards, of them new windows:", sum(k["kind"] == "new" for k in key.values()), "of", len(new))
@@ -80,10 +81,12 @@ def serve(folder: Path) -> None:
 def count() -> None:
     key, answers = read(OUT / "key.json"), read(OUT / "answers.json")
     new = [card for card, k in key.items() if k["kind"] == "new"]
-    wrong = sum(answers[card]["ok"] is False for card in new if card in answers)
-    left = sum(card not in answers for card in new)
-    result = f"{left} not answered yet" if left else "passed" if new and wrong * 20 <= len(new) else "NOT passed"
-    print(f"part 3: new windows {len(new)}, not donations {wrong} (not more than 1 of 20): {result}")
+    # A window without a sum in the text the model read marks nothing (DON-4): counted apart.
+    for name, cards in (("new windows", new), ("of them taken for donations", [card for card in new if key[card]["marks"]])):
+        wrong = sum(answers[card]["ok"] is False for card in cards if card in answers)
+        left = sum(card not in answers for card in cards)
+        result = f"{left} not answered yet" if left else "passed" if cards and wrong * 20 <= len(cards) else "NOT passed"
+        print(f"part 3, {name}: {len(cards)}, not donations {wrong} (not more than 1 of 20): {result}")
 
 
 if __name__ == "__main__":
