@@ -1,0 +1,139 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace ClipForge.Engine.Data;
+
+/// <summary>DB-8: the way back to a copy. The caller holds the lock of the data folder and has no connection open.</summary>
+public static class Restore
+{
+    // This order matters: a base renamed away without its -wal would silently lose the last changes.
+    private static readonly string[] Suffixes = ["", "-wal", "-shm"];
+
+    public static void Run(DataFolder folder, string copy, TimeProvider? clock = null) =>
+        Run(folder, copy, clock ?? TimeProvider.System, _ => { });
+
+    /// <param name="point">Called before and after every rename; tests break the work there.</param>
+    internal static void Run(DataFolder folder, string copy, TimeProvider clock, Action<string> point)
+    {
+        if (!File.Exists(copy))
+            throw new RefusedException("такой копии нет");
+        if (Read(() => Database.Mark(copy)) != Database.CopyMark)
+            throw new RefusedException("это не копия базы ClipForge");
+        RefuseIfBusy(folder);
+
+        var ready = folder.Database + ".restore";
+        try
+        {
+            Prepare(copy, ready, clock);
+        }
+        catch (Exception e) when (e is RefusedException or SqliteException)
+        {
+            Backup.Clean(ready);
+            throw e as RefusedException ?? new RefusedException("копия повреждена, или на диске нет места", e);
+        }
+
+        string? target = null;
+        foreach (var suffix in Suffixes)
+        {
+            var file = folder.Database + suffix;
+            if (!File.Exists(file))
+                continue;
+            target ??= ReplacedFolder(folder, suffix, clock);
+            Rename(file, Path.Combine(target, Path.GetFileName(file)), point);
+        }
+
+        Rename(ready, folder.Database, point);
+    }
+
+    /// <summary>There is no base, but traces of one: an empty base in its place would hide the loss.</summary>
+    internal static bool IsUnfinished(DataFolder folder) =>
+        File.Exists(folder.Database + ".restore") || File.Exists(folder.Database + "-wal")
+        || Backup.Copies(folder).Count > 0 || Replaced(folder).Count > 0;
+
+    /// <summary>The copy itself is only read: everything is done to the new file.</summary>
+    private static void Prepare(string copy, string ready, TimeProvider clock)
+    {
+        Backup.Clean(ready);
+        Read(() =>
+        {
+            File.Copy(copy, ready);
+            File.SetAttributes(ready, FileAttributes.Normal);
+            return true;
+        });
+        using (var connection = Database.Connect(ready))
+        {
+            if (connection.Scalar<string>("PRAGMA integrity_check") != "ok")
+                throw new RefusedException("копия повреждена");
+            if (Database.Version(connection) > Database.Migrations.Count)
+                throw new RefusedException("копия новее программы; обновите программу");
+            connection.Execute("PRAGMA journal_mode=DELETE");
+            Database.Migrate(connection, Database.Migrations);
+
+            using var transaction = connection.BeginTransaction();
+            connection.Execute($"PRAGMA application_id={Database.BaseMark}");
+            // The copy does not know what was done after it: files under the ready names are strangers now (FILE-2).
+            connection.Execute("UPDATE steps SET begun = 0");
+            connection.Execute(
+                """
+                UPDATE steps SET state = $state, reason = 'возврат к копии базы'
+                WHERE state NOT IN ('Done', 'Cancelled') AND recording_id IN (SELECT id FROM unfinished_recordings)
+                """, ("$state", nameof(StepState.WaitsAfterRestore)));
+            Journal.Write(transaction, clock, new JournalEntry(Actor.User, JournalEvent.Restored, "возврат к копии базы")
+            {
+                Details = JsonSerializer.Serialize(new { copy = Path.GetFileName(copy) }, Journal.Json),
+            });
+            transaction.Commit();
+        }
+
+        ReadyFile.Flush(ready);
+    }
+
+    /// <summary>Where the replaced files go. Leftovers of a broken attempt join their base in the last folder.</summary>
+    private static string ReplacedFolder(DataFolder folder, string first, TimeProvider clock)
+    {
+        if (Replaced(folder).LastOrDefault() is { } last
+            && (Directory.GetFileSystemEntries(last).Length == 0
+                || (first != "" && Suffixes.All(s => !File.Exists(folder.Database + s)
+                    || !File.Exists(Path.Combine(last, Path.GetFileName(folder.Database) + s))))))
+            return last;
+        var path = DataFolder.Free(Path.Combine(folder.Backups, $"replaced-{Database.FileStamp(clock)}"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static List<string> Replaced(DataFolder folder) => !Directory.Exists(folder.Backups)
+        ? []
+        : [.. Directory.EnumerateDirectories(folder.Backups, "replaced-*").Order(StringComparer.OrdinalIgnoreCase)];
+
+    private static void RefuseIfBusy(DataFolder folder)
+    {
+        foreach (var file in Suffixes.Select(s => folder.Database + s).Where(File.Exists))
+            try
+            {
+                using var _ = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new RefusedException("база занята другой программой; закройте её и повторите restore", e);
+            }
+    }
+
+    private static void Rename(string from, string to, Action<string> point)
+    {
+        point($"before {Path.GetFileName(from)}");
+        File.Move(from, to);
+        point($"after {Path.GetFileName(from)}");
+    }
+
+    private static T Read<T>(Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RefusedException("копию не прочитать или рядом с базой нет места", e);
+        }
+    }
+}
