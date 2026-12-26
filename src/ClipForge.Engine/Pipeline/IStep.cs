@@ -20,7 +20,11 @@ public interface IStep
     /// <summary>FILE-2: a whole file the base does not know is used as it is (the video and the chat).</summary>
     bool TakesWholeFiles => false;
 
-    /// <summary>What the step makes, without answers.jsonl; also asked by `status`, so it only builds paths.</summary>
+    /// <summary>
+    /// What the step makes, without answers.jsonl. Asked before <see cref="RunAsync"/>, and also by `status`, `retry` and the
+    /// cleaning, so it only builds paths; what the work found out is not known here yet, only a check may use it. One object
+    /// of the step serves all recordings: what it remembers has to be kept by the recording.
+    /// </summary>
     IReadOnlyList<StepFile> Files(StepJob job);
 
     /// <summary>
@@ -38,9 +42,24 @@ public interface IStep
 /// <param name="Path">The ready name of a file or a folder.</param>
 /// <param name="Check">
 /// Null or what is wrong, without the contents (FILE-3); then the loop flushes and renames the .part. No check given: the
-/// step itself puts the ready file in its place.
+/// step itself puts the ready file in its place. With <see cref="IStep.TakesWholeFiles"/> it is needed, and is also asked
+/// before <see cref="IStep.RunAsync"/>, about a file the base does not know. An exception is a failed attempt, but for
+/// <see cref="RecordingGoneException"/>.
 /// </param>
-public sealed record StepFile(string Path, Func<string, string?>? Check = null);
+public sealed record StepFile(string Path, Func<string, CancellationToken, Task<string?>>? Check = null)
+{
+    public StepFile(string path, Func<string, string?> check) : this(path, (file, _) => Task.FromResult(check(file)))
+    {
+    }
+}
+
+/// <summary>
+/// From a check, only when everything that can be seen in the file itself is in order: there is nothing to compare it
+/// with, Twitch no longer gives the recording. What was just downloaded, and any chat, is taken as it is. A video the base
+/// does not know stays where it is, and the end is as with <see cref="StepResult.Unavailable"/>: no attempt is spent.
+/// </summary>
+/// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
+public sealed class RecordingGoneException(string reason) : Exception(reason);
 
 public abstract record StepResult
 {

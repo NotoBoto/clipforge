@@ -1,0 +1,439 @@
+using System.Globalization;
+using ClipForge.Engine.Channels;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
+using ClipForge.Engine.Processes;
+using Microsoft.Data.Sqlite;
+
+namespace ClipForge.Engine.Pipeline;
+
+/// <summary>`run`: one step at a time, while anything can go on without the user (STEP-1…STEP-11).</summary>
+public sealed class Loop(Database database, Surroundings around, TechLog log, Action<string> say)
+{
+    private const long GiB = 1L << 30;
+    private const long Reserve = 5 * GiB, Least = 2 * GiB;
+    private const int Attempts = 3, Stops = 3;
+
+    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1), AfterSpaceStop = TimeSpan.FromMinutes(10), CardCheck = TimeSpan.FromSeconds(15);
+
+    private readonly CardGuard guard = new(around.Card);
+
+    // Only for this start of `run`: when a waiting step is looked at again, and how much room it asked for.
+    private readonly Dictionary<long, DateTimeOffset> looks = [];
+    private readonly Dictionary<long, long> needs = [];
+
+    private DataFolder Folder => database.Folder;
+    private DateTimeOffset Now => around.Clock.GetUtcNow();
+
+    public async Task RunAsync(CancellationToken cancel)
+    {
+        TechLog.DeleteOld(Folder.Logs, around.Clock);
+        Backup.MakeDaily(database);
+        Recover();
+        while (true)
+        {
+            cancel.ThrowIfCancellationRequested();
+            RequeueMissing();
+            RestartPauses();
+            var now = Now; // one for all: between two looks at the clock a pause may end
+            var waiting = Queue.Read(database).SelectMany(r => r.Next())
+                .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace)
+                .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
+            if (waiting.Count == 0)
+                return;
+            if (waiting.FirstOrDefault(s => s.At <= now).Step is { } step)
+                await TakeAsync(step, cancel);
+            else if (waiting.Min(s => s.At) - now is var left)
+                await around.Wait(left < Minute ? left : Minute, cancel); // in short pieces: the PC may sleep, the clock may be moved
+        }
+    }
+
+    /// <summary>What the former start left (STEP-5, STEP-10), and what the user could have answered since then (STEP-11).</summary>
+    private void Recover()
+    {
+        CleanTemp();
+        foreach (var step in Queue.Read(database).SelectMany(r => r.Steps).Where(s => s.State != StepState.Done))
+        {
+            CleanParts(step);
+            if (step.State == StepState.Running)
+            {
+                if (step.Attempts >= Attempts)
+                    GiveUp(step, "прерван, попытки кончились", step.Attempts);
+                else
+                    Set(step, StepState.Queued, "прерван, начнётся заново", step.Attempts, ended: true);
+            }
+            else if (step.State.WaitsForUser() && step.State != StepState.WaitsAfterRestore)
+                Set(step, StepState.Queued, null, step.Attempts);
+        }
+    }
+
+    /// <summary>A lost file is made again (docs/ARCHITECTURE.md, section 6). The attempts stay counted, or this could go on for ever.</summary>
+    private void RequeueMissing()
+    {
+        // Again and again: a step that is back in the queue may itself need a file that is lost.
+        while (Queue.Read(database).Where(r => r.Steps.All(s => s.State != StepState.WaitsAfterRestore))
+            .SelectMany(r => Queue.Missing(database, around.Steps, r)).ToList() is { Count: > 0 } lost)
+            foreach (var (step, _) in lost)
+                if (step.Attempts >= Attempts)
+                    GiveUp(step, "готовый файл пропал, попытки кончились", step.Attempts);
+                else
+                    Set(step, StepState.Queued, "готовый файл пропал", step.Attempts);
+    }
+
+    /// <summary>An end in the future: the clock was moved back, nothing says how much of the pause is over, so it begins anew.</summary>
+    private void RestartPauses() => database.Write(_ =>
+    {
+        database.Connection.Execute("UPDATE steps SET finished_at = $now WHERE finished_at > $now AND state IN ('Queued', 'WaitsForSpace', 'WaitsForGpu')",
+            ("$now", database.Now()));
+    });
+
+    private DateTimeOffset NotBefore(StepRow step, DateTimeOffset now)
+    {
+        var pause = step switch
+        {
+            { State: StepState.WaitsForSpace } => AfterSpaceStop,
+            // SRC-5; a step without the network has nothing to wait for.
+            { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 1 } => Minute,
+            { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 2 } => TimeSpan.FromMinutes(10),
+            _ => TimeSpan.Zero,
+        };
+        var at = step.FinishedAt is { } end ? end + pause : DateTimeOffset.MinValue;
+        return looks.TryGetValue(step.Id, out var look) && look > at && look <= now + Minute ? look : at;
+    }
+
+    /// <summary>Checks that the step may start and starts it.</summary>
+    private async Task TakeAsync(StepRow row, CancellationToken cancel)
+    {
+        var step = around.Steps.Single(s => s.Name == row.Name);
+        var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : Reserve);
+        if (around.FreeBytes(Folder.Root) < needed)
+            CleanUp(row); // what another program held after the last attempt
+        if (around.FreeBytes(Folder.Root) is var free && free < needed)
+        {
+            Wait(row, StepState.WaitsForSpace, NoSpace(free, needed), Minute);
+            return;
+        }
+
+        if (row.Name == StepName.Selection)
+        {
+            var camera = Channel.Current(database, row.Recording).Camera;
+            if (camera is not { Kind: CameraKind.Places })
+            {
+                Set(row, camera is null ? StepState.WaitsForCamera : StepState.WaitsForClipLook, null, row.Attempts);
+                return;
+            }
+        }
+
+        CardReading? card = null;
+        if (step.CardStartMiB is { } limit)
+        {
+            (var may, card, _) = await guard.CheckStartAsync(limit, cancel);
+            if (!may)
+            {
+                Wait(row, StepState.WaitsForGpu, card is null ? "видеокарта не отвечает"
+                    : $"занято {card.UsedMiB} МиБ, нужно не больше {limit}; {card.TemperatureC} °C, нужно не больше {CardGuard.StartC}", CardCheck);
+                return;
+            }
+        }
+
+        looks.Remove(row.Id);
+        needs.Remove(row.Id);
+        using var stepLog = TechLog.ForStep(Folder.Logs, row.Name.ToString(), around.Clock);
+        stepLog.Write($"recording {row.Recording}, clip {row.Clip}, attempt {row.Attempts + 1}" + (card is null ? "" : $", video card: {card}"));
+        await StartAsync(step, row, new StepJob(database, row, stepLog, step.CardStartMiB is null ? null : guard)
+        {
+            FreeBytes = () => around.FreeBytes(Folder.Root),
+        }, cancel);
+    }
+
+    private async Task StartAsync(IStep step, StepRow row, StepJob job, CancellationToken cancel)
+    {
+        StepResult result;
+        try
+        {
+            // CH-5: from here on the recording keeps this part of the profile.
+            if (row.Name == StepName.Speech)
+                Channel.FixForSpeech(database, row.Recording);
+            if (row.Name == StepName.Selection)
+                Channel.FixForSelection(database, row.Recording);
+            CleanTemp();
+            var files = step.Files(job);
+            var wrongs = new Dictionary<string, string?>();
+            if (step.TakesWholeFiles && !row.Begun)
+                foreach (var file in files.Where(f => File.Exists(f.Path)))
+                    wrongs[file.Path] = await CheckAsync(file, file.Path, takeIfGone: row.Name == StepName.Chat, cancel);
+            if (!Steps.Begin(database, row.Id, [.. files.Select(f => f.Path)], step.TakesWholeFiles ? path => wrongs[path] : null))
+            {
+                Complete(row, transaction => step.SaveTaken(transaction, job));
+                return;
+            }
+
+            Say(row, "начат");
+            (result, var full) = await WatchAsync(step, job, cancel);
+            if (result is StepResult.Done done)
+            {
+                if (row.Name == StepName.Selection && !IsDone(row))
+                    result = new StepResult.Error("отбор закончился, но ничего не сохранил"); // not "0 clips" (SEL-14)
+                else if (await CommitAsync(files, cancel) is { } wrong)
+                    result = new StepResult.Failed(wrong);
+                else
+                {
+                    Complete(row, done.Save);
+                    return;
+                }
+            }
+            else if (full)
+                result = new StepResult.DiskFull();
+        }
+        catch (NoSpaceException e)
+        {
+            needs[row.Id] = e.Needed;
+            looks[row.Id] = Now + Minute;
+            var left = NoSpace(around.FreeBytes(Folder.Root), e.Needed);
+            CleanUp(row);
+            Set(row, StepState.WaitsForSpace, left, row.Attempts);
+            return;
+        }
+        catch (RecordingGoneException e)
+        {
+            result = new StepResult.Unavailable(e.Message);
+        }
+        catch (Exception e)
+        {
+            job.Log?.Write("the step", e);
+            result = IsDiskFull(e) ? new StepResult.DiskFull()
+                : new StepResult.Failed(e is RefusedException ? e.Message : $"ошибка программы: {e.GetType().Name}");
+        }
+
+        // Before anything is written: the leftovers may be all that fills the disk.
+        var free = around.FreeBytes(Folder.Root);
+        CleanUp(row);
+
+        // The selection has already saved its clips and then was stopped or failed: a repeat would make them again (DB-4).
+        if (IsDone(row))
+        {
+            Say(row, "сделан");
+            return;
+        }
+
+        if (cancel.IsCancellationRequested)
+        {
+            Set(row, StepState.Queued, "остановлен, начнётся заново", row.Attempts, ended: true); // CMD-5: not an attempt
+            cancel.ThrowIfCancellationRequested();
+        }
+
+        if (result is StepResult.Failed && free < Least)
+            result = new StepResult.DiskFull();
+        Settle(row, result, free);
+    }
+
+    /// <summary>The step with an eye on the disk. The flag: it was closed because the room was ending.</summary>
+    private async Task<(StepResult Result, bool Full)> WatchAsync(IStep step, StepJob job, CancellationToken cancel)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        var full = false;
+        var work = Task.Run(() => step.RunAsync(job, stop.Token), CancellationToken.None);
+        try
+        {
+            while (await Task.WhenAny(work, Task.Delay(around.SpaceCheck, stop.Token)) != work && !stop.IsCancellationRequested)
+            {
+                full = around.FreeBytes(Folder.Root) < Least;
+                if (full)
+                    await stop.CancelAsync();
+            }
+
+            return (await work, full);
+        }
+        catch (Exception) when (full)
+        {
+            return (new StepResult.DiskFull(), full);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await ((Task)work).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>FILE-2: check, flush, rename. Null or what is wrong.</summary>
+    private async Task<string?> CommitAsync(IReadOnlyList<StepFile> files, CancellationToken cancel)
+    {
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file.Path);
+            var made = file.Check is null ? file.Path : ReadyFile.Part(file.Path);
+            if (!Path.Exists(made))
+                return $"{name}: файла нет";
+            if (file.Check is null)
+                continue;
+            if (await CheckAsync(file, made, takeIfGone: true, cancel) is { } wrong)
+                return $"{name}: {wrong}";
+            ReadyFile.Commit(file.Path, _ => null);
+        }
+
+        return null;
+    }
+
+    /// <param name="takeIfGone">The file itself is in order and cannot be got again: better taken than lost.</param>
+    private async Task<string?> CheckAsync(StepFile file, string path, bool takeIfGone, CancellationToken cancel)
+    {
+        try
+        {
+            return await file.Check!(path, cancel);
+        }
+        catch (RecordingGoneException e) when (takeIfGone)
+        {
+            log.Write($"{Path.GetFileName(path)}: taken without comparing: {e.Message}");
+            return null;
+        }
+    }
+
+    private bool IsDone(StepRow row) =>
+        database.Connection.Scalar<string>("SELECT state FROM steps WHERE id = $id", ("$id", row.Id)) == nameof(StepState.Done);
+
+    private void Complete(StepRow row, Action<SqliteTransaction>? save)
+    {
+        database.Write(transaction =>
+        {
+            save?.Invoke(transaction);
+            if (!IsDone(row)) // the selection marks itself
+                Steps.Complete(transaction, around.Clock, row.Id);
+            if (row.Name == StepName.Speech && new FileInfo(Folder.Transcript(row.Recording)) is { Exists: true }
+                && File.ReadLines(Folder.Transcript(row.Recording)).All(string.IsNullOrWhiteSpace))
+                SelectionResult.FinishWithoutClips(transaction, around.Clock, row.Recording, "в записи нет речи"); // ASR-4
+        });
+        Say(row, "сделан");
+    }
+
+    /// <param name="free">The room as the step left it, before the cleaning.</param>
+    private void Settle(StepRow row, StepResult result, long free)
+    {
+        switch (result)
+        {
+            case StepResult.Failed failed:
+                if (row.Attempts + 1 >= Attempts)
+                    GiveUp(row, failed.Reason, row.Attempts + 1, failed.NewRound);
+                else
+                    Set(row, StepState.Queued, failed.Reason, row.Attempts + 1, ended: true, failed.NewRound);
+                break;
+            case StepResult.Error error:
+                GiveUp(row, error.Reason, row.Attempts + 1);
+                break;
+            case StepResult.Unavailable { Reason: var reason }:
+                if (row.Name == StepName.Chat)
+                    GiveUp(row, reason, row.Attempts);
+                else
+                    Set(row, StepState.Unavailable, reason, row.Attempts, ended: true);
+                break;
+            case StepResult.NoSwearWords no:
+                Set(row, StepState.WaitsForSwearWords, no.Reason, row.Attempts);
+                break;
+            case StepResult.CardStopped { Reason: var reason }:
+                Stopped("gpu_stops", StepState.WaitsForGpu, $"остановлен: {reason}");
+                break;
+            case StepResult.DiskFull:
+                Stopped("space_stops", StepState.WaitsForSpace, $"место кончилось посреди шага: {NoSpace(free, Reserve)}");
+                break;
+        }
+
+        // GPU-4, STEP-8: not an attempt, but not for ever either; the count is in the base.
+        void Stopped(string count, StepState wait, string reason)
+        {
+            var stops = database.Write(_ => database.Connection.Scalar<long>(
+                $"UPDATE steps SET {count} = {count} + 1 WHERE id = $id RETURNING {count}", ("$id", row.Id)));
+            Set(row, stops >= Stops ? StepState.Failed : wait, stops >= Stops ? $"{reason}; {Stops} раза подряд" : reason, row.Attempts, ended: true);
+        }
+    }
+
+    /// <summary>No more attempts: an error, but a recording goes on without its chat (SRC-6).</summary>
+    private void GiveUp(StepRow row, string reason, long attempts, bool newRound = false)
+    {
+        if (row.Name != StepName.Chat)
+        {
+            Set(row, StepState.Failed, reason, attempts, ended: true, newRound);
+            return;
+        }
+
+        database.Write(transaction =>
+        {
+            database.Connection.Execute("UPDATE recordings SET chat = 'none' WHERE id = $id", ("$id", row.Recording));
+            Steps.Complete(transaction, around.Clock, row.Id);
+        });
+        Say(row, $"БЕЗ ЧАТА, чат не получен: {reason}");
+    }
+
+    /// <summary>The numbers in the base are always the last ones, for `status`; said once for every wait and start of `run`.</summary>
+    private void Wait(StepRow row, StepState state, string reason, TimeSpan next)
+    {
+        var isNew = row.State != state || !looks.ContainsKey(row.Id);
+        looks[row.Id] = Now + next;
+        if (isNew || row.Reason != reason)
+            Set(row, state, reason, row.Attempts, silent: !isNew);
+    }
+
+    /// <param name="ended">The step was going: pauses are counted from this moment.</param>
+    private void Set(StepRow row, StepState state, string? reason, long attempts, bool ended = false, bool newRound = false,
+        bool silent = false)
+    {
+        database.Write(_ =>
+        {
+            database.Connection.Execute(
+                """
+                UPDATE steps SET state = $state, reason = $reason, attempts = $attempts, finished_at = $at, round = iif($new, 0, round)
+                WHERE id = $id
+                """,
+                ("$state", state.ToString()), ("$reason", reason), ("$attempts", attempts), ("$at", ended ? database.Now() : null),
+                ("$new", newRound), ("$id", row.Id));
+        });
+        if (!silent)
+            Say(row, reason is null ? Words.Of(state) : $"{Words.Of(state)}: {reason}");
+    }
+
+    private void Say(StepRow row, string what)
+    {
+        say($"{Words.Of(row)}: {what}");
+        log.Write($"{Words.Of(row)}: {what}");
+    }
+
+    /// <summary>Only unfinished files: one step works at a time, so everything in tmp\ is its own too.</summary>
+    private void CleanUp(StepRow row)
+    {
+        CleanParts(row);
+        CleanTemp();
+    }
+
+    private void CleanTemp()
+    {
+        if (!Directory.Exists(Folder.Temp))
+            return;
+        foreach (var path in Directory.EnumerateFileSystemEntries(Folder.Temp))
+            Clean(path);
+    }
+
+    private void CleanParts(StepRow row)
+    {
+        foreach (var file in Queue.Files(database, around.Steps, row))
+            Clean(ReadyFile.Part(file));
+    }
+
+    /// <summary>Unfinished files that another program holds are left for the next time.</summary>
+    private void Clean(string path)
+    {
+        try
+        {
+            if (Path.Exists(path))
+                ReadyFile.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Write("cleaning", e);
+        }
+    }
+
+    private static string NoSpace(long free, long needed) =>
+        string.Create(CultureInfo.InvariantCulture, $"свободно {(double)free / GiB:0.#} ГиБ, нужно {(double)needed / GiB:0.#} ГиБ");
+
+    // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL, SQLITE_FULL
+    private static bool IsDiskFull(Exception e) => e is IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) }
+        or SqliteException { SqliteErrorCode: 13 };
+}

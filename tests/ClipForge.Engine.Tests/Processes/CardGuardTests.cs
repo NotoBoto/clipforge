@@ -37,7 +37,7 @@ public sealed class CardGuardTests : IDisposable
     {
         var end = await RunAsync("hang", Free, new CardReading(11899, 82), new CardReading(mib, c));
         Assert.AreEqual(ProgramEnd.CardStopped, end.End);
-        Assert.Contains($"{mib} MiB, {c} C", end.Reason);
+        Assert.AreEqual($"занято {mib} МиБ, нужно меньше 11900; {c} °C, нужно меньше 83", end.Reason);
     }
 
     [TestMethod]

@@ -25,10 +25,22 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
 
     private IReadOnlyList<StepFile> Made(StepJob job) => name switch
     {
-        StepName.Video => [new(job.Folder.Video(job.Recording), path => File.ReadAllText(path) == "видео" ? null : "не то")],
-        StepName.Chat => [new(job.Folder.Chat(job.Recording), _ => null)],
+        StepName.Video => [new(job.Folder.Video(job.Recording), async (path, cancel) =>
+        {
+            await (bench.OnCheck?.Invoke(cancel) ?? Task.CompletedTask);
+            return File.ReadAllText(path) == "видео" ? null : "не то";
+        })],
+        StepName.Chat => [new(job.Folder.Chat(job.Recording), async (_, cancel) =>
+        {
+            await (bench.OnCheck?.Invoke(cancel) ?? Task.CompletedTask);
+            return null;
+        })],
         StepName.Speech => [new(job.Folder.Transcript(job.Recording), ReadyFile.CheckJsonLines)],
-        StepName.AlertWindows => [new(job.Folder.Alerts(job.Recording), ReadyFile.CheckJson), new(job.Folder.AlertFrames(job.Recording), _ => null)],
+        StepName.AlertWindows => [new(job.Folder.Alerts(job.Recording), ReadyFile.CheckJson), new(job.Folder.AlertFrames(job.Recording), async (_, cancel) =>
+        {
+            await (bench.OnCheck?.Invoke(cancel) ?? Task.CompletedTask);
+            return null;
+        })],
         StepName.Layout => [new(job.Folder.Sheet(job.Recording, job.Clip), ReadyFile.CheckJson)],
         StepName.Render => [new(job.Folder.Clip(job.Clip), _ => null), new(job.Folder.Subtitles(job.Recording, job.Clip))],
         _ => [],
@@ -95,6 +107,8 @@ internal sealed class Bench : IDisposable, ICardMeter
                 cancel.ThrowIfCancellationRequested();
                 if (++waits > 500)
                     throw new InvalidOperationException("the loop waits for ever");
+                Assert.IsGreaterThan(TimeSpan.Zero, time);
+                OnWait?.Invoke();
                 Folder.Clock.Time += time;
                 return Task.CompletedTask;
             },
@@ -109,6 +123,10 @@ internal sealed class Bench : IDisposable, ICardMeter
     public List<(string Recording, StepName Step)> Started { get; } = [];
     public Dictionary<StepName, Behavior> Behaviors { get; } = [];
     public Action? OnFiles { get; set; }
+
+    /// <summary>In the checks of the video, of the chat and of the frames of donations, the second file of its step.</summary>
+    public Func<CancellationToken, Task>? OnCheck { get; set; }
+    public Action? OnWait { get; set; }
     public Func<long> Free { get; set; } = () => 1000 * GiB;
     public Func<CardReading?> Card { get; set; } = () => new(900, 45);
     public TimeSpan Waited => Folder.Clock.Time - new TestClock().Time;
