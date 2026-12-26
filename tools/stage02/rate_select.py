@@ -1,6 +1,6 @@
 """SEL-12, step 2: the swipe page for the clips of the new ten that have no mark, and the count with the answers.
 
-  python tools/stage02/rate_select.py           cuts the clips (first time) and serves http://127.0.0.1:8731
+  python tools/stage02/rate_select.py           cuts the clips (first time) and serves http://127.0.0.1:8732
   python tools/stage02/rate_select.py count     the count of select_dozens.py with these answers
   python tools/stage02/rate_select.py selftest
   --dir FOLDER   another folder of the page (a copy for trying); --run FOLDER: the data folder of select_run.cs
@@ -19,7 +19,7 @@ import sheet  # noqa: E402
 from common import swipe  # noqa: E402
 
 DEV = Path(r"C:\dev\clipforge-data\data\app-dev")
-PORT = 8731
+PORT = 8732  # 8731 is camera_page.py, 8733 the page of donations
 FORM = {**sheet.FORM, "group": ""}
 
 
@@ -29,9 +29,8 @@ def build(run: Path) -> None:
     for n, _, lists, marks in sd.dozens(run):
         for c in sd.unrated(lists, marks):
             row = base.execute("SELECT caption FROM clips WHERE recording_id = ? AND start_s = ? AND end_s = ?", (str(n), c["s"], c["e"])).fetchone()
-            if row is None:
-                raise SystemExit("a clip without a mark is not one of the new ten: this page shows only those")
-            items.append({"rec": f"К1-З{n}", "s": c["s"], "e": c["e"], "sources": [{"model": None, "caption": row[0] or ""}]})
+            # a clip of the former ten only has no caption here
+            items.append({"rec": f"К1-З{n}", "s": c["s"], "e": c["e"], "sources": [{"model": None, "caption": (row and row[0]) or ""}]})
     random.Random("SEL-12").shuffle(items)
     sheet.low_priority()  # ffmpeg inherits it
     for i in items:
@@ -68,6 +67,7 @@ def selftest() -> None:
         sheet.save("a", {"ok": False, "bad": ["boring"]})
         assert own() == [{"rec": "К1-З1", "s": 1.0, "e": 30.0, "good": False}]
         assert cards() == [{"id": "a", "group": "Клипы", "video": True, "note": "29 с", "lines": [["", "x"]]}], cards()
+        assert sd.marked({"s": 1.0, "e": 30.0}, [{"s": 1.0, "e": 30.0, "good": True}], own()) == "good"  # the reference set wins
         assert media("a") == Path(tmp) / "К1-З1" / "clips" / "a.mp4"
     lists = {"new": [{"s": 0, "e": 30}, {"s": 100, "e": 130}], "old": [{"s": 1, "e": 30}]}
     assert sd.unrated(lists, {"new": ["none", "good"], "old": ["none"]}) == [{"s": 0, "e": 30}]
