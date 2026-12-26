@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/ClipForge.App/ClipForge.App.csproj" />
+    <Project Path="src/ClipForge.Cli/ClipForge.Cli.csproj" />
     <Project Path="src/ClipForge.Engine/ClipForge.Engine.csproj" />
   </Folder>
   <Folder Name="/tests/">
