@@ -43,12 +43,15 @@ internal static class Status
 
     private static List<string> Clips(Database database, RecordingRow recording) => database.Connection.Query(
         "SELECT id, start_s, end_s, score, safety FROM clips WHERE recording_id = $id ORDER BY rowid",
-        r => string.Create(CultureInfo.InvariantCulture,
-            $"  клип {r.GetString(0)}: {Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}, балл {r.GetDouble(3):0.#}, ")
-            + (recording.Steps.Any(s => s.Name == StepName.Render && s.State == StepState.Done && s.Clip == r.GetGuid(0)) ? "готов" : "не готов")
+        r =>
+        {
+            var bounds = $"{Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}";
+            var score = r.GetDouble(3).ToString("0.#", CultureInfo.InvariantCulture);
+            var ready = recording.Steps.Any(s => s.Name == StepName.Render && s.State == StepState.Done && s.Clip == r.GetGuid(0));
             // SAFE-1: stage 2 has no check, so there is no other value to show.
-            + (r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : ""),
-        ("$id", recording.Id));
+            var safety = r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : "";
+            return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {(ready ? "готов" : "не готов")}{safety}";
+        }, ("$id", recording.Id));
 
     private static string Time(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString("c", CultureInfo.InvariantCulture);
 
