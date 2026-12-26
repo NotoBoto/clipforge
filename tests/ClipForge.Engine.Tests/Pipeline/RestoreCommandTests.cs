@@ -9,6 +9,7 @@ namespace ClipForge.Engine.Tests.Pipeline;
 
 /// <summary>`restore`, the way the user calls it; every rename and every bad copy one by one are in RestoreTests.</summary>
 [TestClass]
+[DoNotParallelize] // many processes and a busy loop: next to them the tests of silent programs run out of time in CI
 public sealed class RestoreCommandTests : IDisposable
 {
     private static readonly string[] Points =
