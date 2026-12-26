@@ -17,7 +17,7 @@ public static class Restore
     internal static void Run(DataFolder folder, string copy, TimeProvider clock, Action<string> point)
     {
         if (!File.Exists(copy))
-            throw new RefusedException("такой копии нет");
+            throw new RefusedException($"такой копии нет; нужен путь к файлу из {folder.Backups}");
         if (Read(() => Database.Mark(copy)) != Database.CopyMark)
             throw new RefusedException("это не копия базы ClipForge");
         RefuseIfBusy(folder);
@@ -115,14 +115,24 @@ public static class Restore
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                throw new RefusedException("база занята другой программой; закройте её и повторите restore", e);
+                throw Busy(e);
             }
     }
+
+    private static RefusedException Busy(Exception e) => new("база занята другой программой; закройте её и повторите restore", e);
 
     private static void Rename(string from, string to, Action<string> point)
     {
         point($"before {Path.GetFileName(from)}");
-        File.Move(from, to);
+        try
+        {
+            File.Move(from, to);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) // taken after RefuseIfBusy, by `status` too
+        {
+            throw Busy(e);
+        }
+
         point($"after {Path.GetFileName(from)}");
     }
 

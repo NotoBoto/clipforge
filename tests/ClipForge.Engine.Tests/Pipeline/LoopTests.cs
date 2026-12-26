@@ -798,7 +798,7 @@ public sealed class LoopTests : IDisposable
         return video;
     }
 
-    private static bool IsFree(string file)
+    internal static bool IsFree(string file)
     {
         try
         {
