@@ -41,6 +41,7 @@ public sealed class LlamaServer : IAsyncDisposable
     private readonly HttpClient http;
     // Known only to this start: another program on the same port has another name, and nobody else may ask our server.
     private readonly string name = Guid.NewGuid().ToString("N"), key = Guid.NewGuid().ToString("N");
+    private volatile bool asked;
 
     private LlamaServer(LlamaStart start, CancellationToken cancel)
     {
@@ -63,6 +64,8 @@ public sealed class LlamaServer : IAsyncDisposable
         {
             Environment = new Dictionary<string, string> { ["LLAMA_API_KEY"] = key },
             Card = start.Card,
+            // LOG-2: "got exception: …" and other errors may quote the question, and speech looks like any other words.
+            ForLog = line => asked ? $"a line of the server, {line.Length} characters, not written: it may quote a question" : line,
         }, start.Log, cancel);
     }
 
@@ -87,6 +90,7 @@ public sealed class LlamaServer : IAsyncDisposable
     /// <exception cref="ModelStoppedException" />
     public Task<string> AskAsync(Question question, double temperature, long seed, CancellationToken cancel)
     {
+        asked = true;
         var body = new JsonObject
         {
             ["messages"] = new JsonArray(

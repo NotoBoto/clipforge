@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using ClipForge.Engine.Llm;
+using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Selection;
 
@@ -66,10 +67,17 @@ public sealed class LlamaServerTests : IDisposable
     public async Task Run3_AnswerThatDoesNotComeIsAFailure(double seconds, int code, string reason)
     {
         fake.Answer("score", "", seconds: seconds, code: code);
-        await using var server = await LlamaServer.StartAsync(Start with { AnswerLimit = TimeSpan.FromSeconds(2) }, Cancel);
+        var logs = Directory.CreateTempSubdirectory("clipforge-test-").FullName;
+        ModelStoppedException stopped;
+        using (var log = TechLog.ForStep(logs, "Selection"))
+        await using (var server = await LlamaServer.StartAsync(Start with { AnswerLimit = TimeSpan.FromSeconds(2), Log = log }, Cancel))
+            stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => server.AskAsync(Question, 0, 1, Cancel));
 
-        var stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => server.AskAsync(Question, 0, 1, Cancel));
-
+        var written = string.Concat(Directory.GetFiles(logs).Select(File.ReadAllText));
+        Directory.Delete(logs, recursive: true);
+        Assert.Contains("warning: a line of the server", written); // before the first question: why a model does not load
+        Assert.Contains("not written: it may quote a question", written);
+        Assert.DoesNotContain("ёж", written); // LOG-2: the server has quoted the question in its output too
         var said = ((StepResult.Failed)stopped.Result).Reason;
         Assert.Contains(reason, said);
         Assert.DoesNotContain("ёж", said + stopped); // LOG-2: the server has quoted the question
