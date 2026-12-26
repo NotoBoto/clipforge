@@ -37,9 +37,10 @@ public sealed partial class SwearWords
             var parts = line.Split('\t', 2);
             try
             {
-                if (parts.Length < 2)
+                // "{,3}" is "up to 3" in Python and plain text in .NET: the word would silently stop being found.
+                if (parts.Length < 2 || OpenRepeat().IsMatch(parts[1]))
                 {
-                    throw new ArgumentException("no tab");
+                    throw new ArgumentException("no tab, or a repeat without the lower limit");
                 }
 
                 if (Categories.Contains(parts[0]))
@@ -64,6 +65,9 @@ public sealed partial class SwearWords
             .Any(token => _rules.Any(rule => rule.IsMatch(token.Value)));
         return swears ? new("", caption) : new(caption, null);
     }
+
+    [GeneratedRegex(@"\{,[0-9]*\}", RegexOptions.CultureInvariant)]
+    private static partial Regex OpenRepeat();
 
     [GeneratedRegex("[a-zа-я0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex Token();

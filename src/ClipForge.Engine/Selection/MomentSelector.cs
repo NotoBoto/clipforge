@@ -64,10 +64,11 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         new(Prompts.First + Notes, Shown(window.Start, window.End, withEnd: false), Prompts.FirstSchema, 200);
 
     /// <summary>The best windows for pass 2; a neighbour of a chosen one is skipped: pass 2 sees it anyway.</summary>
-    public static List<Window> Shortlist(IEnumerable<(Window Window, int Score)> scored)
+    /// <param name="scored">The score is null when the reply was not parsed: the window counts as 0.</param>
+    public static List<Window> Shortlist(IEnumerable<(Window Window, int? Score)> scored)
     {
         var chosen = new List<Window>();
-        foreach (var (window, _) in scored.OrderByDescending(x => x.Score)
+        foreach (var (window, _) in scored.OrderByDescending(x => x.Score ?? 0)
             .ThenBy(x => PythonNumbers.Crc32($"{x.Window.Index}")))
         {
             if (chosen.Count < ShortlistSize && chosen.All(c => Math.Abs(c.Index - window.Index) > 1))
@@ -168,12 +169,16 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         return new(Prompts.Topic + DonationNote, WithCard(user), Prompts.TopicSchema, 200);
     }
 
+    /// <summary>
+    /// The question about the caption. The note about donations is always there, unlike in the other questions: with
+    /// this text the captions were measured (CAP-1, "own").
+    /// </summary>
     /// <param name="captionCard">The channel card for captions: not the one for the selection.</param>
     public Question Caption(Clip clip, string captionCard)
     {
         var text = string.Join('\n', Between(clip.Start - Rounded, clip.End - Rounded).Select(l => l.Said));
         return new(
-            Prompts.Caption + DonationNote,
+            $"{Prompts.Caption}\n{Prompts.DonationNote}",
             (captionCard.Length > 0 ? $"Карточка канала:\n{captionCard}\n\n" : "")
                 + $"Расшифровка клипа:\n{text}\n\n{Prompts.CaptionReminder}",
             Prompts.CaptionSchema,

@@ -33,6 +33,8 @@ public class SwearWordsTests
     [DataRow("pii\tежик")]
     [DataRow("mat кряк")]
     [DataRow("mat\tкряк(")]
+    [DataRow("mat\tкря{,3}к")]
+    [DataRow("mat\tкря{,}к")]
     public void CAP_2_ListWithoutWordsOrBrokenIsAnError(string list)
     {
         var error = Assert.ThrowsExactly<InvalidDataException>(() => SwearWords.Parse(list));

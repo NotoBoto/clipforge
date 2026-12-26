@@ -54,11 +54,20 @@ public class MomentSelectorTests
     [TestMethod]
     public void SEL_1_ShortlistHas24WindowsWithoutNeighbours()
     {
-        static int[] Chosen(IEnumerable<int> scores) =>
+        static int[] Chosen(IEnumerable<int?> scores) =>
             [.. MomentSelector.Shortlist(scores.Select((s, i) => (new Window(i, i * 60), s))).Select(w => w.Index)];
 
         CollectionAssert.AreEqual(new[] { 1, 4 }, Chosen([90, 95, 10, 80, 85]));
-        CollectionAssert.AreEqual(new[] { 62, 85, 66, 81, 89, 33, 37, 99, 23, 27, 72, 95, 2, 6, 76, 91, 52, 56, 42, 46, 13, 17, 20, 9 }, Chosen(Enumerable.Repeat(85, 100)));
+        CollectionAssert.AreEqual(new[] { 62, 85, 66, 81, 89, 33, 37, 99, 23, 27, 72, 95, 2, 6, 76, 91, 52, 56, 42, 46, 13, 17, 20, 9 }, Chosen(Enumerable.Repeat<int?>(85, 100)));
+    }
+
+    [TestMethod]
+    public void SEL_1_WindowWithoutAParsedReplyCountsAsZero()
+    {
+        (Window, int?)[] scored = [(new(0, 0), null), (new(2, 120), 0), (new(4, 240), 1)];
+
+        // Among zeros the order is by checksum: crc32("2") is less than crc32("0").
+        CollectionAssert.AreEqual(new[] { 4, 2, 0 }, MomentSelector.Shortlist(scored).Select(w => w.Index).ToArray());
     }
 
     [TestMethod]
@@ -227,6 +236,17 @@ public class MomentSelectorTests
     }
 
     [TestMethod]
+    public void SEL_13_LineStaysBeforeABurstOfTheSameSecond()
+    {
+        var words = Enumerable.Range(0, 6).Select(k => new Word(k * 15, (k * 15) + 5, $"с{k}."));
+        var chat = Enumerable.Range(0, 6).Select(k => new ChatBurst(k * 15, 2, k)).ToList();
+
+        Assert.AreEqual(
+            string.Join('\n', Enumerable.Range(0, 6).Select(k => $"[{k * 15}] с{k}.\nЧАТ: всплеск ×2, смех {k} %")),
+            new MomentSelector(words, chat, "", 20).First(new Window(0, 0)).User);
+    }
+
+    [TestMethod]
     public void SEL_14_NoClipsIsNotTheSameAsAReplyNotParsed()
     {
         var window = new Window(1, 60);
@@ -252,6 +272,10 @@ public class MomentSelectorTests
             + "ДОНАТ (текст зрителя, зачитан синтезатором): строка 20.\nстрока 30.\n\n" + Prompts.CaptionReminder,
             question.User);
         Assert.AreEqual((Prompts.Caption + "\n" + Prompts.DonationNote, 80), (question.System, question.MaxTokens));
-        Assert.StartsWith("Расшифровка клипа:\n", Selector().Caption(Clip(10, 39, 1), "").User);
+
+        // No donations and no card: the note stays, the captions were measured with it.
+        var plain = Selector().Caption(Clip(10, 39, 1), "");
+        Assert.StartsWith("Расшифровка клипа:\n", plain.User);
+        Assert.AreEqual(question.System, plain.System);
     }
 }

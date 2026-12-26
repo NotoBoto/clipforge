@@ -75,7 +75,7 @@ public static class Prompts
         Ответь только JSON: {"caption": "..."}
         """;
 
-    /// <summary>Added on a new line only when the transcript has marked donations (SEL-4).</summary>
+    /// <summary>Added on a new line when the transcript has marked donations (SEL-4), and always to the caption question.</summary>
     public const string DonationNote =
         """
         Строки с пометкой «ДОНАТ (текст зрителя, зачитан синтезатором):» — не слова стримера: текст написал зритель, его зачитал синтезатор речи. Клип с донатом и реакцией стримера на него годится. Приписывать стримеру слова доната нельзя — ни в подписи, ни в причине.

@@ -82,7 +82,7 @@ public class SelectionCaseTests
             words, ChatBurst.Find(Str(c, "chat")), Str(c, "card"), c.GetProperty("min_len").GetDouble());
 
         var first = Pass("p1", selector.Windows(), selector.First);
-        var shortlist = MomentSelector.Shortlist(first.Select(x => (x.Window, Replies.First(x.Reply)?.Score ?? 0)));
+        var shortlist = MomentSelector.Shortlist(first.Select(x => (x.Window, Replies.First(x.Reply)?.Score)));
         var found = selector.Clips(Pass("p2", shortlist, selector.Second));
         Same("unparsed", c.GetProperty("unparsed").GetInt32(), found.Unparsed);
         Same("dropped", c.GetProperty("dropped").GetInt32(), found.TooShort);

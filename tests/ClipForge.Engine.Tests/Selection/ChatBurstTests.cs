@@ -20,6 +20,31 @@ public class ChatBurstTests
     public void SEL_2_BurstIsTenMessagesAndTwiceTheUsual(int usual, int messages, bool burst) =>
         Assert.HasCount(burst ? 1 : 0, Find(usual, messages));
 
+    /// <summary>
+    /// The usual rate is the median of 10 minutes each side, silent bins included. The expected list is from Python.
+    /// </summary>
+    [TestMethod]
+    public void SEL_2_UsualRateFollowsTheChatAndCountsSilence()
+    {
+        // Bins of 15 s: a slow chat, a pause of 10 minutes, a fast chat; a burst in each part.
+        int Messages(int bin) => bin switch
+        {
+            20 => 13,
+            75 => 11,
+            130 => 30,
+            < 60 => 3 + (bin % 3),
+            < 100 => 0,
+            _ => 10 + (bin % 5),
+        };
+        var chat = string.Join('\n', from bin in Enumerable.Range(0, 160)
+                                     from _ in Enumerable.Range(0, Messages(bin))
+                                     select $"[0:{bin / 4:00}:{bin % 4 * 15:00}] ник: привет");
+
+        Assert.AreEqual(
+            "20×3.2 75×3.7 130×2.5",
+            string.Join(" ", ChatBurst.Find(chat)!.Select(b => FormattableString.Invariant($"{b.Start / 15}×{b.Times}"))));
+    }
+
     [TestMethod]
     public void SEL_2_OnlyNumbersAreKept() =>
         Assert.AreEqual(new ChatBurst(45, 2.4, 25), Find(5, 12, "АХАХА", 3).Single());  // a nickname is not laughter
