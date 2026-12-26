@@ -13,7 +13,7 @@ from pathlib import Path
 
 # The name of a step -> its module with run(job: dict, progress) -> None. A step imports heavy
 # libraries inside run, so that the rest works and is tested without them.
-STEPS: dict[str, str] = {}
+STEPS: dict[str, str] = {"speech": "clipforge_worker.speech"}
 
 
 def progress(done: int, total: int | None = None) -> None:
@@ -29,7 +29,7 @@ def place(error: BaseException) -> str:
 
 def main(args: list[str], steps: Mapping[str, str] = STEPS) -> int:
     if len(args) != 2 or args[0] not in steps:
-        print(f"usage: <step> <job.json>; steps: {', '.join(steps) or 'none yet'}", file=sys.stderr)
+        print(f"usage: <step> <job.json>; steps: {', '.join(steps)}", file=sys.stderr)
         return 2
     try:
         job = json.loads(Path(args[1]).read_text(encoding="utf-8"))
