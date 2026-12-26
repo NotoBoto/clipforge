@@ -94,6 +94,16 @@ public class SelectionTests
     }
 
     [TestMethod]
+    public void Db6_AModelWithoutAReasonDoesNotStopTheSelection()
+    {
+        using var database = folder.OpenFilled();
+        Selection.Save(database, TestFolder.Step(database, StepName.Selection), [Found[0] with { Reason = "", FirstReason = "" }],
+            TestFolder.Settings);
+        Assert.AreEqual(1L, TestFolder.Count(database, "journal WHERE event = 'ClipCreated' AND reason = 'модель не назвала причину'"));
+        Assert.AreEqual(nameof(StepState.Done), TestFolder.State(database, StepName.Selection));
+    }
+
+    [TestMethod]
     public void Db6_ARecordingWithoutClipsIsFinishedWithAReason()
     {
         using var database = folder.OpenFilled();

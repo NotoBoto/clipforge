@@ -9,14 +9,26 @@ public static class ReadyFile
     /// <summary>name.part.mp4: the extension stays last, TwitchDownloader and ffmpeg choose the format by it.</summary>
     public static string Part(string path) => Path.ChangeExtension(path, ".part" + Path.GetExtension(path));
 
-    /// <summary>Check, flush, rename. The mark in the base comes after it (<see cref="Steps.Complete"/>).</summary>
+    /// <summary>
+    /// Check, flush, rename; for a folder too. The mark in the base comes after it (<see cref="Steps.Complete"/>).
+    /// </summary>
     public static void Commit(string path, Func<string, string?> check)
     {
         var part = Part(path);
-        if ((File.Exists(part) ? check(part) : "файла нет") is { } wrong)
+        if ((Path.Exists(part) ? check(part) : "файла нет") is { } wrong)
             throw new InvalidDataException($"{Path.GetFileName(path)}: {wrong}");
+        // Whatever has the ready name is the step's own: a stranger's was put aside before the step began.
+        if (Directory.Exists(part))
+        {
+            foreach (var file in Directory.EnumerateFiles(part, "*", SearchOption.AllDirectories))
+                Flush(file);
+            Delete(path);
+            Directory.Move(part, path);
+            return;
+        }
+
         Flush(part);
-        File.Move(part, path, overwrite: true); // a stranger's file was put aside before the step began
+        File.Move(part, path, overwrite: true);
     }
 
     public static string? CheckJson(string path)
@@ -52,6 +64,14 @@ public static class ReadyFile
         {
             return $"строка {number} не читается как JSON";
         }
+    }
+
+    internal static void Delete(string path)
+    {
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
+        else
+            File.Delete(path);
     }
 
     internal static void Flush(string path)

@@ -60,6 +60,9 @@ public static class Selection
         });
     }
 
+    /// <summary>The words are the model's: an empty answer must not stop the selection for good (the journal wants a reason).</summary>
+    private static string Said(string reason) => string.IsNullOrWhiteSpace(reason) ? "модель не назвала причину" : reason;
+
     private static void Save(SqliteTransaction transaction, Database database, string recording, Candidate candidate,
         SelectionSettings settings, string used)
     {
@@ -73,7 +76,7 @@ public static class Selection
             ("$recording", recording), ("$place", candidate.Place), ("$start", candidate.Start), ("$end", candidate.End),
             ("$first_score", candidate.FirstScore), ("$first_reason", candidate.FirstReason), ("$score", candidate.Score),
             ("$reason", candidate.Reason), ("$merged", candidate.MergedFrom), ("$not_clip", candidate.NotClipReason));
-        var entry = new JournalEntry(Actor.Program, JournalEvent.CandidateDropped, candidate.NotClipReason ?? candidate.Reason)
+        var entry = new JournalEntry(Actor.Program, JournalEvent.CandidateDropped, candidate.NotClipReason ?? Said(candidate.Reason))
         {
             RecordingId = recording,
             CandidateId = id,

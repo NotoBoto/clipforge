@@ -65,6 +65,19 @@ public class ProfileTests
         Assert.DoesNotContain("карточка", Assert.ThrowsExactly<RefusedException>(() => Profile.Parse(json)).Message);
 
     [TestMethod]
+    [DataRow("\"words\": {\"nickname\": 5}", "поле words")]
+    [DataRow("\"words\": {\"nick name\": 5}", "поле words")]
+    [DataRow("\"camera\": [[0, 0, \"nickname\", 1]]", "поле camera")]
+    [DataRow("\"min_length\": \"nickname\"", "поле min_length")]
+    [DataRow("\"nickname\": 5", "неизвестное поле")]
+    public void Ch1_TheMessageNamesOnlyOurOwnFields(string field, string expected)
+    {
+        var message = Assert.ThrowsExactly<RefusedException>(() => With(field)).Message;
+        StringAssert.Contains(message, expected);
+        Assert.DoesNotContain("nick", message);
+    }
+
+    [TestMethod]
     [DataRow(10)]
     [DataRow(180)]
     public void Ch1_TheEdgesOfTheShortestClipAreAccepted(int length) =>

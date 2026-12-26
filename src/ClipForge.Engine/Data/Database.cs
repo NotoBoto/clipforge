@@ -51,7 +51,7 @@ public sealed class Database : IDisposable
             connection.Execute("PRAGMA journal_mode=WAL");
             var database = new Database(folder, clock, connection);
             if (!isNew && version < migrations.Count)
-                Backup.Make(database, Backup.Upgrade);
+                Backup.Make(database, $"{Backup.Upgrade}-v{version}");
             Migrate(connection, migrations);
             return database;
         }

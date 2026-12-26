@@ -21,10 +21,23 @@ public sealed record Rect(int X, int Y, int Width, int Height)
     internal bool IsInFrame() => X >= 0 && Y >= 0 && Width > 0 && Height > 0
         && Width <= FrameWidth - X && Height <= FrameHeight - Y;
 
+    /// <summary>An error inside knows only its own path; a new one gets the path from the field of the profile.</summary>
+    internal static T? Nested<T>(ref Utf8JsonReader reader, JsonSerializerOptions options)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(ref reader, options);
+        }
+        catch (JsonException)
+        {
+            throw new JsonException();
+        }
+    }
+
     private sealed class Converter : JsonConverter<Rect>
     {
         public override Rect Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-            JsonSerializer.Deserialize<int[]>(ref reader, options) is [var x, var y, var width, var height]
+            Nested<int[]>(ref reader, options) is [var x, var y, var width, var height]
                 ? new Rect(x, y, width, height)
                 : throw new JsonException();
 

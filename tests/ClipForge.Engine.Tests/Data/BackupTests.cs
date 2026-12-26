@@ -37,6 +37,22 @@ public class BackupTests
     }
 
     [TestMethod]
+    public void Db7_AnUpdateThatAlwaysFailsKeepsTheDailyCopies()
+    {
+        using (var database = folder.OpenFilled())
+            for (var day = 0; day < 7; day++, folder.Clock.Time += TimeSpan.FromDays(1))
+                Backup.MakeDaily(database);
+        string[] broken = [.. Database.Migrations, "INSERT INTO nowhere VALUES (1);"];
+        for (var start = 0; start < 8; start++, folder.Clock.Time += TimeSpan.FromMinutes(1))
+            Assert.ThrowsExactly<Microsoft.Data.Sqlite.SqliteException>(() => Database.Open(folder.Data, folder.Clock, broken));
+
+        var copies = Backup.Copies(folder.Data);
+        Assert.HasCount(7, copies);
+        Assert.AreEqual(6, copies.Count(c => c.Contains("daily")));
+        StringAssert.Contains(copies[^1], "20270102-120700-upgrade-v1"); // the freshest one
+    }
+
+    [TestMethod]
     public void Db7_ANewCopyStaysWhenTheClockWentBack()
     {
         using var database = folder.OpenFilled();

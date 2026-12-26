@@ -47,13 +47,18 @@ public static partial class Backup
             path = $"{stem}-{n}.db";
         File.Move(part, path);
 
+        // An update that fails at every start must not push out the daily copies: one copy per former version is enough.
+        if (why.StartsWith(Upgrade, StringComparison.Ordinal))
+            foreach (var old in Copies(database.Folder).Where(p => p != path && OurName().Match(Path.GetFileName(p)).Groups[1].Value == why))
+                File.Delete(old);
+
         // The new copy stays even if the clock went back and it looks the oldest.
         foreach (var old in Copies(database.Folder).Where(p => p != path).SkipLast(Keep - 1))
             File.Delete(old);
         return path;
     }
 
-    [GeneratedRegex(@"\Aclipforge-\d{8}-\d{6}-(daily|upgrade)(-\d+)?\.db\z")]
+    [GeneratedRegex(@"\Aclipforge-\d{8}-\d{6}-(daily|upgrade-v\d+)(-\d+)?\.db\z")]
     private static partial Regex OurName();
 
     /// <summary>A journal left by a crash would be played into the new file of the same name.</summary>

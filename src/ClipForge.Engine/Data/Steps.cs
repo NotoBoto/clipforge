@@ -44,7 +44,7 @@ public static class Steps
         foreach (var file in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.Delete(ReadyFile.Part(file)); // an unfinished file, not a recording or a clip of rule 11
+            ReadyFile.Delete(ReadyFile.Part(file)); // unfinished, not a recording or a clip of rule 11
         }
 
         database.Write(_ =>

@@ -128,6 +128,27 @@ public class ReadyFileTests
     }
 
     [TestMethod]
+    public void File2_AFolderAppearsWholeAndItsStepCanBeRepeated()
+    {
+        var frames = folder.Data.AlertFrames(TestFolder.Recording);
+        using var database = folder.OpenFilled();
+        var step = TestFolder.Step(database, StepName.AlertWindows);
+        foreach (var name in (string[])["old.jpg", "new.jpg"])
+        {
+            Steps.Begin(database, step, [frames]);
+            Directory.CreateDirectory(ReadyFile.Part(frames));
+            File.WriteAllText(Path.Combine(ReadyFile.Part(frames), "torn.jpg"), "x"); // a crash here
+            Steps.Begin(database, step, [frames]);
+            Assert.IsFalse(Path.Exists(ReadyFile.Part(frames)));
+
+            Directory.CreateDirectory(ReadyFile.Part(frames));
+            File.WriteAllText(Path.Combine(ReadyFile.Part(frames), name), "x");
+            ReadyFile.Commit(frames, _ => null);
+            CollectionAssert.AreEqual(new[] { Path.Combine(frames, name) }, Directory.GetFiles(frames));
+        }
+    }
+
+    [TestMethod]
     public void File4_AFinishedStepLeavesUnknownNeighboursAlone()
     {
         using var database = folder.OpenFilled();

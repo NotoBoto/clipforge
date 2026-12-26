@@ -53,8 +53,12 @@ public sealed partial record Profile
         }
         catch (JsonException e)
         {
-            // Not e.Message: it can quote the file, and the cards are personal data.
-            throw new RefusedException($"профиль не читается: строка {e.LineNumber + 1}, поле {e.Path}");
+            // Only a field name of our own: e.Message and the rest of e.Path can quote the file, which is personal data.
+            var field = Options.GetTypeInfo(typeof(Profile)).Properties.Select(p => p.Name)
+                .FirstOrDefault(name => $"{e.Path}.".StartsWith($"$.{name}.", StringComparison.Ordinal)
+                    || (e.Path ?? "").StartsWith($"$.{name}[", StringComparison.Ordinal));
+            throw new RefusedException($"профиль не читается: строка {e.LineNumber + 1}, "
+                + (field is null ? "неизвестное поле или ошибка в записи" : $"поле {field}"));
         }
 
         profile = profile with { Name = profile.Name.ToLowerInvariant() };

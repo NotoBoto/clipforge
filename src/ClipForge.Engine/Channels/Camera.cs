@@ -19,7 +19,7 @@ public sealed record Camera(CameraKind Kind, IReadOnlyList<Rect> Places)
         public override Camera Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
             if (reader.TokenType != JsonTokenType.String)
-                return new Camera(CameraKind.Places, JsonSerializer.Deserialize<Rect[]>(ref reader, options) ?? []);
+                return new Camera(CameraKind.Places, Rect.Nested<Rect[]>(ref reader, options) ?? []);
             return reader.GetString() switch
             {
                 NoWindow => new Camera(CameraKind.NoWindow, []),

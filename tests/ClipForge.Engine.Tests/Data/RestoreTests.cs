@@ -93,6 +93,7 @@ public class RestoreTests
     [TestMethod]
     [DataRow("copy")]
     [DataRow("replaced")]
+    [DataRow("-journal")]
     [DataRow("-wal")]
     [DataRow(".restore")]
     [DataRow("empty base")]
@@ -187,22 +188,55 @@ public class RestoreTests
         var ready = folder.Data.Database + ".restore";
         foreach (var suffix in (string[])["", "-wal", "-shm"])
             File.WriteAllText(ready + suffix, "rubbish");
-        // A real journal of an unfinished change: SQLite would roll it back into the new file and ruin it.
-        var other = Path.Combine(folder.Data.Root, "other.db");
-        using (var connection = Database.Connect(other))
+        LeaveJournal(Path.Combine(folder.Data.Root, "other.db"), ready + "-journal");
+        Restore.Run(folder.Data, copy, folder.Clock);
+        CheckRestored(copy);
+    }
+
+    /// <summary>A real journal of an unfinished change: SQLite rolls it back into whatever base lies next to it.</summary>
+    private static void LeaveJournal(string other, string journal)
+    {
+        using var connection = Database.Connect(other);
+        connection.Execute("""
+            CREATE TABLE t (x);
+            WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO t SELECT randomblob(1000) FROM n;
+            PRAGMA cache_size=1;
+            """);
+        using var transaction = connection.BeginTransaction();
+        connection.Execute("UPDATE t SET x = randomblob(1000)");
+        File.Copy(other + "-journal", journal);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("before clipforge.db-journal")]
+    [DataRow("after clipforge.db-journal")]
+    public void Db8_TheJournalOfTheReplacedBaseGoesWithIt(string crashAt)
+    {
+        string copy;
+        using (var database = folder.OpenFilled())
+            copy = Backup.Make(database, Backup.Daily);
+        var journal = folder.Data.Database + "-journal";
+        LeaveJournal(Path.Combine(folder.Data.Root, "other.db"), journal);
+        var kept = File.ReadAllBytes(journal);
+
+        if (crashAt != "")
         {
-            connection.Execute("""
-                CREATE TABLE t (x);
-                WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO t SELECT randomblob(1000) FROM n;
-                PRAGMA cache_size=1;
-                """);
-            using var transaction = connection.BeginTransaction();
-            connection.Execute("UPDATE t SET x = randomblob(1000)");
-            File.Copy(other + "-journal", ready + "-journal");
+            Assert.ThrowsExactly<Crash>(() => Restore.Run(folder.Data, copy, folder.Clock, point =>
+            {
+                if (point == crashAt)
+                    throw new Crash();
+            }));
+            Assert.ThrowsExactly<RefusedException>(folder.Open);
         }
 
         Restore.Run(folder.Data, copy, folder.Clock);
-        CheckRestored(copy);
+        var replaced = Directory.GetDirectories(folder.Data.Backups, "replaced-*").Single();
+        CollectionAssert.AreEqual(kept, File.ReadAllBytes(Path.Combine(replaced, "clipforge.db-journal")));
+        Assert.IsTrue(File.Exists(Path.Combine(replaced, "clipforge.db")));
+        using var restored = folder.Open();
+        Assert.AreEqual("ok", restored.Connection.Scalar<string>("PRAGMA integrity_check"));
+        Assert.AreEqual(1L, TestFolder.Count(restored, "recordings"));
     }
 
     [TestMethod]

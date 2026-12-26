@@ -6,8 +6,9 @@ namespace ClipForge.Engine.Data;
 /// <summary>DB-8: the way back to a copy. The caller holds the lock of the data folder and has no connection open.</summary>
 public static class Restore
 {
-    // This order matters: a base renamed away without its -wal would silently lose the last changes.
-    private static readonly string[] Suffixes = ["", "-wal", "-shm"];
+    // This order matters: a base renamed away without its -wal would silently lose the last changes,
+    // and a -journal left behind would be played into the restored one. All of them move only if they are there.
+    private static readonly string[] Suffixes = ["", "-journal", "-wal", "-shm"];
 
     public static void Run(DataFolder folder, string copy, TimeProvider? clock = null) =>
         Run(folder, copy, clock ?? TimeProvider.System, _ => { });
@@ -47,7 +48,7 @@ public static class Restore
 
     /// <summary>There is no base, but traces of one: an empty base in its place would hide the loss.</summary>
     internal static bool IsUnfinished(DataFolder folder) =>
-        File.Exists(folder.Database + ".restore") || File.Exists(folder.Database + "-wal")
+        File.Exists(folder.Database + ".restore") || File.Exists(folder.Database + "-wal") || File.Exists(folder.Database + "-journal")
         || Backup.Copies(folder).Count > 0 || Replaced(folder).Count > 0;
 
     /// <summary>The copy itself is only read: everything is done to the new file.</summary>
