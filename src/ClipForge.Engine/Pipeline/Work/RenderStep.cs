@@ -13,12 +13,21 @@ public sealed class RenderStep : IStep
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
         var (folder, clip) = (job.Folder, job.Folder.Clip(job.Clip));
+        if (SettingsPaths.Missing(folder, "ffmpeg", "ffprobe") is { } wrong)
+            return wrong;
         var subtitles = folder.Subtitles(job.Recording, job.Clip);
         Directory.CreateDirectory(folder.Clips);
         Directory.CreateDirectory(Path.GetDirectoryName(subtitles)!);
         var sheet = EditList.Parse(await File.ReadAllTextAsync(folder.Sheet(job.Recording, job.Clip), cancel));
-        await new FfmpegClipRenderer(folder.Setting("ffmpeg"), folder.Setting("ffprobe"), job.Log)
-            .RenderAsync(folder.Video(job.Recording), sheet, subtitles, ReadyFile.Part(clip), cancel);
-        return new StepResult.Done();
+        try
+        {
+            await new FfmpegClipRenderer(folder.Setting("ffmpeg"), folder.Setting("ffprobe"), job.Log)
+                .RenderAsync(folder.Video(job.Recording), sheet, subtitles, ReadyFile.Part(clip), cancel);
+            return new StepResult.Done();
+        }
+        catch (ProgramFailedException e)
+        {
+            return StepResult.Of(e.Result)!;
+        }
     }
 }

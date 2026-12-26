@@ -26,6 +26,7 @@ public sealed class WorkStepsTests : IDisposable
     private readonly DrawnVideo drawn = new();
 
     private DataFolder Data => bench.Folder.Data;
+    private string Model => Path.Combine(Data.Root, "model");
 
     public void Dispose()
     {
@@ -48,9 +49,9 @@ public sealed class WorkStepsTests : IDisposable
         // ASR-2, FILE-1
         var (model, settings, path) = bench.Look(d => d.Connection.Query("SELECT model, settings, path FROM transcripts WHERE kind = 'first'",
             r => (r.GetString(0), r.GetString(1), r.GetString(2)))).Single();
-        Assert.AreEqual(("the model", """{"compute":"float16","batch":8,"language":"ru"}"""), (model, settings));
+        Assert.AreEqual((Model, """{"compute":"float16","batch":8,"language":"ru"}"""), (model, settings));
         Assert.AreEqual(Data.Transcript(Bench.First), Path.Combine(Data.Root, path));
-        Assert.Contains("the model|float16|8|ru|9", File.ReadAllText(Data.Transcript(Bench.First)));
+        Assert.Contains($"{JsonEncodedText.Encode(Model)}|float16|8|ru|9", File.ReadAllText(Data.Transcript(Bench.First)));
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
 
         var clip = Guid.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT id FROM clips"))!);
@@ -91,10 +92,112 @@ public sealed class WorkStepsTests : IDisposable
         Assert.IsEmpty(Directory.GetFiles(Path.Combine(Data.Recording(Bench.First), "sheets")));
     }
 
-    private async Task FillAsync(string picture)
+    [TestMethod]
+    [Timeout(180_000)]
+    public async Task Cmd4_StoppedInTheMiddleOfARealStep()
+    {
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        var (custom, begun) = (Path.Combine(Data.Root, "stubs", "sitecustomize.py"), Path.Combine(Data.Root, "stubs", "begun"));
+        File.WriteAllText(custom, $"""
+            import os, sys, time
+            sys.path.insert(0, os.getcwd())
+            import clipforge_worker.layout as layout
+            layout.look = lambda *_: (open({JsonSerializer.Serialize(begun)}, "w").close(), time.sleep(170))
+            """);
+        using var stop = new CancellationTokenSource();
+        var run = RunAsync(cancel: stop.Token);
+        while (!File.Exists(begun) && !run.IsCompleted)
+            await Task.Delay(50);
+        using (var job = JsonDocument.Parse(File.ReadAllText(Path.Combine(Data.Temp, "layout.json"))))
+            Assert.AreEqual("замена,", job.RootElement.GetProperty("sheet").GetProperty("words")[0].GetProperty("text").GetString());
+        await stop.CancelAsync();
+
+        Assert.AreEqual(4, (await run).Code);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
+        Assert.IsEmpty(Directory.GetFiles(Path.Combine(Data.Recording(Bench.First), "sheets")));
+        Assert.AreEqual(0, bench.Step(StepName.Layout).Attempts);
+
+        File.Delete(custom);
+        var (code, output) = await RunAsync();
+        Assert.AreEqual(0, code, output + Log());
+    }
+
+    [TestMethod]
+    [Timeout(180_000)]
+    public async Task Edl1_AClipWithoutWords_AndRun1_AnErrorOfFfmpegIsNamed()
+    {
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        var (code, output) = await RunAsync(from: 3);
+        Assert.AreEqual(0, code, output + Log());
+        var clip = Guid.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT id FROM clips"))!);
+        Assert.IsEmpty(EditList.Parse(File.ReadAllText(Data.Sheet(Bench.First, clip))).Words);
+        Assert.DoesNotContain("Dialogue:", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
+        Assert.IsTrue(File.Exists(Data.Clip(clip)));
+
+        var broken = Path.Combine(Data.Root, "ffmpeg.cmd");
+        File.WriteAllText(broken, "@exit /b 7");
+        Set("ffmpeg", broken);
+        Assert.AreEqual(new StepResult.Failed("программа закончилась с кодом 7"), await StepAsync(StepName.Render));
+    }
+
+    [TestMethod]
+    [DataRow(StepName.Speech, "python")]
+    [DataRow(StepName.Speech, "ffmpeg")]
+    [DataRow(StepName.Speech, "whisper")]
+    [DataRow(StepName.Layout, "python")]
+    [DataRow(StepName.Layout, "ffmpeg")]
+    [DataRow(StepName.Layout, "ffprobe")]
+    [DataRow(StepName.Render, "ffmpeg")]
+    [DataRow(StepName.Render, "ffprobe")]
+    public async Task Step3_AWrongPathInTheSettingsIsAnErrorBeforeTheStart(StepName step, string name)
+    {
+        await FillAsync();
+        foreach (var path in new[] { Path.Combine(Data.Root, "no", "such"), "no-such-name", @"tools\python.exe" })
+        {
+            Set(name, path);
+            Assert.AreEqual(new StepResult.Error($"путь {name} из settings.json не найден"), await StepAsync(step), path);
+        }
+        Set(name, null);
+        Assert.AreEqual(new StepResult.Error($"в settings.json нет пути {name}"), await StepAsync(step));
+    }
+
+    [TestMethod]
+    public async Task Step3_AWrongPathSpendsNoThreeAttempts()
+    {
+        await FillAsync();
+        Set("whisper", Path.Combine(Data.Root, "no such folder"));
+        Assert.AreEqual(1, (await RunAsync()).Code);
+        var step = bench.Step(StepName.Speech);
+        Assert.AreEqual((StepState.Failed, 1L, "путь whisper из settings.json не найден"), (step.State, step.Attempts, step.Reason));
+    }
+
+    private void Set(string name, string? path)
+    {
+        var file = Path.Combine(Data.Root, "settings.json");
+        var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file))!;
+        settings.Remove(name);
+        if (path is not null)
+            settings[name] = path;
+        File.WriteAllText(file, JsonSerializer.Serialize(settings));
+    }
+
+    /// <summary>One step without the loop.</summary>
+    private async Task<StepResult> StepAsync(StepName name)
+    {
+        using var database = Database.OpenToRead(Data, bench.Folder.Clock)!;
+        var steps = Queue.Read(database, Bench.First).Single().Steps;
+        IStep step = name switch { StepName.Speech => new SpeechStep(), StepName.Layout => new LayoutStep(), _ => new RenderStep() };
+        return await step.RunAsync(new StepJob(database, steps.FirstOrDefault(s => s.Name == name) ?? steps[0] with { Clip = Guid.NewGuid() }), default);
+    }
+
+    /// <param name="picture">Null: an empty file, for a step that does not come to the video.</param>
+    private async Task FillAsync(string? picture = null)
     {
         await bench.FillAsync(Profile);
-        await drawn.Draw(picture, DrawnVideo.Silence, 9);
+        if (picture is null)
+            File.WriteAllText(drawn.PathOf("source.mkv"), "");
+        else
+            await drawn.Draw(picture, DrawnVideo.Silence, 9);
 
         var stubs = Directory.CreateDirectory(Path.Combine(Data.Root, "stubs")).FullName;
         foreach (var file in Directory.GetFiles(Path.Combine(FakeStep.Worker, "tests", "stubs"), "*.py"))
@@ -105,13 +208,13 @@ public sealed class WorkStepsTests : IDisposable
             @"{(File.Exists(WorkerPython) ? WorkerPython : FakeStep.Python)}" %*
             """);
         File.WriteAllText(Path.Combine(Data.Root, "settings.json"),
-            JsonSerializer.Serialize(new { python, ffmpeg = "ffmpeg", ffprobe = "ffprobe", whisper = "the model" }));
+            JsonSerializer.Serialize(new { python, ffmpeg = "ffmpeg", ffprobe = "ffprobe", whisper = Directory.CreateDirectory(Model).FullName }));
     }
 
-    private async Task<(int Code, string Output)> RunAsync()
+    private async Task<(int Code, string Output)> RunAsync(double from = 1, CancellationToken cancel = default)
     {
         using var output = new StringWriter();
-        var code = await Commands.RunAsync(["run"], Data.Root, output, default, bench.Around with
+        var code = await Commands.RunAsync(["run"], Data.Root, output, cancel, bench.Around with
         {
             Steps =
             [
@@ -122,7 +225,7 @@ public sealed class WorkStepsTests : IDisposable
                 }),
                 new Imitation(StepName.Chat, bench), new SpeechStep(), new Imitation(StepName.AlertWindows, bench), new Imitation(StepName.AlertTexts, bench),
                 new Given(StepName.Selection, job => SelectionResult.Save(job.Database, job.StepId,
-                    [TestFolder.Clip(1) with { Start = 1, End = 8 }], TestFolder.Settings)),
+                    [TestFolder.Clip(1) with { Start = from, End = 8 }], TestFolder.Settings)),
                 new LayoutStep(), new RenderStep(),
             ],
         });

@@ -18,6 +18,8 @@ public sealed class SpeechStep : IStep
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
         var (folder, transcript, language) = (job.Folder, job.Folder.Transcript(job.Recording), job.Profile.Language);
+        if (SettingsPaths.Missing(folder, "python", "ffmpeg", "whisper") is { } wrong)
+            return wrong;
         var model = folder.Setting("whisper");
         return await Worker.RunAsync(job, "speech", new
         {

@@ -87,6 +87,25 @@ class FollowTest(unittest.TestCase):
                 with self.subTest(odd=odd, at=at):
                     self.assertEqual(self.follow([960] * at + [odd] + [960] * (9 - at)), [(0, 657)])
 
+    def test_LAY_9_a_face_that_comes_back_moves_nothing(self):
+        # Two samples in a row away, by a false face or a lean; back almost to the place, never exactly.
+        for at in range(2, 7):
+            with self.subTest(at=at):
+                path = self.follow([960] * at + [1300, 1300] + [975] * (8 - at))
+                self.assertEqual(path, [(0, 657)])
+        # Three samples are a move, and then a move back.
+        self.assertEqual(
+            self.follow([960] * 4 + [1300] * 4 + [975] * 5),
+            [(0, 657), (2.25, 657), (3.25, 997), (4.25, 997), (5.25, 672)],
+        )
+
+    def test_LAY_9_of_two_alike_faces_one_is_followed(self):
+        faces = [[(800 + 5 * i, 300, 300, 300), (1500, 300, 300 + 40 * (-1) ** i, 300)] for i in range(10)]
+        self.assertEqual([f[0] for f in sc.one_face(faces, 900, W)], [800 + 5 * i for i in range(10)])
+        self.assertEqual([f[0] for f in sc.one_face(faces, 1600, W)], [1500] * 10)
+        # A much smaller one beside it is not the streamer, and no face is no face.
+        self.assertEqual(sc.one_face([[(100, 0, 160, 160), BIG], [], [BIG]], 200, W), [BIG, None, BIG])
+
     def test_LAY_9_stands_while_there_is_no_face(self):
         path = self.follow([960] * 4 + [None] * 6 + [1400] * 6)
         self.assertEqual(path, [(0, 657), (5.25, 657), (6.25, 1097)])

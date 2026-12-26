@@ -15,6 +15,7 @@ BIG = 0.08  # face width / frame width from which the camera is taken to fill th
 SMALL = 0.035  # smaller "faces" are emoji and avatars
 MIN_SCENE = 1.5  # seconds; shorter runs of a label are detection misses, not scenes
 SLACK = 0.15  # of the width of the crop: how far the face may go from its centre before the crop moves
+ALIKE = 0.7  # of the width of the biggest face: a face this wide may be the streamer as well
 RIDE = 1.0  # seconds in which the crop comes to the face
 
 
@@ -125,6 +126,19 @@ def crop_screen(energy, frame_w, frame_h):
     return (_even(x), 0, w, _even(frame_h))
 
 
+def one_face(faces, x, frame_w):
+    """The big face of every sample or None: of several alike the one nearest to the last, at first to x. Otherwise the
+    crop would go to and fro between two people, or a person and a picture, whichever is found wider."""
+    result = []
+    for found in faces:
+        biggest = big_face(found, frame_w)
+        alike = (f for f in found if biggest and f[2] >= max(ALIKE * biggest[2], BIG * frame_w))
+        face = min(alike, key=lambda f: abs(centre(f)[0] - x), default=None)
+        x = centre(face)[0] if face else x
+        result.append(face)
+    return result
+
+
 def follow(seen, start, width, frame_w):
     """LAY-9: where the left edge of the crop is, [(time, x)]; between the points it moves evenly.
 
@@ -143,8 +157,8 @@ def follow(seen, start, width, frame_w):
             continue
         # to where the face will be when the crop arrives, not to where it was: the crop loses it less and moves less often
         there = left(next(x for t, x in zip(reversed(times), reversed(smooth), strict=True) if t <= time + RIDE + 0.01))
-        if there == here:
-            continue
+        if abs(there - here) <= SLACK * width:
+            continue  # the face will be back by then: the crop would come to where it stands already
         if time > path[-1][0] + 0.01:
             path.append((time, here))
         here, free = there, time + RIDE

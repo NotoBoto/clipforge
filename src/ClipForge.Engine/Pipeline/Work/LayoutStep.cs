@@ -23,6 +23,9 @@ public sealed class LayoutStep : IStep
         if (profile.Camera is not { Kind: CameraKind.Places } camera)
             return new StepResult.Error("нет места камеры в профиле записи"); // LAY-7: the loop stops such a recording before the selection
 
+        if (SettingsPaths.Missing(folder, "python", "ffmpeg", "ffprobe") is { } wrong)
+            return wrong;
+
         var (start, end) = job.Database.Connection.Query("SELECT start_s, end_s FROM clips WHERE id = $id",
             r => (r.GetDouble(0), r.GetDouble(1)), ("$id", job.Clip.ToString())).Single();
         var words = Transcript.Read(folder.Transcript(job.Recording)).Where(w => start <= w.Start && w.End <= end)
