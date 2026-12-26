@@ -253,7 +253,7 @@ public sealed class RunningProgram : IAsyncDisposable
             clock?.Alive();
         }
 
-        log?.Write(line);
+        log?.Write(start.ForLog?.Invoke(line) ?? line);
     }
 
     private bool IsHung()

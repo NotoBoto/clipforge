@@ -289,6 +289,62 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Ch5_ProfileChangedDuringTheWaitForTheListIsTaken()
+    {
+        GiveClips();
+        File.Delete(WordsFile);
+        await bench.FillAsync();
+        await RunAsync(code: 3);
+
+        await bench.SetProfileAsync("""{"name": "channel_one", "selection_card": "Новая карточка", "camera": [[8, 8, 200, 100]]}""");
+        WriteWords($"rude\t{Swear}");
+        await RunAsync();
+
+        Assert.IsTrue(fake.Requests("clips").All(r => FakeLlama.User(r).Contains("Новая карточка")));
+        Assert.Contains("200", Read("SELECT json_extract(profile_selection, '$.camera') FROM recordings", r => r.GetString(0)).Single());
+    }
+
+    [TestMethod]
+    public async Task Cmd5_StopInTheMiddleOfAnAnswerClosesTheServerAndIsNotAnAttempt()
+    {
+        fake.Answer("score", Score(50), has: @"\[0\]").Answer("score", Score(50), seconds: 120);
+        await bench.FillAsync();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+
+        var run = Task.Run(() => Commands.RunAsync(["run"], bench.Folder.Data.Root, TextWriter.Null, stop.Token, around));
+        while (!run.IsCompleted && !(File.Exists(AnswersFile) && new FileInfo(AnswersFile).Length > 0))
+            await Task.Delay(50, TestContext.CancellationToken);
+        await stop.CancelAsync();
+
+        Assert.AreEqual(4, await run);
+        Assert.IsTrue(fake.IsClosed);
+        Assert.AreEqual((StepState.Queued, 0L), bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts) : default);
+        var saved = File.ReadAllText(AnswersFile);
+
+        fake.Forget();
+        GiveClips();
+        await RunAsync();
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+        Assert.StartsWith(saved, File.ReadAllText(AnswersFile));
+    }
+
+    [TestMethod]
+    [DataRow(SelectionStep.ServerSetting)]
+    [DataRow(SelectionStep.ModelSetting)]
+    public async Task Settings_MissingNameIsAnErrorAtOnce(string name)
+    {
+        var file = Path.Combine(bench.Folder.Data.Root, "settings.json");
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        settings.Remove(name);
+        File.WriteAllText(file, settings.ToJsonString());
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((1L, $"в settings.json нет пути {name}"), bench.Step(StepName.Selection) is var step ? (step.Attempts, step.Reason) : default);
+    }
+
+    [TestMethod]
     public async Task Settings_WrongPathIsAnErrorAtOnce()
     {
         File.Delete(fake.Model);
