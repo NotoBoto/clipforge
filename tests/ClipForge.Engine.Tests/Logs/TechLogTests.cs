@@ -107,6 +107,8 @@ public sealed class TechLogTests : IDisposable
     [DataRow("next=https%3A%2F%2Fexample.com%2Fbait end", "next=<address> end")]
     [DataRow("/vod/123.m3u8?sig=bait&token=bait end", "/vod/123.m3u8?sig=<hidden> end")]
     [DataRow("""{"value":1,"signature":"bait \" bait","n":2}""", """{"value":1,"signature":<hidden>,"n":2}""")]
+    [DataRow("""{"n":1,"videoPlaybackAccessToken": {"value": "bait", "signature": "bait"}}""", """{"n":1,"videoPlaybackAccessToken": <hidden>""")]
+    [DataRow("""tokens: 5, "token": ["bait", "bait"]""", """tokens: 5, "token": <hidden>""")]
     [DataRow("access_token: bait end", "access_token: <hidden> end")]
     [DataRow("nauthsig%3Dbait end", "nauthsig%3D<hidden> end")]
     [DataRow("Authorization: Bearer bait bait", "Authorization: <hidden>")]

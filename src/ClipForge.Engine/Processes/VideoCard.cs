@@ -60,10 +60,13 @@ public sealed class CardGuard(ICardMeter meter, TimeProvider? time = null)
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
+    // The meter has its own limit; this one is for a meter that cannot even be closed (the driver hangs).
+    internal TimeSpan AnswerLimit { get; init; } = TimeSpan.FromSeconds(5);
+
     /// <summary>GPU-1, GPU-3: one look before a step; the caller waits and asks again.</summary>
     public async Task<CardCheck> CheckStartAsync(int startMiB = DefaultStartMiB, CancellationToken cancel = default)
     {
-        var now = await meter.ReadAsync(cancel);
+        var now = await AskAsync(cancel);
         return new CardCheck(now is not null && now.UsedMiB <= startMiB && now.TemperatureC <= StartC, now, startMiB);
     }
 
@@ -73,7 +76,7 @@ public sealed class CardGuard(ICardMeter meter, TimeProvider? time = null)
         var silent = 0;
         for (var n = 0; ; n++)
         {
-            var now = await meter.ReadAsync(cancel);
+            var now = await AskAsync(cancel);
             silent = now is null ? silent + 1 : 0;
             if (n % 10 == 0)
             {
@@ -91,6 +94,18 @@ public sealed class CardGuard(ICardMeter meter, TimeProvider? time = null)
             }
 
             await Task.Delay(TimeSpan.FromSeconds(1), time, cancel);
+        }
+    }
+
+    private async Task<CardReading?> AskAsync(CancellationToken cancel)
+    {
+        try
+        {
+            return await meter.ReadAsync(cancel).WaitAsync(AnswerLimit, time, cancel);
+        }
+        catch (TimeoutException)
+        {
+            return null;
         }
     }
 }

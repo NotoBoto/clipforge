@@ -12,6 +12,8 @@ from pathlib import Path
 from clipforge_worker.runner import main
 
 SLEEP = "import time; time.sleep(600)"
+# Starts a process, prints its id and ends.
+MIDDLE = f"import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', {SLEEP!r}]).pid)"
 
 
 def run(job: dict, progress) -> None:
@@ -52,6 +54,9 @@ def run(job: dict, progress) -> None:
             out.with_suffix(".tmp").replace(out)
             if do == "tree":
                 time.sleep(600)
+        case "grandchild":  # the grandchild holds stderr of the step and has no living parent
+            with out.open("w", encoding="utf-8") as file:
+                subprocess.run([sys.executable, "-c", MIDDLE], stdout=file, check=True)
         case "input":
             out.write_text(repr(sys.stdin.read()), encoding="utf-8")
         case other:

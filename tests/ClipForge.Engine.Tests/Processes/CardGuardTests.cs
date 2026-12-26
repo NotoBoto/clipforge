@@ -50,6 +50,15 @@ public sealed class CardGuardTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Gpu3_MeterThatNeverReturnsIsNoAnswer()
+    {
+        var guard = new CardGuard(new StuckMeter()) { AnswerLimit = TimeSpan.FromMilliseconds(200) };
+        Assert.AreEqual(new CardCheck(false, null, 4000), await guard.CheckStartAsync());
+        var end = await RunningProgram.RunAsync(step.Start("hang") with { Card = guard }, log: null);
+        Assert.AreEqual(ProgramEnd.CardStopped, end.End);
+    }
+
+    [TestMethod]
     public async Task Gpu2_StepOnAFreeCardEndsByItself() => Assert.IsTrue((await RunAsync("work", Free)).Succeeded);
 
     [TestMethod]
@@ -67,6 +76,11 @@ public sealed class CardGuardTests : IDisposable
 
     private Task<ProgramResult> RunAsync(string what, params CardReading?[] readings) =>
         RunningProgram.RunAsync(step.Start(what) with { Card = new CardGuard(new Meter(readings)) }, log: null);
+
+    private sealed class StuckMeter : ICardMeter
+    {
+        public Task<CardReading?> ReadAsync(CancellationToken cancel) => new TaskCompletionSource<CardReading?>().Task;
+    }
 
     /// <summary>Gives the readings one by one, then repeats the last one.</summary>
     private sealed class Meter(params CardReading?[] readings) : ICardMeter

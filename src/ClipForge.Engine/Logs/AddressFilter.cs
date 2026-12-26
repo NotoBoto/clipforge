@@ -13,9 +13,10 @@ public static partial class AddressFilter
     [GeneratedRegex(@"[a-z][a-z0-9+.-]{1,20}(?:://|%3A%2F%2F)[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();
 
-    // token=…, sig=…, "signature": "…", nauthsig%3D…; for "Authorization: Bearer …" the rest of the line.
+    // token=…, sig=…, "signature": "…", nauthsig%3D…; for "Authorization: Bearer …" and
+    // "token": {…} the rest of the line.
     [GeneratedRegex(
-        @"(authorization\\?[""']?\s*[:=]\s*).+|((?:token|sig|signature|nauth|oauth)\\?[""']?\s*(?:=|:|%3D)\s*)(?:""(?:\\.|[^""\\])*""?|\S+)",
+        @"(authorization\\?[""']?\s*[:=]\s*).+|((?:token|sig|signature|nauth|oauth)\\?[""']?\s*(?:=|:|%3D)\s*)(?:[{\[].*|""(?:\\.|[^""\\])*""?|\S+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Secret();
 }

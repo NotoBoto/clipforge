@@ -69,6 +69,15 @@ public sealed class RunningProgramTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Run1_GrandchildWithoutItsParentIsClosedToo()
+    {
+        var end = await RunningProgram.RunAsync(step.Start("grandchild"), log: null);
+        Assert.IsTrue(end.Succeeded, end.Reason);
+        var id = int.Parse(File.ReadAllText(step.Out));
+        await FakeStep.Until(() => Process.GetProcesses().All(process => process.Id != id), "the grandchild is still running");
+    }
+
+    [TestMethod]
     public async Task Run1_ThrowingHandlerClosesTheProgram()
     {
         var program = RunningProgram.Start(
@@ -194,7 +203,7 @@ public sealed class RunningProgramTests : IDisposable
     [TestMethod]
     [DataRow(0b1111L, 0b1100L)]
     [DataRow(0b1011_0010L, 0b1010_0000L)]
-    [DataRow(0b111L, 0b110L)]
+    [DataRow(0b111L, 0b100L)]
     [DataRow(0b1L, 0b1L)]
     public void Run5_UpperHalf(long all, long half) => Assert.AreEqual((nint)half, RunningProgram.UpperHalf((nint)all));
 

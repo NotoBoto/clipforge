@@ -29,19 +29,26 @@ public static class KillOnCloseJob
                 return;
             }
 
-            var created = CreateJobObjectW(0, null);
-            var limits = new ExtendedLimits { Basic = { LimitFlags = KillOnJobClose } };
-            if (created.IsInvalid
-                || !SetInformationJobObject(created, ExtendedLimitInformation, ref limits, Marshal.SizeOf<ExtendedLimits>())
-                || !AssignProcessToJobObject(created, Process.GetCurrentProcess().Handle))
-            {
-                var error = new Win32Exception();
-                created.Dispose();
-                throw error;
-            }
-
-            job = created;
+            using var me = Process.GetCurrentProcess();
+            job = CreateFor(me);
         }
+    }
+
+    /// <summary>A job with this process in it; closing the job closes the process and everything it starts from now on.</summary>
+    internal static SafeFileHandle CreateFor(Process process)
+    {
+        var created = CreateJobObjectW(0, null);
+        var limits = new ExtendedLimits { Basic = { LimitFlags = KillOnJobClose } };
+        if (created.IsInvalid
+            || !SetInformationJobObject(created, ExtendedLimitInformation, ref limits, Marshal.SizeOf<ExtendedLimits>())
+            || !AssignProcessToJobObject(created, process.Handle))
+        {
+            var error = new Win32Exception();
+            created.Dispose();
+            throw error;
+        }
+
+        return created;
     }
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]

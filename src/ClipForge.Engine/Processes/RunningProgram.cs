@@ -1,4 +1,5 @@
 using ClipForge.Engine.Logs;
+using Microsoft.Win32.SafeHandles;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Numerics;
@@ -14,9 +15,8 @@ public sealed class RunningProgram : IAsyncDisposable
 {
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(1);
 
-    // How long the output is still read after the program itself has ended: a process
-    // it left behind may keep the pipes open for ever.
-    private static readonly TimeSpan OutputTail = TimeSpan.FromSeconds(10);
+    // How long a closed program may take to go away, and then how long its output is still read.
+    private static readonly TimeSpan Tail = TimeSpan.FromSeconds(10);
 
     private static readonly Lock StartGate = new();
 
@@ -25,6 +25,8 @@ public sealed class RunningProgram : IAsyncDisposable
     private readonly TechLog? log;
     private readonly CancellationTokenSource stop;
     private readonly HangClock? clock;
+    // Its own job inside the job of the application: also holds what outlived its direct parent.
+    private SafeFileHandle? job;
     private long size;
     private volatile bool abandoned;
 
@@ -52,6 +54,17 @@ public sealed class RunningProgram : IAsyncDisposable
         }
 
         StartLow(process, start.HalfOfCores);
+        try
+        {
+            // shortcut: a child started before this line stays out of this job (the tree kill and the job of the
+            // application still cover it); to close the gap, start through CreateProcess with a list of jobs.
+            job = KillOnCloseJob.CreateFor(process);
+        }
+        catch (Win32Exception e)
+        {
+            log?.Write("the job of the program", e); // it has already ended
+        }
+
         process.StandardInput.Close();
         Id = process.Id;
         stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -124,11 +137,12 @@ public sealed class RunningProgram : IAsyncDisposable
         }
     }
 
-    /// <summary>The second half, as in the speed measurement: the first one is left to the user's programs.</summary>
+    /// <summary>Not more than half, but at least one: the second half, as in the speed measurement: the first one is left to the user's programs.</summary>
     internal static nint UpperHalf(nint cores)
     {
         var left = (nuint)cores;
-        for (var drop = BitOperations.PopCount(left) / 2; drop > 0; drop--)
+        var all = BitOperations.PopCount(left);
+        for (var drop = Math.Min((all + 1) / 2, all - 1); drop > 0; drop--)
         {
             left &= left - 1; // drops the lowest core
         }
@@ -180,12 +194,17 @@ public sealed class RunningProgram : IAsyncDisposable
                 log?.Write("closing the program", e); // a part of the tree was already ending
             }
 
-            await exit;
+            job?.Dispose();
+            if (await Task.WhenAny(exit, Task.Delay(Tail)) != exit)
+            {
+                log?.Write($"process {Id} was closed but does not go away");
+            }
+
             await ended.CancelAsync();
         }
 
         var read = Task.WhenAll(output, errors);
-        if (await Task.WhenAny(read, Task.Delay(OutputTail)) == read)
+        if (await Task.WhenAny(read, Task.Delay(Tail)) == read)
         {
             await read;
         }
