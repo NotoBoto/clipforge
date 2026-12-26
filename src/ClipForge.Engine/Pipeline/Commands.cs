@@ -122,6 +122,6 @@ public static partial class Commands
         ? match.Groups[1].Value
         : throw new RefusedException("нужен номер записи или ссылка вида https://www.twitch.tv/videos/<номер>");
 
-    [GeneratedRegex(@"\A(?:(?:https?://)?(?:www\.|m\.)?twitch\.tv/videos/([0-9]{1,20})/?(?:[?#].*)?|(?<1>[0-9]{1,20}))\z", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\A(?:(?:https?://)?(?:www\.|m\.)?twitch\.tv/videos/0*([1-9][0-9]{0,19})/?(?:[?#].*)?|0*(?<1>[1-9][0-9]{0,19}))\z", RegexOptions.IgnoreCase)]
     private static partial Regex Address();
 }

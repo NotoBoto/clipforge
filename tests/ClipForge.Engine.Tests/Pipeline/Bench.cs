@@ -17,7 +17,13 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
     public int? CardStartMiB => name is StepName.Speech or StepName.AlertTexts or StepName.Selection ? 4000 : null;
     public bool TakesWholeFiles => name is StepName.Video or StepName.Chat;
 
-    public IReadOnlyList<StepFile> Files(StepJob job) => name switch
+    public IReadOnlyList<StepFile> Files(StepJob job)
+    {
+        bench.OnFiles?.Invoke();
+        return Made(job);
+    }
+
+    private IReadOnlyList<StepFile> Made(StepJob job) => name switch
     {
         StepName.Video => [new(job.Folder.Video(job.Recording), path => File.ReadAllText(path) == "видео" ? null : "не то")],
         StepName.Chat => [new(job.Folder.Chat(job.Recording), _ => null)],
@@ -102,6 +108,7 @@ internal sealed class Bench : IDisposable, ICardMeter
     public Surroundings Around { get; }
     public List<(string Recording, StepName Step)> Started { get; } = [];
     public Dictionary<StepName, Behavior> Behaviors { get; } = [];
+    public Action? OnFiles { get; set; }
     public Func<long> Free { get; set; } = () => 1000 * GiB;
     public Func<CardReading?> Card { get; set; } = () => new(900, 45);
     public TimeSpan Waited => Folder.Clock.Time - new TestClock().Time;

@@ -12,6 +12,7 @@ internal static class Status
 
     public static void Write(Database database, IReadOnlyList<IStep> steps, TextWriter output)
     {
+        using var snapshot = database.Connection.BeginTransaction(deferred: true); // `run` may be writing between two reads
         var recordings = Queue.Read(database);
         if (recordings.Count == 0)
             output.WriteLine("записей нет");

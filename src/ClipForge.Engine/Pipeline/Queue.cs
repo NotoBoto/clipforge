@@ -116,8 +116,10 @@ public static class Queue
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
         database.Connection.Execute($"{again} WHERE recording_id = $id AND state <> 'Done'", ("$id", recording));
-        foreach (var (step, _) in Missing(database, steps, Find(database, recording)))
-            database.Connection.Execute($"{again} WHERE id = $id", ("$id", step.Id));
+        // Again and again: a step that is back in the queue may itself need a file that is lost.
+        while (Missing(database, steps, Find(database, recording)) is { Count: > 0 } lost)
+            foreach (var (step, _) in lost)
+                database.Connection.Execute($"{again} WHERE id = $id", ("$id", step.Id));
         Log(transaction, database, JournalEvent.RecordingRequeued, "повтор по команде пользователя", recording);
     });
 
