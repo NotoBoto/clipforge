@@ -1,0 +1,138 @@
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, EDL-1).
+
+job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
+[[x, y, width, height]]; sheet - the edit list without the scenes; out - the edit list. Times are seconds of the
+recording. Only the processor is used.
+"""
+
+import json
+import subprocess
+from itertools import pairwise
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from clipforge_worker import scene as sc
+
+STEP = 0.5  # seconds between the frames the detector looks at
+# The filter "fps" gives as the frame number i the last one before (i + 0.5) * STEP, not the one at i * STEP.
+LATE = STEP / 2
+
+
+def frames(job, start, length, rate, size=None):
+    """Frames of a piece as BGR arrays, `rate` a second."""
+    width, height = size or (job["width"], job["height"])
+    program = [job["ffmpeg"], "-nostdin", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{length:.3f}"]
+    program += ["-i", job["video"], "-an", "-vf", f"fps={rate:g}" + (f",scale={width}:{height}" if size else "")]
+    program += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    with subprocess.Popen(program, stdout=subprocess.PIPE) as process:
+        while len(raw := process.stdout.read(width * height * 3)) == width * height * 3:
+            yield np.frombuffer(raw, np.uint8).reshape(height, width, 3)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, "ffmpeg")
+
+
+def detector():
+    """image -> faces in the whole frame and in its quarters: in the whole one a small face of a window is missed."""
+    # shortcut: a small face on the middle lines of the frame is missed, add overlapping tiles if a window sits there
+    import mediapipe as mp
+
+    model = mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.5)
+
+    def faces(image):
+        height, width = image.shape[:2]
+        half_w, half_h = width // 2, height // 2
+        quarters = [(x, y, half_w, half_h) for y in (0, half_h) for x in (0, half_w)]
+        found = []
+        for x, y, w, h in [(0, 0, width, height), *quarters]:
+            part = cv2.cvtColor(image[y : y + h, x : x + w], cv2.COLOR_BGR2RGB)
+            for face in model.process(part).detections or []:
+                b = face.location_data.relative_bounding_box
+                found.append((int(x + b.xmin * w), int(y + b.ymin * h), int(b.width * w), int(b.height * h)))
+        return found
+
+    return faces
+
+
+def cut_time(job, start):
+    """The moment of the biggest change between two neighbouring frames in the STEP seconds after `start`."""
+    small = [f.astype(np.int16) for f in frames(job, start, STEP + 2 / job["fps"], job["fps"], (320, 180))]
+    if len(small) < 2:
+        return start + STEP / 2
+    changes = [np.abs(b - a).mean() for a, b in pairwise(small)]
+    return start + (int(np.argmax(changes)) + 1) / job["fps"]
+
+
+def middle(faces):
+    return tuple(int(v) for v in np.median(np.array(faces), axis=0))
+
+
+def face_scene(job, start, faces, times):
+    big = [(time, face) for time, f in zip(times, faces, strict=True) if (face := sc.big_face(f, job["width"]))]
+    crop = sc.crop_face(middle([face for _, face in big]), job["width"], job["height"])
+    path = sc.follow([(time, sc.centre(face)[0]) for time, face in big], start, crop[2], job["width"])
+    return {"kind": "face", "crop": named(crop), "path": [{"time": time, "x": x} for time, x in path]}
+
+
+def window_scene(job, box, faces, grays):
+    inside = [face for f in faces if (face := sc.face_in(f, box, job["width"]))]
+    face = middle(inside) if inside else box  # no face in the window all the scene: its middle
+    grays = grays[:: max(1, len(grays) // 30)]
+    energy = sum((cv2.absdiff(a, b).sum(axis=0) for a, b in pairwise(grays)), np.zeros(job["width"]))
+    energy[box[0] : box[0] + box[2]] = 0  # the camera column and the chat under it are not the screen
+    return {
+        "kind": "screen_cam",
+        "cam_crop": named(sc.fit(box, sc.centre(face), sc.OUT_W / sc.TOP_H)),
+        "screen_crop": named(sc.crop_screen(energy, job["width"], job["height"])),
+    }
+
+
+def named(crop):
+    return dict(zip(("x", "y", "width", "height"), crop, strict=True))
+
+
+def look(job, progress):
+    """Faces and the gray picture of every sample of the clip."""
+    # shortcut: 2 MB of memory a sample, 0.75 GB for a clip of 3 minutes; keep only what crop_screen takes if clips grow
+    start, length = job["sheet"]["start"], job["sheet"]["end"] - job["sheet"]["start"]
+    faces, grays, find = [], [], detector()
+    for image in frames(job, start, length, 1 / STEP):
+        faces.append(find(image))
+        grays.append(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
+        progress(int(len(faces) * STEP), int(length))
+    return faces, grays
+
+
+def lay_out(job, faces, grays):
+    """The scenes of the edit list."""
+    start, end = job["sheet"]["start"], job["sheet"]["end"]
+    boxes = job["cameras"]
+    labels = [
+        sc.label_at(f, [sc.edges_seen(g, b) for b in boxes], boxes, job["width"])
+        for f, g in zip(faces, grays, strict=True)
+    ]
+    times = [start + i * STEP + LATE for i in range(len(faces))]
+    result = []
+    for a, b, label in sc.scenes(labels, STEP):
+        part = slice(round(a / STEP), round(b / STEP))
+        # The scene changed between the last sample of the old one and the first of the new one.
+        begin = round(cut_time(job, times[part.start - 1] - 1 / job["fps"]), 3) if result else start
+        if label == "face":
+            scene = face_scene(job, begin, faces[part], times[part])
+        elif label == "screen":
+            scene = {"kind": "screen"}
+        else:
+            scene = window_scene(job, boxes[int(label.removeprefix("screen_cam"))], faces[part], grays[part])
+        if result:
+            result[-1]["end"] = begin
+        result.append({"start": begin, "end": end, **scene})
+    return result
+
+
+def run(job: dict, progress) -> None:
+    faces, grays = look(job, progress)
+    if not faces:
+        raise ValueError("no frames")
+    sheet = {**job["sheet"], "scenes": lay_out(job, faces, grays)}
+    Path(job["out"]).write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
