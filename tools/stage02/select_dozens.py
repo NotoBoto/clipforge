@@ -37,27 +37,40 @@ def accepted(new: tuple[int, int, int], old: tuple[int, int, int]) -> bool:
     return new[0] >= old[0] + old[2] and new[1] + new[2] <= old[1]
 
 
-def main(folder: Path) -> None:
+def unrated(lists: dict, marks: dict) -> list[dict]:
+    """The clips without a mark of one recording; the same clip of both lists once."""
+    open_ = [c for k in lists for c, m in zip(lists[k], marks[k], strict=True) if m == "none"]
+    return [c for i, c in enumerate(open_) if not any(same(c, x) for x in open_[:i])]
+
+
+def dozens(folder: Path, own: list = ()):
+    """(N, reference clips, {"new", "old": the tens}, {"new", "old": their marks}) of the five recordings.
+    own: clips the user rated later (rate_select.py); they count only where the reference set has no mark."""
     reference = json.loads((sc.DATA7 / "viewer_clips_2512" / "reference.json").read_text(encoding="utf-8"))["clips"]
     base = sqlite3.connect(f"{(folder / 'clipforge.db').as_uri()}?mode=ro", uri=True)
-    total, open_clips = {"new": [], "old": []}, 0
-    print("recording | new: good bad none | B2d: good bad none | the same clips")
     for n in range(1, 6):
         rated = [c for c in reference if c["rec"] == f"К1-З{n}"]
         rows = base.execute("SELECT start_s, end_s FROM candidates WHERE recording_id = ? AND not_clip_reason IS NULL ORDER BY place", (str(n),))
         lists = {"new": [{"s": s, "e": e} for s, e in rows], "old": sc.one_run(n, [], {})["clips"][:10]}
-        marks = {k: [mark(c, rated) for c in v] for k, v in lists.items()}
+        later = [c for c in own if c["rec"] == f"К1-З{n}"]
+        marks = {k: [m if (m := mark(c, rated)) != "none" else mark(c, later) for c in v] for k, v in lists.items()}
+        yield n, rated, lists, marks
+
+
+def main(folder: Path, own: list = ()) -> None:
+    total, open_clips = {"new": [], "old": []}, 0
+    print("recording | new: good bad none | B2d: good bad none | the same clips")
+    for n, rated, lists, marks in dozens(folder, own):
         for k, v in marks.items():
             total[k] += v
         both = sum(any(same(c, x) for x in lists["old"]) for c in lists["new"])
-        unrated = [c for k in lists for c, m in zip(lists[k], marks[k], strict=True) if m == "none"]
-        open_clips += sum(not any(same(c, x) for x in unrated[:i]) for i, c in enumerate(unrated))
+        open_clips += len(unrated(lists, marks))
         print(f"З{n} | {count(marks['new'])} | {count(marks['old'])} | {both}")
         if n == 1:  # the same questions as now, unlike B2d
             speed = sc.one_run(0, [], {})["clips"][:10]
             print(f"З1, run of 25.12.2026 | {count([mark(c, rated) for c in speed])} | the same as new: {sum(any(same(c, x) for x in speed) for c in lists['new'])}")
     new, old = count(total["new"]), count(total["old"])
-    print(f"all | {new} | {old}\naccepted without the user: {accepted(new, old)}; clips without a mark to rate: {open_clips}")
+    print(f"all | {new} | {old}\naccepted{'' if own else ' without the user'}: {accepted(new, old)}; clips without a mark to rate: {open_clips}")
 
 
 def selftest() -> None:
