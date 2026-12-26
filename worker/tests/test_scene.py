@@ -115,6 +115,9 @@ class FollowTest(unittest.TestCase):
                     faces = [[other] if at <= i < at + lost else [his, other] for i in range(20)]
                     expected = [None if at <= i < at + lost else his for i in range(20)]
                     self.assertEqual(sc.one_face(faces, 597, W), expected)
+        # The other one sits close: a width and a half away is already another place.
+        close = (897, 300, 300, 300)
+        self.assertEqual(sc.one_face([[his, close], [close], [his, close]], 597, W), [his, None, his])
         # Lost twice, and a sample with nobody in between: never four in a row.
         faces = [[his, other], [other], [other], [], [other], [his, other], [other], [other], [his]]
         self.assertEqual([i for i, f in enumerate(sc.one_face(faces, 597, W)) if f], [0, 5, 8])
