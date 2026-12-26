@@ -66,7 +66,10 @@ internal sealed class TestFolder(string? existing = null) : IDisposable
 internal sealed class TestClock : TimeProvider
 {
     public DateTimeOffset Time { get; set; } = new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
-    public override DateTimeOffset GetUtcNow() => Time;
+
+    /// <summary>How much passes between two looks at the clock.</summary>
+    public TimeSpan Tick { get; set; }
+    public override DateTimeOffset GetUtcNow() => Time += Tick;
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 }
 

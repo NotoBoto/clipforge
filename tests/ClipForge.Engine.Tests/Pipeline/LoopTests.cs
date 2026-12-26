@@ -78,7 +78,8 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(name == StepName.Layout ? 1 : 4, bench.Count(StepName.Render));
     }
 
-    public static IEnumerable<object[]> EveryStep => Enum.GetValues<StepName>().SelectMany(name => new object[][] { [name, "work"], [name, "save"] });
+    public static IEnumerable<object[]> EveryStep => Enum.GetValues<StepName>().SelectMany(name => new object[][] { [name, "work"], [name, "save"] })
+        .Append([StepName.AlertWindows, "between"]); // its two ready files
 
     /// <summary>The real process is killed while the step works and after its files are renamed, before the mark in the base.</summary>
     [TestMethod]
@@ -118,6 +119,17 @@ public sealed class LoopTests : IDisposable
             {
                 File.WriteAllText(marker, "");
                 Thread.Sleep(Timeout.Infinite);
+            }
+
+            if (where == "between")
+            {
+                bench.OnCheck = _ =>
+                {
+                    Assert.IsTrue(File.Exists(job.Folder.Alerts(job.Recording)));
+                    Hang();
+                    return Task.CompletedTask;
+                };
+                return null;
             }
 
             var step = new Imitation(name, new Bench(folder));
@@ -228,6 +240,52 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
         Assert.AreEqual(3, bench.Count(StepName.Video), "there is no fourth download");
         Assert.IsGreaterThanOrEqualTo(TimeSpan.FromMinutes(20), bench.Waited);
+    }
+
+    /// <summary>What a failed attempt left must not take the room from the next one and from the other recordings.</summary>
+    [TestMethod]
+    [DataRow("part", 2)]
+    [DataRow("tmp", 2)]
+    [DataRow("part", 9)]
+    [DataRow("tmp", 9)]
+    public async Task Step8_OwnLeftoversDoNotTakeTheRoom(string where, int succeedsAt)
+    {
+        await bench.FillAsync(recordings: [Bench.First, Bench.Second]);
+        var data = bench.Folder.Data;
+        bench.Free = () => File.Exists(ReadyFile.Part(data.Video(Bench.First))) || Directory.Exists(data.Temp) && Directory.GetFiles(data.Temp).Length > 0
+            ? 4 * Bench.GiB : 1000 * Bench.GiB;
+        bench.Behaviors[StepName.Video] = (job, start, _) =>
+        {
+            if (job.Recording == Bench.Second || start >= succeedsAt)
+                return Task.FromResult<StepResult?>(null);
+            Directory.CreateDirectory(data.Temp);
+            File.WriteAllText(where == "part" ? ReadyFile.Part(data.Video(job.Recording)) : Path.Combine(data.Temp, "кусок"), "поло");
+            return Task.FromResult<StepResult?>(new StepResult.Failed("обрыв"));
+        };
+        var (code, output) = await bench.DoAsync("run");
+        Assert.AreEqual(succeedsAt == 2 ? 0 : 1, code);
+        Assert.AreEqual(succeedsAt == 2 ? 2 : 3, bench.Count(StepName.Video));
+        Assert.AreEqual(RecordingState.Finished, bench.Row(Bench.Second).State);
+        Assert.DoesNotContain("ждёт места", output);
+    }
+
+    /// <summary>Another program held the file when the attempt ended, and later let it go.</summary>
+    [TestMethod]
+    public async Task Step8_LeftoversThatWereHeldAreRemovedLater()
+    {
+        await bench.FillAsync();
+        var part = ReadyFile.Part(bench.Folder.Data.Video(Bench.First));
+        FileStream? held = null;
+        bench.Free = () => File.Exists(part) ? 4 * Bench.GiB : 1000 * Bench.GiB;
+        bench.OnWait = () => held?.Dispose();
+        bench.Behaviors[StepName.Video] = (_, start, _) =>
+        {
+            if (start > 1)
+                return Task.FromResult<StepResult?>(null);
+            held = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None);
+            return Task.FromResult<StepResult?>(new StepResult.Failed("обрыв"));
+        };
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
     }
 
     [TestMethod]
@@ -349,6 +407,59 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual((3, TimeSpan.FromMinutes(11)), (bench.Count(StepName.Video), bench.Waited));
     }
 
+    /// <summary>Ctrl+C in the second attempt; a crash in it, which counts it; the clock moved an hour back in the pause.</summary>
+    [TestMethod]
+    [DataRow("stop", 2)]
+    [DataRow("crash", 10)]
+    [DataRow("clock", 2)]
+    public async Task Src5_PauseIsNotLost(string how, int minutes)
+    {
+        await bench.FillAsync();
+        using var stop = new CancellationTokenSource();
+        var starts = new List<DateTimeOffset>();
+        var begin = bench.Folder.Clock.Time;
+        bench.Behaviors[StepName.Video] = (_, start, _) =>
+        {
+            starts.Add(bench.Folder.Clock.Time);
+            if (start == 2 && how == "stop")
+                stop.Cancel();
+            return Task.FromResult<StepResult?>(how != "crash" && start == 1 || how == "stop" && start == 2 ? new StepResult.Failed("обрыв") : null);
+        };
+        if (how == "clock")
+            bench.OnWait = () =>
+            {
+                bench.OnWait = null;
+                bench.Folder.Clock.Time -= TimeSpan.FromHours(1);
+            };
+        if (how == "crash")
+            SetSteps("state = 'Running', attempts = 2, begun = 1", "name = 'Video'");
+
+        var code = (await bench.DoAsync("run", stop.Token)).Code;
+        if (how == "stop")
+        {
+            Assert.AreEqual(4, code);
+            code = (await bench.DoAsync("run")).Code;
+        }
+
+        Assert.AreEqual(0, code);
+        Assert.AreEqual(TimeSpan.FromMinutes(minutes) - (how == "clock" ? TimeSpan.FromHours(1) : TimeSpan.Zero), starts[^1] - begin);
+    }
+
+    /// <summary>The clock goes on while the loop thinks: a wait is never negative (the bench checks it).</summary>
+    [TestMethod]
+    public async Task Src5_PauseThatEndsMeanwhile()
+    {
+        for (var tick = 1; tick <= 60; tick++)
+        {
+            using var other = new Bench();
+            await other.FillAsync();
+            other.Behaviors[StepName.Video] = (_, start, _) => Task.FromResult<StepResult?>(start < 3 ? new StepResult.Failed("обрыв") : null);
+            other.Folder.Clock.Tick = TimeSpan.FromSeconds(tick);
+            var (code, output) = await other.DoAsync("run");
+            Assert.AreEqual(0, code, $"{tick}: {output}");
+        }
+    }
+
     [TestMethod]
     [DataRow(3, "yes")]
     [DataRow(9, "none")]
@@ -364,6 +475,22 @@ public sealed class LoopTests : IDisposable
             StepName.Video, StepName.Chat, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.AlertTexts, StepName.Chat, StepName.Selection,
         }, bench.Started.ConvertAll(s => s.Step)[..8]);
         Assert.AreEqual(expected == "none", (await bench.DoAsync("status")).Output.Contains("БЕЗ ЧАТА"));
+    }
+
+    [TestMethod]
+    public async Task Src6_LostChatOfTheThirdAttemptDoesNotHoldTheRecording()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Chat] = (_, start, _) => Task.FromResult<StepResult?>(start < 3 ? new StepResult.Failed("обрыв") : null);
+        bench.Behaviors[StepName.Selection] = (job, start, _) =>
+        {
+            if (start > 1)
+                return Task.FromResult<StepResult?>(null);
+            File.Delete(job.Folder.Chat(job.Recording));
+            return Task.FromResult<StepResult?>(new StepResult.Failed("нарочно"));
+        };
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(("none", 3), (bench.Row().Chat, bench.Count(StepName.Chat)));
     }
 
     [TestMethod]
@@ -389,6 +516,21 @@ public sealed class LoopTests : IDisposable
         CollectionAssert.AreEqual(new[] { (Bench.First, StepName.Video), (Bench.First, StepName.Chat), (Bench.Second, StepName.Video) },
             bench.Started[..3]); // GPU-5
         Assert.AreEqual(1, bench.Step(StepName.Speech).Attempts);
+    }
+
+    [TestMethod]
+    public async Task Gpu5_WaitIsSaidOnceAndTheBaseHasTheLastNumber()
+    {
+        await bench.FillAsync();
+        var used = 5000;
+        bench.Card = () => bench.Waited < TimeSpan.FromMinutes(3) ? new(++used, 45) : new(900, 45);
+        string? status = null;
+        bench.OnWait = () => status = bench.Step(StepName.Speech).Reason;
+        var (code, output) = await bench.DoAsync("run");
+        Assert.AreEqual(0, code);
+        Assert.HasCount(2, output.Split("ждёт видеопамяти"));
+        Assert.IsGreaterThan(5005, used);
+        Assert.Contains($"занято {used} МиБ", status!);
     }
 
     [TestMethod]
@@ -426,6 +568,15 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(stopped ? 4 : 0, (await bench.DoAsync("run", stop.Token)).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.AreEqual((1, 1L), (bench.Count(StepName.Selection), bench.Look(d => TestFolder.Count(d, "clips"))));
+    }
+
+    [TestMethod]
+    public async Task Sel14_SelectionThatSavedNothingIsAnErrorAndNotZeroClips()
+    {
+        await bench.FillAsync();
+        Return(StepName.Selection, new StepResult.Done());
+        Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual((StepState.Failed, 1), (bench.Step(StepName.Selection).State, bench.Count(StepName.Selection)));
     }
 
     [TestMethod]
@@ -468,6 +619,40 @@ public sealed class LoopTests : IDisposable
         Assert.Contains("файлов, которых база не знает: 1", status);
         Assert.Contains(Path.GetFileName(aside), status);
         Assert.Contains("проверку безопасности не проходил", status); // SAFE-1
+    }
+
+    /// <summary>The recording is gone, so there is nothing to compare the file with: it stays, and no attempt is spent.</summary>
+    [TestMethod]
+    public async Task File2_StrangersVideoOfAGoneRecordingStays()
+    {
+        await bench.FillAsync();
+        var video = StrangersVideo();
+        bench.OnCheck = _ => throw new RecordingGoneException("запись удалена");
+        Assert.AreEqual(3, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual((StepState.Unavailable, 0L, "запись удалена"),
+            (bench.Step(StepName.Video).State, bench.Step(StepName.Video).Attempts, bench.Step(StepName.Video).Reason));
+        CollectionAssert.AreEqual(new[] { video }, Directory.GetFiles(Path.GetDirectoryName(video)!));
+
+        bench.OnCheck = null;
+        await bench.DoAsync($"retry {Bench.First}");
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(0, bench.Count(StepName.Video));
+    }
+
+    [TestMethod]
+    public async Task Cmd5_StopInTheMiddleOfACheck()
+    {
+        await bench.FillAsync();
+        var video = StrangersVideo();
+        using var stop = new CancellationTokenSource();
+        bench.OnCheck = async cancel =>
+        {
+            await stop.CancelAsync();
+            await Task.Delay(Timeout.Infinite, cancel);
+        };
+        Assert.AreEqual(4, (await bench.DoAsync("run", stop.Token)).Code);
+        Assert.AreEqual((StepState.Queued, 0L), (bench.Step(StepName.Video).State, bench.Step(StepName.Video).Attempts));
+        CollectionAssert.AreEqual(new[] { video }, Directory.GetFiles(Path.GetDirectoryName(video)!));
     }
 
     /// <summary>The step cannot even begin: without a count of its own this would go on for ever.</summary>
@@ -525,6 +710,23 @@ public sealed class LoopTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Arch6_LostFilesOneBehindTheOtherAreMadeInOrder()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Selection] = (job, start, _) =>
+        {
+            if (start > 1)
+                return Task.FromResult<StepResult?>(null);
+            File.Delete(job.Folder.Video(job.Recording));
+            File.Delete(job.Folder.Alerts(job.Recording));
+            return Task.FromResult<StepResult?>(new StepResult.Failed("нарочно"));
+        };
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        CollectionAssert.AreEqual(new[] { StepName.Selection, StepName.Video, StepName.AlertWindows, StepName.Selection },
+            bench.Started.ConvertAll(s => s.Step)[5..9]);
+    }
+
+    [TestMethod]
     public async Task Arch6_FileThatKeepsGettingLostIsNotMadeForEver()
     {
         await bench.FillAsync();
@@ -557,6 +759,14 @@ public sealed class LoopTests : IDisposable
         Assert.IsGreaterThan(8, logs.Count);
         Assert.Contains("InvalidOperationException", string.Concat(logs));
         Assert.DoesNotContain(Imitation.Bait, string.Concat(logs) + run + (await bench.DoAsync("status")).Output);
+    }
+
+    private string StrangersVideo()
+    {
+        var video = bench.Folder.Data.Video(Bench.First);
+        Directory.CreateDirectory(Path.GetDirectoryName(video)!);
+        File.WriteAllText(video, "видео");
+        return video;
     }
 
     private static bool IsFree(string file)

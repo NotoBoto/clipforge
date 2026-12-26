@@ -85,12 +85,12 @@ public sealed class CardGuard(ICardMeter meter, TimeProvider? time = null)
 
             if (silent == NoAnswers)
             {
-                return "the video card does not answer";
+                return "видеокарта не отвечает"; // for `status` (STEP-2)
             }
 
             if (now is not null && (now.UsedMiB >= StopMiB || now.TemperatureC >= StopC))
             {
-                return $"video card: {now}";
+                return $"занято {now.UsedMiB} МиБ, нужно меньше {StopMiB}; {now.TemperatureC} °C, нужно меньше {StopC}";
             }
 
             await Task.Delay(TimeSpan.FromSeconds(1), time, cancel);
