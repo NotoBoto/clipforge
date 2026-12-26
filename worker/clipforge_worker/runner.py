@@ -13,7 +13,7 @@ from pathlib import Path
 
 # The name of a step -> its module with run(job: dict, progress) -> None. A step imports heavy
 # libraries inside run, so that the rest works and is tested without them.
-STEPS: dict[str, str] = {"speech": "clipforge_worker.speech"}
+STEPS: dict[str, str] = {"alerts": "clipforge_worker.alerts", "speech": "clipforge_worker.speech"}
 
 
 def progress(done: int, total: int | None = None) -> None:
