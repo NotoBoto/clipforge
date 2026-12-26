@@ -3,7 +3,7 @@ using ClipForge.Engine.Data;
 namespace ClipForge.Engine.Tests.Data;
 
 [TestClass]
-public class SelectionTests
+public class SelectionResultTests
 {
     private static readonly Candidate[] Found =
     [
@@ -25,15 +25,15 @@ public class SelectionTests
         var step = TestFolder.Step(database, StepName.Selection);
 
         // Inside: the last candidate breaks a rule of the base, everything before it was already written.
-        Assert.ThrowsExactly<Microsoft.Data.Sqlite.SqliteException>(() => Selection.Save(database, step,
+        Assert.ThrowsExactly<Microsoft.Data.Sqlite.SqliteException>(() => SelectionResult.Save(database, step,
             [.. Found, TestFolder.Clip(5) with { End = 0 }], TestFolder.Settings));
         Assert.AreEqual(0L, TestFolder.Count(database, "clips"));
         Assert.AreEqual(0L, TestFolder.Count(database, "candidates"));
         Assert.AreEqual(nameof(StepState.Queued), TestFolder.State(database, StepName.Selection));
 
-        Selection.Save(database, step, Found, TestFolder.Settings);
+        SelectionResult.Save(database, step, Found, TestFolder.Settings);
         var events = TestFolder.Events(database);
-        Selection.Save(database, step, Found, TestFolder.Settings); // right after it: the repeat
+        SelectionResult.Save(database, step, Found, TestFolder.Settings); // right after it: the repeat
         Assert.AreEqual(2L, TestFolder.Count(database, "clips"));
         Assert.AreEqual(4L, TestFolder.Count(database, "candidates"));
         Assert.AreEqual(4L, TestFolder.Count(database, "steps WHERE clip_id IS NOT NULL"));
@@ -45,7 +45,7 @@ public class SelectionTests
     public void Db4_ClipsAndChannelsAreGuids()
     {
         using var database = folder.OpenFilled();
-        Selection.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
+        SelectionResult.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
         foreach (var id in database.Connection.Query("SELECT id FROM clips UNION SELECT id FROM channels", r => r.GetString(0)))
             Assert.IsTrue(Guid.TryParse(id, out _));
     }
@@ -54,7 +54,7 @@ public class SelectionTests
     public void Db5_EverythingAClipWasChosenByIsKept()
     {
         using var database = folder.OpenFilled();
-        Selection.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
+        SelectionResult.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
         var clip = database.Connection.Query("SELECT * FROM clips WHERE start_s = 100",
             r => Enumerable.Range(0, r.FieldCount).ToDictionary(r.GetName, r.GetValue)).Single();
 
@@ -78,7 +78,7 @@ public class SelectionTests
     public void Db6_EveryDecisionOfTheSelectionHasItsRow()
     {
         using var database = folder.OpenFilled();
-        Selection.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
+        SelectionResult.Save(database, TestFolder.Step(database, StepName.Selection), Found, TestFolder.Settings);
         var rows = database.Connection.Query(
             "SELECT event || ': ' || reason FROM journal WHERE recording_id IS NOT NULL ORDER BY id", r => r.GetString(0));
         string[] expected =
@@ -97,7 +97,7 @@ public class SelectionTests
     public void Db6_AModelWithoutAReasonDoesNotStopTheSelection()
     {
         using var database = folder.OpenFilled();
-        Selection.Save(database, TestFolder.Step(database, StepName.Selection), [Found[0] with { Reason = "", FirstReason = "" }],
+        SelectionResult.Save(database, TestFolder.Step(database, StepName.Selection), [Found[0] with { Reason = "", FirstReason = "" }],
             TestFolder.Settings);
         Assert.AreEqual(1L, TestFolder.Count(database, "journal WHERE event = 'ClipCreated' AND reason = 'модель не назвала причину'"));
         Assert.AreEqual(nameof(StepState.Done), TestFolder.State(database, StepName.Selection));
@@ -108,8 +108,8 @@ public class SelectionTests
     {
         using var database = folder.OpenFilled();
         var step = TestFolder.Step(database, StepName.Selection);
-        Assert.ThrowsExactly<ArgumentNullException>(() => Selection.Save(database, step, [Found[3]], TestFolder.Settings));
-        Selection.Save(database, step, [Found[3]], TestFolder.Settings, "все клипы короче минимума");
+        Assert.ThrowsExactly<ArgumentNullException>(() => SelectionResult.Save(database, step, [Found[3]], TestFolder.Settings));
+        SelectionResult.Save(database, step, [Found[3]], TestFolder.Settings, "все клипы короче минимума");
         Assert.AreEqual(1L, TestFolder.Count(database, "recordings WHERE no_clips_reason = 'все клипы короче минимума'"));
         Assert.AreEqual(0L, TestFolder.Count(database, "unfinished_recordings"));
         CollectionAssert.AreEqual(new[] { "ProfileChanged", "CandidateDropped", "FinishedWithoutClips" }, TestFolder.Events(database));

@@ -14,7 +14,7 @@ public sealed record Candidate(
 /// <summary>What the choice was made with. Design is JSON.</summary>
 public sealed record SelectionSettings(string Model, string RequestsVersion, int MinLength, int Clips, string Design);
 
-public static class Selection
+public static class SelectionResult
 {
     /// <summary>
     /// DB-4, DB-5: candidates, clips, their steps, the journal and the mark "done" in one transaction. A step that is

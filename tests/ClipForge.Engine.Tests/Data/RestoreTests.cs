@@ -263,7 +263,7 @@ public class RestoreTests
             Engine.Channels.Channel.AddRecording(database, "channel_one", Later);
             foreach (var step in Enum.GetValues<StepName>().Where(s => s <= StepName.AlertTexts))
                 TestFolder.Complete(database, step);
-            Selection.Save(database, TestFolder.Step(database, StepName.Selection), [], TestFolder.Settings, "ничего не нашлось");
+            SelectionResult.Save(database, TestFolder.Step(database, StepName.Selection), [], TestFolder.Settings, "ничего не нашлось");
             database.Connection.Execute($"UPDATE steps SET state = 'Cancelled' WHERE recording_id = '{Later}'");
             copy = Backup.Make(database, Backup.Daily);
         }
