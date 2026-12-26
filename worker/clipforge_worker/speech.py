@@ -33,11 +33,12 @@ def run(job: dict, progress) -> None:
     # ctranslate2 looks for the CUDA libraries of the nvidia-* packages on PATH
     for folder in Path(sys.prefix, "Lib", "site-packages", "nvidia").glob("*/bin"):
         os.environ["PATH"] = f"{folder};{os.environ['PATH']}"
+    # Never the network: without tokenizer.json in the folder of the model the library would download one
+    os.environ["HF_HUB_OFFLINE"] = "1"
     from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     audio = sound(job["ffmpeg"], job["video"], Path(job["audio"]))
     total = len(audio) // RATE
-    # local_files_only: a wrong path is an error, not a download
     model = WhisperModel(job["model"], device="cuda", compute_type=job["compute"], local_files_only=True)
     segments, _ = BatchedInferencePipeline(model).transcribe(
         audio, batch_size=job["batch"], language=job["language"], word_timestamps=True

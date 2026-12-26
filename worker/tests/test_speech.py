@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,8 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+WORKER = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER))
 from clipforge_worker.runner import main
 
 # The engine reads the same file in TranscriptTests.
@@ -58,7 +60,11 @@ class SpeechTest(unittest.TestCase):
         file = self.folder / "job.json"
         file.write_text(json.dumps(self.job), encoding="utf-8")
         out = io.StringIO()
-        with mock.patch.dict(sys.modules, faster_whisper=self.library), contextlib.redirect_stdout(out):
+        with (
+            mock.patch.dict(sys.modules, faster_whisper=self.library),
+            mock.patch.dict(os.environ),
+            contextlib.redirect_stdout(out),
+        ):
             code = main(["speech", str(file)])
         return code, out.getvalue().splitlines()
 
@@ -91,6 +97,47 @@ class SpeechTest(unittest.TestCase):
         Path(self.job["video"]).write_bytes(b"not a video")
         self.assertEqual(self.step(SEGMENTS), (1, []))
         self.assertFalse(Path(self.job["out"]).exists())
+
+    def fake_ffmpeg(self, code: int) -> None:
+        """Writes a second of sound and a line to stdout, then ends with the code."""
+        script, program = self.folder / "ffmpeg.py", self.folder / "ffmpeg.cmd"
+        script.write_text(
+            f"import sys; open(sys.argv[-1], 'wb').write(bytes(32000)); print('noise'); sys.exit({code})", "utf-8"
+        )
+        program.write_text(f'@"{sys.executable}" "{script}" %*\n', "utf-8")
+        self.job["ffmpeg"] = str(program)
+
+    def test_ffmpeg_stopped_halfway_is_a_failure_of_the_step(self):  # a full disk: the sound is there, but not all
+        self.fake_ffmpeg(1)
+        self.assertEqual(self.step(SEGMENTS), (1, []))
+        self.assertFalse(Path(self.job["out"]).exists())
+        self.assertFalse(Path(self.job["audio"]).exists())
+
+    def test_what_the_library_and_stdout_see(self):
+        """A real process: the library is imported with the CUDA folders on PATH and without the network."""
+        self.fake_ffmpeg(0)
+        cuda = self.folder / "Lib/site-packages/nvidia/cublas/bin"
+        cuda.mkdir(parents=True)
+        (self.folder / "faster_whisper.py").write_text(
+            "import os, sys\n"
+            "print(os.environ['HF_HUB_OFFLINE'], os.environ['PATH'].split(';')[0], file=sys.stderr)\n"
+            "WhisperModel = lambda *args, **settings: None\n"
+            "class BatchedInferencePipeline:\n"
+            "    def __init__(self, model): pass\n"
+            "    def transcribe(self, audio, **settings): return [], None\n",
+            "utf-8",
+        )
+        job = self.folder / "job.json"
+        job.write_text(json.dumps(self.job), encoding="utf-8")
+        code = (
+            f"import sys; sys.prefix = {str(self.folder)!r}; sys.path[:0] = [{str(self.folder)!r}, {str(WORKER)!r}]\n"
+            f"from clipforge_worker.runner import main; sys.exit(main(['speech', {str(job)!r}]))"
+        )
+        done = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", code], check=False, capture_output=True, encoding="utf-8"
+        )
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)  # RUN-4: no noise of ffmpeg
+        self.assertEqual(done.stderr.splitlines(), [f"1 {cuda}"])
 
 
 if __name__ == "__main__":

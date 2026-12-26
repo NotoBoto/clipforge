@@ -1,6 +1,5 @@
 using ClipForge.Engine.Selection;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 
 namespace ClipForge.Engine.Tests.Selection;
 
@@ -21,6 +20,11 @@ public class TranscriptTests
     [DataRow("", true)]
     [DataRow("""{"s": 0, "e": 1, "text": "раз"}""", false)]
     [DataRow("""{"words": [{"s": 0, "w": "раз"}]}""", false)]
+    [DataRow("null", false)]
+    [DataRow("""{"words": null}""", false)]
+    [DataRow("""{"words": [null]}""", false)]
+    [DataRow("""{"words": [{"s": 0, "e": 1, "w": null}]}""", false)]
+    [DataRow("""{"words": [{"s": 0, "e": 1""", false)]
     public void ASR_2_ASR_4_EmptyIsNoSpeechAndAnotherFormatIsAnError(string text, bool good)
     {
         var file = Path.GetTempFileName();
@@ -30,7 +34,7 @@ public class TranscriptTests
             if (good)
                 Assert.IsEmpty(Transcript.Read(file));
             else
-                Assert.ThrowsExactly<JsonException>(() => Transcript.Read(file));
+                Assert.ThrowsExactly<InvalidDataException>(() => Transcript.Read(file));
         }
         finally
         {
