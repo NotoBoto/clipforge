@@ -26,17 +26,7 @@ public sealed class Database : IDisposable
 
     internal static Database Open(DataFolder folder, TimeProvider clock, IReadOnlyList<string> migrations)
     {
-        if (!Directory.Exists(folder.Root))
-            throw new RefusedException("папки данных нет");
-        if (new FileInfo(folder.Database) is not { Exists: true, Length: > 0 })
-        {
-            if (Restore.IsUnfinished(folder))
-                throw new RefusedException("возврат не закончен, повторите restore");
-        }
-        // Before SQLite touches the file: a -wal of the former base may lie next to a copy put here by hand.
-        else if (Mark(folder.Database) == CopyMark)
-            throw new RefusedException("на месте базы лежит копия; вернитесь к ней командой restore");
-
+        _ = IsThere(folder);
         SqliteConnection? connection = null;
         try
         {
@@ -58,8 +48,32 @@ public sealed class Database : IDisposable
         catch (Exception e)
         {
             connection?.Dispose();
-            if (e is SqliteException { SqliteErrorCode: 11 or 26 }) // SQLITE_CORRUPT, SQLITE_NOTADB
-                throw new RefusedException("база повреждена; вернитесь к копии командой restore", e);
+            if (Damaged(e) is { } refused)
+                throw refused;
+            throw;
+        }
+    }
+
+    /// <summary>CMD-4, `status`: only for reading, next to a working `run`. Null: there is no base yet.</summary>
+    public static Database? OpenToRead(DataFolder folder, TimeProvider? clock = null)
+    {
+        if (!IsThere(folder))
+            return null;
+        SqliteConnection? connection = null;
+        try
+        {
+            connection = Connect(folder.Database, SqliteOpenMode.ReadOnly);
+            if (connection.Scalar<long>("PRAGMA application_id") != BaseMark)
+                throw new RefusedException("clipforge.db — не база ClipForge");
+            if (Version(connection) != Migrations.Count)
+                throw new RefusedException("база другой версии: старую обновит run, для новой обновите программу");
+            return new Database(folder, clock ?? TimeProvider.System, connection);
+        }
+        catch (Exception e)
+        {
+            connection?.Dispose();
+            if (Damaged(e) is { } refused)
+                throw refused;
             throw;
         }
     }
@@ -90,12 +104,31 @@ public sealed class Database : IDisposable
     internal static string FileStamp(TimeProvider clock) =>
         clock.GetLocalNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 
+    private static bool IsThere(DataFolder folder)
+    {
+        if (!Directory.Exists(folder.Root))
+            throw new RefusedException("папки данных нет");
+        if (new FileInfo(folder.Database) is not { Exists: true, Length: > 0 })
+            return Restore.IsUnfinished(folder)
+                ? throw new RefusedException("возврат не закончен, повторите restore")
+                : false;
+        // Before SQLite touches the file: a -wal of the former base may lie next to a copy put here by hand.
+        if (Mark(folder.Database) == CopyMark)
+            throw new RefusedException("на месте базы лежит копия; вернитесь к ней командой restore");
+        return true;
+    }
+
+    private static RefusedException? Damaged(Exception e) => e is SqliteException { SqliteErrorCode: 11 or 26 } // SQLITE_CORRUPT, SQLITE_NOTADB
+        ? new RefusedException("база повреждена; вернитесь к копии командой restore", e)
+        : null;
+
     /// <summary>Without the pool: a closed connection really lets go of the file, or it could not be renamed.</summary>
-    internal static SqliteConnection Connect(string path)
+    internal static SqliteConnection Connect(string path, SqliteOpenMode mode = SqliteOpenMode.ReadWriteCreate)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = path,
+            Mode = mode,
             ForeignKeys = true,
             Pooling = false,
         }.ToString());

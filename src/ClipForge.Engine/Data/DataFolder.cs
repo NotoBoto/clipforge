@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace ClipForge.Engine.Data;
 
 /// <summary>FILE-1: where everything lies in the data folder.</summary>
@@ -6,12 +8,15 @@ public sealed record DataFolder(string Root)
     public string Database => Path.Combine(Root, "clipforge.db");
     public string Backups => Path.Combine(Root, "backup");
     public string Temp => Path.Combine(Root, "tmp");
+    public string Logs => Path.Combine(Root, "logs");
+    public string Clips => Path.Combine(Root, "clips");
+    public string Recordings => Path.Combine(Root, "recordings");
 
-    public string Clip(Guid clip) => Path.Combine(Root, "clips", $"{clip}.mp4");
+    public string Clip(Guid clip) => Path.Combine(Clips, $"{clip}.mp4");
 
     /// <summary>The folder of a recording; its number comes from outside, so it must not lead to another folder.</summary>
     public string Recording(string id) => id.Length > 0 && id.All(char.IsAsciiDigit)
-        ? Path.Combine(Root, "recordings", id)
+        ? Path.Combine(Recordings, id)
         : throw new RefusedException("номер записи должен состоять из цифр");
 
     public string Video(string id) => Path.Combine(Recording(id), "video.mp4");
@@ -22,6 +27,23 @@ public sealed record DataFolder(string Root)
     public string Answers(string id) => Path.Combine(Recording(id), "answers.jsonl");
     public string Sheet(string id, Guid clip) => Path.Combine(Recording(id), "sheets", $"{clip}.json");
     public string Subtitles(string id, Guid clip) => Path.Combine(Recording(id), "subs", $"{clip}.ass");
+
+    /// <summary>A path to a program or a model from settings.json; nothing else is kept there.</summary>
+    public string Setting(string name)
+    {
+        try
+        {
+            using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "settings.json")));
+            if (settings.RootElement.TryGetProperty(name, out var path) && path.GetString() is { Length: > 0 } value)
+                return value;
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException)
+        {
+            throw new RefusedException("settings.json нет или он не читается", e);
+        }
+
+        throw new RefusedException($"в settings.json нет пути {name}");
+    }
 
     /// <summary>The path as the database keeps it.</summary>
     public string Relative(string path) => Path.GetRelativePath(Root, path);

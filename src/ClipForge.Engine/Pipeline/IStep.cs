@@ -1,0 +1,141 @@
+using ClipForge.Engine.Channels;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
+using ClipForge.Engine.Processes;
+using Microsoft.Data.Sqlite;
+
+namespace ClipForge.Engine.Pipeline;
+
+/// <summary>
+/// One step of STEP-1. The loop keeps the states, attempts, waits, ready files and marks in the base; a step only
+/// does its work and says how it ended.
+/// </summary>
+public interface IStep
+{
+    StepName Name { get; }
+
+    /// <summary>GPU-1: the video card must have not more than this in use before the start. Null: the step does not need it.</summary>
+    int? CardStartMiB => null;
+
+    /// <summary>FILE-2: a whole file the base does not know is used as it is (the video and the chat).</summary>
+    bool TakesWholeFiles => false;
+
+    /// <summary>What the step makes, without answers.jsonl; also asked by `status`, so it only builds paths.</summary>
+    IReadOnlyList<StepFile> Files(StepJob job);
+
+    /// <summary>
+    /// The work; an exception is a failed attempt too. Files are written under <see cref="ReadyFile.Part"/>. The base is
+    /// only read here, but for <see cref="SelectionResult.Save"/>, which itself marks the step as done.
+    /// </summary>
+    Task<StepResult> RunAsync(StepJob job, CancellationToken cancel);
+
+    /// <summary>What is written to the base when a whole file was taken as it is, together with the mark "done".</summary>
+    void SaveTaken(SqliteTransaction transaction, StepJob job)
+    {
+    }
+}
+
+/// <param name="Path">The ready name of a file or a folder.</param>
+/// <param name="Check">
+/// Null or what is wrong, without the contents (FILE-3); then the loop flushes and renames the .part. No check given: the
+/// step itself puts the ready file in its place.
+/// </param>
+public sealed record StepFile(string Path, Func<string, string?>? Check = null);
+
+public abstract record StepResult
+{
+    private StepResult()
+    {
+    }
+
+    /// <param name="Save">What the step gave to the base; written in one transaction with the mark "done".</param>
+    public sealed record Done(Action<SqliteTransaction>? Save = null) : StepResult;
+
+    /// <summary>A failed attempt. Reasons here and below go to `status` and to the log: our own words and numbers only (LOG-2).</summary>
+    /// <param name="NewRound">STEP-7: the next attempt asks the unreadable answers again.</param>
+    public sealed record Failed(string Reason, bool NewRound = false) : StepResult;
+
+    /// <summary>Another attempt would not help: an error at once.</summary>
+    public sealed record Error(string Reason) : StepResult;
+
+    /// <summary>SRC-3: Twitch does not give the recording to everybody.</summary>
+    public sealed record Unavailable(string Reason) : StepResult;
+
+    /// <summary>CAP-3: the user has to put the dictionary in its place.</summary>
+    public sealed record NoSwearWords(string Reason) : StepResult;
+
+    /// <summary>GPU-2, GPU-3: closed by the guard of the video card.</summary>
+    public sealed record CardStopped(string Reason) : StepResult;
+
+    /// <summary>STEP-8: the program said that the disk is full.</summary>
+    public sealed record DiskFull : StepResult;
+
+    /// <summary>Null: the program succeeded.</summary>
+    public static StepResult? Of(ProgramResult program) => program.End switch
+    {
+        ProgramEnd.Cancelled => throw new OperationCanceledException(),
+        ProgramEnd.CardStopped => new CardStopped(program.Reason),
+        ProgramEnd.Hung => new Failed("программа зависла и закрыта"),
+        _ => program.Succeeded ? null : new Failed($"программа закончилась с кодом {program.ExitCode}"),
+    };
+}
+
+/// <summary>What a step works on.</summary>
+public sealed class StepJob(Database database, StepRow row, TechLog? log = null, CardGuard? card = null)
+{
+    internal const long DownloadReserve = 20L << 30;
+
+    private bool advanced;
+
+    public Database Database => database;
+    public DataFolder Folder => database.Folder;
+    public string Recording => row.Recording;
+
+    /// <summary>For Layout and Render only.</summary>
+    public Guid Clip => row.Clip ?? throw new InvalidOperationException($"{row.Name} is not a step of a clip");
+    public long StepId => row.Id;
+
+    /// <summary>For <see cref="RunningProgram"/>.</summary>
+    public TechLog? Log => log;
+    public CardGuard? Card => card;
+
+    /// <summary>The profile this recording is processed with (CH-5).</summary>
+    public Profile Profile => Channel.Current(database, row.Recording);
+
+    /// <summary>STEP-7: the round of questions; 0 — a new one has to be begun with <see cref="BeginRound"/>.</summary>
+    public long Round { get; private set; } = row.Round;
+
+    /// <summary>The number is one more than the greatest in answers.jsonl.</summary>
+    public void BeginRound(long round)
+    {
+        database.Write(_ => { database.Connection.Execute("UPDATE steps SET round = $round WHERE id = $id", ("$round", round), ("$id", row.Id)); });
+        Round = round;
+    }
+
+    /// <summary>GPU-4: a question is answered for the first time, or its answer is readable for the first time.</summary>
+    public void Advanced()
+    {
+        if (advanced)
+            return;
+        database.Write(_ => { database.Connection.Execute("UPDATE steps SET gpu_stops = 0 WHERE id = $id", ("$id", row.Id)); });
+        advanced = true;
+    }
+
+    /// <summary>
+    /// STEP-8, before the download of a video of this size. There is no room: the step ends here, the recording waits, and
+    /// this is not an attempt.
+    /// </summary>
+    public void RequireSpaceFor(long bytes)
+    {
+        var needed = 2 * bytes + DownloadReserve;
+        if (FreeBytes() < needed)
+            throw new NoSpaceException(needed);
+    }
+
+    internal Func<long> FreeBytes { get; init; } = () => long.MaxValue;
+}
+
+internal sealed class NoSpaceException(long needed) : Exception
+{
+    public long Needed => needed;
+}

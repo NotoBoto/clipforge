@@ -1,0 +1,67 @@
+using System.Globalization;
+using ClipForge.Engine.Data;
+
+namespace ClipForge.Engine.Pipeline;
+
+/// <summary>
+/// `status`: only reads. Of a clip it shows no caption and no reason: those are words of the model about the stream (LOG-2).
+/// </summary>
+internal static class Status
+{
+    private const int FilesShown = 20;
+
+    public static void Write(Database database, IReadOnlyList<IStep> steps, TextWriter output)
+    {
+        var recordings = Queue.Read(database);
+        if (recordings.Count == 0)
+            output.WriteLine("записей нет");
+        foreach (var recording in recordings)
+        {
+            output.WriteLine($"запись {recording.Id}: {Words.Of(recording.State)}"
+                + (recording.NoClipsReason is { } no ? $" ({no})" : "")
+                + (Words.WhatToDo(recording) is { } todo ? $"; что сделать: {todo}" : ""));
+            if (recording.Chat is "none" or "empty")
+                output.WriteLine(recording.Chat == "none" ? "  !!! БЕЗ ЧАТА: чат не получен, отбор идёт без него" : "  чат пуст");
+            if (recording.NoClipsReason is null)
+                foreach (var step in recording.Steps.Where(s => s.State != StepState.Done))
+                    output.WriteLine($"  {Words.Of(step.Name)}{(step.Clip is { } clip ? $" клипа {clip}" : "")}: {Words.Of(step.State)}"
+                        + (step.Reason is null ? "" : $" ({step.Reason})") + (step.Attempts > 0 ? $", попыток {step.Attempts}" : ""));
+            foreach (var (_, files) in Queue.Missing(database, steps, recording))
+                foreach (var file in files)
+                    output.WriteLine($"  не хватает файла {database.Folder.Relative(file)}: "
+                        + (recording.State == RecordingState.InQueue ? "будет сделан заново" : "retry сделает или скачает его заново"));
+            foreach (var clip in Clips(database, recording))
+                output.WriteLine(clip);
+        }
+
+        var strangers = Strangers(database, steps, recordings);
+        if (strangers.Count > 0)
+            output.WriteLine($"файлов, которых база не знает: {strangers.Count}; программа их не меняет и не удаляет");
+        foreach (var file in strangers.Take(FilesShown))
+            output.WriteLine($"  {database.Folder.Relative(file)}");
+    }
+
+    private static List<string> Clips(Database database, RecordingRow recording) => database.Connection.Query(
+        "SELECT id, start_s, end_s, score, safety FROM clips WHERE recording_id = $id ORDER BY rowid",
+        r => string.Create(CultureInfo.InvariantCulture,
+            $"  клип {r.GetString(0)}: {Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}, балл {r.GetDouble(3):0.#}, ")
+            + (recording.Steps.Any(s => s.Name == StepName.Render && s.State == StepState.Done && s.Clip == r.GetGuid(0)) ? "готов" : "не готов")
+            // SAFE-1: stage 2 has no check, so there is no other value to show.
+            + (r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : ""),
+        ("$id", recording.Id));
+
+    private static string Time(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString("c", CultureInfo.InvariantCulture);
+
+    /// <summary>FILE-4: files in recordings\ and clips\ that no begun or done step has made.</summary>
+    private static List<string> Strangers(Database database, IReadOnlyList<IStep> steps, IReadOnlyList<RecordingRow> recordings)
+    {
+        var known = recordings.SelectMany(r => r.Steps).Where(s => s.Begun || s.State == StepState.Done)
+            .SelectMany(s => Queue.Files(database, steps, s)).SelectMany(f => new[] { f, ReadyFile.Part(f) })
+            .Concat(recordings.Select(r => database.Folder.Answers(r.Id)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. new[] { database.Folder.Recordings, database.Folder.Clips }.Where(Directory.Exists)
+            .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            .Where(file => !known.Contains(file) && !known.Contains(Path.GetDirectoryName(file)!)) // alerts\ is known as a folder
+            .Order(StringComparer.OrdinalIgnoreCase)];
+    }
+}
