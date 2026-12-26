@@ -17,8 +17,12 @@ public sealed record Clip(double Start, double End, int Score, string Reason, in
 
 /// <param name="Clips">Without overlaps, the best first.</param>
 /// <param name="Unparsed">Replies that are not the expected JSON; with no clips the result proves nothing (SEL-14).</param>
-/// <param name="TooShort">Clips dropped because of their length (SEL-6).</param>
-public sealed record Found(List<Clip> Clips, int Unparsed, int TooShort);
+/// <param name="Short">Dropped because of their length (SEL-6).</param>
+/// <param name="Overlapped">Dropped because a better one covers a part of them (SEL-7).</param>
+public sealed record Found(List<Clip> Clips, int Unparsed, List<Clip> Short, List<Clip> Overlapped)
+{
+    public int TooShort => Short.Count;
+}
 
 /// <summary>
 /// Moments of one recording in two passes: the questions to the model and the clips from its replies. Nothing here
@@ -89,8 +93,8 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     /// <summary>Clips from the replies of pass 2.</summary>
     public Found Clips(IEnumerable<(Window Window, string Reply)> replies)
     {
-        var clips = new List<Clip>();
-        int unparsed = 0, tooShort = 0;
+        List<Clip> clips = [], tooShort = [], overlapped = [];
+        var unparsed = 0;
         foreach (var (window, reply) in replies)
         {
             if (Replies.Second(reply) is not { } proposals)
@@ -101,27 +105,18 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
 
             foreach (var proposal in proposals)
             {
-                if (Fit(proposal, window) is { } clip)
-                {
-                    clips.Add(clip);
-                }
-                else
-                {
-                    tooShort++;
-                }
+                var (clip, fits) = Fit(proposal, window);
+                (fits ? clips : tooShort).Add(clip);
             }
         }
 
         var kept = new List<Clip>();
         foreach (var clip in Ranked(clips))
         {
-            if (kept.All(k => clip.End <= k.Start || clip.Start >= k.End))
-            {
-                kept.Add(clip);
-            }
+            (kept.All(k => clip.End <= k.Start || clip.Start >= k.End) ? kept : overlapped).Add(clip);
         }
 
-        return new Found(kept, unparsed, tooShort);
+        return new Found(kept, unparsed, tooShort, overlapped);
     }
 
     /// <summary>
@@ -187,36 +182,26 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
 
     /// <summary>
     /// Borders by the lines the model has seen: the start to the nearest start of a line, the end to the nearest end.
-    /// A clip that is too long is cut at a line, one that is too short is dropped.
+    /// A clip that is too long is cut at a line, one that is too short does not fit.
     /// </summary>
-    private Clip? Fit(Proposal proposal, Window window)
+    private (Clip Clip, bool Fits) Fit(Proposal proposal, Window window)
     {
         double from = window.Start - ContextBefore, to = window.End + ContextAfter;
         // The last line shown may end after the context.
         to = Between(from, to).Select(l => l.End).DefaultIfEmpty(to).Max();
         var inside = _lines.Where(l => from <= l.Start && l.End <= to).ToList();
-        if (inside.Count == 0)
-        {
-            return null;
-        }
-
-        var start = inside.MinBy(l => Math.Abs(l.Start - proposal.Start))!.Start;
+        var start = inside.MinBy(l => Math.Abs(l.Start - proposal.Start))?.Start ?? window.Start;
         var ends = inside.Select(l => l.End).Where(e => e > start).ToList();
-        if (ends.Count == 0)
-        {
-            return null;
-        }
-
-        var end = ends.MinBy(e => Math.Abs(e - proposal.End));
+        var end = ends.OrderBy(e => Math.Abs(e - proposal.End)).FirstOrDefault(start);
         if (end - start > MaxLength)
         {
             // A line is 15 s at most, but a single word may be longer than a clip.
             end = ends.Where(e => e - start <= MaxLength).DefaultIfEmpty(start).Max();
         }
 
-        return end - start < minLength
-            ? null
-            : new Clip(PythonNumbers.Round(start, 2), PythonNumbers.Round(end, 2), proposal.Score, proposal.Reason, window.Index);
+        // Nothing at all is left of some dropped ones; the list of candidates still wants a length.
+        var (first, last) = (PythonNumbers.Round(start, 2), PythonNumbers.Round(end, 2));
+        return (new Clip(first, Math.Max(last, first + Rounded), proposal.Score, proposal.Reason, window.Index), end - start >= minLength);
     }
 
     /// <summary>
@@ -227,6 +212,9 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         clips.OrderBy(c => PartsOf(c).Min(p => (-p.Score, PythonNumbers.Crc32(PythonNumbers.Text(p.Start)))));
 
     private static IReadOnlyList<Clip> PartsOf(Clip clip) => clip.Parts.Count > 0 ? clip.Parts : [clip];
+
+    /// <summary>The lines of donations inside a clip.</summary>
+    public IEnumerable<Line> Donations(Clip clip) => Between(clip.Start - Rounded, clip.End - Rounded).Where(l => l.Donation);
 
     private IEnumerable<Line> Between(double from, double to) => _lines.Where(l => from <= l.Start && l.Start < to);
 

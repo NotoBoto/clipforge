@@ -1,5 +1,6 @@
 using System.Globalization;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Llm;
 
 namespace ClipForge.Engine.Pipeline;
 
@@ -27,6 +28,8 @@ internal static class Status
                 foreach (var step in recording.Steps.Where(s => s.State != StepState.Done))
                     output.WriteLine($"  {Words.Of(step.Name)}{(step.Clip is { } clip ? $" клипа {clip}" : "")}: {Words.Of(step.State)}"
                         + (step.Reason is null ? "" : $" ({step.Reason})") + (step.Attempts > 0 ? $", попыток {step.Attempts}" : ""));
+            if (Answers.Unreadable(database.Folder.Answers(recording.Id)) is { } bad)
+                output.WriteLine($"  ответы модели не разобраны: {bad}"); // STEP-7
             foreach (var (_, files) in Queue.Missing(database, steps, recording))
                 foreach (var file in files)
                     output.WriteLine($"  не хватает файла {database.Folder.Relative(file)}: "

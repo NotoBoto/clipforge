@@ -1,0 +1,281 @@
+using System.Text.Json;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Pipeline.Work;
+using ClipForge.Engine.Processes;
+using ClipForge.Engine.Selection;
+using ClipForge.Engine.Tests.Llm;
+
+namespace ClipForge.Engine.Tests.Pipeline;
+
+/// <summary>The real step in the real loop; only the server of the model is an imitation. Every text has a bait of LOG-2.</summary>
+[TestClass]
+public sealed class SelectionStepTests : IDisposable
+{
+    private const string Bait = Imitation.Bait, Swear = "бяка";
+    private const string NoClips = """{"clips": []}""";
+
+    private readonly Bench bench = new();
+    private readonly FakeLlama fake = new();
+    private readonly Surroundings around;
+    private int seconds = 600;
+    private string? chat;
+
+    public SelectionStepTests()
+    {
+        // Marks the line of the 130th second, as session 2.13 will do.
+        var step = new SelectionStep { MarkDonations = (_, words) => [.. words.Select(w => w with { Donation = w.Start == 130 })] };
+        around = bench.Around with { Steps = [.. bench.Around.Steps.Select(s => s.Name == StepName.Selection ? step : s)] };
+        // A line of 9 s every 10 s; windows begin every 60 s.
+        bench.Behaviors[StepName.Speech] = (job, _, _) =>
+        {
+            File.WriteAllLines(ReadyFile.Part(job.Folder.Transcript(job.Recording)), Enumerable.Range(0, seconds / 10)
+                .Select(n => $$"""{"words": [{"s": {{n * 10}}, "e": {{(n * 10) + 9}}, "w": " {{Bait}} {{n * 10}}."}]}"""));
+            return Task.FromResult<StepResult?>(new StepResult.Done());
+        };
+        bench.Behaviors[StepName.Chat] = (job, _, _) =>
+        {
+            if (chat is null)
+                return Task.FromResult<StepResult?>(new StepResult.Unavailable("чата нет"));
+            File.WriteAllText(ReadyFile.Part(job.Folder.Chat(job.Recording)), chat);
+            return Task.FromResult<StepResult?>(new StepResult.Done(_ =>
+                job.Database.Connection.Execute("UPDATE recordings SET chat = 'yes' WHERE id = $id", ("$id", job.Recording))));
+        };
+        WriteWords($"mat\t{Swear}");
+        File.WriteAllText(Path.Combine(bench.Folder.Data.Root, "settings.json"), JsonSerializer.Serialize(
+            new { llama_server = fake.Program, selection_model = fake.Model, swear_words = WordsFile }));
+    }
+
+    public TestContext TestContext { get; set; } = null!;
+    private string WordsFile => Path.Combine(bench.Folder.Data.Root, "words.tsv");
+    private string AnswersFile => bench.Folder.Data.Answers(Bench.First);
+
+    public void Dispose()
+    {
+        bench.Dispose();
+        fake.Dispose();
+    }
+
+    private void WriteWords(string text) => File.WriteAllText(WordsFile, text);
+
+    private static string Score(int score) => $$"""{"score": {{score}}, "reason": "{{Bait}} {{score}}"}""";
+
+    private static string Clips(params (int Start, int End, int Score)[] clips) => JsonSerializer.Serialize(new
+    {
+        clips = clips.Select(c => new { start = c.Start, end = c.End, score = c.Score, caption = "подпись второго прохода", reason = $"{Bait} {c.Score}" }),
+    });
+
+    /// <summary>Pass 2 of the window that begins at this second.</summary>
+    private static string Window(int start) => $@" {start + 200}\.\Z";
+
+    /// <summary>A clip each for windows 0, 120, 240: scores 70, 90, 80; a joined pair, an overlap and a short one.</summary>
+    private void GiveClips()
+    {
+        fake.Answer("score", Score(55), has: @"\[160\]").Answer("score", Score(50));
+        fake.Answer("clips", Clips((0, 39, 70)), Window(0));
+        fake.Answer("clips", Clips((120, 149, 90), (160, 189, 60)), Window(120));
+        fake.Answer("clips", Clips((180, 229, 50), (300, 309, 99)), Window(240));
+        fake.Answer("clips", Clips((400, 449, 80)), Window(360)).Answer("clips", NoClips);
+        fake.Answer("same_topic", $$"""{"reason": "{{Bait}}", "same_topic": true}""");
+        fake.Answer("caption", $$"""{"caption": "{{Swear.ToUpperInvariant()}} {{Bait}}"}""", has: @" 400\.").Answer("caption", $$"""{"caption": "«{{Bait}} своя»."}""");
+    }
+
+    private async Task<string> RunAsync(int code = 0, string command = "run")
+    {
+        using var output = new StringWriter();
+        Assert.AreEqual(code, await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, TestContext.CancellationToken, around), output.ToString());
+        return output.ToString();
+    }
+
+    private List<T> Read<T>(string sql, Func<Microsoft.Data.Sqlite.SqliteDataReader, T> row) => bench.Look(d => d.Connection.Query(sql, row));
+
+    [TestMethod]
+    public async Task Sel10_BestClipsWithTheirCaptionsAndEverythingElseInTheList()
+    {
+        GiveClips();
+        chat = string.Join('\n', Enumerable.Range(0, 600).SelectMany(t => Enumerable.Repeat($"[0:{t / 60:00}:{t % 60:00}] ник: {Bait}", t is >= 135 and < 150 ? 4 : t % 15 == 0 ? 1 : 0)));
+        await bench.FillAsync($$"""
+            {"name": "channel_one", "selection_card": "Карточка {{Bait}}", "caption_card": "Другая {{Bait}}", "camera": [[0, 0, 400, 300]], "clips": 2}
+            """);
+
+        var output = await RunAsync() + await RunAsync(command: "status");
+
+        Assert.AreEqual(
+            """
+            1 120-189 90 first 55 parts 2 -
+            2 400-449 80 first 50 parts 0 -
+            3 0-39 70 first 50 parts 0 не вошёл в число лучших: 2
+             120-149 90 first 55 parts 0 соединён с соседним
+             160-189 60 first 55 parts 0 соединён с соседним
+             180-229 50 first 50 parts 0 пересёкся с лучшим
+             300-309 99 first 50 parts 0 короче минимума 20 с
+            """.ReplaceLineEndings("\n"),
+            string.Join('\n', Read("SELECT place, start_s, end_s, score, first_score, json_array_length(merged_from), ifnull(not_clip_reason, '-') FROM candidates ORDER BY id",
+                r => $"{r[0]} {r[1]}-{r[2]} {r[3]} first {r[4]} parts {r[5]} {r[6]}")));
+        Assert.AreEqual(5, Read("SELECT count(*) FROM journal WHERE event = 'CandidateDropped'", r => r.GetInt32(0)).Single()); // DB-6
+
+        // SEL-5, CAP-1, CAP-2: the caption is of its own question, a swear word erases it and is only in the journal.
+        CollectionAssert.AreEqual(new[] { $"{Bait} своя", "" }, Read("SELECT caption FROM clips ORDER BY rowid", r => r.GetString(0)));
+        Assert.Contains(Swear.ToUpperInvariant(), Read("SELECT details FROM journal WHERE event = 'CaptionErased'", r => r.GetString(0)).Single());
+        Assert.HasCount(2, fake.Requests("caption"));
+        Assert.IsTrue(fake.Requests("caption").All(r => FakeLlama.User(r).Contains("Другая") && !FakeLlama.User(r).Contains("Карточка " + Bait)));
+
+        // DB-5
+        var (bursts, donations, model, version, length, design) = Read(
+            "SELECT chat_bursts, donations, model, requests_version, min_length_s, design FROM clips ORDER BY rowid LIMIT 1",
+            r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetString(5))).Single();
+        Assert.StartsWith("""[{"at":135,"times":""", bursts);
+        Assert.AreEqual("""[{"start":130,"end":139}]""", donations);
+        Assert.AreEqual(("model.gguf", Prompts.Version, 20), (model, version, length));
+        Assert.Contains("font_file", design);
+
+        // LOG-2
+        Assert.IsTrue(fake.IsClosed);
+        Assert.Contains(Bait, File.ReadAllText(AnswersFile));
+        var said = output + string.Concat(Directory.EnumerateFiles(bench.Folder.Data.Logs).Select(File.ReadAllText));
+        Assert.Contains("a line of the server", said);
+        foreach (var bait in new[] { Bait, Swear, "ник", "Карточка", Swear.ToUpperInvariant() })
+            Assert.DoesNotContain(bait, said);
+    }
+
+    [TestMethod]
+    [DataRow(11)]
+    [DataRow(16)]
+    public async Task Step6_AfterAFallOnlyTheUnansweredIsAsked(int answers)
+    {
+        GiveClips();
+        fake.Behavior["dies_after"] = answers;
+        fake.Save();
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Layout] = (_, _, _) =>
+        {
+            Assert.IsTrue(fake.IsClosed);
+            return Task.FromResult<StepResult?>(null);
+        };
+        await RunAsync(); // every attempt begins a new server, and each falls after so many answers
+
+        var kept = File.ReadAllLines(AnswersFile).Select(l => JsonDocument.Parse(l).RootElement.GetProperty("key").GetString()).ToList();
+        CollectionAssert.AllItemsAreUnique(kept);
+        Assert.HasCount(10 + 5 + 1 + 3, kept); // windows, the shortlist, a pair, captions
+        Assert.AreEqual(3, Read("SELECT count(*) FROM clips", r => r.GetInt32(0)).Single());
+        // Not more than the questions that were in the air when the server fell.
+        Assert.IsLessThanOrEqualTo(kept.Count + (4 * (kept.Count / answers)), fake.Requests().Count);
+    }
+
+    [TestMethod]
+    public async Task Gpu2_StoppedInTheMiddleGoesOnWithTheSavedAnswers()
+    {
+        GiveClips();
+        await bench.FillAsync();
+        var hot = 0;
+        bench.Card = () =>
+        {
+            if (hot > 0 || !File.Exists(AnswersFile) || new FileInfo(AnswersFile).Length == 0)
+                return new(900, 45);
+            hot++;
+            return new(CardGuard.StopMiB, 45);
+        };
+        fake.Forget();
+        fake.Answer("score", Score(50), seconds: 1);
+        fake.Answer("clips", NoClips);
+
+        var output = await RunAsync();
+
+        Assert.Contains("ждёт видеопамяти: остановлен: занято 11900 МиБ", output);
+        Assert.AreEqual(1, hot);
+        Assert.AreEqual(RecordingState.NoClips, bench.Row().State);
+        var saved = File.ReadAllLines(AnswersFile).Length;
+        Assert.AreEqual(10 + 5, saved);
+        Assert.IsLessThanOrEqualTo(saved + 4, fake.Requests().Count);
+    }
+
+    [TestMethod]
+    public async Task Step7_OnlyUnreadableAnswersAreAskedAgainAlsoAfterRetry()
+    {
+        // 2 of 10 windows are fewer than a half; 3 of 5 of the shortlist are not.
+        fake.Answer("score", FakeLlama.Bad, has: @"\[(40|100)\]", seed: 1).Answer("score", Score(50));
+        fake.Answer("clips", Clips((300, 339, 70)), seed: 5).Answer("clips", FakeLlama.Bad, has: @"\[300–").Answer("clips", NoClips);
+        fake.Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((StepState.Failed, 3L), bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts) : default);
+        Assert.Contains("второй проход", step.Reason!);
+        Assert.HasCount(10 + 2, fake.Requests("score")); // the second round asks the two, and they are readable then
+        var bad = fake.Requests("clips").Where(r => FakeLlama.User(r).Contains("[300–")).GroupBy(FakeLlama.User).ToList();
+        Assert.IsTrue(bad.Count >= 3 && bad.All(g => g.Select(FakeLlama.Seed).SequenceEqual([1, 2, 3])));
+        Assert.HasCount(5 + (2 * bad.Count), fake.Requests("clips"));
+        Assert.Contains($"ответы модели не разобраны: второй проход — {bad.Count} из 5", await RunAsync(command: "status"));
+
+        await RunAsync(command: $"retry {Bench.First}");
+        await RunAsync(); // seed 4, and then 5, which is readable
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+        CollectionAssert.AreEqual(new[] { "" }, Read("SELECT caption FROM clips", r => r.GetString(0))); // CAP-4
+    }
+
+    [TestMethod]
+    [DataRow(600, """{"clips": []}""", "модель не предложила ни одного клипа")]
+    [DataRow(600, """{"clips": [{"start": 100, "end": 109, "score": 90, "caption": "", "reason": ""}]}""", "всё предложенное моделью короче минимума 20 с")]
+    [DataRow(90, FakeLlama.Bad, null)]
+    public async Task Sel14_NoClipsIsNotAnErrorUnlessAnAnswerIsUnreadable(int length, string second, string? reason)
+    {
+        seconds = length;
+        chat = ""; // SEL-4
+        fake.Answer("score", Score(50)).Answer("clips", second);
+        await bench.FillAsync();
+
+        await RunAsync(code: reason is null ? 1 : 0);
+
+        Assert.AreEqual(reason is null ? RecordingState.Failed : RecordingState.NoClips, bench.Row().State);
+        Assert.AreEqual(reason, bench.Row().NoClipsReason);
+        Assert.IsEmpty(fake.Requests("caption"));
+        Assert.AreEqual(0, bench.Count(StepName.Layout));
+        Assert.DoesNotContain(Prompts.ChatNote, fake.Requests("clips")[0].GetRawText());
+    }
+
+    [TestMethod]
+    public async Task Sel14_UnreadableWindowMayBeWhyThereAreNoClips()
+    {
+        fake.Answer("score", FakeLlama.Bad, has: @"\[40\]").Answer("score", Score(50)).Answer("clips", NoClips);
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.Contains("клипов нет, а ответы модели разобраны не все: 1", bench.Step(StepName.Selection).Reason!);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("pii\tслово")]
+    [DataRow("mat\t(")]
+    public async Task Cap3_WithoutTheListOfSwearWordsNothingBegins(string? words)
+    {
+        GiveClips();
+        if (words is null)
+            File.Delete(WordsFile);
+        else
+            WriteWords(words);
+        await bench.FillAsync();
+
+        await RunAsync(code: 3);
+        Assert.AreEqual((StepState.WaitsForSwearWords, 0L), bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts) : default);
+        Assert.IsEmpty(fake.Requests());
+
+        WriteWords($"rude\t{Swear}");
+        await RunAsync();
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+    }
+
+    [TestMethod]
+    public async Task Settings_WrongPathIsAnErrorAtOnce()
+    {
+        File.Delete(fake.Model);
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((1L, "в settings.json неверный путь: selection_model"), bench.Step(StepName.Selection) is var step ? (step.Attempts, step.Reason) : default);
+    }
+}
