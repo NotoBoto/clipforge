@@ -43,14 +43,14 @@ public class ClipRendererTests
         var video = await _video.Draw(Canvas("0x0000FF") + Box(cam, "0x00FF00") + Box(screen, "0xFF0000"), DrawnVideo.Silence, 1);
         var sheet = Sheet(0, 1, new Scene(0, 1, SceneKind.ScreenCam, CamCrop: cam, ScreenCrop: screen));
 
-        var frame = (await _video.Frames(await _video.Render(video, sheet), 1080, 1920))[15];
+        var frame = (await _video.Frames(await _video.Render(video, sheet), 1080, 1920, 15))[0];
         foreach (var x in new[] { 3, 540, 1076 })
         {
             CollectionAssert.AreEqual("ggrr".ToCharArray(), new[] { 3, 764, 772, 1916 }.Select(y => frame.Color(x, y)).ToArray());
         }
 
         // EDL-2, the other way to show a wide screen: 1080x608 in the middle of the lower block
-        frame = (await _video.Frames(await _video.Render(video, sheet with { Style = Look with { WideScreen = WideScreen.Whole } }), 1080, 1920))[15];
+        frame = (await _video.Frames(await _video.Render(video, sheet with { Style = Look with { WideScreen = WideScreen.Whole } }), 1080, 1920, 15))[0];
         CollectionAssert.AreEqual("gbr".ToCharArray(), new[] { frame.Color(540, 760), frame.Color(300, 1344), frame.Color(700, 1344) });
         Assert.AreEqual('g', frame.Color(10, 1050), "the camera corner of the whole screen");
     }
@@ -59,7 +59,7 @@ public class ClipRendererTests
     public async Task Lay3_AScreenIsShownWholeOverItsBlurredCopy()
     {
         var video = await _video.Draw(Canvas("0xFF0000") + Box(new(960, 0, 960, 1080), "0x00FF00"), DrawnVideo.Silence, 1);
-        var frame = (await _video.Frames(await _video.Render(video, Sheet(0, 1, new Scene(0, 1, SceneKind.Screen))), 1080, 1920))[15];
+        var frame = (await _video.Frames(await _video.Render(video, Sheet(0, 1, new Scene(0, 1, SceneKind.Screen))), 1080, 1920, 15))[0];
         CollectionAssert.AreEqual("rgrg".ToCharArray(), new[] { frame.Color(3, 960), frame.Color(1076, 960), frame.Color(3, 100), frame.Color(1076, 100) });
         Assert.AreEqual('g', frame.Color(560, 960), "sharp inside the picture");
         Assert.AreEqual('?', frame.Color(560, 100), "blurred above it");
@@ -139,9 +139,9 @@ public class ClipRendererTests
             words.AddRange(parts.Select((w, i) => new Word(10 + from + i * 0.2, 10 + from + (i + 1) * 0.2, w)));
         }
         var video = await _video.Draw(Canvas("0x000000"), DrawnVideo.Silence, 16);
-        var frames = await _video.Frames(await _video.Render(video, Sheet(10, 15, new Scene(10, 15, SceneKind.Face, Left)) with { Words = words }), 1080, 1920);
+        var frames = await _video.Frames(await _video.Render(video, Sheet(10, 15, new Scene(10, 15, SceneKind.Face, Left)) with { Words = words }), 1080, 1920, 5, 45, 65, 122);
 
-        var (one, two, narrow) = (Bounds(frames[5]), Bounds(frames[65]), Bounds(frames[122]));
+        var (one, two, narrow) = (Bounds(frames[0]), Bounds(frames[2]), Bounds(frames[3]));
         foreach (var box in new[] { one, two, narrow })
         {
             // the outline is black here: the letters are 6 pixels inside of it
@@ -151,7 +151,7 @@ public class ClipRendererTests
         Assert.AreEqual(one.Bottom, two.Bottom, 3);
         Assert.IsTrue(two.Top < one.Top - 80, "the second line grows up");
         Assert.IsTrue(narrow.Right - narrow.Left > 750, "a long word is narrowed to the line, not more");
-        Assert.AreEqual(0, frames[45].Bytes.Count(b => b > 100), "nothing is left in a pause");
+        Assert.AreEqual(0, frames[1].Bytes.Count(b => b > 100), "nothing is left in a pause");
     }
 
     private static (int Left, int Top, int Right, int Bottom) Bounds(Frame frame)

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ClipForge.Engine.Logs;
+using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Montage;
 
@@ -14,11 +16,8 @@ public interface IClipRenderer
     Task RenderAsync(string video, EditList sheet, string subtitles, string clip, CancellationToken cancel);
 }
 
-/// <summary>Runs a program to its end and returns its standard output; throws if its exit code is not 0.</summary>
-public delegate Task<string> RunTool(string program, IReadOnlyList<string> arguments, CancellationToken cancel);
-
 /// <summary>One ffmpeg run on the processor: layout, subtitles, encoding (LAY-3, LAY-9, REN-2…REN-5).</summary>
-public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool run) : IClipRenderer
+public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? log) : IClipRenderer
 {
     public const int Width = 1080;
     public const int Height = 1920;
@@ -31,6 +30,9 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
     private const double FrameShift = 0.0012;
     private const double LostTail = 5; // a recording may be this much shorter than Twitch said (FILE-3)
 
+    /// <summary>For tests: the program that is started.</summary>
+    internal Action<string>? Started { get; init; }
+
     public async Task RenderAsync(string video, EditList sheet, string subtitles, string clip, CancellationToken cancel)
     {
         sheet = sheet.Checked() with { End = await EndAsync(video, sheet, cancel) };
@@ -38,14 +40,14 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
         var words = sheet.Words.Where(w => sheet.Start <= w.Start && w.End <= sheet.End)
             .Select(w => w with { Start = w.Start - sheet.Start, End = w.End - sheet.Start });
         await WriteAsync(subtitles, Subtitles.ToAss(words, sheet.Style, new FontWidth(fontFile)), cancel);
-        await run(ffmpeg, Arguments(video, sheet, subtitles, clip), cancel);
-        await ClipCheck.RunAsync(ffprobe, run, clip, sheet, cancel);
+        await RunAsync(ffmpeg, Arguments(video, sheet, subtitles, clip), [clip], cancel);
+        await ClipCheck.RunAsync(ProbeAsync, clip, sheet, cancel);
     }
 
     /// <summary>The end of the clip, or of the picture if the recording stops a little earlier: such a clip would be refused at every try.</summary>
     private async Task<double> EndAsync(string video, EditList sheet, CancellationToken cancel)
     {
-        var json = await run(ffprobe,
+        var json = await ProbeAsync(
             ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time,duration:format=start_time,duration", "-of", "json", Path.GetFullPath(video)], cancel);
         using var answer = JsonDocument.Parse(json);
         var file = answer.RootElement.GetProperty("format");
@@ -68,6 +70,18 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
             of.TryGetProperty(name, out var value) && double.TryParse(value.GetString(), CultureInfo.InvariantCulture, out var seconds) ? seconds : null;
     }
 
+    private Task<string> ProbeAsync(IReadOnlyList<string> arguments, CancellationToken cancel) => RunAsync(ffprobe, arguments, [], cancel);
+
+    private async Task<string> RunAsync(string program, IReadOnlyList<string> arguments, IReadOnlyList<string> growing, CancellationToken cancel)
+    {
+        var output = new StringBuilder();
+        Started?.Invoke(program);
+        var result = await RunningProgram.RunAsync(
+            new(program, arguments) { Hang = HangLimit.Ffmpeg, Growing = growing, HalfOfCores = true, OnOutput = line => output.AppendLine(line) }, log, cancel);
+        cancel.ThrowIfCancellationRequested();
+        return result.Succeeded ? output.ToString() : throw new InvalidOperationException($"{Path.GetFileName(program)}: {result.Reason}");
+    }
+
     /// <summary>FILE-2: under the ready name there is a whole file or the old one.</summary>
     private static async Task WriteAsync(string path, string text, CancellationToken cancel)
     {
@@ -82,7 +96,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, RunTool ru
 
     public static IReadOnlyList<string> Arguments(string video, EditList sheet, string subtitles, string clip) =>
     [
-        "-v", "warning", "-nostats", "-nostdin", "-y",
+        "-v", "error", "-nostats", "-nostdin", "-y",
         "-ss", Number(sheet.Start), "-t", Number(sheet.End - sheet.Start), "-i", Path.GetFullPath(video),
         "-filter_complex", Graph(sheet, subtitles), "-map", "[v]", "-map", "[a]",
         "-map_metadata", "-1", "-map_chapters", "-1", // the title and the link of the recording stay out of the clip

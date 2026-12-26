@@ -29,18 +29,14 @@ internal sealed class DrawnVideo : IDisposable
     public async Task<string> Render(string video, EditList sheet, string name = "clip.part.mp4")
     {
         var clip = PathOf(name);
-        RunTool run = (program, arguments, cancel) =>
-        {
-            Started.Add(program);
-            return Run(program, arguments, cancel);
-        };
-        await new FfmpegClipRenderer("ffmpeg", "ffprobe", run).RenderAsync(video, sheet, PathOf("subs.ass"), clip, default);
+        await new FfmpegClipRenderer("ffmpeg", "ffprobe", null) { Started = Started.Add }.RenderAsync(video, sheet, PathOf("subs.ass"), clip, default);
         return clip;
     }
 
-    /// <summary>All frames of a video, scaled, three bytes a pixel.</summary>
-    public async Task<List<Frame>> Frames(string video, int width, int height, string filter = "null")
+    /// <summary>Frames of a video, scaled, three bytes a pixel: the ones with the given numbers or all.</summary>
+    public async Task<List<Frame>> Frames(string video, int width, int height, params int[] numbers)
     {
+        var filter = numbers.Length == 0 ? "null" : $"select='{string.Join('+', numbers.Select(n => $"eq(n,{n})"))}'";
         var raw = PathOf("frames.raw");
         await Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", video, "-vf", $"{filter},scale={width}:{height}:flags=neighbor", "-fps_mode", "passthrough",
             "-pix_fmt", "rgb24", "-f", "rawvideo", raw], default);

@@ -8,9 +8,9 @@ public static class ClipCheck
 {
     private const double Tolerance = 0.2;
 
-    public static async Task RunAsync(string ffprobe, RunTool run, string clip, EditList sheet, CancellationToken cancel)
+    public static async Task RunAsync(Func<IReadOnlyList<string>, CancellationToken, Task<string>> probe, string clip, EditList sheet, CancellationToken cancel)
     {
-        var json = await run(ffprobe,
+        var json = await probe(
             ["-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration", "-of", "json", Path.GetFullPath(clip)], cancel);
         if (Problem(json, sheet.End - sheet.Start, sheet.Style.Fps) is { } problem)
         {
