@@ -73,7 +73,7 @@ var around = new Surroundings
 {
     Steps = [.. Enum.GetValues<StepName>().Select(name => name switch
     {
-        StepName.AlertWindows => new AlertWindowsStep(),
+        StepName.AlertWindows => new AlertWindowsStep { AnyCurrency = true }, // off in the product until DON-6 is passed
         StepName.AlertTexts when !rest.Contains("--windows") => (IStep)new AlertTextsStep(),
         StepName.Video => new Given(name, Video),
         StepName.Speech => new Given(name, job =>

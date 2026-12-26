@@ -31,9 +31,11 @@ public sealed class SelectionStep : IStep
         if (ReadSwearWords(job.Folder, out var swearWords) is { } noWords)
             return noWords;
         string server, model;
+        List<Word> words;
         try
         {
             (server, model) = (job.Folder.Setting(ServerSetting), job.Folder.Setting(ModelSetting));
+            words = MarkDonations(job, Transcript.Read(job.Folder.Transcript(job.Recording)));
         }
         catch (RefusedException e)
         {
@@ -43,7 +45,6 @@ public sealed class SelectionStep : IStep
         if (!File.Exists(server) || !File.Exists(model))
             return new StepResult.Error($"в settings.json неверный путь: {(File.Exists(server) ? ModelSetting : ServerSetting)}");
 
-        var words = MarkDonations(job, Transcript.Read(job.Folder.Transcript(job.Recording)));
         try
         {
             await using var llama = await LlamaServer.StartAsync(new LlamaStart(server, model) { Log = job.Log, Card = job.Card }, cancel);

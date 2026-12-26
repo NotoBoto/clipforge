@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Montage;
 
@@ -7,8 +8,11 @@ namespace ClipForge.Engine.Pipeline.Work;
 /// <summary>DON-1, DON-2: when a donation is on the screen, and one picture of each; alerts.json and the folder alerts.</summary>
 public sealed class AlertWindowsStep : IStep
 {
-    /// <summary>DON-2: also look for a donation in any currency. Off: only the template of the profile, if DON-6 is not passed.</summary>
-    private const bool AnyCurrency = true;
+    /// <summary>
+    /// DON-2: also look for a donation in any currency. Off here, and so in the product: DON-6 is not passed, only the template of the
+    /// profile works. This is the one place to turn it on, after the word of the user.
+    /// </summary>
+    public bool AnyCurrency { get; init; }
 
     public StepName Name => StepName.AlertWindows;
 
@@ -25,7 +29,7 @@ public sealed class AlertWindowsStep : IStep
         var (folder, profile) = (job.Folder, job.Profile);
         var (alerts, frames) = (ReadyFile.Part(folder.Alerts(job.Recording)), ReadyFile.Part(folder.AlertFrames(job.Recording)));
         Directory.CreateDirectory(frames);
-        if (profile.DonationArea is not { } area) // nothing is marked, the selection goes on without it
+        if (WhyNothing(profile) is not null || profile.DonationArea is not { } area) // nothing is marked, the selection goes on without it
         {
             await File.WriteAllTextAsync(alerts, "[]", cancel);
             return new StepResult.Done();
@@ -44,6 +48,11 @@ public sealed class AlertWindowsStep : IStep
             Frames = frames,
         }, cancel) ?? new StepResult.Done();
     }
+
+    /// <summary>DON-1, for `status`: why no donation can be found with this profile. Null: there is what to look for.</summary>
+    internal string? WhyNothing(Profile profile) => profile.DonationArea is null ? "в профиле канала нет области донатов (donation_area)"
+        : !AnyCurrency && profile.DonationTemplate is null ? "в профиле канала нет шаблона (donation_template)"
+        : null;
 
     /// <summary>Null: the file is something else.</summary>
     internal static List<AlertWindow>? Read(string path)

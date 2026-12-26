@@ -59,6 +59,7 @@ public sealed class AlertStepsTests : IDisposable
 
     public TestContext TestContext { get; set; } = null!;
     private DataFolder Data => bench.Folder.Data;
+    private string SwearWords => Path.Combine(Data.Root, "words.tsv");
     private string Marked => string.Join(' ', marked.Where(w => w.Donation).Select(w => w.Start));
 
     public void Dispose()
@@ -67,11 +68,13 @@ public sealed class AlertStepsTests : IDisposable
         fake.Dispose();
     }
 
-    private void Settings(string model) => File.WriteAllText(Path.Combine(Data.Root, "settings.json"), JsonSerializer.Serialize(new
+    private void Settings(string model, string? projectorFile = null) => File.WriteAllText(Path.Combine(Data.Root, "settings.json"), JsonSerializer.Serialize(new
     {
         llama_server = fake.Program,
         donation_model = model,
-        donation_projector = projector,
+        donation_projector = projectorFile ?? projector,
+        selection_model = fake.Model,
+        swear_words = SwearWords,
         ffmpeg = "ffmpeg",
         python = File.Exists(WorkerPython) ? WorkerPython
             : Environment.GetEnvironmentVariable("PATH")!.Split(';').Select(f => Path.Combine(f, "python.exe")).First(File.Exists),
@@ -80,11 +83,13 @@ public sealed class AlertStepsTests : IDisposable
     private static string Picture(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
     private static string Reply(string header, string text) => $$"""{"header": "{{header}}", "text": "{{text}}"}""";
 
-    private async Task<string> RunAsync(IStep step, int code = 0)
+    private Task<string> RunAsync(IStep step, int code = 0) => DoAsync("run", code, step);
+
+    private async Task<string> DoAsync(string command, int code, params IStep[] real)
     {
         using var output = new StringWriter();
-        var around = bench.Around with { Steps = [.. bench.Around.Steps.Select(s => s.Name == step.Name ? step : s)] };
-        Assert.AreEqual(code, await Commands.RunAsync(["run"], Data.Root, output, TestContext.CancellationToken, around), output.ToString());
+        var around = bench.Around with { Steps = [.. bench.Around.Steps.Select(s => real.FirstOrDefault(r => r.Name == s.Name) ?? s)] };
+        Assert.AreEqual(code, await Commands.RunAsync([command], Data.Root, output, TestContext.CancellationToken, around), output.ToString());
         return output.ToString();
     }
 
@@ -126,19 +131,53 @@ public sealed class AlertStepsTests : IDisposable
     }
 
     [TestMethod]
-    public async Task Step6_AnswersOfAnotherModelAreNotTakenForNoDonations()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Step6_AnswersOfAnotherModelAreNotTakenForNoDonations(bool isModel)
     {
         fake.Answer("header", Reply("ИМЯ - 250 RUB", $"вторая {Bait}"));
         await bench.FillAsync(Profile);
-        var select = bench.Behaviors[StepName.Selection];
-        bench.Behaviors[StepName.Selection] = (job, start, cancel) =>
+        File.WriteAllText(SwearWords, "mat\tбяка");
+        var other = Path.Combine(Data.Root, "another.gguf");
+        bench.OnFiles = () => // the texts are read, the selection has not begun
         {
-            Settings(Path.Combine(Data.Root, "another.gguf"));
-            return select(job, start, cancel);
+            if (bench.Step(StepName.AlertTexts).State == StepState.Done)
+                Settings(isModel ? other : fake.Model, isModel ? null : other);
         };
-        await RunAsync(new AlertTextsStep(), code: 1);
-        Assert.AreEqual(StepState.Failed, bench.Step(StepName.Selection).State);
+        await DoAsync("run", 1, new AlertTextsStep(), new SelectionStep { MarkDonations = AlertTextsStep.Mark });
+        var failed = bench.Step(StepName.Selection);
+        Assert.AreEqual((StepState.Failed, 1L), (failed.State, failed.Attempts)); // the same at every attempt
+        Assert.Contains("donation_model или donation_projector в settings.json менялись, верните прежние и выполните retry", failed.Reason!);
+
+        // What the reason tells to do helps.
+        bench.OnFiles = null;
+        Settings(fake.Model);
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        await RunAsync(new AlertTextsStep());
+        Assert.AreEqual("24 25", Marked);
+        Assert.HasCount(2, fake.Requests());
     }
+
+    [TestMethod]
+    [DataRow("", false, "донаты не помечаются: в профиле канала нет области донатов (donation_area)")]
+    [DataRow("", true, "донаты не помечаются: в профиле канала нет области донатов (donation_area)")]
+    [DataRow(""", "donation_area": [300, 8, 1320, 260]""", false, "донаты не помечаются: в профиле канала нет шаблона (donation_template)")]
+    [DataRow(""", "donation_area": [300, 8, 1320, 260]""", true, null)]
+    [DataRow(""", "donation_template": "iVBORw0KGgo=", "donation_area": [300, 8, 1320, 260]""", false, null)]
+    public async Task Don1_StatusSaysThatDonationsAreNotMarked(string donations, bool anyCurrency, string? said)
+    {
+        await bench.FillAsync(Bench.Profile.Replace("}", donations + "}"));
+        var status = await DoAsync("status", 0, new AlertWindowsStep { AnyCurrency = anyCurrency });
+        if (said is null)
+            Assert.DoesNotContain("донаты не помечаются", status);
+        else
+            Assert.Contains(said, status);
+    }
+
+    /// <summary>DON-6 is not passed: whoever turns the search on changes this test, too, and by the word of the user.</summary>
+    [TestMethod]
+    public void Don6_TheProductLooksOnlyForTheTemplate() =>
+        Assert.IsFalse(new Surroundings().Steps.OfType<AlertWindowsStep>().Single().AnyCurrency);
 
     [TestMethod]
     public async Task Don1_NoAreaInTheProfileNoMarks()
@@ -157,6 +196,37 @@ public sealed class AlertStepsTests : IDisposable
     [Timeout(120_000)]
     public async Task Don1_WindowsOfADrawnVideo()
     {
+        await RunDrawnAsync();
+        AssertDrawnWindow();
+    }
+
+    /// <summary>The first file has its ready name, the folder has not; the step begins anew and the other half does not stay.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task Step5_KilledBetweenAlertsJsonAndTheFolderOfPictures()
+    {
+        var windows = await RunDrawnAsync();
+        var (frames, part) = (Data.AlertFrames(Bench.First), ReadyFile.Part(Data.AlertFrames(Bench.First)));
+        Directory.Move(frames, part);
+        File.WriteAllText(Path.Combine(part, "000002.jpg"), "a picture of the interrupted attempt");
+        using (var database = Database.Open(Data, bench.Folder.Clock))
+            database.Write(_ => database.Connection.Execute("UPDATE steps SET state = 'Running', begun = 1, finished_at = NULL WHERE name = 'AlertWindows'"));
+
+        await RunAsync(windows);
+        Assert.AreEqual(StepState.Done, bench.Step(StepName.AlertWindows).State);
+        AssertDrawnWindow();
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Recording(Bench.First)).Where(f => f.Contains(".part") || f.Contains(".unknown")));
+    }
+
+    private void AssertDrawnWindow()
+    {
+        Assert.AreEqual("""[{"start": 4, "end": 8, "frame": "000004.jpg"}]""", File.ReadAllText(Data.Alerts(Bench.First)));
+        Assert.AreEqual("000004.jpg", Path.GetFileName(Directory.GetFiles(Data.AlertFrames(Bench.First)).Single()));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
+    }
+
+    private async Task<AlertWindowsStep> RunDrawnAsync()
+    {
         // Letters are drawn as boxes 24 points high with a dash before the last three; shown from 4 s to 8 s.
         var line = string.Concat(new[] { 800, 830, 860, 890, 990, 1020, 1050, 1080 }.Select(x => $",drawbox={x}:36:20:24:white:fill:enable='between(t,4,7.99)'"))
             + ",drawbox=940:46:11:4:white:fill:enable='between(t,4,7.99)'";
@@ -165,7 +235,7 @@ public sealed class AlertStepsTests : IDisposable
         await DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-i", $"color=c=0x202020:s=1920x1080:r=10:d=14{line}",
             "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-pix_fmt", "yuv420p", video], TestContext.CancellationToken);
         bench.Behaviors.Remove(StepName.Selection);
-        var windows = new AlertWindowsStep();
+        var windows = new AlertWindowsStep { AnyCurrency = true };
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
         {
             File.Copy(video, job.Folder.Video(job.Recording), overwrite: true); // the imitation of the video step left a text there
@@ -173,9 +243,7 @@ public sealed class AlertStepsTests : IDisposable
         };
         await bench.FillAsync(Profile);
         await RunAsync(windows);
-        Assert.AreEqual("""[{"start": 4, "end": 8, "frame": "000004.jpg"}]""", File.ReadAllText(Data.Alerts(Bench.First)));
-        Assert.AreEqual("000004.jpg", Path.GetFileName(Directory.GetFiles(Data.AlertFrames(Bench.First)).Single()));
-        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
+        return windows;
     }
 
     [TestMethod]
