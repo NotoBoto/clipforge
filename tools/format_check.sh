@@ -42,7 +42,7 @@ if files cs '*.cs' ':(exclude)third_party/'; then
       0) ;;
       2) # "changes needed"
         cat "$tmp/out" >&2
-        echo "format_check: run 'dotnet format ClipForge.slnx' and commit the result." >&2
+        echo "format_check: run 'dotnet format ClipForge.slnx --exclude third_party/' and commit the result." >&2
         bad=1 ;;
       *)
         cat "$tmp/out" >&2
