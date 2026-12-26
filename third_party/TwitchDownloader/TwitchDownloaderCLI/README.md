@@ -10,7 +10,6 @@ Also can concatenate/combine/merge Transport Stream files, either those parts do
   - [Arguments for mode chatupdate](#arguments-for-mode-chatupdate)
   - [Arguments for mode chatrender](#arguments-for-mode-chatrender)
   - [Arguments for mode info](#arguments-for-mode-info)
-  - [Arguments for mode ffmpeg](#arguments-for-mode-ffmpeg)
   - [Arguments for mode cache](#arguments-for-mode-cache)
   - [Arguments for mode update](#arguments-for-mode-update)
   - [Arguments for mode tsmerge](#arguments-for-mode-tsmerge)
@@ -371,12 +370,6 @@ When using table format, use a terminal that supports ANSI escape sequences for 
 **--oauth**
 OAuth access token to access subscriber only VODs. <ins>**DO NOT SHARE YOUR OAUTH TOKEN WITH ANYONE.**</ins>
 
-## Arguments for mode ffmpeg
-#### Manage standalone FFmpeg
-
-**-d / --download**
-(Default: `false`) Downloads FFmpeg as a standalone file.
-
 ## Arguments for mode cache
 #### Manage the working cache.
 
@@ -461,10 +454,6 @@ Display the info about a clip in raw format
 Render a chat with custom FFmpeg arguments
 
     ./TwitchDownloaderCLI chatrender -i chat.json --output-args='-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p "{save_path}"' -o chat.mp4
-
-Download a portable FFmpeg binary for your system
-
-    ./TwitchDownloaderCLI ffmpeg --download
 
 Clear the default TwitchDownloader cache folder
 

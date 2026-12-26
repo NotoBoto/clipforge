@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations\*.sql" />
     <None Update="Montage\style.json;Montage\*.txt;Montage\Fonts\*" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="ClipForge.Engine.Tests" />
   </ItemGroup>

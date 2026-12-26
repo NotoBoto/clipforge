@@ -1,8 +1,6 @@
-﻿using System.Text.Json;
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using TwitchDownloaderCore.Models;
 using TwitchDownloaderCore.Tools;
-using TwitchDownloaderCore.TwitchObjects.Api;
 
 namespace TwitchDownloaderCore.Extensions
 {
@@ -98,44 +96,6 @@ namespace TwitchDownloaderCore.Extensions
             return stream.StreamInfo.StableVariantId.Length > 0
                 ? VideoOrientation.Landscape
                 : VideoOrientation.None;
-        }
-
-        public static M3U8 WithUnavailableMedia(this M3U8 m3u8)
-        {
-            if (m3u8.Streams.Length is 0)
-            {
-                return m3u8;
-            }
-
-            const string UNAVAILABLE_MEDIA_KEY = "com.amazon.ivs.unavailable-media";
-            if (!m3u8.FileMetadata.SessionData.TryGetValue(UNAVAILABLE_MEDIA_KEY, out var unavailableMediaBase64))
-            {
-                return m3u8;
-            }
-
-            var unavailableMedia = JsonSerializer.Deserialize<UnavailableMedia[]>(Convert.FromBase64String(unavailableMediaBase64));
-            if (unavailableMedia is not { Length: > 0 })
-            {
-                return m3u8;
-            }
-
-            var pathFormat = m3u8.Streams.First().Path.ReplaceNthOccurrence('/', ^2, "{0}");
-
-            var unavailableStreams = unavailableMedia.Select(x =>
-            {
-                var streamInfo = new M3U8.Stream.ExtStreamInfo(0, x.Bandwidth, x.Codecs.Split(','), M3U8.Stream.ExtStreamInfo.StreamResolution.Parse(x.Resolution), x.FrameRate, x.StableVariantId, x.IvsName, x.IvsGroups, x.VariantSource);
-                var path = string.Format(pathFormat, x.StableVariantId);
-                return new M3U8.Stream(streamInfo, path);
-            });
-
-            var allStreams = unavailableStreams
-                .Where(x => m3u8.Streams.All(y => x.Path != y.Path))
-                .Concat(m3u8.Streams);
-
-            var newM3u8 = m3u8 with { Streams = allStreams.ToArray() };
-            newM3u8.SortStreamsByQuality();
-
-            return newM3u8;
         }
     }
 }
