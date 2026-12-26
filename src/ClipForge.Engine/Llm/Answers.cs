@@ -33,7 +33,10 @@ public sealed class Answers : IDisposable
     private readonly FileStream file;
 
     /// <param name="Kind">What the question is about; shown in `status`.</param>
-    private sealed record Row(string Key, string Kind, long Round, double Temperature, long Seed, bool Readable, string Reply);
+    /// <param name="Step">Null in the files written before 26.12.2026, as is <paramref name="By"/>.</param>
+    /// <param name="By">The model and the version of the questions: `status` counts only the last ones.</param>
+    private sealed record Row(string Key, string Kind, long Round, double Temperature, long Seed, bool Readable, string Reply,
+        string? Step = null, string? By = null);
 
     /// <param name="step">Whose questions they are; it and the file of the model are parts of the key.</param>
     public Answers(StepJob job, StepName step, string model, Func<Question, double, long, CancellationToken, Task<string>> ask)
@@ -66,9 +69,12 @@ public sealed class Answers : IDisposable
             before = rows.Count;
         }
 
+        // shortcut: the same question asked twice at the same moment goes to the model twice (1 of 1,525 in the real run), and both
+        // answers are kept; share one task by key if such questions become frequent.
         var (temperature, seed) = (before == 0 ? 0 : AgainTemperature, 1 + before);
         var reply = await ask(question, temperature, seed, cancel);
-        var row = new Row(key, kind, job.Round, temperature, seed, isReadable(reply), reply);
+        var row = new Row(key, kind, job.Round, temperature, seed, isReadable(reply), reply,
+            step.ToString(), $"{model} {Prompts.Version}");
         lock (gate)
         {
             file.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(row, Options) + "\n"));
@@ -103,10 +109,15 @@ public sealed class Answers : IDisposable
     internal static bool AreTooMany(int asked, int bad, bool isPass) => bad > 0
         && (asked >= 20 ? bad * 10 > asked : isPass ? bad * 2 >= asked : asked >= 3 && bad == asked);
 
-    /// <summary>For `status`: the share of unreadable answers by kind; null when all of them are readable.</summary>
+    /// <summary>
+    /// For `status`: the share of unreadable answers by kind; null when all of them are readable. Answers to former questions or
+    /// of a former model are not counted.
+    /// </summary>
+    // shortcut: "former" is all that differs from the last answer of the step; a return to an earlier model, all of whose answers
+    // are saved, shows the share of the later one. If that matters, keep the model of the last start in the base.
     public static string? Unreadable(string path)
     {
-        var kinds = Read(path).GroupBy(r => r.Kind)
+        var kinds = Read(path).GroupBy(r => r.Step).SelectMany(s => s.Where(r => r.By == s.Last().By)).GroupBy(r => r.Kind)
             .Select(k => (k.Key, Asked: k.Select(r => r.Key).Distinct().Count(),
                 Good: k.Where(r => r.Readable).Select(r => r.Key).Distinct().Count()))
             .Where(k => k.Good < k.Asked).Select(k => $"{k.Key} — {k.Asked - k.Good} из {k.Asked}").ToList();
@@ -123,6 +134,8 @@ public sealed class Answers : IDisposable
     }
 
     /// <summary>Everything the answer depends on, but the temperature, the seed and the round.</summary>
+    // shortcut: a model is known by the name of its file, so another one under the same name gets the old answers; the size is not
+    // here because it would make every saved answer unknown. Add it when the key has to change anyway.
     private string Key(Question question) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object[]
     {
         step.ToString(), question.System, question.User, question.Schema, question.MaxTokens, model,

@@ -27,7 +27,14 @@ internal static class Worker
         }
         finally
         {
-            File.Delete(file);
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                job.Log?.Write("cleaning", e); // held by another program; the loop clears tmp\ before the next step and at the start (STEP-10)
+            }
         }
     }
 }

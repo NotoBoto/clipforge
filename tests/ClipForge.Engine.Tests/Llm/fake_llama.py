@@ -63,10 +63,12 @@ class Handler(BaseHTTPRequestHandler):
         rule = next(
             r for r in rules["rules"] if r["kind"] == what and re.search(r.get("has", ""), user) and r.get("seed", body["seed"]) == body["seed"]
         )
+        print(f"srv operator(): got exception: {user}", file=sys.stderr, flush=True)  # LOG-2: the real one may quote the question
         time.sleep(rule.get("seconds", 0))
         self.reply(rule.get("code", 200), {"choices": [{"message": {"content": rule["reply"]}}], "error": user})
 
 
+sys.stderr.reconfigure(encoding="utf-8")
 (folder / "start.json").write_text(json.dumps({"id": os.getpid(), "arguments": args}), encoding="utf-8")
 print("warning: a line of the server", file=sys.stderr, flush=True)
 if rules.get("falls"):

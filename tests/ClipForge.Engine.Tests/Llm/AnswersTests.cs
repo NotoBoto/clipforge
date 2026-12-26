@@ -91,6 +91,35 @@ public sealed class AnswersTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Step7_StatusCountsOnlyTheLastModelAndQuestions()
+    {
+        reply = "плохо";
+        await AskAsync("former.gguf", One, One with { User = "второй" });
+        Assert.AreEqual("вид — 2 из 2", Answers.Unreadable(File));
+
+        await AskAsync(One);
+        Assert.AreEqual("вид — 1 из 1", Answers.Unreadable(File));
+
+        System.IO.File.WriteAllText(File, System.IO.File.ReadAllText(File).Replace(Prompts.Version, "former"));
+        reply = "хорошо";
+        await AskAsync(One with { User = "новый" });
+        Assert.IsNull(Answers.Unreadable(File));
+    }
+
+    /// <summary>The answers of the real run of 26.12.2026 have no step and no model in their lines.</summary>
+    [TestMethod]
+    public async Task Step6_LinesWithoutTheModelAreStillAnswers()
+    {
+        await AskAsync(One);
+        var row = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(File))!.AsObject();
+        Assert.IsTrue(row.Remove("step") && row.Remove("by"));
+        System.IO.File.WriteAllText(File, row.ToJsonString() + "\n");
+
+        Assert.AreEqual("хорошо", (await AskAsync(One))[0]);
+        Assert.HasCount(1, asked);
+    }
+
+    [TestMethod]
     public async Task Gpu4_OnlyAFirstOrAFirstReadableAnswerIsAnAdvance()
     {
         async Task<long> StopsAfter(string answer, Question question)
