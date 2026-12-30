@@ -30,18 +30,9 @@ public sealed class SelectionStep : IStep
     {
         if (ReadSwearWords(job.Folder, out var swearWords) is { } noWords)
             return noWords;
-        string server, model;
-        try
-        {
-            (server, model) = (job.Folder.Setting(ServerSetting), job.Folder.Setting(ModelSetting));
-        }
-        catch (RefusedException e)
-        {
-            return new StepResult.Error(e.Message); // a repeat would not help, as with a wrong path
-        }
-
-        if (!File.Exists(server) || !File.Exists(model))
-            return new StepResult.Error($"в settings.json неверный путь: {(File.Exists(server) ? ModelSetting : ServerSetting)}");
+        if (SettingsPaths.Missing(job.Folder, ServerSetting, ModelSetting) is { } wrong)
+            return wrong;
+        var (server, model) = (job.Folder.Setting(ServerSetting), job.Folder.Setting(ModelSetting));
 
         var words = MarkDonations(job, Transcript.Read(job.Folder.Transcript(job.Recording)));
         try

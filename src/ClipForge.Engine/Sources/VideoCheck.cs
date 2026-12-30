@@ -31,7 +31,7 @@ internal sealed record VideoCheck(double Picture, double Whole, int Height, doub
         }
         catch (Win32Exception e)
         {
-            throw new RefusedException("файл по пути ffprobe в settings.json не запускается", e);
+            throw new SettingsException("файл по пути ffprobe в settings.json не запускается", e);
         }
 
         if (StepResult.Of(result) is not null)

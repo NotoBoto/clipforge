@@ -198,6 +198,10 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         {
             result = new StepResult.Unavailable(e.Message);
         }
+        catch (SettingsException e)
+        {
+            result = new StepResult.Error(e.Message);
+        }
         catch (Exception e)
         {
             job.Log?.Write("the step", e);
@@ -317,7 +321,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                     Set(row, StepState.Queued, failed.Reason, row.Attempts + 1, ended: true, failed.NewRound);
                 break;
             case StepResult.Error error:
-                GiveUp(row, error.Reason, row.Attempts + 1);
+                Set(row, StepState.Failed, error.Reason, row.Attempts + 1, ended: true); // the chat too: `retry` brings it back
                 break;
             case StepResult.Unavailable { Reason: var reason }:
                 if (row.Name == StepName.Chat)

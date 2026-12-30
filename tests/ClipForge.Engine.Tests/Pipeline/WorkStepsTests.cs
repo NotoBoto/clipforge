@@ -217,10 +217,13 @@ public sealed class WorkStepsTests : IDisposable
     public async Task Step3_AWrongPathInTheSettingsIsAnErrorBeforeTheStart(StepName step, string name)
     {
         await FillAsync();
-        foreach (var path in new[] { Path.Combine(Data.Root, "no", "such"), "no-such-name", @"tools\python.exe" })
+        // The last one is of the wrong kind: a file for the model, a folder for a program.
+        var other = name == "whisper" ? Path.Combine(Data.Root, "settings.json") : Data.Root;
+        foreach (var path in new[] { Path.Combine(Data.Root, "no", "such"), "no-such-name", @"tools\python.exe", other })
         {
             Set(name, path);
-            Assert.AreEqual(new StepResult.Error($"путь {name} из settings.json не найден"), await StepAsync(step), path);
+            Assert.AreEqual(new StepResult.Error(name == "whisper" && !Path.IsPathRooted(path) ? "нужен полный путь к whisper в settings.json"
+                : $"путь {name} из settings.json не найден"), await StepAsync(step), path);
         }
         Set(name, null);
         Assert.AreEqual(new StepResult.Error($"в settings.json нет пути {name}"), await StepAsync(step));

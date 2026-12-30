@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -102,7 +103,16 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
             },
         };
         log?.Write($"{command}: started");
-        var result = await RunningProgram.RunAsync(start, log: null, cancel);
+        ProgramResult result;
+        try
+        {
+            result = await RunningProgram.RunAsync(start, log: null, cancel);
+        }
+        catch (Win32Exception e)
+        {
+            throw new SettingsException("файл по пути twitch_downloader в settings.json не запускается", e);
+        }
+
         log?.Write($"{command}: {result.Reason}");
         if (StepResult.Of(result) is StepResult.Failed { Reason: var reason })
         {
@@ -117,9 +127,16 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
         var program = SettingsPaths.FullPath(folder, "twitch_downloader");
         var core = Path.Combine(Path.GetDirectoryName(program)!, "TwitchDownloaderCore.dll");
         if (!File.Exists(core))
-            throw new RefusedException("путь twitch_downloader в settings.json не ведёт к программе");
-        return File.ReadAllBytes(core).AsSpan().IndexOf(Encoding.Unicode.GetBytes("include_unavailable")) < 0 ? program
-            : throw new RefusedException("путь twitch_downloader в settings.json ведёт к чужому TwitchDownloader, а нужна своя копия");
+            throw new SettingsException("рядом с программой twitch_downloader из settings.json нет TwitchDownloaderCore.dll");
+        try
+        {
+            return File.ReadAllBytes(core).AsSpan().IndexOf(Encoding.Unicode.GetBytes("include_unavailable")) < 0 ? program
+                : throw new SettingsException("путь twitch_downloader в settings.json ведёт к чужому TwitchDownloader, а нужна своя копия");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new SettingsException("TwitchDownloaderCore.dll рядом с программой twitch_downloader из settings.json не читается", e);
+        }
     }
 
     /// <summary>`info -f Raw`: a line about the recording, a line about its chapters, then the playlist as Twitch gave it.</summary>

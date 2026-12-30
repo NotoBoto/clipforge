@@ -32,16 +32,9 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
 
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
-        try
-        {
-            TwitchDownloader.Program(job.Folder);
-            SettingsPaths.FullPath(job.Folder, "ffmpeg");
-            SettingsPaths.FullPath(job.Folder, "ffprobe"); // needed only after hours of downloading
-        }
-        catch (RefusedException e)
-        {
-            return new StepResult.Error(e.Message);
-        }
+        TwitchDownloader.Program(job.Folder);
+        SettingsPaths.FullPath(job.Folder, "ffmpeg");
+        SettingsPaths.FullPath(job.Folder, "ffprobe"); // needed only after hours of downloading
 
         var info = await AskAsync(job, cancel);
         if (info.Best is not { } quality)

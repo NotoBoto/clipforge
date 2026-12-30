@@ -200,9 +200,9 @@ public sealed class TwitchAnswerTests
         File.WriteAllText(program, "");
         File.WriteAllText(Path.Combine(folder.Data.Root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { twitch_downloader = program }));
         var core = Path.Combine(folder.Data.Root, "TwitchDownloaderCore.dll");
-        Task<RefusedException> Refused() =>
-            Assert.ThrowsExactlyAsync<RefusedException>(() => new TwitchDownloader(folder.Data, null).AskAsync(TestFolder.Recording, default));
-        Assert.Contains("twitch_downloader", (await Refused()).Message);
+        Task<SettingsException> Refused() =>
+            Assert.ThrowsExactlyAsync<SettingsException>(() => new TwitchDownloader(folder.Data, null).AskAsync(TestFolder.Recording, default));
+        Assert.AreEqual("рядом с программой twitch_downloader из settings.json нет TwitchDownloaderCore.dll", (await Refused()).Message);
         File.WriteAllBytes(core, [1, .. Encoding.Unicode.GetBytes("&include_unavailable=true"), 2]);
         Assert.Contains("нужна своя копия", (await Refused()).Message);
     }
