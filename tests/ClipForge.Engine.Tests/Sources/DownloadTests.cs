@@ -295,7 +295,7 @@ public sealed class DownloadTests : IDisposable
     [DataRow(2, "no core", "рядом с программой twitch_downloader из settings.json нет TwitchDownloaderCore.dll")]
     [DataRow(2, "core is held", "TwitchDownloaderCore.dll рядом с программой twitch_downloader из settings.json не читается")]
     [DataRow(2, "the original", "путь twitch_downloader в settings.json ведёт к чужому TwitchDownloader, а нужна своя копия")]
-    [DataRow(2, "not a program", "файл по пути twitch_downloader в settings.json не запускается")]
+    [DataRow(2, "not a program", "не удалось запустить программу по пути twitch_downloader из settings.json")]
     [DataRow(2, "no settings", "settings.json нет или он не читается")]
     [DataRow(2, "broken settings", "settings.json нет или он не читается")]
     [DataRow(2, "closed settings", "settings.json нет или он не читается")]
@@ -332,7 +332,7 @@ public sealed class DownloadTests : IDisposable
         if (what.EndsWith("settings"))
             File.Delete(settings);
         if (what == "broken settings")
-            File.WriteAllText(settings, "{");
+            File.WriteAllText(settings, $"{{{Bait}");
         if (what == "closed settings")
             Directory.CreateDirectory(settings); // refuses to be read as a file without rights does
         using (what == "core is held" ? new FileStream(core, FileMode.Open, FileAccess.Read, FileShare.None) : null)
@@ -340,6 +340,14 @@ public sealed class DownloadTests : IDisposable
         Assert.AreEqual((StepState.Failed, failures + 1L, reason), Step(StepName.Chat));
         Assert.AreEqual(("NULL", 0), (Saved("chat"), bench.Count(StepName.Selection)));
         Assert.Contains(reason, (await bench.DoAsync("status")).Output);
+
+        // The cause is in the log, without its text (LOG-2).
+        var logs = string.Concat(Directory.GetFiles(Data.Logs).Select(File.ReadAllText));
+        Assert.Contains("the step: SettingsException", logs);
+        if (what == "not a program")
+            Assert.Contains("the step: Win32Exception", logs);
+        Assert.DoesNotContain(Bait, logs);
+        Assert.DoesNotContain(Data.Root, logs);
 
         if (what == "closed settings")
             Directory.Delete(settings);
@@ -373,7 +381,7 @@ public sealed class DownloadTests : IDisposable
     /// <summary>The video is not downloaded again because of a program of ours.</summary>
     [TestMethod]
     [DataRow(true, "ffprobe завис на проверке видео и закрыт")]
-    [DataRow(false, "файл по пути ffprobe в settings.json не запускается")]
+    [DataRow(false, "не удалось запустить программу по пути ffprobe из settings.json")]
     public async Task Run3_FfprobeThatDoesNotWorkIsAnErrorAtOnce(bool hangs, string reason)
     {
         await bench.FillAsync();
@@ -382,6 +390,36 @@ public sealed class DownloadTests : IDisposable
         Assert.AreEqual(1, (await RunAsync(probeHang: new HangLimit(TimeSpan.FromSeconds(2)))).Code);
         Assert.AreEqual((StepState.Failed, 1L, reason), Step(StepName.Video));
         Assert.AreEqual(1, Count("videodownload"));
+    }
+
+    /// <summary>settings.json goes wrong during the download: the video stays, only the chat waits for `retry`.</summary>
+    [TestMethod]
+    public async Task Src4_SettingsBrokenMeanwhileDoNotCostTheVideo()
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole, Breaks: true)]);
+        Assert.AreEqual(1, (await RunAsync()).Code);
+        Assert.AreEqual((StepState.Done, StepState.Failed), (Step(StepName.Video).State, Step(StepName.Chat).State));
+
+        FakeTwitchDownloader.Settings(Data);
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual((1, "yes"), (Count("videodownload"), Saved("chat")));
+    }
+
+    /// <summary>Here the check is outside the step "video" itself: the kind of the exception decides.</summary>
+    [TestMethod]
+    public async Task Step3_FfprobeThatDoesNotStartOnAStrangersVideoIsAnErrorAtOnce()
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        FakeTwitchDownloader.Settings(Data, "ffprobe", Chat);
+        Directory.CreateDirectory(Data.Recording(Bench.First));
+        File.Copy(Whole, Data.Video(Bench.First));
+        Assert.AreEqual(1, (await RunAsync()).Code);
+        Assert.AreEqual((StepState.Failed, 1L, "не удалось запустить программу по пути ffprobe из settings.json"), Step(StepName.Video));
+        Assert.IsTrue(File.Exists(Data.Video(Bench.First)));
+        Assert.IsEmpty(FakeTwitchDownloader.Started(Data));
     }
 
     [TestMethod]

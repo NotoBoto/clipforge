@@ -119,7 +119,8 @@ public sealed class SelectionStep : IStep
             words = SwearWords.Parse(File.ReadAllText(folder.Setting(SwearWordsSetting)));
             return null;
         }
-        catch (Exception e) when (e is RefusedException or InvalidDataException)
+        // With an inner one settings.json itself is wrong, not the list: an error at once (STEP-3).
+        catch (Exception e) when (e is SettingsException { InnerException: null } or InvalidDataException)
         {
             return new StepResult.NoSwearWords(e.Message);
         }

@@ -200,6 +200,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }
         catch (SettingsException e)
         {
+            job.Log?.Write("the step", e);
             result = new StepResult.Error(e.Message);
         }
         catch (Exception e)

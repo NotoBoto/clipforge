@@ -299,6 +299,34 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Cap3_NoPathToTheListIsAWaitToo()
+    {
+        Set(SelectionStep.SwearWordsSetting, null);
+        await bench.FillAsync();
+
+        await RunAsync(code: 3);
+
+        Assert.AreEqual(StepState.WaitsForSwearWords, bench.Step(StepName.Selection).State);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("{")]
+    public async Task Step3_SettingsThatCannotBeReadAreAnErrorAndNotAWaitForTheList(string? settings)
+    {
+        var file = Path.Combine(bench.Folder.Data.Root, "settings.json");
+        File.Delete(file);
+        if (settings is not null)
+            File.WriteAllText(file, settings);
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((StepState.Failed, 1L, "settings.json нет или он не читается"),
+            bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts, step.Reason) : default);
+    }
+
+    [TestMethod]
     public async Task Ch5_ProfileChangedDuringTheWaitForTheListIsTaken()
     {
         GiveClips();

@@ -110,7 +110,7 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
         }
         catch (Win32Exception e)
         {
-            throw new SettingsException("файл по пути twitch_downloader в settings.json не запускается", e);
+            throw new SettingsException("не удалось запустить программу по пути twitch_downloader из settings.json", e);
         }
 
         log?.Write($"{command}: {result.Reason}");

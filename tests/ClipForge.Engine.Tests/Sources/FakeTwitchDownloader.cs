@@ -6,7 +6,8 @@ namespace ClipForge.Engine.Tests.Sources;
 /// <summary>What the imitation does at one start.</summary>
 /// <param name="File">Copied to the place given with -o.</param>
 /// <param name="Share">How much of the file is written before the end.</param>
-internal sealed record Act(string Out = "", string Error = "", int Code = 0, string? File = null, double Share = 1, bool Hang = false);
+/// <param name="Breaks">settings.json is broken meanwhile.</param>
+internal sealed record Act(string Out = "", string Error = "", int Code = 0, string? File = null, double Share = 1, bool Hang = false, bool Breaks = false);
 
 /// <summary>
 /// The imitation of TwitchDownloaderCLI, a process of its own: this very program (Processes/JobHost.cs). It never asks the
@@ -58,6 +59,8 @@ internal static class FakeTwitchDownloader
             File.WriteAllText(Path.Combine("TwitchDownloader", "0.ts"), "chunk");
         }
 
+        if (act.Breaks)
+            File.WriteAllText(Path.Combine("..", "settings.json"), "{");
         if (act.Hang)
             Thread.Sleep(TimeSpan.FromMinutes(10));
         return act.Code;
