@@ -22,14 +22,16 @@ public class ProfileTests
         var least = Profile.Parse(TestFolder.Profile);
         Assert.AreEqual(("ru", 20, 10), (least.Language, least.MinLength, least.Clips));
         Assert.IsNull(least.Camera);
+        Assert.IsTrue(least.Zoom, "ZOOM-6: also in a profile made before the zooms");
 
         var full = With("""
-            "language": "en", "min_length": 10, "clips": 3, "camera": [[0, 0, 100, 50]], "caption_card": "вторая",
+            "language": "en", "zoom": false, "min_length": 10, "clips": 3, "camera": [[0, 0, 100, 50]], "caption_card": "вторая",
             "words": {"услышано": "Написано"}, "donation_area": [384, 14, 1152, 64], "donation_template": "iVBORw0KGgo="
             """);
         Assert.AreEqual(full.ToJson(), Profile.Parse(full.ToJson()).ToJson());
         Assert.AreEqual(("en", 10, 3), (full.Language, full.MinLength, full.Clips));
         Assert.AreEqual("Написано", full.Words["услышано"]);
+        Assert.IsFalse(full.Zoom);
         Assert.AreEqual(new Rect(384, 14, 1152, 64), full.DonationArea);
     }
 
@@ -41,6 +43,7 @@ public class ProfileTests
     [DataRow("\"clips\": 0")]
     [DataRow("\"language\": \"русский\"")]
     [DataRow("\"language\": null")]
+    [DataRow("\"zoom\": \"да\"")]
     [DataRow("\"min_lenght\": 20")]
     [DataRow("\"camera\": []")]
     [DataRow("\"camera\": [null]")]

@@ -127,6 +127,73 @@ public class ClipRendererTests
     }
 
     [TestMethod]
+    public async Task Zoom5_ThePictureGrowsUnderTheSubtitles()
+    {
+        // a white box of 200x400 pixels in the crop; its lower middle, the "chin", is the point that stays
+        const double K = 1080 / 606.0;
+        var video = await _video.Draw(Canvas("0x000000") + Box(new(203, 200, 200, 400), "0xFFFFFF"), DrawnVideo.Silence, 9);
+        var zoom = new Zoom(2, 5, 5.6, 1.12, Math.Round(303 * K, 1), Math.Round(600 * K, 1));
+        // the word is below the box and is said all the time
+        var sheet = Sheet(1, 8, new Scene(1, 8, SceneKind.Face, Left)) with { Words = [.. Enumerable.Range(0, 6).Select(i => new Word(1.5 + i, 2.5 + i, "слово"))] };
+        int[] numbers = [29, 30, 75, 119, 129, 138, 180]; // the zoom is 30…120…138
+        var plain = await _video.Frames(await _video.Render(video, sheet), 1080, 1920, numbers);
+        var zoomed = await _video.Frames(await _video.Render(video, sheet with { Zooms = [zoom] }), 1080, 1920, numbers);
+
+        foreach (var (at, scale) in new[] { (0, 1.0), (1, 1.0), (2, 1.06), (3, 1.12), (4, 1.06), (5, 1.0), (6, 1.0) })
+        {
+            var (left, top, right, bottom) = Picture(zoomed[at]);
+            // the picture inside the frame grows as 1 / (1 - part), so the middle of the way is not exactly 1.06
+            Assert.AreEqual(200 * K * scale, right - left + 1, 4, $"frame {numbers[at]}: width");
+            Assert.AreEqual(400 * K * scale, bottom - top + 1, 5, $"frame {numbers[at]}: height");
+            Assert.AreEqual(600 * K, bottom + 1, 2.5, $"frame {numbers[at]}: the chin");
+            Assert.AreEqual(303 * K, (left + right + 1) / 2.0, 2.5, $"frame {numbers[at]}: the middle");
+            var (was, now) = (Letters(plain[at]), Letters(zoomed[at]));
+            Assert.IsNotEmpty(was);
+            Assert.IsLessThan(was.Count / 50, was.Except(now).Count() + now.Except(was).Count(), $"frame {numbers[at]}: the subtitles stay");
+        }
+
+        // the box is above, the letters are below 1100
+        static (int Left, int Top, int Right, int Bottom) Picture(Frame frame) => Bounds(frame with { Bytes = frame.Bytes[..(3 * 1080 * 1100)] });
+        static List<int> Letters(Frame frame) => [.. Enumerable.Range(1080 * 1100, 1080 * 820).Where(i => frame.Bytes[3 * i] > 100)];
+    }
+
+    [TestMethod]
+    public void Zoom6_WithoutZoomsNothingChanges_AndOnlyAWholeZoomIsDrawn()
+    {
+        var sheet = Sheet(10, 30, new Scene(5, 40, SceneKind.Face, Left));
+        string Graph(params Zoom[]? zooms) => string.Join(' ', FfmpegClipRenderer.Arguments("a.mkv", sheet with { Zooms = zooms }, "a.ass", "a.mp4"));
+        Zoom before = new(9, 13, 13.6, 1.12, 540, 1200), after = new(26, 29.5, 30.1, 1.12, 540, 1200), whole = new(15, 19, 19.6, 1.12, 540, 1200);
+
+        Assert.DoesNotContain("perspective", Graph(null));
+        Assert.AreEqual(Graph(null), Graph([]));
+        Assert.AreEqual(Graph(null), Graph(before, after));
+        Assert.AreEqual(Graph(whole), Graph(before, whole, after));
+        Assert.Contains("perspective", Graph(whole));
+    }
+
+    [TestMethod]
+    public async Task Zoom5_ThreeMinutesOfZoomsAreDrawn()
+    {
+        // as many as fit (ZOOM-1, ZOOM-2): 3 s, 0.6 s back, 6 s apart; in those 6 s the crop never stands
+        const double From = 34000.123;
+        var zooms = Enumerable.Range(0, 18).Select(i => From + 1.001 + 9.601 * i).Select(t => new Zoom(t, t + 3, t + 3.6, 1.12, 567.8, 1234.5)).ToList();
+        List<CropPoint> path = [new(From, 1313.654)];
+        foreach (var (z, i) in zooms.Select((z, i) => (z, i)))
+        {
+            path.Add(new(z.Back, path[^1].X));
+            path.AddRange(Enumerable.Range(1, 5).Select(k => new CropPoint(z.Back + k, k % 2 == i % 2 ? 1313.654 : 123.456)));
+        }
+        var sheet = Sheet(From, From + 180, new Scene(From, From + 180, SceneKind.Face, Left, path)) with { Zooms = zooms };
+        Assert.IsLessThan(30000, FfmpegClipRenderer.Arguments(_video.PathOf("source.mkv"), sheet, _video.PathOf("subs.ass"), _video.PathOf("clip.mp4")).Sum(a => a.Length + 3));
+
+        // ffmpeg takes an expression of all of them; the same places in a shorter time
+        var near = zooms.Select((z, i) => new Zoom(i / 6.0, i / 6.0 + 0.1, i / 6.0 + 0.16, 1.12, 540, 1200)).ToList();
+        var video = await _video.Draw(Canvas("0x808080"), DrawnVideo.Silence, 3);
+        var clip = await _video.Render(video, Sheet(0, 3, new Scene(0, 3, SceneKind.Face, Left)) with { Zooms = near });
+        Assert.HasCount(90, await _video.Frames(clip, 8, 8));
+    }
+
+    [TestMethod]
     public async Task Sub4_TheTextStaysInItsPlace()
     {
         var font = new FontWidth(Path.Combine(Style.FontFolder, Look.FontFile));

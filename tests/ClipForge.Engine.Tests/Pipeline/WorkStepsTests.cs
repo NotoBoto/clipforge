@@ -62,6 +62,7 @@ public sealed class WorkStepsTests : IDisposable
         Assert.AreEqual(5, sheet.Scenes[1].Start, 1.01 / 30); // LAY-4
         Assert.AreEqual(new Crop(0, 0, 292, 208), sheet.Scenes[1].CamCrop); // the place on this frame, not on 1920x1080
         Assert.IsGreaterThan(1, sheet.Scenes[0].Path!.Count);
+        Assert.IsEmpty(sheet.Zooms!); // ZOOM-6: on, but a phrase of half a second has none
         Assert.AreEqual(Style.Load(), sheet.Style);
         Assert.AreEqual(new Word(2, 2.5, "замена,"), sheet.Words.Single()); // SUB-7; the word at 30 s is not of this clip
         Assert.Contains("ЗАМЕНА", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
@@ -200,11 +201,13 @@ public sealed class WorkStepsTests : IDisposable
     [Timeout(180_000)]
     public async Task Edl1_AClipWithoutWords_AndRun1_AnErrorOfFfmpegIsNamed()
     {
-        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9", Profile.Replace("\"name\"", "\"zoom\": false, \"name\""));
         var (code, output) = await RunAsync(from: 3);
         Assert.AreEqual(0, code, output + Log());
         var clip = Guid.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT id FROM clips"))!);
-        Assert.IsEmpty(EditList.Parse(File.ReadAllText(Data.Sheet(Bench.First, clip))).Words);
+        var sheet = EditList.Parse(File.ReadAllText(Data.Sheet(Bench.First, clip)));
+        Assert.IsEmpty(sheet.Words);
+        Assert.IsNull(sheet.Zooms); // ZOOM-6: switched off in the profile
         Assert.DoesNotContain("Dialogue:", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
         Assert.IsTrue(File.Exists(Data.Clip(clip)));
 
@@ -268,9 +271,9 @@ public sealed class WorkStepsTests : IDisposable
     }
 
     /// <param name="picture">Null: an empty file, for a step that does not come to the video.</param>
-    private async Task FillAsync(string? picture = null)
+    private async Task FillAsync(string? picture = null, string profile = Profile)
     {
-        await bench.FillAsync(Profile);
+        await bench.FillAsync(profile);
         if (picture is null)
             File.WriteAllText(drawn.PathOf("source.mkv"), "");
         else

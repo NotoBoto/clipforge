@@ -28,6 +28,33 @@ public class EditListTests
         CollectionAssert.AreEqual(new[] { SceneKind.Face, SceneKind.ScreenCam, SceneKind.Screen }, sheet.Scenes.Select(s => s.Kind).ToArray());
         Assert.AreEqual(new CropPoint(101, 700.5), sheet.Scenes[0].Path![1]);
         Assert.AreEqual(sheet.ToJson(), EditList.Parse(sheet.ToJson()).ToJson());
+        Assert.IsNull(sheet.Zooms, "ZOOM-6: a sheet made before the zooms");
+    }
+
+    [TestMethod]
+    [DataRow("101, 104.5, 105.1, 1.12, 540, 1200", true)]
+    [DataRow("101, 104.5, 105.1, 1.12, 540, 1200; 105.1, 108, 109, 1.12, 540, 1200", true)]
+    [DataRow("101, 104.5, 105.1, 1.12, 540, 1200; 105, 108, 109, 1.12, 540, 1200", false)] // over the first one
+    [DataRow("101, 101, 105.1, 1.12, 540, 1200", false)]
+    [DataRow("101, 104.5, 104.5, 1.12, 540, 1200", false)]
+    [DataRow("101, 104.5, 105.1, 1, 540, 1200", false)]
+    [DataRow("101, 104.5, 105.1, 1.12, -1, 1200", false)]
+    [DataRow("101, 104.5, 105.1, 1.12, 540, 1921", false)]
+    [DataRow("106, 109.5, 110.1, 1.12, 540, 1200", false)] // ZOOM-3: comes out of the scene with the face
+    [DataRow("111, 113, 113.6, 1.12, 540, 1200", false)]
+    public void Zoom5_ZoomsAreReadAndChecked(string zooms, bool right)
+    {
+        var list = zooms.Split(';').Select(z => z.Split(',')).Select(z =>
+            $$"""{"start": {{z[0]}}, "end": {{z[1]}}, "back": {{z[2]}}, "scale": {{z[3]}}, "x": {{z[4]}}, "y": {{z[5]}}}""");
+        var json = Sheet.Replace("\"words\": [", $"\"zooms\": [{string.Join(',', list)}], \"words\": [");
+        if (right)
+        {
+            Assert.AreEqual(new Zoom(101, 104.5, 105.1, 1.12, 540, 1200), EditList.Parse(EditList.Parse(json).ToJson()).Zooms![0]);
+        }
+        else
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() => EditList.Parse(json));
+        }
     }
 
     [TestMethod]

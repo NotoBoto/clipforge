@@ -50,25 +50,27 @@ class LayoutTest(unittest.TestCase):
         program = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "concat", "-i", str(parts), "-c", "copy"]
         subprocess.run([*program, str(self.folder / "video.mkv")], check=True)
 
-    def step(self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg") -> dict:
+    def step(self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg", zoom=False, words=()) -> dict:
         given = {
             "version": 1,
             "clip": "id",
             "start": start,
             "end": end,
-            "words": [{"text": "Слово"}],
-            "style": {"a": 1},
+            "words": [*words],
+            "style": {"face_tracking": True},
         }
         out = self.folder / "sheet.part.json"
         size = {"width": 1920, "height": 1080, "fps": FPS}
         job = {"video": str(self.folder / "video.mkv"), "ffmpeg": ffmpeg, "cameras": cameras, "sheet": given, **size}
+        job["zoom"] = zoom
         file = self.folder / "job.json"
         file.write_text(json.dumps({**job, "out": str(out)}), encoding="utf-8")
         self.said = io.StringIO()
         with contextlib.redirect_stdout(self.said):
             self.assertEqual(main(["layout", str(file)]), 0)
         sheet = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual({k: v for k, v in sheet.items() if k != "scenes"}, given)
+        self.assertEqual({k: v for k, v in sheet.items() if k not in ("scenes", "zooms")}, given)
+        self.assertEqual("zooms" in sheet, zoom)
         self.assertEqual((sheet["scenes"][0]["start"], sheet["scenes"][-1]["end"]), (start, end))
         return sheet
 
@@ -124,6 +126,19 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual([s["kind"] for s in scenes], ["face", "screen_cam", "face"])
         self.assertEqual([[p["x"] for p in s["path"]] for s in scenes[::2]], [[0], [1314]])
         self.assertEqual(scenes[2]["path"][0]["time"], scenes[2]["start"])
+
+    def test_ZOOM_1_ZOOM_5_the_zooms_are_in_the_list(self):
+        self.draw((face("1000"), 6), (SCREEN, 3))
+        words = [{"start": 1.5, "end": 5, "text": "Фраза."}, {"start": 5.1, "end": 8.6, "text": "Экран."}]
+        with mock.patch.object(layout, "detector", wraps=layout.detector) as detector:
+            sheet = self.step(0.5, 9, zoom=True, words=words)
+        detector.assert_called_once()  # the faces are looked for once
+        (zoom,) = sheet["zooms"]
+        self.assertEqual((zoom["start"], zoom["end"], zoom["back"], zoom["scale"]), (1.5, 5, 5.6, 1.12))
+        self.assertAlmostEqual(zoom["x"], (1120 - 816) * 1080 / 606, delta=4)
+        self.assertAlmostEqual(zoom["y"], 540 * 1080 / 606, delta=4)
+        same = self.step(0.5, 9, words=words)  # ZOOM-6: switched off, the rest is the same
+        self.assertEqual(same["scenes"], sheet["scenes"])
 
     def test_LAY_2_LAY_3_the_window_that_is_there_is_taken(self):
         self.draw((SCREEN, 3))

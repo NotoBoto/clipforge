@@ -33,6 +33,8 @@ public sealed partial record Profile
     public string? CaptionCard { get; init; }
     /// <summary>For subtitles: as heard → as written (SUB-7).</summary>
     public IReadOnlyDictionary<string, string> Words { get; init; } = new Dictionary<string, string>();
+    /// <summary>Smooth zooms on the face (ZOOM-6).</summary>
+    public bool Zoom { get; init; } = true;
     /// <summary>Null: donations are not marked (DON-1).</summary>
     public Rect? DonationArea { get; init; }
     /// <summary>A PNG picture, base64 in the file.</summary>

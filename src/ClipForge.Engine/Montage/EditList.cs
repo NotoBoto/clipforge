@@ -35,11 +35,19 @@ public sealed record Scene(
     Crop? ScreenCrop = null);
 
 /// <summary>
+/// ZOOM-1…ZOOM-5: the clip grows evenly from <paramref name="Start"/> to <paramref name="End"/> up to
+/// <paramref name="Scale"/> and is back at <paramref name="Back"/>. <paramref name="X"/>, <paramref name="Y"/> is the
+/// point that stays in its place, in pixels of the clip.
+/// </summary>
+public sealed record Zoom(double Start, double End, double Back, double Scale, double X, double Y);
+
+/// <summary>
 /// EDL-1: everything a clip is made of besides the video. All times are seconds of the recording, so a moved border
 /// changes only <see cref="Start"/> or <see cref="End"/>: the outer scenes are stretched or cut to the borders, words
 /// that are not whole inside them are left out.
 /// <para><see cref="Words"/> are shown as they are written here. Whoever puts them into the sheet (the layout step,
 /// session 2.12) must first pass them through <see cref="Subtitles.Replace"/> with the list of the channel (SUB-7).</para>
+/// <para><see cref="Zooms"/>: null in a sheet made before them or with the zooms switched off (ZOOM-6).</para>
 /// </summary>
 public sealed record EditList(
     int Version,
@@ -48,7 +56,8 @@ public sealed record EditList(
     double End,
     IReadOnlyList<Scene> Scenes,
     IReadOnlyList<Word> Words,
-    Style Style)
+    Style Style,
+    IReadOnlyList<Zoom>? Zooms = null)
 {
     public const int CurrentVersion = 1;
 
@@ -73,6 +82,9 @@ public sealed record EditList(
             Require(scene.Path is null || scene.Path.Zip(scene.Path.Skip(1)).All(p => p.Second.Time > p.First.Time), $"scene {i}: path");
         }
         Require(Words.All(w => w is not null && w.End >= w.Start), "words");
+        Require(Zooms is null || Zooms.All(z => z is { Scale: > 1 and <= 2, X: >= 0 and <= FfmpegClipRenderer.Width, Y: >= 0 and <= FfmpegClipRenderer.Height }
+            && z.Start < z.End && z.End < z.Back && Scenes.Any(s => s.Kind == SceneKind.Face && s.Start <= z.Start && z.Back <= s.End)), "zooms");
+        Require(Zooms is null || Zooms.Zip(Zooms.Skip(1)).All(z => z.First.Back <= z.Second.Start), "zooms: an overlap");
         Style.Checked();
         return this;
     }

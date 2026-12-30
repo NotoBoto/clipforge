@@ -1,4 +1,4 @@
-"""END-3, REN-5: the trial of zooms on the face (session 2.15). The product has no zoom: everything about it is in this file.
+"""END-3, REN-5: the trial of zooms on the face (session 2.15). It is kept as it was rated; the product has its own code by ZOOM-1...ZOOM-6.
 
   PY = C:\\dev\\clipforge-data\\tools\\worker-venv\\Scripts\\python.exe -X utf8    (mediapipe on the processor)
   PY tools/stage02/zoom_pairs.py make          finds the places, renders the clips again with zooms, puts them next to the old ones

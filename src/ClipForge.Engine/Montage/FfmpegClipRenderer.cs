@@ -22,7 +22,7 @@ public sealed class ProgramFailedException(string program, ProgramResult result)
     public ProgramResult Result => result;
 }
 
-/// <summary>One ffmpeg run on the processor: layout, subtitles, encoding (LAY-3, LAY-9, REN-2…REN-5).</summary>
+/// <summary>One ffmpeg run on the processor: layout, zooms, subtitles, encoding (LAY-3, LAY-9, ZOOM-5, REN-2…REN-5).</summary>
 public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? log) : IClipRenderer
 {
     public const int Width = 1080;
@@ -139,7 +139,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
             graph.Append(Layout(scene, sheet.Style, k, sheet.Start + (double)from / fps));
         }
         graph.Append(CultureInfo.InvariantCulture,
-            $";{Labels("o", pieces.Count)}concat=n={pieces.Count}:v=1:a=0,ass={Quote(subtitles)}:fontsdir={Quote(Style.FontFolder)},format=yuv420p[v]");
+            $";{Labels("o", pieces.Count)}concat=n={pieces.Count}:v=1:a=0{Zooms(sheet, Frame)},ass={Quote(subtitles)}:fontsdir={Quote(Style.FontFolder)},format=yuv420p[v]");
         // Silence instead of a hole in the sound, or everything after it would move; no change of loudness (REN-3).
         graph.Append(CultureInfo.InvariantCulture,
             $";[0:a:0]aresample=async=1:first_pts=0,apad,atrim=end={Number((double)frames / fps)}[a]");
@@ -183,6 +183,33 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
     private static string Sum(IReadOnlyList<string> terms) => terms.Count == 1
         ? terms[0]
         : $"({Sum([.. terms.Take(terms.Count / 2)])}+{Sum([.. terms.Skip(terms.Count / 2)])})";
+
+    /// <summary>
+    /// ZOOM-5, under the subtitles. `perspective` moves the picture by parts of a pixel; scale and zoompan round to whole
+    /// ones, and a slow zoom would tremble. A zoom that is not whole inside the borders is left out, like a word (EDL-1).
+    /// </summary>
+    private static string Zooms(EditList sheet, Func<double, int> frame)
+    {
+        var zooms = (sheet.Zooms ?? []).Where(z => sheet.Start <= z.Start && z.Back <= sheet.End)
+            .Select(z => (z.X, z.Y, Part: 1 - 1 / z.Scale, From: frame(z.Start), To: frame(z.End), Back: frame(z.Back)))
+            .Select(z => (z.X, z.Y, z.Part, Ramp: Ramp(z.From, z.To, z.Back), Time: $"between(n,{z.From},{z.Back})")).ToList();
+        if (zooms.Count == 0)
+        {
+            return "";
+        }
+        var left = $"'{Side(zooms.Select(z => (z.X * z.Part, z.Ramp)))}'";
+        var top = $"'{Side(zooms.Select(z => (z.Y * z.Part, z.Ramp)))}'";
+        var right = $"'W-{Side(zooms.Select(z => ((Width - z.X) * z.Part, z.Ramp)))}'";
+        var bottom = $"'H-{Side(zooms.Select(z => ((Height - z.Y) * z.Part, z.Ramp)))}'";
+        return $",format=yuv420p,perspective={left}:{top}:{right}:{top}:{left}:{bottom}:{right}:{bottom}:interpolation=cubic:sense=source:eval=frame"
+            + $":enable='{Sum([.. zooms.Select(z => z.Time)])}'"; // half of the time; the other frames go through as they are
+
+        static string Side(IEnumerable<(double Way, string Ramp)> moves) => Sum([.. moves.Select(m => $"{Number(Math.Round(m.Way, 3))}*{m.Ramp}")]);
+
+        // 0…1…0 with soft ends; `in` counts frames from 1, `n` from 0
+        static string Ramp(int from, int to, int back) => string.Create(CultureInfo.InvariantCulture,
+            $"(st(0,clip((in-{from + 1})/{Math.Max(to - from, 1)},0,1)*(1-clip((in-{to + 1})/{Math.Max(back - to, 1)},0,1)))*0+ld(0)*ld(0)*(3-2*ld(0)))");
+    }
 
     private static string Labels(string name, int count) => string.Concat(Enumerable.Range(0, count).Select(k => $"[{name}{k}]"));
 
