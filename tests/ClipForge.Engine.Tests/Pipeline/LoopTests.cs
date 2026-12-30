@@ -643,15 +643,25 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(0, bench.Count(StepName.Video));
     }
 
-    /// <summary>The recording disappears during the download: what has been got is not thrown away.</summary>
+    /// <summary>There is no way for a video past the comparing, even if its check says that the recording is gone.</summary>
     [TestMethod]
-    public async Task File3_DownloadedFilesOfAGoneRecordingAreTaken()
+    public async Task File3_DownloadedVideoIsNeverTakenWithoutComparing()
     {
         await bench.FillAsync();
         bench.OnCheck = _ => throw new RecordingGoneException("запись удалена");
+        Assert.AreEqual(3, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual((StepState.Unavailable, 0L), (bench.Step(StepName.Video).State, bench.Step(StepName.Video).Attempts));
+        Assert.IsEmpty(Directory.GetFiles(bench.Folder.Data.Recording(Bench.First)));
+    }
+
+    /// <summary>The recording disappears during the download: the chat that has been got is not thrown away.</summary>
+    [TestMethod]
+    public async Task File3_DownloadedChatOfAGoneRecordingIsTaken()
+    {
+        await bench.FillAsync();
+        GoneInTheCheckOfTheChat();
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        Assert.AreEqual(("видео", "yes"), (File.ReadAllText(bench.Folder.Data.Video(Bench.First)), bench.Row().Chat));
-        Assert.AreEqual((1, 1), (bench.Count(StepName.Video), bench.Count(StepName.Chat)));
+        Assert.AreEqual((true, "yes", 1), (File.Exists(bench.Folder.Data.Chat(Bench.First)), bench.Row().Chat, bench.Count(StepName.Chat)));
     }
 
     [TestMethod]
@@ -661,7 +671,7 @@ public sealed class LoopTests : IDisposable
         var chat = bench.Folder.Data.Chat(Bench.First);
         Directory.CreateDirectory(Path.GetDirectoryName(chat)!);
         File.WriteAllText(chat, "чужой чат");
-        bench.OnCheck = _ => throw new RecordingGoneException("запись удалена");
+        GoneInTheCheckOfTheChat();
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.AreEqual("чужой чат", File.ReadAllText(chat));
         Assert.AreEqual(0, bench.Count(StepName.Chat));
@@ -790,6 +800,13 @@ public sealed class LoopTests : IDisposable
         Assert.DoesNotContain(Imitation.Bait, string.Concat(logs) + run + (await bench.DoAsync("status")).Output);
     }
 
+    /// <summary>The check of the video is the first one.</summary>
+    private void GoneInTheCheckOfTheChat()
+    {
+        var checks = 0;
+        bench.OnCheck = _ => ++checks == 2 ? throw new RecordingGoneException("запись удалена") : Task.CompletedTask;
+    }
+
     private string StrangersVideo()
     {
         var video = bench.Folder.Data.Video(Bench.First);
@@ -798,7 +815,7 @@ public sealed class LoopTests : IDisposable
         return video;
     }
 
-    private static bool IsFree(string file)
+    internal static bool IsFree(string file)
     {
         try
         {

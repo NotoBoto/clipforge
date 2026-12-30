@@ -17,6 +17,7 @@ public static partial class Commands
         status                           записи, шаги, клипы и чего они ждут
         retry <запись>                   повторить после ошибки, отмены или возврата к копии
         cancel <запись>                  снять с очереди незаконченную запись
+        restore <копия>                  вернуть базу из копии; копии лежат в папке backup
         """;
 
     /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
@@ -41,6 +42,9 @@ public static partial class Commands
                 Queue.Cancel(database, Number(recording));
                 output.WriteLine("запись отменена; вернуть — retry");
             }),
+            // The return itself is made below: it needs the base closed (DB-8).
+            ["restore", _] => Now(_ => output.WriteLine(
+                @"база возвращена из копии, прежняя отложена в backup\replaced-<дата>; незаконченные записи ждут retry или cancel, подробно — status")),
             ["run"] => database => LoopAsync(database, around, output, cancel),
             ["status"] => Now(database => Status.Write(database, around.Steps, output)),
             _ => null,
@@ -66,6 +70,8 @@ public static partial class Commands
             }
 
             using var only = Lock(folder);
+            if (arguments is ["restore", var copy])
+                Restore.Run(folder, copy, around.Clock, around.OnRestoreRename);
             using var database = Database.Open(folder, around.Clock);
             return await command(database);
         }
