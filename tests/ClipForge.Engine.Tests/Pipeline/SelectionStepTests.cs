@@ -190,6 +190,19 @@ public sealed class SelectionStepTests : IDisposable
             r => (r.GetDouble(0), r.GetString(1))).Single());
     }
 
+    /// <summary>The first and best part alone has 0.8, the whole joined clip more than 0.9.</summary>
+    [TestMethod]
+    public async Task Sel15_JoinedClipIsJudgedAsAWholeNotByAPart()
+    {
+        GiveClips();
+        confidence = second => second is >= 120 and < 150 ? 0.8 : 1;
+        await bench.FillAsync();
+
+        await RunAsync();
+
+        Assert.AreEqual("120-189 -", Read("SELECT start_s, end_s, ifnull(not_clip_reason, '-') FROM candidates WHERE place = 1", r => $"{r[0]}-{r[1]} {r[2]}").Single());
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -205,7 +218,7 @@ public sealed class SelectionStepTests : IDisposable
 
         Assert.IsEmpty(fake.Requests("caption"));
         Assert.AreEqual(unreadable ? RecordingState.Failed : RecordingState.NoClips, bench.Row().State);
-        Assert.AreEqual(unreadable ? null : "во всех предложенных клипах нужной длины распознавание не уверено в словах", bench.Row().NoClipsReason);
+        Assert.AreEqual(unreadable ? null : "во всех клипах, оставшихся после пересечений, распознавание не уверено в словах", bench.Row().NoClipsReason);
         Assert.AreEqual(unreadable ? 0 : 3, Read(
             "SELECT count(*) FROM journal WHERE event = 'CandidateDropped' AND reason LIKE '%: 0.849 ниже 0.85'", r => r.GetInt32(0)).Single()); // rounded down
     }
