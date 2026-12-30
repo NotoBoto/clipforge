@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using ClipForge.Engine.Llm;
 using ClipForge.Engine.Logs;
@@ -43,6 +44,40 @@ public sealed class LlamaServerTests : IDisposable
         var arguments = string.Join(' ', fake.Arguments);
         foreach (var part in new[] { $"-m {fake.Model}", "-c 24576 -np 4", "--host 127.0.0.1", "--reasoning-budget 0", "-lv 2", "--offline" })
             Assert.Contains(part, arguments);
+    }
+
+    /// <summary>LOG-2: the questions hold speech and never go through a proxy of the PC.</summary>
+    [TestMethod]
+    public async Task Log2_TheProxyOfThePcIsNotAsked()
+    {
+        fake.Answer("score", "{}");
+        var (before, proxy) = (HttpClient.DefaultProxy, new Asked());
+        HttpClient.DefaultProxy = proxy;
+        try
+        {
+            await using var server = await LlamaServer.StartAsync(Start, Cancel);
+            await server.AskAsync(Question, 0, 1, Cancel);
+        }
+        finally
+        {
+            HttpClient.DefaultProxy = before;
+        }
+
+        Assert.AreEqual(0, proxy.Times);
+    }
+
+    /// <summary>Counts the questions and takes no request: other tests go on at the same time.</summary>
+    private sealed class Asked : IWebProxy
+    {
+        public int Times { get; private set; }
+        public ICredentials? Credentials { get; set; }
+        public Uri? GetProxy(Uri destination) => null;
+
+        public bool IsBypassed(Uri host)
+        {
+            Times++;
+            return true;
+        }
     }
 
     [TestMethod]

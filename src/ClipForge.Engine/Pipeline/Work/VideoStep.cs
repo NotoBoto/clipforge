@@ -53,11 +53,21 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
             return new StepResult.Error(e.Message); // another attempt would download it all again
         }
 
-        return new StepResult.Done(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
+        // FILE-2: before the rename. After a crash between it and the mark Twitch may have nothing to ask any more.
+        job.Database.Write(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
+        return new StepResult.Done();
     }
 
-    /// <summary>FILE-2: when it was downloaded, its age then and the muted chunks are not known.</summary>
-    public void SaveTaken(SqliteTransaction transaction, StepJob job) => Save(transaction, job, null, null, null);
+    /// <summary>FILE-2: when a stranger's file was downloaded, its age then and the muted chunks are not known.</summary>
+    public void SaveTaken(SqliteTransaction transaction, StepJob job)
+    {
+        if (OwnLength(job) is null)
+            Save(transaction, job, null, null, null);
+    }
+
+    /// <summary>What Twitch said before the download of the step's own file; null: a stranger's, or nothing was saved.</summary>
+    private static double? OwnLength(StepJob job) =>
+        job.Begun ? job.Database.Connection.Scalar<double?>("SELECT length_s FROM recordings WHERE id = $id", ("$id", job.Recording)) : null;
 
     private void Save(SqliteTransaction transaction, StepJob job, string? downloaded, double? age, int? refused) =>
         transaction.Connection!.Execute(
@@ -74,6 +84,9 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         var isPart = path == ReadyFile.Part(job.Folder.Video(job.Recording));
         if ((isPart ? seen[job.Recording] : await VideoCheck.ProbeAsync(SettingsPaths.FullPath(job.Folder, "ffprobe"), path, ProbeHang, cancel)) is not { } file)
             return "не читается как видео";
+        // It passed the whole check before the rename; the length would show that it was cut since.
+        if (!isPart && OwnLength(job) is { } length)
+            return file.Problem(length, null);
         // What was just downloaded is compared with the answer before the download: the recording may be gone by now, and
         // that must not let a cut file through. For a stranger's file Twitch has not been asked yet.
         var info = isPart ? said[job.Recording] : await AskAsync(job, cancel);

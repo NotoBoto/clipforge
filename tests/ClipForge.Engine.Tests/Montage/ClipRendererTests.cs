@@ -1,5 +1,7 @@
 using System.Text.Json;
 using ClipForge.Engine.Montage;
+using ClipForge.Engine.Processes;
+using ClipForge.Engine.Tests.Processes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace ClipForge.Engine.Tests.Montage;
@@ -23,6 +25,33 @@ public class ClipRendererTests
     private static string Canvas(string color, double seconds = 60, int fps = 60) => $"color={color}:s=1920x1080:r={fps}:d={seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     private static string Box(Crop c, string color, string more = "") => $",drawbox={c.X}:{c.Y}:{c.Width}:{c.Height}:{color}:fill{more}";
+
+    /// <summary>The place of ffmpeg is taken by a program that hangs with a child or only writes its file, both without a word.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    [DataRow("tree", true)]
+    [DataRow("grow", false)]
+    public async Task Run3_Run5_FfmpegIsLimitedAndTakesHalfOfTheCores(string what, bool hangs)
+    {
+        var video = await _video.Draw(Canvas("0x0000FF"), DrawnVideo.Silence, 1);
+        using var step = new FakeStep();
+        var start = step.Start(what, seconds: 15);
+        var ffmpeg = Path.Combine(step.Folder, "ffmpeg.cmd");
+        File.WriteAllText(ffmpeg, $"@cd /d \"{start.WorkingFolder}\"\r\n@{start.File} {string.Join(' ', start.Arguments.Select(a => $"\"{a}\""))}\r\n");
+        var render = new FfmpegClipRenderer(ffmpeg, "ffprobe", null) { Hang = new(TimeSpan.FromSeconds(10)) }
+            .RenderAsync(video, Sheet(0, 1, new Scene(0, 1, SceneKind.Screen)), _video.PathOf("subs.ass"), step.Out, default);
+        if (hangs)
+        {
+            var half = RunningProgram.UpperHalf((nint)((1UL << Environment.ProcessorCount) - 1));
+            foreach (var process in await step.TreeAsync())
+            {
+                Assert.AreEqual(half, process.ProcessorAffinity);
+            }
+        }
+
+        var failed = await Assert.ThrowsAsync<Exception>(() => render); // the grown file is not closed, but it is not a clip either
+        Assert.AreEqual(hangs, failed is ProgramFailedException { Result.End: ProgramEnd.Hung }, failed.Message);
+    }
 
     [TestMethod]
     public async Task Lay3_AFaceFillsTheClip()

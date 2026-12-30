@@ -513,6 +513,49 @@ public sealed class DownloadTests : IDisposable
         CollectionAssert.AreEqual(new[] { Data.Video(Bench.First) }, Directory.GetFiles(Data.Recording(Bench.First)));
     }
 
+    /// <summary>A crash between the rename and the mark, and Twitch has nothing any more: what was checked and is here is taken.</summary>
+    [TestMethod]
+    [DataRow(StepName.Video, true)]
+    [DataRow(StepName.Video, false)]
+    [DataRow(StepName.Chat, true)]
+    public async Task File2_OwnFileWithoutTheMarkIsTaken(StepName name, bool whole)
+    {
+        await bench.FillAsync();
+        Prepare(name == StepName.Video ? [new Act(Answer()), new Act(NoAnswer)] : [new Act(Answer()), new Act(Answer()), new Act(NoAnswer)], [new Act(File: Whole)]);
+        using var stop = new CancellationTokenSource();
+        bench.OnWait = stop.Cancel; // the pause after the attempt; what is remembered in memory is gone with this `run`
+        IStep[] steps = [new VideoStep(), new ChatStep()];
+        using (var output = new StringWriter())
+            Assert.AreEqual(4, await Commands.RunAsync(["run"], Data.Root, output, stop.Token, bench.Around with
+            {
+                Steps = [.. steps.Select(s => s.Name == name ? new WithoutMark(s) : s), .. bench.Around.Steps.Skip(2)],
+            }), output.ToString());
+        bench.OnWait = null;
+        Assert.AreEqual(StepState.Queued, Step(name).State);
+        Assert.IsTrue(File.Exists(name == StepName.Video ? Data.Video(Bench.First) : Data.Chat(Bench.First)));
+        if (!whole)
+            File.Copy(Cut, Data.Video(Bench.First), overwrite: true);
+
+        Assert.AreEqual(whole ? 0 : 3, (await RunAsync()).Code);
+        Assert.AreEqual(whole ? StepState.Done : StepState.Unavailable, Step(name).State);
+        Assert.AreEqual((1, name == StepName.Video ? 0 : 1), (Count("videodownload"), Count("chatdownload")));
+        Assert.AreEqual("2026-12-26T10:59:40.000Z 20 3600 0", $"{Saved("stream_started_at")} {Saved("length_s")} {Saved("download_age_s")} {Saved("silent_chunks")}");
+        Assert.AreNotEqual("NULL", Saved("downloaded_at"));
+        if (name == StepName.Chat)
+            Assert.AreEqual("yes", Saved("chat"));
+    }
+
+    /// <summary>Everything as the step does it, but the mark in the base fails.</summary>
+    private sealed class WithoutMark(IStep step) : IStep
+    {
+        public StepName Name => step.Name;
+        public bool TakesWholeFiles => step.TakesWholeFiles;
+        public IReadOnlyList<StepFile> Files(StepJob job) => step.Files(job);
+
+        public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel) =>
+            await step.RunAsync(job, cancel) is StepResult.Done ? new StepResult.Done(_ => throw new InvalidOperationException()) : throw new InvalidOperationException();
+    }
+
     /// <summary>One object of the step serves all recordings: every video is compared with its own.</summary>
     [TestMethod]
     public async Task File3_EveryRecordingIsComparedWithItsOwnAnswer()

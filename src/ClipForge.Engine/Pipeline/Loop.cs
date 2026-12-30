@@ -159,7 +159,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             CleanTemp();
             var files = step.Files(job);
             var wrongs = new Dictionary<string, string?>();
-            if (step.TakesWholeFiles && !row.Begun)
+            if (step.TakesWholeFiles)
                 foreach (var file in files.Where(f => File.Exists(f.Path)))
                     wrongs[file.Path] = await CheckAsync(row, file, file.Path, cancel);
             if (!Steps.Begin(database, row.Id, [.. files.Select(f => f.Path)], step.TakesWholeFiles ? path => wrongs[path] : null))

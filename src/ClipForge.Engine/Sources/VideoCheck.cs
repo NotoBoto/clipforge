@@ -54,9 +54,11 @@ internal sealed record VideoCheck(double Picture, double Whole, int Height, doub
     }
 
     /// <summary>Null or what is wrong.</summary>
-    public string? Problem(double seconds, Quality ordered) =>
+    /// <param name="ordered">Null: only the length is compared.</param>
+    public string? Problem(double seconds, Quality? ordered) =>
         !(Math.Abs(Whole - seconds) <= Seconds) ? Say($"длина {Whole:0} с, а у записи {seconds:0} с")
         : !(Math.Abs(Picture - seconds) <= Seconds) ? Say($"длина картинки {Picture:0} с, а у записи {seconds:0} с")
+        : ordered is null ? null
         : Height != ordered.Height ? Say($"высота {Height}, а заказана {ordered.Height}")
         : !(Math.Abs(Fps - ordered.Fps) <= Frames) ? Say($"кадров в секунду {Fps:0.#}, а заказано {ordered.Fps:0.#}")
         : null;
