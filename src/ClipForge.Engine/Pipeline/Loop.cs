@@ -161,7 +161,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             var wrongs = new Dictionary<string, string?>();
             if (step.TakesWholeFiles && !row.Begun)
                 foreach (var file in files.Where(f => File.Exists(f.Path)))
-                    wrongs[file.Path] = await CheckAsync(file, file.Path, takeIfGone: row.Name == StepName.Chat, cancel);
+                    wrongs[file.Path] = await CheckAsync(row, file, file.Path, cancel);
             if (!Steps.Begin(database, row.Id, [.. files.Select(f => f.Path)], step.TakesWholeFiles ? path => wrongs[path] : null))
             {
                 Complete(row, transaction => step.SaveTaken(transaction, job));
@@ -174,7 +174,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             {
                 if (row.Name == StepName.Selection && !IsDone(row))
                     result = new StepResult.Error("отбор закончился, но ничего не сохранил"); // not "0 clips" (SEL-14)
-                else if (await CommitAsync(files, cancel) is { } wrong)
+                else if (await CommitAsync(row, files, cancel) is { } wrong)
                     result = new StepResult.Failed(wrong);
                 else
                 {
@@ -256,7 +256,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     }
 
     /// <summary>FILE-2: check, flush, rename. Null or what is wrong.</summary>
-    private async Task<string?> CommitAsync(IReadOnlyList<StepFile> files, CancellationToken cancel)
+    private async Task<string?> CommitAsync(StepRow row, IReadOnlyList<StepFile> files, CancellationToken cancel)
     {
         foreach (var file in files)
         {
@@ -266,7 +266,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 return $"{name}: файла нет";
             if (file.Check is null)
                 continue;
-            if (await CheckAsync(file, made, takeIfGone: true, cancel) is { } wrong)
+            if (await CheckAsync(row, file, made, cancel) is { } wrong)
                 return $"{name}: {wrong}";
             ReadyFile.Commit(file.Path, _ => null);
         }
@@ -274,14 +274,14 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         return null;
     }
 
-    /// <param name="takeIfGone">The file itself is in order and cannot be got again: better taken than lost.</param>
-    private async Task<string?> CheckAsync(StepFile file, string path, bool takeIfGone, CancellationToken cancel)
+    /// <summary>A chat that is in order itself and cannot be got again is better taken than lost; a video is never taken without comparing (FILE-3).</summary>
+    private async Task<string?> CheckAsync(StepRow row, StepFile file, string path, CancellationToken cancel)
     {
         try
         {
             return await file.Check!(path, cancel);
         }
-        catch (RecordingGoneException e) when (takeIfGone)
+        catch (RecordingGoneException e) when (row.Name == StepName.Chat)
         {
             log.Write($"{Path.GetFileName(path)}: taken without comparing: {e.Message}");
             return null;
@@ -326,6 +326,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                     Set(row, StepState.Unavailable, reason, row.Attempts, ended: true);
                 break;
             case StepResult.NoSwearWords no:
+                // CH-5: the selection has not begun, so what is changed in the profile during the wait still counts.
+                database.Write(_ => { database.Connection.Execute("UPDATE recordings SET profile_selection = NULL WHERE id = $id", ("$id", row.Recording)); });
                 Set(row, StepState.WaitsForSwearWords, no.Reason, row.Attempts);
                 break;
             case StepResult.CardStopped { Reason: var reason }:

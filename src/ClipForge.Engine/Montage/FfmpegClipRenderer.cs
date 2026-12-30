@@ -16,6 +16,12 @@ public interface IClipRenderer
     Task RenderAsync(string video, EditList sheet, string subtitles, string clip, CancellationToken cancel);
 }
 
+/// <summary>A program of the renderer hung or ended with an error.</summary>
+public sealed class ProgramFailedException(string program, ProgramResult result) : Exception($"{Path.GetFileName(program)}: {result.Reason}")
+{
+    public ProgramResult Result => result;
+}
+
 /// <summary>One ffmpeg run on the processor: layout, subtitles, encoding (LAY-3, LAY-9, REN-2…REN-5).</summary>
 public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? log) : IClipRenderer
 {
@@ -79,7 +85,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         var result = await RunningProgram.RunAsync(
             new(program, arguments) { Hang = HangLimit.Ffmpeg, Growing = growing, HalfOfCores = true, OnOutput = line => output.AppendLine(line) }, log, cancel);
         cancel.ThrowIfCancellationRequested();
-        return result.Succeeded ? output.ToString() : throw new InvalidOperationException($"{Path.GetFileName(program)}: {result.Reason}");
+        return result.Succeeded ? output.ToString() : throw new ProgramFailedException(program, result);
     }
 
     /// <summary>FILE-2: under the ready name there is a whole file or the old one.</summary>

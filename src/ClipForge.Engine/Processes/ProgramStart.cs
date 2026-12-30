@@ -29,6 +29,9 @@ public sealed record ProgramStart(string File, IReadOnlyList<string> Arguments)
     /// <summary>Every line of stderr, as it is, NOT filtered (LOG-2). Called one line at a time.</summary>
     public Action<string>? OnError { get; init; }
 
+    /// <summary>LOG-2: what the log gets instead of a line of either stream. Null: the line itself, through the filter of addresses.</summary>
+    public Func<string, string>? ForLog { get; init; }
+
     /// <summary>
     /// A step of <c>clipforge_worker</c> (docs/ARCHITECTURE.md, section 4).
     /// <paramref name="workerFolder"/> is <c>worker\</c>; <paramref name="jobFile"/> is a full path.

@@ -5,6 +5,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Migrations\*.sql" />
     <None Update="Montage\style.json;Montage\*.txt;Montage\Fonts\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\worker\clipforge_worker\*.py" LinkBase="worker\clipforge_worker" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="ClipForge.Engine.Tests" />
   </ItemGroup>
 </Project>

@@ -122,21 +122,31 @@ public sealed class RunningProgramTests : IDisposable
         Assert.AreEqual(ProgramEnd.Hung, end.End);
     }
 
+    /// <summary>
+    /// Each program works longer than it may be silent, so a sign of life that is not seen closes it. The limit is by the
+    /// clock on the wall: it is long, and no other test runs meanwhile; the three run together to save time.
+    /// </summary>
     [TestMethod]
-    [DataRow("slow", true, false)] // Python: progress lines
-    [DataRow("talk", false, false)] // ffmpeg, TwitchDownloader: any line
-    [DataRow("grow", false, true)] // … or a growing file
-    public async Task Run3_LiveStepIsNotClosed(string what, bool progressOnly, bool watchFolder)
+    [DoNotParallelize]
+    public async Task Run3_LiveStepIsNotClosed()
     {
-        var end = await RunningProgram.RunAsync(
-            step.Start(what, seconds: 7) with
-            {
-                // A busy machine may start Python slowly.
-                Hang = Short with { ProgressOnly = progressOnly, BeforeFirst = TimeSpan.FromSeconds(30) },
-                Growing = watchFolder ? [step.Folder, Path.Combine(step.Folder, "not-yet.part")] : [],
-            },
-            log: null);
-        Assert.IsTrue(end.Succeeded, end.Reason);
+        await Task.WhenAll(
+            LivesAsync("slow", progressOnly: true, watchFolder: false), // Python: progress lines
+            LivesAsync("talk", progressOnly: false, watchFolder: false), // ffmpeg, TwitchDownloader: any line
+            LivesAsync("grow", progressOnly: false, watchFolder: true)); // … or a growing file
+
+        static async Task LivesAsync(string what, bool progressOnly, bool watchFolder)
+        {
+            using var live = new FakeStep();
+            var end = await RunningProgram.RunAsync(
+                live.Start(what, seconds: 15) with
+                {
+                    Hang = new HangLimit(TimeSpan.FromSeconds(10), ProgressOnly: progressOnly),
+                    Growing = watchFolder ? [live.Folder, Path.Combine(live.Folder, "not-yet.part")] : [],
+                },
+                log: null);
+            Assert.IsTrue(end.Succeeded, $"{what}: {end.Reason}");
+        }
     }
 
     [TestMethod]
