@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <!-- Our own Main: Processes/JobHost.cs. -->
     <GenerateProgramFile>false</GenerateProgramFile>
+    <!-- Every running program holds two threads of the pool: the reads of its output block. With 8 tests at once (Parallel.cs)
+         a machine of 4 cores ran out of threads for up to half a minute, and timers and signs of life came too late. -->
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.2" />

@@ -1,9 +1,9 @@
-using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
 using ClipForge.Engine.Processes;
 using ClipForge.Engine.Sources;
+using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
 
 namespace ClipForge.Engine.Tests.Sources;
@@ -40,23 +40,19 @@ public sealed class DownloadTests : IDisposable
         + $"   at TwitchDownloaderCore.TwitchHelper.{request}(Int64 videoId, String {Bait}) in C:\\{Bait}\\TwitchHelper.cs:line 92\n");
 
     [ClassInitialize]
-    public static void Draw(TestContext _)
+    public static async Task Draw(TestContext _)
     {
-        Make(Whole, "284x160", 30, 20, 20);
-        Make(Cut, "284x160", 30, 12, 12);
-        Make(Higher, "426x240", 30, 20, 20);
-        Make(Slower, "284x160", 25, 20, 20);
-        Make(SoundOnly, "284x160", 30, 12, 20);
+        await Make(Whole, "284x160", 30, 20, 20);
+        await Make(Cut, "284x160", 30, 12, 12);
+        await Make(Higher, "426x240", 30, 20, 20);
+        await Make(Slower, "284x160", 25, 20, 20);
+        await Make(SoundOnly, "284x160", 30, 12, 20);
         File.WriteAllText(Chat, Message);
         File.WriteAllText(Empty, "");
 
-        static void Make(string file, string size, int fps, int picture, int sound)
-        {
-            using var ffmpeg = Process.Start("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-t", $"{picture}", "-i", $"testsrc2=size={size}:rate={fps}",
-                "-f", "lavfi", "-t", $"{sound}", "-i", "sine", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file]);
-            ffmpeg.WaitForExit();
-            Assert.AreEqual(0, ffmpeg.ExitCode);
-        }
+        static Task Make(string file, string size, int fps, int picture, int sound) =>
+            DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-t", $"{picture}", "-i", $"testsrc2=size={size}:rate={fps}",
+                "-f", "lavfi", "-t", $"{sound}", "-i", "sine", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file], default);
     }
 
     [ClassCleanup]
