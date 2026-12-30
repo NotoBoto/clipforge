@@ -54,12 +54,17 @@ public sealed record StepFile(string Path, Func<string, CancellationToken, Task<
 }
 
 /// <summary>
-/// From a check, only when everything that can be seen in the file itself is in order: there is nothing to compare it
-/// with, Twitch no longer gives the recording. What was just downloaded, and any chat, is taken as it is. A video the base
-/// does not know stays where it is, and the end is as with <see cref="StepResult.Unavailable"/>: no attempt is spent.
+/// Twitch clearly does not give the recording to everybody (SRC-3); the end is as with <see cref="StepResult.Unavailable"/>:
+/// no attempt is spent. From a check — only about a video the base does not know, and only when everything that can be seen
+/// in the file itself is in order: there is nothing to compare it with, so it stays where it is. What was just downloaded is
+/// compared with what Twitch said before the download (FILE-3).
 /// </summary>
 /// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
-public sealed class RecordingGoneException(string reason) : Exception(reason);
+/// <param name="sure">False: a failure of Twitch looks just the same (SRC-3).</param>
+public sealed class RecordingGoneException(string reason, bool sure = true) : Exception(reason)
+{
+    public bool Sure => sure;
+}
 
 public abstract record StepResult
 {
