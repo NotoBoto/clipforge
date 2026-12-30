@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace ClipForge.Engine.Selection;
 
 /// <summary>One question to the language model: what goes into the request.</summary>
@@ -119,4 +122,9 @@ public static class Prompts
         """
         {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
         """;
+
+    /// <summary>Changes by itself with any letter of the questions; kept with every clip (DB-5).</summary>
+    public static string Version { get; } = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
+        First, SecondTemplate, Topic, Caption, DonationNote, ChatNote, CaptionReminder, DonationLabel, ChatLabel,
+        FirstSchema, SecondSchema, TopicSchema, CaptionSchema))))[..12];
 }

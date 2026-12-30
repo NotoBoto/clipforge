@@ -326,6 +326,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                     Set(row, StepState.Unavailable, reason, row.Attempts, ended: true);
                 break;
             case StepResult.NoSwearWords no:
+                // CH-5: the selection has not begun, so what is changed in the profile during the wait still counts.
+                database.Write(_ => { database.Connection.Execute("UPDATE recordings SET profile_selection = NULL WHERE id = $id", ("$id", row.Recording)); });
                 Set(row, StepState.WaitsForSwearWords, no.Reason, row.Attempts);
                 break;
             case StepResult.CardStopped { Reason: var reason }:

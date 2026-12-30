@@ -23,6 +23,7 @@ public sealed partial class SwearWords
 
     /// <exception cref="InvalidDataException">
     /// A broken line, or not a single word of the three categories: the check must never pass by being absent.
+    /// The message is for `status`.
     /// </exception>
     public static SwearWords Parse(string text)
     {
@@ -51,11 +52,11 @@ public sealed partial class SwearWords
             catch (ArgumentException)
             {
                 // Without the cause: its message quotes the word.
-                throw new InvalidDataException($"The list of swear words: line {number + 1} is broken.");
+                throw new InvalidDataException($"в словаре брани ошибка, строка {number + 1}");
             }
         }
 
-        return words._rules.Count > 0 ? words : throw new InvalidDataException("The list of swear words has no words.");
+        return words._rules.Count > 0 ? words : throw new InvalidDataException("в словаре брани нет слов");
     }
 
     /// <summary>A caption with a swear word becomes empty; it is not asked again.</summary>
