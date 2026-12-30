@@ -192,9 +192,7 @@ public sealed class RestoreCommandTests : IDisposable
         bench.Behaviors[StepName.Layout] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
         await bench.DoAsync("run");
         var copy = Copy();
-        using (var database = bench.Folder.Open())
-            database.Write(_ => { database.Connection.Execute("UPDATE recordings SET video_deleted_at = $at", ("$at", database.Now())); });
-        File.Delete(bench.Folder.Data.Video(Bench.First));
+        Assert.AreEqual(0, (await bench.DoAsync($"delete video {Bench.First} --yes")).Code);
         bench.Behaviors.Clear();
         bench.Started.Clear();
 

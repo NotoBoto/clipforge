@@ -133,7 +133,7 @@ public static class Queue
         Log(transaction, database, JournalEvent.RecordingRequeued, "повтор по команде пользователя", recording);
     });
 
-    private static RecordingRow Find(Database database, string recording) =>
+    internal static RecordingRow Find(Database database, string recording) =>
         Read(database, recording).SingleOrDefault() ?? throw new RefusedException("такой записи нет");
 
     private static void Log(SqliteTransaction transaction, Database database, JournalEvent what, string reason, string recording) =>

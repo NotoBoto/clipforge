@@ -26,6 +26,8 @@ internal static class Status
                 + (Words.WhatToDo(recording) is { } todo ? $"; что сделать: {todo}" : ""));
             if (recording.Chat is "none" or "empty")
                 output.WriteLine(recording.Chat == "none" ? "  !!! БЕЗ ЧАТА: чат не получен, отбор идёт без него" : "  чат пуст");
+            if (recording.VideoDeleted)
+                output.WriteLine("  видео удалено" + Leftover(database.Folder.Video(recording.Id), $"delete video {recording.Id}"));
             if (recording.NoClipsReason is null)
                 foreach (var step in recording.Steps.Where(s => s.State != StepState.Done))
                     output.WriteLine($"  {Words.Of(step.Name)}{(step.Clip is { } clip ? $" клипа {clip}" : "")}: {Words.Of(step.State)}"
@@ -50,16 +52,25 @@ internal static class Status
     }
 
     private static List<string> Clips(Database database, RecordingRow recording) => database.Connection.Query(
-        "SELECT id, start_s, end_s, score, safety FROM clips WHERE recording_id = $id ORDER BY rowid",
+        "SELECT id, start_s, end_s, score, safety, file_deleted_at IS NOT NULL FROM clips WHERE recording_id = $id ORDER BY rowid",
         r =>
         {
             var bounds = $"{Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}";
             var score = r.GetDouble(3).ToString("0.#", CultureInfo.InvariantCulture);
             var ready = recording.Steps.Any(s => s.Name == StepName.Render && s.State == StepState.Done && s.Clip == r.GetGuid(0));
+            var file = database.Folder.Clip(r.GetGuid(0));
+            var state = r.GetInt64(5) != 0 ? "удалён" + Leftover(file, $"delete clip {r.GetString(0)}")
+                : !ready ? "не готов"
+                : File.Exists(file) ? "готов"
+                : "был готов, но файла нет"; // deleted by hand, or after the copy that was restored (DB-8)
             // SAFE-1: stage 2 has no check, so there is no other value to show.
             var safety = r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : "";
-            return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {(ready ? "готов" : "не готов")}{safety}";
+            return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {state}{safety}";
         }, ("$id", recording.Id));
+
+    /// <summary>DEL-4: the base says "deleted", the file is still here.</summary>
+    private static string Leftover(string file, string command) =>
+        File.Exists(file) ? $", но файл остался на диске; повторите {command} --yes" : "";
 
     private static string Time(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString("c", CultureInfo.InvariantCulture);
 

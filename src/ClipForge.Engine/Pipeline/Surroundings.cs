@@ -19,6 +19,9 @@ public sealed record Surroundings
     /// <summary>DB-8: before and after every rename of `restore`; the tests break it there.</summary>
     internal Action<string> OnRestoreRename { get; init; } = _ => { };
 
+    /// <summary>DEL-4: before the mark, between the mark and the file, after the file; the tests break `delete` there.</summary>
+    internal Action<string> OnDelete { get; init; } = _ => { };
+
     /// <summary>STEP-8: how often the disk is looked at during a step.</summary>
     public TimeSpan SpaceCheck { get; init; } = TimeSpan.FromSeconds(10);
 }

@@ -17,6 +17,10 @@ public sealed class CommandsTests : IDisposable
     [DataRow("run now")]
     [DataRow("add channel_one")]
     [DataRow("channel get x")]
+    [DataRow("delete 1000000001")]
+    [DataRow("delete video")]
+    [DataRow("delete video 1000000001 yes")]
+    [DataRow("delete clip 1000000001 --yes --yes")]
     public async Task Cmd1_UnknownCommandIsCode2AndChangesNothing(string command)
     {
         var (code, output) = await bench.DoAsync(command);
@@ -84,7 +88,8 @@ public sealed class CommandsTests : IDisposable
         await going.Task;
         var copy = Backup.Copies(bench.Folder.Data).Single(); // a whole one: only the lock can refuse
         var before = bench.Result();
-        foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "run", $"restore {copy}",
+        foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "run", "delete video 1000000001 --yes",
+            $"delete clip {Guid.Empty} --yes", $"restore {copy}",
             $"channel set {Path.Combine(bench.Folder.Data.Root, "profile.json")}" })
         {
             var (code, output) = await bench.DoAsync(command);
@@ -110,7 +115,8 @@ public sealed class CommandsTests : IDisposable
         var before = bench.Result();
         using (new FileStream(Path.Combine(bench.Folder.Data.Root, "clipforge.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", $"restore {copy}",
+            foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "delete video 1000000001 --yes",
+                $"delete clip {Guid.Empty} --yes", $"restore {copy}",
                 $"channel set {Path.Combine(bench.Folder.Data.Root, "profile.json")}" })
             {
                 var (code, output) = await bench.DoAsync(command);
@@ -223,18 +229,6 @@ public sealed class CommandsTests : IDisposable
             bench.Row().Steps.Where(s => s.State == StepState.Queued).Select(s => s.Name).ToArray());
     }
 
-    /// <summary>`delete clip` is not here yet, so the test leaves in the base what DEL-4 and DEL-5 say it does.</summary>
-    private void DeleteClip(int number)
-    {
-        using var database = bench.Folder.Open();
-        database.Write(_ =>
-        {
-            var clip = database.Connection.Query("SELECT id FROM clips ORDER BY rowid", r => r.GetString(0))[number - 1];
-            database.Connection.Execute("UPDATE clips SET file_deleted_at = $at WHERE id = $id", ("$at", database.Now()), ("$id", clip));
-            database.Connection.Execute("UPDATE steps SET state = 'Cancelled', reason = 'клип удалён' WHERE clip_id = $id AND state <> 'Done'", ("$id", clip));
-        });
-    }
-
     [TestMethod]
     public async Task Del5_CancelledClipIsNotACancelledRecording()
     {
@@ -244,7 +238,8 @@ public sealed class CommandsTests : IDisposable
         bench.Behaviors.Clear();
         bench.Started.Clear();
 
-        DeleteClip(1);
+        var clip = bench.Look(d => d.Connection.Query("SELECT id FROM clips ORDER BY rowid", r => r.GetString(0)))[0];
+        Assert.AreEqual(0, (await bench.DoAsync($"delete clip {clip} --yes")).Code);
         Assert.AreEqual(RecordingState.Failed, bench.Row().State); // the other clip still has its error
         Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
         Assert.AreEqual(RecordingState.Cancelled, bench.Row().State); // now the user has cancelled the recording itself
@@ -269,12 +264,14 @@ public sealed class CommandsTests : IDisposable
         await bench.FillAsync();
         if (finished)
             await bench.DoAsync("run");
-        using (var database = bench.Folder.Open())
-            database.Write(_ =>
-            {
-                database.Connection.Execute("UPDATE recordings SET video_deleted_at = $at", ("$at", database.Now()));
-                database.Connection.Execute("UPDATE steps SET state = 'Cancelled', reason = 'видео удалено' WHERE state <> 'Done'");
-            });
+        else
+        {
+            bench.Behaviors[StepName.Speech] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+            await bench.DoAsync("run");
+            bench.Behaviors.Clear();
+        }
+
+        Assert.AreEqual(0, (await bench.DoAsync($"delete video {Bench.First} --yes")).Code);
         bench.Started.Clear();
         var before = bench.Result();
         var (code, output) = await bench.DoAsync(command);

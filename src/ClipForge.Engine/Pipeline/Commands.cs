@@ -17,6 +17,8 @@ public static partial class Commands
         status                           записи, шаги, клипы и чего они ждут
         retry <запись>                   повторить после ошибки, отмены или возврата к копии
         cancel <запись>                  снять с очереди незаконченную запись
+        delete video <запись> [--yes]    удалить видео записи насовсем; без --yes — только показать, что будет удалено
+        delete clip <клип> [--yes]       удалить файл клипа насовсем; без --yes — только показать, что будет удалено
         restore <копия>                  вернуть базу из копии; копии лежат в папке backup
         """;
 
@@ -42,6 +44,11 @@ public static partial class Commands
                 Queue.Cancel(database, Number(recording));
                 output.WriteLine("запись отменена; вернуть — retry");
             }),
+            ["delete", "video" or "clip", _] or ["delete", "video" or "clip", _, "--yes"] => database => Task.FromResult(
+                (arguments[1] == "video"
+                    ? Deletion.DeleteVideo(database, Number(arguments[2]), arguments.Count == 4, around.OnDelete, output)
+                    : Deletion.DeleteClip(database, arguments[2], arguments.Count == 4, around.OnDelete, output))
+                ? Ok : Error), // DEL-2: code 0 only when the file is gone
             // The return itself is made below: it needs the base closed (DB-8).
             ["restore", _] => Now(_ => output.WriteLine(
                 @"база возвращена из копии, прежняя отложена в backup\replaced-<дата>; незаконченные записи ждут retry или cancel, подробно — status")),
