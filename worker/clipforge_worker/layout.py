@@ -1,8 +1,8 @@
-"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, EDL-1).
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, EDL-1).
 
 job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
-[[x, y, width, height]]; sheet - the edit list without the scenes; out - the edit list. Times are seconds of the
-recording. Only the processor is used.
+[[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; out - the edit
+list. Times are seconds of the recording. Only the processor is used.
 """
 
 import json
@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from clipforge_worker import scene as sc
+from clipforge_worker import zoom
 
 STEP = 0.5  # seconds between the frames the detector looks at
 # The filter "fps" gives as the frame number i the last one before (i + 0.5) * STEP, not the one at i * STEP.
@@ -133,9 +134,24 @@ def lay_out(job, faces, grays):
     return result
 
 
+def followed(job, scenes, faces):
+    """[(time, box or None)]: the face the crop goes with (LAY-9) in every sample of the face scenes."""
+    times = [job["sheet"]["start"] + i * STEP + LATE for i in range(len(faces))]
+    result = []
+    for scene in scenes:
+        if scene["kind"] == "face":
+            part = [(t, f) for t, f in zip(times, faces, strict=True) if scene["start"] <= t < scene["end"]]
+            still = scene["crop"]["x"] + scene["crop"]["width"] / 2
+            one = sc.one_face([f for _, f in part], still, job["width"])
+            result += [(t, face) for (t, _), face in zip(part, one, strict=True)]
+    return result
+
+
 def run(job: dict, progress) -> None:
     faces, grays = look(job, progress)
     if not faces:
         raise ValueError("no frames")
     sheet = {**job["sheet"], "scenes": lay_out(job, faces, grays)}
+    if job["zoom"]:
+        sheet["zooms"] = zoom.zooms(sheet, followed(job, sheet["scenes"], faces))
     Path(job["out"]).write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
