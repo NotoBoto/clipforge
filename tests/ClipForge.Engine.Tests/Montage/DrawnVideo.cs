@@ -1,6 +1,7 @@
-using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using ClipForge.Engine.Montage;
+using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Tests.Montage;
 
@@ -65,13 +66,17 @@ internal sealed class DrawnVideo : IDisposable
         return clicks;
     }
 
+    /// <summary>
+    /// At the low priority of RUN-1: the process of the tests has it too while it starts a program, and an ffmpeg of the
+    /// ordinary priority then left it without the processor for seconds.
+    /// </summary>
     public static async Task<string> Run(string program, IReadOnlyList<string> arguments, CancellationToken cancel)
     {
-        using var process = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var errors = process.StandardError.ReadToEndAsync(cancel);
-        var output = await process.StandardOutput.ReadToEndAsync(cancel);
-        await process.WaitForExitAsync(cancel);
-        return process.ExitCode == 0 ? output : throw new InvalidOperationException($"{program}: {await errors}");
+        var (output, errors) = (new StringBuilder(), new StringBuilder());
+        var end = await RunningProgram.RunAsync(
+            new(program, arguments) { OnOutput = line => output.AppendLine(line), OnError = line => errors.AppendLine(line) }, log: null, cancel);
+        cancel.ThrowIfCancellationRequested();
+        return end.Succeeded ? output.ToString() : throw new InvalidOperationException($"{program}: {errors}");
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);

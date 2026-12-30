@@ -28,6 +28,7 @@ public sealed class NvidiaSmi(string file = "nvidia-smi") : ICardMeter
                 new ProgramStart(file, ["--query-gpu=memory.used,temperature.gpu", "--format=csv,noheader,nounits"])
                 {
                     Hang = Limit,
+                    OrdinaryPriority = true,
                     OnOutput = line => first ??= line,
                 },
                 log: null,
