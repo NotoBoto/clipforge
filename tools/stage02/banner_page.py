@@ -72,6 +72,9 @@ def make(out: Path) -> None:
         raise SystemExit(f"there are answers already, the cards stay as they are: {out}")
     asked = read(out / "places.json")
     check(asked)
+    for shot in asked["shots"]:
+        if not any(p["on"] for p in asked["scenes"][shot["scene"]]):
+            raise SystemExit(f"no place is on in {shot['scene']}: turn one on or remove the card {shot['id']}")
     (out / "clips").mkdir(exist_ok=True)
     cards = []
     for shot in asked["shots"]:
@@ -121,7 +124,9 @@ def selftest() -> None:
         assert got == f"1900,540,{3 * SECONDS * 30}", got  # the whole frame and the two places that are on
         save(out, "face1", {"ok": False, "wrong": ["small"]})
         assert read(out / "answers.json") == {"face1": {"ok": False, "wrong": ["small"]}}
-        for call in (lambda: make(out), lambda: check({"scenes": {"face": [{"place": [1900, 0, 40, 40]}]}}), lambda: check({"scenes": {"x": [{"place": [0, 0, 4, 4]}]}})):
+        (off := out / "off").mkdir()
+        swipe.write_json(off / "places.json", {**asked, "scenes": {"face": [{"name": "a", "place": places[0], "on": False}]}})
+        for call in (lambda: make(out), lambda: make(off), lambda: check({"scenes": {"face": [{"place": [1900, 0, 40, 40]}]}}), lambda: check({"scenes": {"x": [{"place": [0, 0, 4, 4]}]}})):
             try:
                 call()
             except SystemExit:

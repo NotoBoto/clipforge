@@ -181,6 +181,18 @@ public class ClipRendererTests
     }
 
     [TestMethod]
+    public void Ban3_EveryPlaceIsCutFromTheCleanFrameAndBlurredOnce()
+    {
+        // the frames cannot tell a stronger blur or a small shift, so the text of the graph is compared
+        var sheet = Sheet(10, 30, new Scene(5, 40, SceneKind.Face, Left)) with { Blurs = [new(new(200, 400, 100, 60), 11, 12, 30), new(new(250, 420, 80, 50), 11, 13, 20)] };
+        Assert.Contains(
+            ",split=3[c0][p0][p1]"
+            + ";[p0]crop=100:60:200:400,gblur=sigma=30:steps=3:enable='between(n,30,59)'[q0];[c0][q0]overlay=200:400:enable='between(n,30,59)'[c1]"
+            + ";[p1]crop=80:50:250:420,gblur=sigma=20:steps=3:enable='between(n,30,89)'[q1];[c1][q1]overlay=250:420:enable='between(n,30,89)',split=1[i0];",
+            string.Join(' ', FfmpegClipRenderer.Arguments("a.mkv", sheet, "a.ass", "a.mp4")));
+    }
+
+    [TestMethod]
     public void Ban4_WithoutBlursNothingChanges()
     {
         var sheet = Sheet(10, 30, new Scene(5, 40, SceneKind.Face, Left));
