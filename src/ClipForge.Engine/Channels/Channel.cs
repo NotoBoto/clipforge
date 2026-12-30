@@ -6,6 +6,9 @@ namespace ClipForge.Engine.Channels;
 
 public static class Channel
 {
+    /// <summary>DEL-5: the answer of `add` and `retry`.</summary>
+    internal const string VideoDeleted = "видео этой записи удалено и заново не скачивается";
+
     /// <summary>`channel set`: creates or changes a channel; the former and the new value go to the journal (CH-1, DB-6).</summary>
     /// <returns>False: nothing changed.</returns>
     public static bool Set(Database database, Profile profile) => database.Write(transaction =>
@@ -50,7 +53,9 @@ public static class Channel
             if (connection.Execute(
                     "INSERT INTO recordings (id, channel_id, added_at) VALUES ($id, $channel, $at) ON CONFLICT (id) DO NOTHING",
                     ("$id", recording), ("$channel", id), ("$at", database.Now())) == 0)
-                return false;
+                return connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null
+                    ? false
+                    : throw new RefusedException(VideoDeleted);
             Steps.Add(transaction, recording, null, StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows,
                 StepName.AlertTexts, StepName.Selection);
             return true;

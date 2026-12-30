@@ -1,11 +1,13 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Pipeline;
 
 /// <summary>A row of the table of steps. Clip is null for a step of the whole recording.</summary>
+/// <param name="ClipDeleted">DEL-5: the user deleted the clip, its cancelled steps say nothing about the recording.</param>
 public sealed record StepRow(long Id, string Recording, Guid? Clip, StepName Name, StepState State, long Attempts, long SpaceStops,
-    long Round, string? Reason, bool Begun, DateTimeOffset? FinishedAt);
+    long Round, string? Reason, bool Begun, DateTimeOffset? FinishedAt, bool ClipDeleted);
 
 /// <summary>STEP-11: what the user is told about a recording; the first that fits.</summary>
 public enum RecordingState { NoClips, Failed, Unavailable, WaitsForUser, InQueue, Cancelled, Finished }
@@ -38,7 +40,7 @@ public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat
         return [next.Name == StepName.Selection && chat.State != StepState.Done ? chat : next];
     }
 
-    private bool Has(StepState state) => Steps.Any(s => s.State == state);
+    internal bool Has(StepState state) => Steps.Any(s => s.State == state && !s.ClipDeleted);
 }
 
 /// <summary>The queue of recordings: reading it and the commands of the user about it.</summary>
@@ -55,6 +57,8 @@ public static class Queue
         [StepName.Render] = [StepName.Video, StepName.Speech, StepName.Layout],
     };
 
+    private const string OfDeletedClip = "EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND file_deleted_at IS NOT NULL)";
+
     public static bool WaitsForUser(this StepState state) => state is StepState.WaitsForCamera or StepState.WaitsForClipLook
         or StepState.WaitsForSwearWords or StepState.WaitsAfterRestore;
 
@@ -62,13 +66,13 @@ public static class Queue
     public static List<RecordingRow> Read(Database database, string? recording = null)
     {
         var steps = database.Connection.Query(
-            """
-            SELECT id, recording_id, clip_id, name, state, attempts, space_stops, round, reason, begun, finished_at FROM steps
+            $"""
+            SELECT id, recording_id, clip_id, name, state, attempts, space_stops, round, reason, begun, finished_at, {OfDeletedClip} FROM steps
             WHERE $recording IS NULL OR recording_id = $recording ORDER BY id
             """,
             r => new StepRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), Enum.Parse<StepName>(r.GetString(3)),
                 Enum.Parse<StepState>(r.GetString(4)), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.IsDBNull(8) ? null : r.GetString(8),
-                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10)),
+                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10), r.GetInt64(11) != 0),
             ("$recording", recording)).ToLookup(s => s.Recording);
         return database.Connection.Query(
             """
@@ -102,20 +106,26 @@ public static class Queue
         if (Find(database, recording).State is RecordingState.NoClips or RecordingState.Cancelled or RecordingState.Finished)
             throw new RefusedException("запись уже закончена или отменена");
         database.Connection.Execute(
-            "UPDATE steps SET state = 'Cancelled', reason = 'отменён пользователем' WHERE recording_id = $id AND state <> 'Done'", ("$id", recording));
+            $"""
+            UPDATE steps SET state = 'Cancelled', reason = 'отменён пользователем'
+            WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}
+            """, ("$id", recording));
         Log(transaction, database, JournalEvent.RecordingCancelled, "отменена пользователем", recording);
     });
 
     /// <summary>`retry`: what is done stays done, the rest begins with new attempts and a new round of questions (STEP-7).</summary>
     public static void Retry(Database database, IReadOnlyList<IStep> steps, string recording) => database.Write(transaction =>
     {
-        if (!Find(database, recording).Steps.Any(s => s.State is StepState.Failed or StepState.Unavailable or StepState.Cancelled
-                or StepState.WaitsAfterRestore) || Find(database, recording).NoClipsReason is not null)
+        var found = Find(database, recording);
+        if (found.VideoDeleted)
+            throw new RefusedException(Channel.VideoDeleted);
+        if (found.NoClipsReason is not null || !(found.Has(StepState.Failed) || found.Has(StepState.Unavailable)
+                || found.Has(StepState.Cancelled) || found.Has(StepState.WaitsAfterRestore)))
             throw new RefusedException("повторять нечего: ошибки нет, и запись не ждёт повтора");
         const string again = """
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
-        database.Connection.Execute($"{again} WHERE recording_id = $id AND state <> 'Done'", ("$id", recording));
+        database.Connection.Execute($"{again} WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}", ("$id", recording));
         // Again and again: a step that is back in the queue may itself need a file that is lost.
         while (Missing(database, steps, Find(database, recording)) is { Count: > 0 } lost)
             foreach (var (step, _) in lost)

@@ -14,6 +14,8 @@ internal static class JobHost
     {
         if (args is ["loop", var folder, var step, var where, var marker])
             return await Pipeline.LoopTests.RunToBeKilledAsync(folder, Enum.Parse<StepName>(step), where, marker);
+        if (args is ["restore", var data, var copy, var point, var reached])
+            return await Pipeline.RestoreCommandTests.RunToBeKilledAsync(data, copy, point, reached);
         if (args is ["info" or "videodownload" or "chatdownload", ..])
             return Sources.FakeTwitchDownloader.Run(args);
         if (args is ["-v", ..]) // in the place of ffprobe: hangs
