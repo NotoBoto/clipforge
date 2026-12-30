@@ -162,6 +162,7 @@ def make(run: Path, out: Path) -> None:
         import ctypes
         ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), subprocess.BELOW_NORMAL_PRIORITY_CLASS)
     out.mkdir(parents=True, exist_ok=True)
+    (out / "pairs.json").unlink(missing_ok=True)  # a stopped run must not leave the old sides next to new clips
     with closing(sqlite3.connect(f"{(run / 'clipforge.db').as_uri()}?mode=ro&immutable=1", uri=True)) as base:
         rows = base.execute("SELECT c.id, c.sheet_path, c.video_path, r.video_path FROM clips c JOIN recordings r ON r.id = c.recording_id"
                             " WHERE c.file_deleted_at IS NULL ORDER BY c.end_s - c.start_s").fetchall()
