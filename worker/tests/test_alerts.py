@@ -47,7 +47,7 @@ class LineTest(unittest.TestCase):
         return alerts.is_shown(area(drawn(text, **place)), None, True)
 
     def test_DON_2_any_currency(self):
-        for text in ("NAME - 250 RUB", "NAME - 5.00 USD", "NAME - 0,013576 BNB", "NAME-3000 - 6 EUR"):
+        for text in ("NAME - 250 RUB", "NAME - 5.00 USD", "NAME - 0,012345 BNB", "NAME-3000 - 6 EUR"):
             self.assertTrue(self.shown(text), text)
 
     def test_DON_2_what_is_not_a_donation(self):

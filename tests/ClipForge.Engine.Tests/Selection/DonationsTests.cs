@@ -51,9 +51,9 @@ public sealed class DonationsTests
     [DataRow("ИМЯ - 250 RUB", true)]
     [DataRow("ИМЯ - 5.00 USD", true)]
     [DataRow("ИМЯ - 1 000,50 EUR", true)]
-    [DataRow("ИМЯ - 0,0135 BNB", true)]
-    [DataRow("ИМЯ - 3,02 USDT", true)]
-    [DataRow("ИМЯ7 - 1,580083 GRAM", true)]
+    [DataRow("ИМЯ - 0,0123 BNB", true)]
+    [DataRow("ИМЯ - 1,23 USDT", true)]
+    [DataRow("ИМЯ7 - 1,234567 GRAM", true)]
     [DataRow("ИМЯ - 5 ABCDE", false)]
     [DataRow("ИМЯ 7abcd", false)] // a nickname, not a sum
     [DataRow("ИМЯ-7abcd", false)]

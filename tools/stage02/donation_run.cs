@@ -6,7 +6,8 @@
 //                                                    the real steps "alerts" and "alert texts" in the real loop, then marked.json
 //   dotnet run tools/stage02/donation_run.cs run ... --windows    without the model: only the windows, on the processor
 //   dotnet run tools/stage02/donation_run.cs run ... --saved      without the model: the windows anew, their texts from the answers.jsonl of an
-//                                                    earlier run, copied to <own data folder>\recordings\N; a missing answer is an error
+//                                                    earlier run, copied to <own data folder>\recordings\N; a missing answer is an error.
+//                                                    A folder that has a base already is refused: its old windows would look like new ones
 // After a change of worker\ add --no-cache after "run": dotnet does not see that these files are newer.
 // Started again after a stop, it goes on. Recording N is К1-ЗN. Every reading of the video card goes to card.csv.
 // Then: donation_check.py.
@@ -40,6 +41,11 @@ if (args is ["same", var saved])
 
 if (args is not ["run", var stage1, var own, var python3, var server, var model, var projector, .. var rest])
     return 2;
+if (rest.Contains("--saved") && File.Exists(Path.Combine(own, "clipforge.db")))
+{
+    Console.Error.WriteLine("--saved needs a folder without a base: only recordings\\N\\answers.jsonl of the earlier run");
+    return 2;
+}
 Directory.CreateDirectory(own);
 File.WriteAllText(Path.Combine(own, "settings.json"), JsonSerializer.Serialize(new Dictionary<string, string>
 {
