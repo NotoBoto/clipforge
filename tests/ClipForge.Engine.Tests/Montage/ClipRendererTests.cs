@@ -135,12 +135,13 @@ public class ClipRendererTests
         var zoom = new Zoom(2, 5, 5.6, 1.12, Math.Round(303 * K, 1), Math.Round(600 * K, 1));
         // the word is below the box and is said all the time
         var sheet = Sheet(1, 8, new Scene(1, 8, SceneKind.Face, Left)) with { Words = [.. Enumerable.Range(0, 6).Select(i => new Word(1.5 + i, 2.5 + i, "слово"))] };
-        int[] numbers = [29, 30, 75, 119, 129, 138, 180]; // the zoom is 30…120…138
+        int[] numbers = [29, 30, 52, 75, 119, 129, 138, 180]; // the zoom is 30…120…138
         var plain = await _video.Frames(await _video.Render(video, sheet), 1080, 1920, numbers);
         var zoomed = await _video.Frames(await _video.Render(video, sheet with { Zooms = [zoom] }), 1080, 1920, numbers);
 
-        foreach (var (at, scale) in new[] { (0, 1.0), (1, 1.0), (2, 1.06), (3, 1.12), (4, 1.06), (5, 1.0), (6, 1.0) })
+        foreach (var (at, scale) in new[] { (0, 1.0), (1, 1.0), (2, 1.016), (3, 1.06), (4, 1.12), (5, 1.06), (6, 1.0), (7, 1.0) })
         {
+            // a quarter of the way: 1.016 with a soft start, an even one would be at 1.027, 7 pixels higher
             var (left, top, right, bottom) = Picture(zoomed[at]);
             // the picture inside the frame grows as 1 / (1 - part), so the middle of the way is not exactly 1.06
             Assert.AreEqual(200 * K * scale, right - left + 1, 4, $"frame {numbers[at]}: width");

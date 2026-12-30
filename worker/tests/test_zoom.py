@@ -79,14 +79,31 @@ class ZoomTest(unittest.TestCase):
         self.assertEqual(found(words, moving), [])
         self.assertEqual(found(words, moving, follows=False), [(110, 114)])
 
+    def test_ZOOM_3_ZOOM_4_the_face_is_measured_from_where_the_crop_went(self):
+        words, moved = said((110, 114)), [scene(100, 160, (102, 600), (103, 1000))]
+        there = (FACE[0] + 400, *FACE[1:])
+        self.assertEqual(found(words, moved, lambda _: there), [(110, 114)])
+        self.assertEqual(found(words, moved), [])  # it would fit only where the crop stood at first
+        sheet = {"start": 100, "end": 160, "words": words, "scenes": moved, "style": {"face_tracking": True}}
+        (one,) = zoom.zooms(sheet, [(t, there) for t in range(109, 116)])
+        self.assertEqual(one["x"], round(303 * 1080 / 606, 1))
+
     def test_ZOOM_4_the_head_with_its_margin_is_never_cut(self):
         words = said((110, 114))
         # the zoomed crop shows 541 of 606 pixels around the face; the head takes 0.15 of its width more at each side
         for box, zooms in [
             ((823, 200, 160, 200), [(110, 114)]),
-            ((823, 80, 160, 200), []),  # the top of the head: 0.35 of its height above the box
             ((600, 400, 160, 200), []),  # at the edge of the crop
             ((1040, 400, 160, 200), []),
+            # the box itself fits in all of these, with its margin only in every second one
+            ((632, 400, 160, 200), []),
+            ((640, 400, 160, 200), [(110, 114)]),
+            ((1014, 400, 160, 200), []),
+            ((1006, 400, 160, 200), [(110, 114)]),
+            ((823, 80, 160, 200), []),
+            ((823, 105, 160, 200), [(110, 114)]),
+            ((823, 865, 160, 200), []),
+            ((823, 850, 160, 200), [(110, 114)]),
         ]:
             with self.subTest(box=box):
                 self.assertEqual(found(words, faces=lambda _, box=box: box), zooms)

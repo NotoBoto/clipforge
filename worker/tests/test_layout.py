@@ -197,6 +197,12 @@ class PartsTest(unittest.TestCase):
             scene = layout.face_scene(self.job, 0, [[other, wide]] * 6, [0.25 + i / 2 for i in range(6)])
             self.assertEqual([p["x"] for p in scene["path"]], [wide[0] + 155 - 303])
 
+    def test_ZOOM_4_of_two_faces_the_one_the_crop_goes_with(self):
+        near, wider = (200, 300, 300, 300), (1400, 300, 310, 310)
+        scene = {"kind": "face", "start": 0, "end": 3, "crop": {"x": 47, "y": 0, "width": 606, "height": 1080}}
+        seen = layout.followed({**self.job, "sheet": {"start": 0}}, [scene], [[wider, near]] * 6)
+        self.assertEqual(seen, [(0.25 + i / 2, near) for i in range(6)])
+
     def test_LAY_9_no_face_near_the_still_crop_it_stands_there(self):
         scene = layout.face_scene(
             self.job, 0, [[(0, 300, 300, 300)], [(1600, 300, 300, 300)], [], []], [0.25, 0.75, 1.25, 1.75]
