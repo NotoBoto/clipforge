@@ -25,6 +25,12 @@ public sealed record LlamaStart(string File, string Model)
     /// <summary>SEL-1: questions at once, and tokens for each of them.</summary>
     public const int Slots = 4, SlotTokens = 6144;
 
+    /// <summary>DON-3: the size of a picture for the model, as in stage 1.</summary>
+    public const int ImageTokens = 1024;
+
+    /// <summary>For a model that sees pictures: its second file, mmproj.</summary>
+    public string? Projector { get; init; }
+
     public TechLog? Log { get; init; }
     public CardGuard? Card { get; init; }
 
@@ -60,6 +66,7 @@ public sealed class LlamaServer : IAsyncDisposable
             "--host", "127.0.0.1", "--port", $"{port}", "--alias", name, "--no-webui", "--no-slots", "--offline",
             "--reasoning-budget", "0",
             "-lv", "2", // LOG-2: warnings and errors only, no lines about requests
+            .. start.Projector is null ? Array.Empty<string>() : ["--mmproj", start.Projector, "--image-max-tokens", $"{LlamaStart.ImageTokens}"],
         ])
         {
             Environment = new Dictionary<string, string> { ["LLAMA_API_KEY"] = key },
@@ -88,14 +95,28 @@ public sealed class LlamaServer : IAsyncDisposable
 
     /// <summary>The text of the answer, readable or not.</summary>
     /// <exception cref="ModelStoppedException" />
-    public Task<string> AskAsync(Question question, double temperature, long seed, CancellationToken cancel)
+    public Task<string> AskAsync(Question question, double temperature, long seed, CancellationToken cancel) =>
+        AskAsync(question, null, temperature, seed, cancel);
+
+    /// <param name="jpeg">A picture that goes with the question; the server needs <see cref="LlamaStart.Projector"/> for it.</param>
+    /// <exception cref="ModelStoppedException" />
+    public Task<string> AskAsync(Question question, byte[]? jpeg, double temperature, long seed, CancellationToken cancel)
     {
         asked = true;
+        JsonNode user = jpeg is null ? question.User : new JsonArray(
+            new JsonObject { ["type"] = "text", ["text"] = question.User },
+            new JsonObject
+            {
+                ["type"] = "image_url",
+                ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) },
+            });
         var body = new JsonObject
         {
             ["messages"] = new JsonArray(
-                new JsonObject { ["role"] = "system", ["content"] = question.System },
-                new JsonObject { ["role"] = "user", ["content"] = question.User }),
+            [
+                .. question.System == "" ? Array.Empty<JsonNode>() : [new JsonObject { ["role"] = "system", ["content"] = question.System }],
+                new JsonObject { ["role"] = "user", ["content"] = user },
+            ]),
             ["temperature"] = temperature,
             ["seed"] = seed,
             ["max_tokens"] = question.MaxTokens,
