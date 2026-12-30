@@ -54,8 +54,9 @@ public sealed class LlamaServerTests : IDisposable
         fake.Behavior[what] = JsonNode.Parse(value)!;
         fake.Save();
 
-        var stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(
-            () => LlamaServer.StartAsync(Start with { ReadyLimit = TimeSpan.FromSeconds(3) }, Cancel));
+        // A program that falls is waited for, not timed: only where the limit is the point it is short.
+        var start = what == "falls" ? Start : Start with { ReadyLimit = TimeSpan.FromSeconds(3) };
+        var stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => LlamaServer.StartAsync(start, Cancel));
 
         Assert.Contains(reason, ((StepResult.Failed)stopped.Result).Reason);
         Assert.IsTrue(fake.IsClosed);
@@ -70,7 +71,7 @@ public sealed class LlamaServerTests : IDisposable
         var logs = Directory.CreateTempSubdirectory("clipforge-test-").FullName;
         ModelStoppedException stopped;
         using (var log = TechLog.ForStep(logs, "Selection"))
-        await using (var server = await LlamaServer.StartAsync(Start with { AnswerLimit = TimeSpan.FromSeconds(2), Log = log }, Cancel))
+        await using (var server = await LlamaServer.StartAsync((code == 200 ? Start with { AnswerLimit = TimeSpan.FromSeconds(2) } : Start) with { Log = log }, Cancel))
             stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => server.AskAsync(Question, 0, 1, Cancel));
 
         var written = string.Concat(Directory.GetFiles(logs).Select(File.ReadAllText));
