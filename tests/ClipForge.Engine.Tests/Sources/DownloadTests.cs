@@ -298,7 +298,7 @@ public sealed class DownloadTests : IDisposable
             FakeTwitchDownloader.Settings(Data, name, path);
             Assert.AreEqual(1, (await RunAsync()).Code);
             Assert.AreEqual((StepState.Failed, 1L), (Step(StepName.Video).State, Step(StepName.Video).Attempts));
-            Assert.Contains(name, Step(StepName.Video).Reason!);
+            Assert.AreEqual(path is null ? $"в settings.json нет пути {name}" : $"путь {name} из settings.json не найден", Step(StepName.Video).Reason);
             Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         }
 

@@ -10,16 +10,23 @@ internal static class SettingsPaths
     {
         try
         {
-            // The key and not the path itself: it goes to `status` and to the log (LOG-2).
-            return names.FirstOrDefault(name => !Exists(folder.Setting(name), isFolder: name == "whisper")) is { } wrong
-                ? new($"путь {wrong} из settings.json не найден")
-                : null;
+            foreach (var name in names)
+                Existing(folder, name);
+            return null;
         }
         catch (RefusedException e)
         {
             return new(e.Message);
         }
     }
+
+    /// <summary>The step "video" takes only full paths (SRC-4).</summary>
+    public static string FullPath(DataFolder folder, string name) => Existing(folder, name, fullOnly: true);
+
+    private static string Existing(DataFolder folder, string name, bool fullOnly = false) =>
+        folder.Setting(name) is var path && (!fullOnly || Path.IsPathFullyQualified(path)) && Exists(path, isFolder: name == "whisper") ? path
+        // The key and not the path itself: it goes to `status` and to the log (LOG-2).
+        : throw new RefusedException($"путь {name} из settings.json не найден");
 
     private static bool Exists(string path, bool isFolder)
     {

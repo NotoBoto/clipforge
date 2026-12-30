@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Pipeline.Work;
 using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Sources;
@@ -48,7 +49,7 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
         var notes = new DownloadNotes();
         try
         {
-            await RunAsync(VideoArguments(recording, quality, file, folder.Program("ffmpeg")), notes.Take, null, cancel);
+            await RunAsync(VideoArguments(recording, quality, file, SettingsPaths.FullPath(folder, "ffmpeg")), notes.Take, null, cancel);
         }
         finally
         {
@@ -113,7 +114,7 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
     /// <summary>The original of stage 1 takes more than a viewer gets (SRC-2, rule 2 of docs/INVARIANTS.md), and a path is easy to mix up.</summary>
     internal static string Program(DataFolder folder)
     {
-        var program = folder.Program("twitch_downloader");
+        var program = SettingsPaths.FullPath(folder, "twitch_downloader");
         var core = Path.Combine(Path.GetDirectoryName(program)!, "TwitchDownloaderCore.dll");
         if (!File.Exists(core))
             throw new RefusedException("путь twitch_downloader в settings.json не ведёт к программе");
