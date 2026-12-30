@@ -406,6 +406,28 @@ public sealed class DeletionTests : IDisposable
         }
     }
 
+    /// <summary>FILE-2: broken off between the rename and the mark, the file is the step's own.</summary>
+    [TestMethod]
+    [DataRow("video", StepName.Video)]
+    [DataRow("clip", StepName.Render)]
+    public async Task Del3_FileOfABegunStepIsKnown(string kind, StepName step)
+    {
+        await bench.FillAsync();
+        bench.Behaviors[step] = (job, _, _) =>
+        {
+            var made = kind == "video" ? job.Folder.Video(job.Recording) : job.Folder.Clip(job.Clip);
+            Directory.CreateDirectory(Path.GetDirectoryName(made)!);
+            File.WriteAllText(made, "видео");
+            return Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+        };
+        await bench.DoAsync("run");
+        Assert.IsTrue(bench.Step(step) is { Begun: true, State: StepState.Failed });
+        var (command, file) = Named(kind);
+        Assert.IsTrue(File.Exists(file));
+        Assert.AreEqual(0, (await bench.DoAsync($"{command} --yes")).Code);
+        Assert.IsFalse(File.Exists(file));
+    }
+
     [TestMethod]
     [DataRow("deleted")]
     [DataRow("lost")]
