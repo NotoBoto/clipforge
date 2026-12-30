@@ -1,6 +1,8 @@
 using System.Globalization;
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Llm;
+using ClipForge.Engine.Pipeline.Work;
 
 namespace ClipForge.Engine.Pipeline;
 
@@ -30,6 +32,8 @@ internal static class Status
                         + (step.Reason is null ? "" : $" ({step.Reason})") + (step.Attempts > 0 ? $", попыток {step.Attempts}" : ""));
             if (Answers.Unreadable(database.Folder.Answers(recording.Id)) is { } bad)
                 output.WriteLine($"  ответы модели не разобраны: {bad}"); // STEP-7
+            if (recording.NoClipsReason is null && steps.OfType<AlertWindowsStep>().SingleOrDefault()?.WhyNothing(Channel.Current(database, recording.Id)) is { } why)
+                output.WriteLine($"  донаты не помечаются: {why}"); // DON-1
             foreach (var (_, files) in Queue.Missing(database, steps, recording))
                 foreach (var file in files)
                     output.WriteLine($"  не хватает файла {database.Folder.Relative(file)}: "

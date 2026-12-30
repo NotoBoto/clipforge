@@ -8,7 +8,7 @@ public sealed record Surroundings
     public IReadOnlyList<IStep> Steps { get; init; } =
     [
         new Work.VideoStep(), new Work.ChatStep(), new Work.SpeechStep(), new Work.AlertWindowsStep(),
-        new Work.AlertTextsStep(), new Work.SelectionStep(), new Work.LayoutStep(), new Work.RenderStep(),
+        new Work.AlertTextsStep(), new Work.SelectionStep { MarkDonations = Work.AlertTextsStep.Mark }, new Work.LayoutStep(), new Work.RenderStep(),
     ];
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;

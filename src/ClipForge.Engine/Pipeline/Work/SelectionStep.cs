@@ -33,7 +33,6 @@ public sealed class SelectionStep : IStep
         if (SettingsPaths.Missing(job.Folder, ServerSetting, ModelSetting) is { } wrong)
             return wrong;
         var (server, model) = (job.Folder.Setting(ServerSetting), job.Folder.Setting(ModelSetting));
-
         var words = MarkDonations(job, Transcript.Read(job.Folder.Transcript(job.Recording)));
         try
         {
