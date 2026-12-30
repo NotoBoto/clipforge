@@ -42,12 +42,19 @@ public sealed record Scene(
 public sealed record Zoom(double Start, double End, double Back, double Scale, double X, double Y);
 
 /// <summary>
+/// BAN-2: a place of the recording's frame that is blurred from <paramref name="Start"/> to <paramref name="End"/>;
+/// <paramref name="Sigma"/> is the strength, in its pixels too.
+/// </summary>
+public sealed record Blur(Crop Place, double Start, double End, double Sigma);
+
+/// <summary>
 /// EDL-1: everything a clip is made of besides the video. All times are seconds of the recording, so a moved border
 /// changes only <see cref="Start"/> or <see cref="End"/>: the outer scenes are stretched or cut to the borders, words
 /// that are not whole inside them are left out.
 /// <para><see cref="Words"/> are shown as they are written here. Whoever puts them into the sheet (the layout step,
 /// session 2.12) must first pass them through <see cref="Subtitles.Replace"/> with the list of the channel (SUB-7).</para>
 /// <para><see cref="Zooms"/>: null in a sheet made before them or with the zooms switched off (ZOOM-6).</para>
+/// <para><see cref="Blurs"/>: null in a sheet made before them or by a profile without places of banners (BAN-1).</para>
 /// </summary>
 public sealed record EditList(
     int Version,
@@ -57,7 +64,8 @@ public sealed record EditList(
     IReadOnlyList<Scene> Scenes,
     IReadOnlyList<Word> Words,
     Style Style,
-    IReadOnlyList<Zoom>? Zooms = null)
+    IReadOnlyList<Zoom>? Zooms = null,
+    IReadOnlyList<Blur>? Blurs = null)
 {
     public const int CurrentVersion = 1;
 
@@ -85,6 +93,7 @@ public sealed record EditList(
         Require(Zooms is null || Zooms.All(z => z is { Scale: > 1 and <= 2, X: >= 0 and <= FfmpegClipRenderer.Width, Y: >= 0 and <= FfmpegClipRenderer.Height }
             && z.Start < z.End && z.End < z.Back && Scenes.Any(s => s.Kind == SceneKind.Face && s.Start <= z.Start && z.Back <= s.End)), "zooms");
         Require(Zooms is null || Zooms.Zip(Zooms.Skip(1)).All(z => z.First.Back <= z.Second.Start), "zooms: an overlap");
+        Require(Blurs is null || Blurs.All(b => b is { Sigma: > 0 and <= 1024 } && b.Start < b.End && Fits(b.Place)), "blurs");
         Style.Checked();
         return this;
     }

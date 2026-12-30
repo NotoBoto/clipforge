@@ -42,7 +42,8 @@ public sealed class WorkStepsTests : IDisposable
         // 1280x720, the places of the profile are for 1920x1080 (CH-3). A face goes across the frame, at 5 s a screen comes.
         const string face = "color=c=0x202060:s=1280x720:r=30[b];color=c=red:s=160x160:r=30[f];[b][f]overlay=x='80+80*t':y=200:eval=frame";
         const string screen = "color=c=0x101010:s=1280x720:r=30,drawbox=0:0:299:208:0x808080:fill,drawbox=100:66:66:66:red:fill,drawbox=700:0:200:720:blue:fill";
-        await FillAsync($"{face},trim=duration=5[p];{screen},trim=duration=4[q];[p][q]concat");
+        await FillAsync($"{face},trim=duration=5[p];{screen},trim=duration=4[q];[p][q]concat",
+            Profile.Replace("\"name\"", "\"banners\": {\"face\": [[1500, 900, 301, 100]], \"screen_cam0\": [[1500, 900, 301, 100], [600, 900, 90, 90]]}, \"name\""));
 
         var (code, output) = await RunAsync();
         Assert.AreEqual(0, code, output + Log());
@@ -64,6 +65,11 @@ public sealed class WorkStepsTests : IDisposable
         Assert.IsGreaterThan(1, sheet.Scenes[0].Path!.Count);
         Assert.IsEmpty(sheet.Zooms!); // ZOOM-6: on, but a phrase of half a second has none
         Assert.AreEqual(Style.Load(), sheet.Style);
+        // BAN-2: on this frame; the first place is in both scenes, the second comes 0.7 s before its own
+        CollectionAssert.AreEqual(new Blur[]
+        {
+            new(new(1000, 600, 202, 68), 1, 8, 20), new(new(400, 600, 60, 60), Math.Round(sheet.Scenes[1].Start - 0.7, 3), 8, 20),
+        }, sheet.Blurs!.ToArray());
         Assert.AreEqual(new Word(2, 2.5, "замена,"), sheet.Words.Single()); // SUB-7; the word at 30 s is not of this clip
         Assert.Contains("ЗАМЕНА", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
 

@@ -29,6 +29,30 @@ public class EditListTests
         Assert.AreEqual(new CropPoint(101, 700.5), sheet.Scenes[0].Path![1]);
         Assert.AreEqual(sheet.ToJson(), EditList.Parse(sheet.ToJson()).ToJson());
         Assert.IsNull(sheet.Zooms, "ZOOM-6: a sheet made before the zooms");
+        Assert.IsNull(sheet.Blurs, "BAN-4: a sheet made before the blurs");
+    }
+
+    [TestMethod]
+    [DataRow("0, 0, 100, 50, 100, 110.5, 30", true)]
+    [DataRow("0, 0, 100, 50, 110, 110, 30", false)]
+    [DataRow("0, 0, 0, 50, 100, 110.5, 30", false)]
+    [DataRow("-2, 0, 100, 50, 100, 110.5, 30", false)]
+    [DataRow("0, 0, 100, 50, 100, 110.5, 0", false)]
+    [DataRow("0, 0, 100, 50, 100, 110.5, 1025", false)]
+    public void Ban2_BlursAreReadAndChecked(string blur, bool right)
+    {
+        var b = blur.Split(',');
+        var json = Sheet.Replace("\"words\": [", $$"""
+            "blurs": [{"place": {"x": {{b[0]}}, "y": {{b[1]}}, "width": {{b[2]}}, "height": {{b[3]}}}, "start": {{b[4]}}, "end": {{b[5]}}, "sigma": {{b[6]}}}], "words": [
+            """);
+        if (right)
+        {
+            Assert.AreEqual(new Blur(new(0, 0, 100, 50), 100, 110.5, 30), EditList.Parse(EditList.Parse(json).ToJson()).Blurs!.Single());
+        }
+        else
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() => EditList.Parse(json));
+        }
     }
 
     [TestMethod]

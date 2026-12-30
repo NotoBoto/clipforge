@@ -159,6 +159,39 @@ public class ClipRendererTests
     }
 
     [TestMethod]
+    public async Task Ban3_APlaceIsBlurredInItsTime()
+    {
+        // white squares between black lines; 30, 70, 110... is in a square
+        var video = await _video.Draw(Canvas("0xFFFFFF") + ",drawgrid=w=40:h=40:t=10:c=black", DrawnVideo.Silence, 3);
+        Crop place = new(200, 400, 200, 200), other = new(300, 500, 200, 200);
+        var sheet = Sheet(0.5, 2.5, new Scene(1, 1.5, SceneKind.Face, Left), new Scene(1.5, 2, SceneKind.Face, Left));
+
+        async Task<string> Seen(int x, int y, params Blur[] blurs) => string.Concat(
+            (await _video.Frames(await _video.Render(video, sheet with { Blurs = blurs }), 1080, 1920)).Select(f => f.Color((int)(x * 1.782), (int)(y * 1.778))));
+        static string Row(params (char Color, int Count)[] parts) => string.Concat(parts.Select(p => new string(p.Color, p.Count)));
+
+        Blur[] twice = [new(place, 1.1, 1.3, 30), new(place, 1.6, 1.8, 30), new(other, 1.2, 1.7, 30)];
+        Assert.AreEqual(Row(('w', 18), ('?', 6), ('w', 9), ('?', 6), ('w', 21)), await Seen(270, 430, twice), "the frames of the times, over the change of scenes too");
+        Assert.AreEqual(Row(('w', 21), ('?', 15), ('w', 24)), await Seen(470, 670, twice), "the second place has its own time");
+        Assert.AreEqual(Row(('w', 18), ('?', 21), ('w', 21)), await Seen(350, 550, twice), "where they overlap");
+        Assert.AreEqual(Row(('w', 60)), await Seen(190, 510, twice), "ten pixels from the place");
+        // EDL-1: the borders were moved outwards; what touched them goes with them
+        Assert.AreEqual(Row(('?', 24), ('w', 36)), await Seen(270, 430, new Blur(place, 1, 1.3, 30)));
+        Assert.AreEqual(Row(('w', 24), ('?', 36)), await Seen(270, 430, new Blur(place, 1.3, 2, 30)));
+    }
+
+    [TestMethod]
+    public void Ban4_WithoutBlursNothingChanges()
+    {
+        var sheet = Sheet(10, 30, new Scene(5, 40, SceneKind.Face, Left));
+        string Graph(params Blur[]? blurs) => string.Join(' ', FfmpegClipRenderer.Arguments("a.mkv", sheet with { Blurs = blurs }, "a.ass", "a.mp4"));
+        Assert.DoesNotContain("gblur", Graph(null));
+        Assert.AreEqual(Graph(null), Graph([]));
+        Assert.AreEqual(Graph(null), Graph(new(Left, 6, 9.9, 30), new Blur(Left, 30.1, 39, 30))); // outside the borders
+        Assert.Contains("gblur", Graph(new Blur(Left, 6, 11, 30)));
+    }
+
+    [TestMethod]
     public void Zoom6_WithoutZoomsNothingChanges_AndOnlyAWholeZoomIsDrawn()
     {
         var sheet = Sheet(10, 30, new Scene(5, 40, SceneKind.Face, Left));

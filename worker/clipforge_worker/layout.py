@@ -1,8 +1,8 @@
-"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, EDL-1).
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, BAN-2, EDL-1).
 
 job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
-[[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; out - the edit
-list. Times are seconds of the recording. Only the processor is used.
+[[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; banners - places to
+blur in every kind of scene, {label of scene.py: [[x, y, width, height]]}, or nothing; out - the edit list. Times are seconds of the recording. Only the processor is used.
 """
 
 import json
@@ -19,6 +19,9 @@ from clipforge_worker import zoom
 STEP = 0.5  # seconds between the frames the detector looks at
 # The filter "fps" gives as the frame number i the last one before (i + 0.5) * STEP, not the one at i * STEP.
 LATE = STEP / 2
+# BAN-2. Scenes change by a fade of 0.2 s; it began up to 0.6 s before the found cut and ended up to 0.4 s after it.
+FADE = 0.7
+SIGMA = 30 / 1920  # of the width of the frame, as on the page where the places were confirmed
 
 
 def frames(job, start, length, rate, size=None):
@@ -109,7 +112,7 @@ def look(job, progress):
 
 
 def lay_out(job, faces, grays):
-    """The scenes of the edit list."""
+    """The scenes of the edit list, each with its label."""
     start, end = job["sheet"]["start"], job["sheet"]["end"]
     boxes = job["cameras"]
     labels = [
@@ -130,7 +133,7 @@ def lay_out(job, faces, grays):
             scene = window_scene(job, boxes[int(label.removeprefix("screen_cam"))], faces[part], grays[part])
         if result:
             result[-1]["end"] = begin
-        result.append({"start": begin, "end": end, **scene})
+        result.append({"start": begin, "end": end, "label": label, **scene})
     return result
 
 
@@ -147,11 +150,38 @@ def followed(job, scenes, faces):
     return result
 
 
+def blurs(job, scenes, labels):
+    """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip."""
+    times = {}  # place -> [[start, end]]
+    for scene, label in zip(scenes, labels, strict=True):
+        start = max(round(scene["start"] - FADE, 3), scenes[0]["start"])
+        end = min(round(scene["end"] + FADE, 3), scenes[-1]["end"])
+        for x, y, w, h in job["banners"].get(label, []):
+            # The colours of a video have half its points: an odd edge goes outwards.
+            left, top = x // 2 * 2, y // 2 * 2
+            width, height = min(x + w + 1, job["width"]) // 2 * 2 - left, min(y + h + 1, job["height"]) // 2 * 2 - top
+            spans = times.setdefault((left, top, width, height), [])
+            if spans and start <= spans[-1][1]:
+                spans[-1][1] = end
+            else:
+                spans.append([start, end])
+    sigma = round(SIGMA * job["width"], 2)
+    return [
+        {"place": named(place), "start": start, "end": end, "sigma": sigma}
+        for place, spans in times.items()
+        for start, end in spans
+    ]
+
+
 def run(job: dict, progress) -> None:
     faces, grays = look(job, progress)
     if not faces:
         raise ValueError("no frames")
-    sheet = {**job["sheet"], "scenes": lay_out(job, faces, grays)}
+    scenes = lay_out(job, faces, grays)
+    labels = [scene.pop("label") for scene in scenes]
+    sheet = {**job["sheet"], "scenes": scenes}
     if job["zoom"]:
         sheet["zooms"] = zoom.zooms(sheet, followed(job, sheet["scenes"], faces))
+    if job.get("banners"):
+        sheet["blurs"] = blurs(job, scenes, labels)
     Path(job["out"]).write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
