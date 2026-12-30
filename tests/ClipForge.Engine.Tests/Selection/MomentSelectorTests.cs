@@ -262,6 +262,18 @@ public class MomentSelectorTests
     }
 
     [TestMethod]
+    public void SEL_15_WordAcrossABorderDoesNotCount()
+    {
+        var selector = new MomentSelector(
+        [
+            new(9.5, 10.5, "через", Confidence: 0), new(10, 15, "раз", Confidence: 0.9m),
+            new(15, 20, "два", Confidence: 0.7m), new(19.5, 20.5, "край", Confidence: 0.1m),
+        ], null, "", 5);
+
+        Assert.AreEqual(0.8m, selector.Confidence(Clip(10, 20, 1)));
+    }
+
+    [TestMethod]
     public void CAP_1_QuestionHasTheCaptionCardAndTheWholeSpeech()
     {
         var selector = new MomentSelector(Speech(100, donationAt: 20), null, "карточка отбора", 20);

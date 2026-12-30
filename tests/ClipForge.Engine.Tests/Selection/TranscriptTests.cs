@@ -13,7 +13,7 @@ public class TranscriptTests
     [TestMethod]
     public void ASR_2_ReadsTheWords() =>
         CollectionAssert.AreEqual(
-            new Word[] { new(0.5, 1.1, "Привет,"), new(1.25, 1.9, "чат.") },
+            new Word[] { new(0.5, 1.1, "Привет,", Confidence: 0.988m), new(1.25, 1.9, "чат.", Confidence: 0.5m) },
             Transcript.Read(Example()));
 
     [TestMethod]
@@ -24,6 +24,7 @@ public class TranscriptTests
     [DataRow("""{"words": null}""", false)]
     [DataRow("""{"words": [null]}""", false)]
     [DataRow("""{"words": [{"s": 0, "e": 1, "w": null}]}""", false)]
+    [DataRow("""{"words": [{"s": 0, "e": 1, "w": "раз", "p": "?"}]}""", false)]
     [DataRow("""{"words": [{"s": 0, "e": 1""", false)]
     public void ASR_2_ASR_4_EmptyIsNoSpeechAndAnotherFormatIsAnError(string text, bool good)
     {
