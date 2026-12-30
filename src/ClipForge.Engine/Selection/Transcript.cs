@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace ClipForge.Engine.Selection;
 
 /// <param name="Donation">The word belongs to a donation read aloud: a viewer's text, not the streamer's.</param>
-public sealed record Word(double Start, double End, string Text, bool Donation = false);
+/// <param name="Confidence">Of the recognizer, 0 to 1; null when the transcript has none. Decimal: a mean of 0.85 is 0.85 (SEL-15).</param>
+public sealed record Word(double Start, double End, string Text, bool Donation = false, decimal? Confidence = null);
 
 /// <summary>A line of the transcript as the model sees it; clips begin and end on lines.</summary>
 public sealed record Line(double Start, double End, string Text, bool Donation)
@@ -20,7 +21,8 @@ public static class Transcript
     private sealed record SavedWord(
         [property: JsonRequired, JsonPropertyName("s")] double Start,
         [property: JsonRequired, JsonPropertyName("e")] double End,
-        [property: JsonPropertyName("w")] string? Text);
+        [property: JsonPropertyName("w")] string? Text,
+        [property: JsonPropertyName("p")] decimal? Confidence);
 
     /// <summary>ASR-2: the words of transcript.jsonl, which the step "speech" writes. No words: no speech (ASR-4).</summary>
     /// <exception cref="InvalidDataException">A line of another format; its number, without the text (LOG-2).</exception>
@@ -34,7 +36,7 @@ public static class Transcript
             var words = JsonSerializer.Deserialize<SavedSegment>(line)?.Words;
             return words is null || words.Any(word => word?.Text is null)
                 ? null
-                : [.. words.Select(word => new Word(word!.Start, word.End, word.Text!))];
+                : [.. words.Select(word => new Word(word!.Start, word.End, word.Text!, Confidence: word.Confidence))];
         }
         catch (JsonException)
         {

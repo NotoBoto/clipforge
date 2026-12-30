@@ -34,6 +34,9 @@ public sealed record Found(List<Clip> Clips, int Unparsed, List<Clip> Short, Lis
 /// <param name="minLength">The shortest clip of the channel, seconds.</param>
 public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBurst>? chat, string card, double minLength)
 {
+    /// <summary>SEL-15: with a lower mean confidence of its words a piece does not become a clip.</summary>
+    public const decimal MinConfidence = 0.85m;
+
     private const int WindowStep = 60;
     private const int ShortlistSize = 24;
     private const int ContextBefore = 60;
@@ -42,6 +45,7 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     private const double JoinGap = 15;
     private const double Rounded = 0.01;  // the borders of clips are rounded to this
 
+    private readonly List<Word> _words = [.. words];
     private readonly List<Line> _lines = Transcript.Lines(words);
 
     private string DonationNote => _lines.Any(l => l.Donation) ? "\n" + Prompts.DonationNote : "";
@@ -212,6 +216,9 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         clips.OrderBy(c => PartsOf(c).Min(p => (-p.Score, PythonNumbers.Crc32(PythonNumbers.Text(p.Start)))));
 
     private static IReadOnlyList<Clip> PartsOf(Clip clip) => clip.Parts.Count > 0 ? clip.Parts : [clip];
+
+    /// <summary>SEL-15: the mean over the words inside a clip, donations too; null: no word has a confidence.</summary>
+    public decimal? Confidence(Clip clip) => _words.Where(w => clip.Start <= w.Start && w.End <= clip.End).Average(w => w.Confidence);
 
     /// <summary>The lines of donations inside a clip.</summary>
     public IEnumerable<Line> Donations(Clip clip) => Between(clip.Start - Rounded, clip.End - Rounded).Where(l => l.Donation);
