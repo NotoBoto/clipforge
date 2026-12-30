@@ -35,8 +35,8 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         try
         {
             TwitchDownloader.Program(job.Folder);
-            job.Folder.Program("ffmpeg");
-            job.Folder.Program("ffprobe"); // needed only after hours of downloading
+            SettingsPaths.FullPath(job.Folder, "ffmpeg");
+            SettingsPaths.FullPath(job.Folder, "ffprobe"); // needed only after hours of downloading
         }
         catch (RefusedException e)
         {
@@ -88,7 +88,7 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
     }
 
     private Task<VideoCheck?> ProbeAsync(StepJob job, string file, CancellationToken cancel) =>
-        VideoCheck.ProbeAsync(job.Folder.Program("ffprobe"), file, ProbeHang, cancel);
+        VideoCheck.ProbeAsync(SettingsPaths.FullPath(job.Folder, "ffprobe"), file, ProbeHang, cancel);
 
     private async Task<RecordingInfo> AskAsync(StepJob job, CancellationToken cancel) =>
         said[job.Recording] = await Source(job).AskAsync(job.Recording, cancel);
