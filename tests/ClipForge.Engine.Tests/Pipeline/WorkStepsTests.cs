@@ -171,12 +171,21 @@ public sealed class WorkStepsTests : IDisposable
     public async Task Step10_AHeldJobFileDoesNotSpoilTheStepAndIsRemovedLater()
     {
         await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
-        var file = Path.Combine(Data.Temp, "layout.json");
+        var (file, held) = (Path.Combine(Data.Temp, "layout.json"), Path.Combine(Data.Root, "stubs", "held"));
+        // The step does not end before the test holds the file.
+        File.WriteAllText(Path.Combine(Data.Root, "stubs", "sitecustomize.py"), $"""
+            import os, sys, time
+            while sys.orig_argv[3] == "layout" and not os.path.exists({JsonSerializer.Serialize(held)}):
+                time.sleep(0.05)
+            """);
         var run = RunAsync();
         while (!File.Exists(file) && !run.IsCompleted)
-            await Task.Delay(1);
+            await Task.Delay(50);
+        if (run.IsCompleted)
+            Assert.Fail((await run).Output + Log());
         using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) // not to be deleted
         {
+            File.WriteAllText(held, "");
             var (code, output) = await run;
             Assert.AreEqual(0, code, output + Log());
             Assert.AreEqual((StepState.Done, 1L), (bench.Step(StepName.Layout).State, bench.Step(StepName.Layout).Attempts));
