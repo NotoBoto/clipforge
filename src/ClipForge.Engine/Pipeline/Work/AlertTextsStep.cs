@@ -65,7 +65,7 @@ public sealed class AlertTextsStep : IStep
         // The first seed: the question was never asked, most likely the model in settings.json is another one now. That is not "no donations".
         using var answers = new Answers(job, StepName.AlertTexts, job.Folder.Setting(ModelSetting), (_, _, seed, _) =>
             throw (seed == 1
-                ? new RefusedException($"нет ответов о тексте донатов; если {ModelSetting} или {ProjectorSetting} в settings.json менялись, верните прежние и выполните retry")
+                ? new SettingsException($"нет ответов о тексте донатов; если {ModelSetting} или {ProjectorSetting} в settings.json менялись, верните прежние и выполните retry")
                 : new UnreadableException()));
         var shown = new List<ShownDonation>();
         foreach (var (window, question, _) in asked)

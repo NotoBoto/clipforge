@@ -56,6 +56,16 @@ public sealed class SelectionStepTests : IDisposable
         fake.Dispose();
     }
 
+    private void Set(string name, string? path)
+    {
+        var file = Path.Combine(bench.Folder.Data.Root, "settings.json");
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        settings.Remove(name);
+        if (path is not null)
+            settings[name] = path;
+        File.WriteAllText(file, settings.ToJsonString());
+    }
+
     private void WriteWords(string text) => File.WriteAllText(WordsFile, text);
 
     private static string Score(int score) => $$"""{"score": {{score}}, "reason": "{{Bait}} {{score}}"}""";
@@ -289,6 +299,34 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Cap3_NoPathToTheListIsAWaitToo()
+    {
+        Set(SelectionStep.SwearWordsSetting, null);
+        await bench.FillAsync();
+
+        await RunAsync(code: 3);
+
+        Assert.AreEqual(StepState.WaitsForSwearWords, bench.Step(StepName.Selection).State);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("{")]
+    public async Task Step3_SettingsThatCannotBeReadAreAnErrorAndNotAWaitForTheList(string? settings)
+    {
+        var file = Path.Combine(bench.Folder.Data.Root, "settings.json");
+        File.Delete(file);
+        if (settings is not null)
+            File.WriteAllText(file, settings);
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((StepState.Failed, 1L, "settings.json нет или он не читается"),
+            bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts, step.Reason) : default);
+    }
+
+    [TestMethod]
     public async Task Ch5_ProfileChangedDuringTheWaitForTheListIsTaken()
     {
         GiveClips();
@@ -333,10 +371,7 @@ public sealed class SelectionStepTests : IDisposable
     [DataRow(SelectionStep.ModelSetting)]
     public async Task Settings_MissingNameIsAnErrorAtOnce(string name)
     {
-        var file = Path.Combine(bench.Folder.Data.Root, "settings.json");
-        var settings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-        settings.Remove(name);
-        File.WriteAllText(file, settings.ToJsonString());
+        Set(name, null);
         await bench.FillAsync();
 
         await RunAsync(code: 1);
@@ -345,13 +380,29 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
-    public async Task Settings_WrongPathIsAnErrorAtOnce()
+    [DataRow(SelectionStep.ServerSetting, @"C:\no\such", "путь llama_server из settings.json не найден")]
+    [DataRow(SelectionStep.ServerSetting, "settings.json", "путь llama_server из settings.json не найден")]
+    [DataRow(SelectionStep.ModelSetting, @"C:\no\such", "путь selection_model из settings.json не найден")]
+    [DataRow(SelectionStep.ModelSetting, "ffmpeg.exe", "нужен полный путь к selection_model в settings.json")]
+    public async Task Settings_WrongPathIsAnErrorAtOnce(string name, string path, string reason)
     {
-        File.Delete(fake.Model);
+        Set(name, path);
         await bench.FillAsync();
 
         await RunAsync(code: 1);
 
-        Assert.AreEqual((1L, "в settings.json неверный путь: selection_model"), bench.Step(StepName.Selection) is var step ? (step.Attempts, step.Reason) : default);
+        Assert.AreEqual((1L, reason), bench.Step(StepName.Selection) is var step ? (step.Attempts, step.Reason) : default);
+    }
+
+    /// <summary>ffmpeg is found and started, it is only not the model: an ordinary failure, three attempts.</summary>
+    [TestMethod]
+    public async Task Step3_ServerMayBeANameFromPath()
+    {
+        Set(SelectionStep.ServerSetting, "ffmpeg");
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual(3L, bench.Step(StepName.Selection).Attempts, bench.Step(StepName.Selection).Reason);
     }
 }

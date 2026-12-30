@@ -32,16 +32,9 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
 
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
-        try
-        {
-            TwitchDownloader.Program(job.Folder);
-            SettingsPaths.FullPath(job.Folder, "ffmpeg");
-            SettingsPaths.FullPath(job.Folder, "ffprobe"); // needed only after hours of downloading
-        }
-        catch (RefusedException e)
-        {
-            return new StepResult.Error(e.Message);
-        }
+        TwitchDownloader.Program(job.Folder);
+        SettingsPaths.FullPath(job.Folder, "ffmpeg");
+        var ffprobe = SettingsPaths.FullPath(job.Folder, "ffprobe"); // for after hours of downloading: settings.json may be wrong by then
 
         var info = await AskAsync(job, cancel);
         if (info.Best is not { } quality)
@@ -53,9 +46,9 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         var refused = await Source(job).VideoAsync(job.Recording, quality, part, cancel);
         try
         {
-            seen[job.Recording] = await ProbeAsync(job, part, cancel);
+            seen[job.Recording] = await VideoCheck.ProbeAsync(ffprobe, part, ProbeHang, cancel);
         }
-        catch (RefusedException e)
+        catch (RefusedException e) when (e is not SettingsException) // that one is an error in the loop
         {
             return new StepResult.Error(e.Message); // another attempt would download it all again
         }
@@ -79,16 +72,13 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
     private async Task<string?> CheckAsync(StepJob job, string path, CancellationToken cancel)
     {
         var isPart = path == ReadyFile.Part(job.Folder.Video(job.Recording));
-        if ((isPart ? seen[job.Recording] : await ProbeAsync(job, path, cancel)) is not { } file)
+        if ((isPart ? seen[job.Recording] : await VideoCheck.ProbeAsync(SettingsPaths.FullPath(job.Folder, "ffprobe"), path, ProbeHang, cancel)) is not { } file)
             return "не читается как видео";
         // What was just downloaded is compared with the answer before the download: the recording may be gone by now, and
         // that must not let a cut file through. For a stranger's file Twitch has not been asked yet.
         var info = isPart ? said[job.Recording] : await AskAsync(job, cancel);
         return file.Problem(info.Seconds, info.Best ?? throw new RefusedException(NoQuality));
     }
-
-    private Task<VideoCheck?> ProbeAsync(StepJob job, string file, CancellationToken cancel) =>
-        VideoCheck.ProbeAsync(SettingsPaths.FullPath(job.Folder, "ffprobe"), file, ProbeHang, cancel);
 
     private async Task<RecordingInfo> AskAsync(StepJob job, CancellationToken cancel) =>
         said[job.Recording] = await Source(job).AskAsync(job.Recording, cancel);

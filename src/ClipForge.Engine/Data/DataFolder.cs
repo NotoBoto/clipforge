@@ -37,12 +37,12 @@ public sealed record DataFolder(string Root)
             if (settings.RootElement.TryGetProperty(name, out var path) && path.GetString() is { Length: > 0 } value)
                 return value;
         }
-        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
-            throw new RefusedException("settings.json нет или он не читается", e);
+            throw new SettingsException("settings.json нет или он не читается", e);
         }
 
-        throw new RefusedException($"в settings.json нет пути {name}");
+        throw new SettingsException($"в settings.json нет пути {name}");
     }
 
     /// <summary>The path as the database keeps it.</summary>

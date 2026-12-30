@@ -28,8 +28,9 @@ public interface IStep
     IReadOnlyList<StepFile> Files(StepJob job);
 
     /// <summary>
-    /// The work; an exception is a failed attempt too. Files are written under <see cref="ReadyFile.Part"/>. The base is
-    /// only read here, but for <see cref="SelectionResult.Save"/>, which itself marks the step as done.
+    /// The work; an exception is a failed attempt too, but for <see cref="SettingsException"/>: an error at once. Files are
+    /// written under <see cref="ReadyFile.Part"/>. The base is only read here, but for
+    /// <see cref="SelectionResult.Save"/>, which itself marks the step as done.
     /// </summary>
     Task<StepResult> RunAsync(StepJob job, CancellationToken cancel);
 
