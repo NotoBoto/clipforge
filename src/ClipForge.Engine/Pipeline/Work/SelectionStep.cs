@@ -9,7 +9,7 @@ using Word = ClipForge.Engine.Selection.Word;
 
 namespace ClipForge.Engine.Pipeline.Work;
 
-/// <summary>SEL-1…SEL-14, CAP-1…CAP-4: from the transcript and the chat to clips in the base; ends with SelectionResult.Save.</summary>
+/// <summary>SEL-1…SEL-15, CAP-1…CAP-4: from the transcript and the chat to clips in the base; ends with SelectionResult.Save.</summary>
 public sealed class SelectionStep : IStep
 {
     /// <summary>Paths in settings.json.</summary>
@@ -72,6 +72,10 @@ public sealed class SelectionStep : IStep
                 is { } reply && Replies.SameTopic(reply) == true);
         if (answers.TooManyBad(Topics, isPass: false) is { } topics)
             return topics;
+        // SEL-15: only here, so that the questions about neighbours and their saved answers stay as they were.
+        var byConfidence = clips.ToLookup(c => selector.Confidence(c) < MomentSelector.MinConfidence);
+        var unsure = byConfidence[true].ToList();
+        clips = [.. byConfidence[false]];
         if (clips.Count == 0 && answers.Bad(First) + answers.Bad(Second) > 0) // SEL-14: perhaps only because of them
             return new StepResult.Failed($"клипов нет, а ответы модели разобраны не все: {answers.Bad(First) + answers.Bad(Second)}", NewRound: true);
 
@@ -89,13 +93,15 @@ public sealed class SelectionStep : IStep
                 return Of(x.First, null, n + 1) with { Caption = caption.Text, ErasedCaption = caption.Erased };
             }),
             .. clips.Skip(best.Count).Select((c, n) => Of(c, $"не вошёл в число лучших: {profile.Clips}", best.Count + n + 1)),
-            .. clips.SelectMany(c => c.Parts).Select(c => Of(c, "соединён с соседним")),
+            .. unsure.Select(c => Of(c, Unsure(selector.Confidence(c)!.Value))),
+            .. clips.Concat(unsure).SelectMany(c => c.Parts).Select(c => Of(c, "соединён с соседним")),
             .. found.Overlapped.Select(c => Of(c, "пересёкся с лучшим")),
             .. found.Short.Select(c => Of(c, $"короче минимума {profile.MinLength} с")),
         ];
         SelectionResult.Save(job.Database, job.StepId, candidates,
             new SelectionSettings(model, Prompts.Version, profile.MinLength, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
             windows.Count == 0 ? "в записи нет речи"
+                : unsure.Count > 0 ? "во всех предложенных клипах нужной длины распознавание не уверено в словах"
                 : found.Short.Count > 0 ? $"всё предложенное моделью короче минимума {profile.MinLength} с"
                 : "модель не предложила ни одного клипа");
         return new StepResult.Done();
@@ -109,6 +115,10 @@ public sealed class SelectionStep : IStep
                 Json(selector.Donations(clip).Select(l => new { start = l.Start, end = l.End })));
         }
     }
+
+    /// <summary>Rounded down: 0.8499 must not be shown as 0.850.</summary>
+    private static string Unsure(decimal confidence) => FormattableString.Invariant(
+        $"распознавание не уверено в словах: {decimal.Round(confidence, 3, MidpointRounding.ToZero):0.000} ниже {MomentSelector.MinConfidence}");
 
     /// <summary>CAP-3: without the list the check would silently be gone. The texts of the errors are our own, without the words.</summary>
     private static StepResult.NoSwearWords? ReadSwearWords(DataFolder folder, out SwearWords? words)

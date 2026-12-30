@@ -20,6 +20,7 @@ public sealed class SelectionStepTests : IDisposable
     private readonly Surroundings around;
     private int seconds = 600;
     private string? chat;
+    private Func<int, double?> confidence = _ => null; // of the line that begins at this second; null: the transcript has none
 
     public SelectionStepTests()
     {
@@ -30,7 +31,7 @@ public sealed class SelectionStepTests : IDisposable
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
         {
             File.WriteAllLines(ReadyFile.Part(job.Folder.Transcript(job.Recording)), Enumerable.Range(0, seconds / 10)
-                .Select(n => $$"""{"words": [{"s": {{n * 10}}, "e": {{(n * 10) + 9}}, "w": " {{Bait}} {{n * 10}}."}]}"""));
+                .Select(n => $$"""{"words": [{"s": {{n * 10}}, "e": {{(n * 10) + 9}}, "w": " {{Bait}} {{n * 10}}."{{(confidence(n * 10) is { } p ? $", \"p\": {JsonSerializer.Serialize(p)}" : "")}}}]}"""));
             return Task.FromResult<StepResult?>(new StepResult.Done());
         };
         bench.Behaviors[StepName.Chat] = (job, _, _) =>
@@ -146,6 +147,67 @@ public sealed class SelectionStepTests : IDisposable
         Assert.Contains("a line of the server", said);
         foreach (var bait in new[] { Bait, Swear, "ник", "Карточка", Swear.ToUpperInvariant() })
             Assert.DoesNotContain(bait, said);
+    }
+
+    /// <summary>
+    /// The mean of the joined clip is 0.849, with the donation in it, and of 400-449 exactly 0.85; 0-39 has one word with a
+    /// confidence. Their neighbours, which are outside the borders, would change the answer.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1, "1 400-449 - | 2 0-39 не вошёл в число лучших: 1")]
+    [DataRow(2, "1 400-449 - | 2 0-39 -")]
+    [DataRow(10, "1 400-449 - | 2 0-39 -")]
+    public async Task Sel15_UnsureSpeechGivesItsPlaceToTheNextAndClipsMayBeFewer(int clips, string ranked)
+    {
+        GiveClips();
+        confidence = second => second switch
+        {
+            130 => 0.1,
+            >= 120 and < 180 => 0.974,
+            180 => 0.973,
+            400 => 0.8,
+            410 => 0.9,
+            >= 420 and < 450 => 0.85,
+            20 => 0.86,
+            < 40 => null,
+            110 or 190 => 1,
+            _ => 0,
+        };
+        await bench.FillAsync($$"""{"name": "channel_one", "selection_card": "Карточка", "caption_card": "Другая", "camera": [[0, 0, 400, 300]], "clips": {{clips}}}""");
+
+        await RunAsync();
+
+        const string Unsure = "распознавание не уверено в словах: 0.849 ниже 0.85";
+        Assert.AreEqual(
+            $"{ranked} |  120-189 {Unsure} |  120-149 соединён с соседним |  160-189 соединён с соседним",
+            string.Join(" | ", Read("SELECT place, start_s, end_s, ifnull(not_clip_reason, '-') FROM candidates ORDER BY id LIMIT 5", r => $"{r[0]} {r[1]}-{r[2]} {r[3]}")));
+        var made = Math.Min(clips, 2);
+        Assert.AreEqual(made, Read("SELECT count(*) FROM clips", r => r.GetInt32(0)).Single());
+        Assert.HasCount(made, fake.Requests("caption"));
+        // DB-6
+        Assert.AreEqual((120.0, """{"first":55,"second":90}"""), Read(
+            $"SELECT c.start_s, j.scores FROM journal j JOIN candidates c ON c.id = j.candidate_id WHERE j.event = 'CandidateDropped' AND j.reason = '{Unsure}'",
+            r => (r.GetDouble(0), r.GetString(1))).Single());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Sel15_Sel14_AllUnsureIsNotAnErrorUnlessAnAnswerIsUnreadable(bool unreadable)
+    {
+        if (unreadable)
+            fake.Answer("score", FakeLlama.Bad, has: @"\[510\]");
+        GiveClips();
+        confidence = _ => 0.8499;
+        await bench.FillAsync();
+
+        await RunAsync(code: unreadable ? 1 : 0);
+
+        Assert.IsEmpty(fake.Requests("caption"));
+        Assert.AreEqual(unreadable ? RecordingState.Failed : RecordingState.NoClips, bench.Row().State);
+        Assert.AreEqual(unreadable ? null : "во всех предложенных клипах нужной длины распознавание не уверено в словах", bench.Row().NoClipsReason);
+        Assert.AreEqual(unreadable ? 0 : 3, Read(
+            "SELECT count(*) FROM journal WHERE event = 'CandidateDropped' AND reason LIKE '%: 0.849 ниже 0.85'", r => r.GetInt32(0)).Single()); // rounded down
     }
 
     [TestMethod]
