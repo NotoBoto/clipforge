@@ -16,9 +16,10 @@ internal static class Deletion
     {
         var recording = Queue.Find(database, id);
         var file = database.Folder.Video(id);
-        if (!recording.VideoDeleted && !File.Exists(file) && recording.Steps.Single(s => s.Name == StepName.Video).State != StepState.Done)
+        var step = recording.Steps.Single(s => s.Name == StepName.Video);
+        if (!recording.VideoDeleted && !File.Exists(file) && step.State != StepState.Done)
             throw new RefusedException($"видео этой записи не скачано, удалять нечего; снять запись с очереди — cancel {id}");
-        return Delete(database, new Target($"видео записи {id}", $"delete video {id}", file, recording.VideoDeleted, Unfinished(recording),
+        return Delete(database, new Target($"видео записи {id}", $"delete video {id}", file, step.OwnsFiles, recording.VideoDeleted, Unfinished(recording),
             "видео удалено", "клипы этой записи нельзя будет перемонтировать, видео заново не скачивается; готовые клипы, чат, расшифровка и ответы модели остаются",
             "UPDATE recordings SET video_deleted_at = $at WHERE id = $id", ("$id", id),
             new JournalEntry(Actor.User, JournalEvent.VideoDeleted, "видео удалено по команде пользователя") { RecordingId = id }),
@@ -35,15 +36,19 @@ internal static class Deletion
             r => (r.GetString(0), r.GetInt64(1) != 0), ("$id", id)).SingleOrDefault();
         if (recording is null)
             throw new RefusedException("такого клипа нет");
-        return Delete(database, new Target($"клип {id} записи {recording}", $"delete clip {id}", database.Folder.Clip(clip), deleted,
-            Unfinished(Queue.Find(database, recording)).Where(s => s.Clip == clip),
-            "клип удалён", "клип заново не монтируется; видео записи, остальные клипы и лист монтажа остаются",
+        var row = Queue.Find(database, recording);
+        var file = database.Folder.Clip(clip);
+        var video = !row.VideoDeleted && File.Exists(database.Folder.Video(recording)) ? "видео записи, "
+            : "видео записи уже удалено или пропало" + (File.Exists(file) ? ", этот MP4 — последняя копия клипа; " : "; ");
+        return Delete(database, new Target($"клип {id} записи {recording}", $"delete clip {id}", file,
+            row.Steps.Single(s => s.Name == StepName.Render && s.Clip == clip).OwnsFiles, deleted, Unfinished(row).Where(s => s.Clip == clip),
+            "клип удалён", $"клип заново не монтируется; {video}остальные клипы и лист монтажа остаются",
             "UPDATE clips SET file_deleted_at = $at WHERE id = $id", ("$id", id),
             new JournalEntry(Actor.User, JournalEvent.ClipDeleted, "клип удалён по команде пользователя") { RecordingId = recording, ClipId = id }),
             confirmed, point, output);
     }
 
-    private sealed record Target(string Name, string Command, string File, bool Marked, IEnumerable<StepRow> Unfinished,
+    private sealed record Target(string Name, string Command, string File, bool Known, bool Marked, IEnumerable<StepRow> Unfinished,
         string CancelReason, string Consequence, string Mark, (string, object?) Id, JournalEntry Entry);
 
     private static bool Delete(Database database, Target target, bool confirmed, Action<string> point, TextWriter output)
@@ -57,12 +62,18 @@ internal static class Deletion
             return true;
         }
 
+        // DEL-3, FILE-4: also for a marked clip. A leftover (DEL-4) is known, until `restore` makes the base forget it.
+        if (exists && !target.Known)
+            throw new RefusedException($"{target.File}: база не знает этого файла, а такие программа не удаляет; ничего не изменилось; "
+                + "если файл не нужен, удалите его сами и повторите команду");
+
         var unfinished = target.Unfinished.ToList();
         output.WriteLine($"{target.Name}: {(exists ? $"{database.Folder.Relative(target.File)}, {Size(file.Length)}" : "файла уже нет, останется отметка «удалено»")}");
         output.WriteLine($"  {target.Consequence}");
-        if (unfinished.Any(s => s.State != StepState.Cancelled))
-            output.WriteLine("  не будет доделано: " + string.Join(", ", unfinished.Where(s => s.State != StepState.Cancelled)
-                .Select(s => Words.Of(s.Name) + (s.Clip is { } clip ? $" клипа {clip}" : ""))));
+        if (!target.Marked)
+            foreach (var steps in unfinished.GroupBy(s => s.State == StepState.Cancelled).OrderBy(g => g.Key))
+                output.WriteLine((steps.Key ? "  отменено раньше, вернуть через retry будет нельзя: " : "  не будет доделано: ")
+                    + string.Join(", ", steps.Select(s => Words.Of(s.Name) + (s.Clip is { } clip ? $" клипа {clip}" : ""))));
         if (exists)
             output.WriteLine("  файл удаляется мимо корзины, вернуть его нельзя");
         if (!confirmed)

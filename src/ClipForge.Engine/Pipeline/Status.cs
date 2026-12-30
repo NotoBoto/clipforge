@@ -26,8 +26,9 @@ internal static class Status
                 + (Words.WhatToDo(recording) is { } todo ? $"; что сделать: {todo}" : ""));
             if (recording.Chat is "none" or "empty")
                 output.WriteLine(recording.Chat == "none" ? "  !!! БЕЗ ЧАТА: чат не получен, отбор идёт без него" : "  чат пуст");
+            var video = recording.Steps.Single(s => s.Name == StepName.Video);
             if (recording.VideoDeleted)
-                output.WriteLine("  видео удалено" + Leftover(database.Folder.Video(recording.Id), $"delete video {recording.Id}"));
+                output.WriteLine("  видео удалено" + Leftover(video, database.Folder.Video(recording.Id), $"delete video {recording.Id}"));
             if (recording.NoClipsReason is null)
                 foreach (var step in recording.Steps.Where(s => s.State != StepState.Done))
                     output.WriteLine($"  {Words.Of(step.Name)}{(step.Clip is { } clip ? $" клипа {clip}" : "")}: {Words.Of(step.State)}"
@@ -36,7 +37,11 @@ internal static class Status
                 output.WriteLine($"  ответы модели не разобраны: {bad}"); // STEP-7
             if (recording.NoClipsReason is null && steps.OfType<AlertWindowsStep>().SingleOrDefault()?.WhyNothing(Channel.Current(database, recording.Id)) is { } why)
                 output.WriteLine($"  донаты не помечаются: {why}"); // DON-1
-            foreach (var (_, files) in Queue.Missing(database, steps, recording))
+            var missing = Queue.Missing(database, steps, recording);
+            if (!recording.VideoDeleted && video.State == StepState.Done && !File.Exists(database.Folder.Video(recording.Id))
+                && missing.All(m => m.Step != video))
+                output.WriteLine("  видео было скачано, но файла нет"); // no step needs it: like a clip without its file (DB-8)
+            foreach (var (_, files) in missing)
                 foreach (var file in files)
                     output.WriteLine($"  не хватает файла {database.Folder.Relative(file)}: "
                         + (recording.State == RecordingState.InQueue ? "будет сделан заново" : "retry сделает или скачает его заново"));
@@ -57,10 +62,10 @@ internal static class Status
         {
             var bounds = $"{Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}";
             var score = r.GetDouble(3).ToString("0.#", CultureInfo.InvariantCulture);
-            var ready = recording.Steps.Any(s => s.Name == StepName.Render && s.State == StepState.Done && s.Clip == r.GetGuid(0));
+            var render = recording.Steps.Single(s => s.Name == StepName.Render && s.Clip == r.GetGuid(0));
             var file = database.Folder.Clip(r.GetGuid(0));
-            var state = r.GetInt64(5) != 0 ? "удалён" + Leftover(file, $"delete clip {r.GetString(0)}")
-                : !ready ? "не готов"
+            var state = r.GetInt64(5) != 0 ? "удалён" + Leftover(render, file, $"delete clip {r.GetString(0)}")
+                : render.State != StepState.Done ? "не готов"
                 : File.Exists(file) ? "готов"
                 : "был готов, но файла нет"; // deleted by hand, or after the copy that was restored (DB-8)
             // SAFE-1: stage 2 has no check, so there is no other value to show.
@@ -69,15 +74,15 @@ internal static class Status
         }, ("$id", recording.Id));
 
     /// <summary>DEL-4: the base says "deleted", the file is still here.</summary>
-    private static string Leftover(string file, string command) =>
-        File.Exists(file) ? $", но файл остался на диске; повторите {command} --yes" : "";
+    private static string Leftover(StepRow step, string file, string command) =>
+        step.OwnsFiles && File.Exists(file) ? $", но файл остался на диске; повторите {command} --yes" : "";
 
     private static string Time(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString("c", CultureInfo.InvariantCulture);
 
     /// <summary>FILE-4: files in recordings\ and clips\ that no begun or done step has made.</summary>
     private static List<string> Strangers(Database database, IReadOnlyList<IStep> steps, IReadOnlyList<RecordingRow> recordings)
     {
-        var known = recordings.SelectMany(r => r.Steps).Where(s => s.Begun || s.State == StepState.Done)
+        var known = recordings.SelectMany(r => r.Steps).Where(s => s.OwnsFiles)
             .SelectMany(s => Queue.Files(database, steps, s)).SelectMany(f => new[] { f, ReadyFile.Part(f) })
             .Concat(recordings.Select(r => database.Folder.Answers(r.Id)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

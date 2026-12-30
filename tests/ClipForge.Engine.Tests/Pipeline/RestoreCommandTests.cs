@@ -199,10 +199,25 @@ public sealed class RestoreCommandTests : IDisposable
         Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
         Assert.AreEqual(3, (await bench.DoAsync("run")).Code);
         Assert.IsEmpty(bench.Started);
-        Assert.Contains("video.mp4: retry сделает или скачает его заново", (await bench.DoAsync("status")).Output);
+        var status = (await bench.DoAsync("status")).Output;
+        Assert.Contains("video.mp4: retry сделает или скачает его заново", status);
+        Assert.DoesNotContain("было скачано", status); // said once
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.AreEqual(1, bench.Count(StepName.Video));
+    }
+
+    /// <summary>No step needs the video any more, so `retry` has nothing to say about it.</summary>
+    [TestMethod]
+    public async Task Db8_VideoOfAFinishedRecordingDeletedAfterTheCopyIsNamed()
+    {
+        await bench.FillAsync();
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        var copy = Copy();
+        Assert.DoesNotContain("файла нет", (await bench.DoAsync("status")).Output);
+        Assert.AreEqual(0, (await bench.DoAsync($"delete video {Bench.First} --yes")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        Assert.Contains("видео было скачано, но файла нет", (await bench.DoAsync("status")).Output);
     }
 
     /// <summary>Another program takes a file after the check that the base is free.</summary>

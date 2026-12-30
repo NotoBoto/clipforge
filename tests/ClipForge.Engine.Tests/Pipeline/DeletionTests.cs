@@ -173,7 +173,9 @@ public sealed class DeletionTests : IDisposable
         }
 
         File.SetAttributes(file, FileAttributes.Normal);
-        Assert.AreEqual(1, (await bench.DoAsync(command)).Code); // the leftover is shown first too
+        var shown = await bench.DoAsync(command);
+        Assert.AreEqual(1, shown.Code); // the leftover is shown first too
+        Assert.DoesNotContain("отменено раньше", shown.Output); // the first command did it, not `cancel`
         Assert.IsTrue(File.Exists(file));
         Assert.AreEqual(0, (await bench.DoAsync($"{command} --yes")).Code);
         Assert.IsFalse(File.Exists(file));
@@ -187,8 +189,7 @@ public sealed class DeletionTests : IDisposable
     {
         var (command, file) = await FinishedAsync(kind);
         File.Delete(file);
-        if (kind == "clip")
-            Assert.Contains("был готов, но файла нет", (await bench.DoAsync("status")).Output);
+        Assert.Contains(kind == "video" ? "видео было скачано, но файла нет" : "был готов, но файла нет", (await bench.DoAsync("status")).Output);
         var (code, output) = await bench.DoAsync($"{command} --yes");
         Assert.AreEqual(0, code);
         Assert.Contains("файла уже нет", output);
@@ -332,6 +333,112 @@ public sealed class DeletionTests : IDisposable
         Assert.IsTrue(above == 0 ? File.Exists(target) : Directory.EnumerateFiles(target, "*.mp4", SearchOption.AllDirectories).Any());
         if (above > 0)
             Directory.Delete(link); // the junction itself: the recursive cleaning of the test folder cannot
+    }
+
+    [TestMethod]
+    [DataRow("video")]
+    [DataRow("clip")]
+    public async Task Del3_FolderInThePlaceOfTheFileIsRefused(string kind)
+    {
+        var (command, file) = await FinishedAsync(kind);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+        var before = bench.Result();
+        var (code, output) = await bench.DoAsync($"{command} --yes");
+        Assert.AreEqual(1, code);
+        Assert.Contains("папка; ничего не удалено", output);
+        Assert.IsTrue(Directory.Exists(file));
+        Assert.AreEqual(before, bench.Result());
+        Assert.DoesNotContain("удал", (await bench.DoAsync("status")).Output); // no mark either
+    }
+
+    /// <summary>FILE-4: a file somebody put there, and a clip rendered after the copy that was restored.</summary>
+    [TestMethod]
+    [DataRow("video")]
+    [DataRow("clip")]
+    public async Task Del3_FileTheBaseDoesNotKnowStays(string kind)
+    {
+        await bench.FillAsync();
+        if (kind == "clip")
+        {
+            bench.Behaviors[StepName.Render] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+            await bench.DoAsync("run");
+            bench.Behaviors.Clear();
+            string copy;
+            using (var database = bench.Folder.Open())
+                copy = Backup.Make(database, Backup.Daily);
+            Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+            Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+            Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        }
+
+        var (command, file) = Named(kind);
+        if (kind == "video")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "чужое");
+        }
+
+        var before = bench.Result();
+        foreach (var ask in new[] { command, $"{command} --yes" })
+        {
+            var (code, output) = await bench.DoAsync(ask);
+            Assert.AreEqual(1, code);
+            Assert.Contains($"{file}: база не знает этого файла", output);
+            Assert.Contains("удалите его сами и повторите команду", output);
+        }
+
+        Assert.AreEqual(before, bench.Result());
+
+        // The advice helps: the video leads to `cancel`, the clip is not rendered any more.
+        File.Delete(file);
+        var again = await bench.DoAsync($"{command} --yes");
+        Assert.AreEqual(kind == "video" ? 1 : 0, again.Code);
+        Assert.Contains(kind == "video" ? $"cancel {Bench.First}" : "отмечено удалённым", again.Output);
+
+        // A stranger in the place of a clip that was marked without a file is not a leftover.
+        if (kind == "clip")
+        {
+            File.WriteAllText(file, "чужое");
+            Assert.DoesNotContain("остался на диске", (await bench.DoAsync("status")).Output);
+            Assert.AreEqual(1, (await bench.DoAsync($"{command} --yes")).Code);
+            Assert.IsTrue(File.Exists(file));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("deleted")]
+    [DataRow("lost")]
+    public async Task Del2_ClipWithoutItsVideoIsTheLastCopy(string video)
+    {
+        var (command, file) = await FinishedAsync("clip");
+        var shown = (await bench.DoAsync(command)).Output;
+        Assert.Contains("видео записи, остальные клипы и лист монтажа остаются", shown);
+        Assert.DoesNotContain("последняя копия", shown);
+        if (video == "deleted")
+            Assert.AreEqual(0, (await bench.DoAsync($"delete video {Bench.First} --yes")).Code);
+        else
+            File.Delete(bench.Folder.Data.Video(Bench.First));
+        shown = (await bench.DoAsync(command)).Output;
+        Assert.Contains("видео записи уже удалено или пропало, этот MP4 — последняя копия клипа; остальные клипы", shown);
+        File.Delete(file);
+        Assert.DoesNotContain("последняя копия", (await bench.DoAsync(command)).Output);
+    }
+
+    [TestMethod]
+    [DataRow("video")]
+    [DataRow("clip")]
+    public async Task Del2_WhatWasCancelledBeforeIsShown(string kind)
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Render] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+        await bench.DoAsync("run");
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+        var (command, _) = Named(kind);
+        var shown = (await bench.DoAsync(command)).Output;
+        Assert.Contains($"отменено раньше, вернуть через retry будет нельзя: монтаж клипа {Clips()[0]}", shown);
+        Assert.AreEqual(kind == "video", shown.Contains(Clips()[1]));
+        Assert.DoesNotContain("не будет доделано", shown);
     }
 
     [TestMethod]

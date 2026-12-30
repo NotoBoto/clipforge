@@ -7,7 +7,11 @@ namespace ClipForge.Engine.Pipeline;
 /// <summary>A row of the table of steps. Clip is null for a step of the whole recording.</summary>
 /// <param name="ClipDeleted">DEL-5: the user deleted the clip, its cancelled steps say nothing about the recording.</param>
 public sealed record StepRow(long Id, string Recording, Guid? Clip, StepName Name, StepState State, long Attempts, long SpaceStops,
-    long Round, string? Reason, bool Begun, DateTimeOffset? FinishedAt, bool ClipDeleted);
+    long Round, string? Reason, bool Begun, DateTimeOffset? FinishedAt, bool ClipDeleted)
+{
+    /// <summary>FILE-4: a file under the ready name is this step's own; otherwise the base does not know it.</summary>
+    public bool OwnsFiles => Begun || State == StepState.Done;
+}
 
 /// <summary>STEP-11: what the user is told about a recording; the first that fits.</summary>
 public enum RecordingState { NoClips, Failed, Unavailable, WaitsForUser, InQueue, Cancelled, Finished }
