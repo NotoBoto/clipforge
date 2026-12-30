@@ -17,6 +17,9 @@ public sealed record ProgramStart(string File, IReadOnlyList<string> Arguments)
     /// <summary>RUN-5: a step on the processor takes half of the logical cores.</summary>
     public bool HalfOfCores { get; init; }
 
+    /// <summary>GPU-3: only for the question to the video card; at a low priority a busy processor makes it look silent.</summary>
+    public bool OrdinaryPriority { get; init; }
+
     /// <summary>GPU-2: a step on the video card; the program is closed when the guard says so.</summary>
     public CardGuard? Card { get; init; }
 

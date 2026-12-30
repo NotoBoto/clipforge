@@ -53,7 +53,7 @@ public sealed class RunningProgram : IAsyncDisposable
             info.Environment[name] = value;
         }
 
-        StartLow(process, start.HalfOfCores);
+        StartWithPriority(process, start.OrdinaryPriority ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal, start.HalfOfCores);
         try
         {
             // shortcut: a child started before this line stays out of this job (the tree kill and the job of the
@@ -109,7 +109,7 @@ public sealed class RunningProgram : IAsyncDisposable
     /// The priority and the cores are set on this process for a moment, and the program inherits them.
     /// Set after the start, they could miss the real Python: python.exe of an environment is a launcher.
     /// </summary>
-    private static void StartLow(Process process, bool halfOfCores)
+    private static void StartWithPriority(Process process, ProcessPriorityClass wanted, bool halfOfCores)
     {
         lock (StartGate)
         {
@@ -118,7 +118,7 @@ public sealed class RunningProgram : IAsyncDisposable
             var cores = me.ProcessorAffinity;
             try
             {
-                me.PriorityClass = ProcessPriorityClass.BelowNormal;
+                me.PriorityClass = wanted;
                 if (halfOfCores)
                 {
                     me.ProcessorAffinity = UpperHalf(cores);
