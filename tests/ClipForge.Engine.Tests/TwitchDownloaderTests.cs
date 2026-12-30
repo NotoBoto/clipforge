@@ -66,6 +66,7 @@ public class TwitchDownloaderTests
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => TwitchHelper.GetVideoPlaylist(1, "token", "sig"));
 
         Assert.IsInstanceOfType<AuthenticationException>(error.InnerException);
+        Assert.Contains("TwitchHelper.GetVideoPlaylist(", error.ToString()); // SRC-3: by this the engine knows which request was refused
         CollectionAssert.AreEqual(new[] { "CONNECT usher.ttvnw.net:443" }, Proxy.Requests.ToArray());
     }
 
