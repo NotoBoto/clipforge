@@ -1,5 +1,6 @@
 using ClipForge.Engine.Processes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Diagnostics;
 
 namespace ClipForge.Engine.Tests.Processes;
 
@@ -59,6 +60,27 @@ public sealed class CardGuardTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Gpu3_SlowAnswersAreNotSilenceAndALimitStillClosesAtOnce()
+    {
+        var slow = new SlowMeter(TimeSpan.FromMilliseconds(500), Free, Free, Free, Free, new CardReading(11900, 60));
+        var end = await RunningProgram.RunAsync(step.Start("hang") with { Card = new CardGuard(slow) }, log: null);
+        Assert.AreEqual(ProgramEnd.CardStopped, end.End);
+        Assert.StartsWith("занято 11900 МиБ", end.Reason);
+        Assert.AreEqual(5, slow.Asked);
+    }
+
+    /// <summary>A stand-in for nvidia-smi answers after half a second, and instead of the memory gives its own priority class.</summary>
+    [TestMethod]
+    public async Task Gpu3_CardIsAskedAtTheOrdinaryPriority()
+    {
+        var file = Path.Combine(step.Folder, "smi.cmd");
+        File.WriteAllText(file, """
+            @python -c "import ctypes, time; time.sleep(0.5); k = ctypes.windll.kernel32; print(k.GetPriorityClass(ctypes.c_void_p(-1)), 45, sep=', ')"
+            """);
+        Assert.AreEqual(new CardReading((int)ProcessPriorityClass.Normal, 45), await new NvidiaSmi(file).ReadAsync(CancellationToken.None));
+    }
+
+    [TestMethod]
     public async Task Gpu2_StepOnAFreeCardEndsByItself() => Assert.IsTrue((await RunAsync("work", Free)).Succeeded);
 
     [TestMethod]
@@ -80,6 +102,19 @@ public sealed class CardGuardTests : IDisposable
     private sealed class StuckMeter : ICardMeter
     {
         public Task<CardReading?> ReadAsync(CancellationToken cancel) => new TaskCompletionSource<CardReading?>().Task;
+    }
+
+    private sealed class SlowMeter(TimeSpan delay, params CardReading?[] readings) : ICardMeter
+    {
+        private readonly Meter meter = new(readings);
+
+        public int Asked => meter.Asked;
+
+        public async Task<CardReading?> ReadAsync(CancellationToken cancel)
+        {
+            await Task.Delay(delay, cancel);
+            return await meter.ReadAsync(cancel);
+        }
     }
 
     /// <summary>Gives the readings one by one, then repeats the last one.</summary>
