@@ -69,13 +69,14 @@ public sealed class CardGuardTests : IDisposable
         Assert.AreEqual(5, slow.Asked);
     }
 
-    /// <summary>A stand-in for nvidia-smi answers after half a second, and instead of the memory gives its own priority class.</summary>
+    /// <summary>A stand-in for nvidia-smi gives its own priority class instead of the memory.</summary>
     [TestMethod]
+    [DoNotParallelize] // the real limit of an answer, 3 s, counts here
     public async Task Gpu3_CardIsAskedAtTheOrdinaryPriority()
     {
         var file = Path.Combine(step.Folder, "smi.cmd");
         File.WriteAllText(file, """
-            @python -c "import ctypes, time; time.sleep(0.5); k = ctypes.windll.kernel32; print(k.GetPriorityClass(ctypes.c_void_p(-1)), 45, sep=', ')"
+            @python -c "import ctypes; k = ctypes.windll.kernel32; print(k.GetPriorityClass(ctypes.c_void_p(-1)), 45, sep=', ')"
             """);
         Assert.AreEqual(new CardReading((int)ProcessPriorityClass.Normal, 45), await new NvidiaSmi(file).ReadAsync(CancellationToken.None));
     }
