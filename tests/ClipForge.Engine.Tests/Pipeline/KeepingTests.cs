@@ -1,0 +1,101 @@
+using System.Text.RegularExpressions;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
+
+namespace ClipForge.Engine.Tests.Pipeline;
+
+/// <summary>DEL-1, SAFE-1, SAFE-2: nothing is deleted without the user, nothing is called safe, nothing goes out.</summary>
+[TestClass]
+public sealed partial class KeepingTests : IDisposable
+{
+    private readonly Bench bench = new();
+
+    public void Dispose() => bench.Dispose();
+
+    [TestMethod]
+    public async Task Del1_NoVideoAndNoClipIsEverDeleted()
+    {
+        await bench.FillAsync();
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        var kept = Files();
+        Assert.HasCount(3, kept); // the video and two clips
+
+        // No room before the second recording and in the middle of its download, until it is an error.
+        await bench.DoAsync($"add channel_one {Bench.Second}");
+        var waits = 0;
+        bench.Free = () => waits < 3 ? 0 : 1000 * Bench.GiB;
+        bench.OnWait = () => waits++;
+        bench.Behaviors[StepName.Video] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.DiskFull());
+        Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
+        Assert.IsGreaterThan(2, waits);
+        CollectionAssert.AreEqual(kept, Files());
+
+        bench.Behaviors.Clear();
+        bench.Folder.Clock.Time += TimeSpan.FromDays(366);
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.Second}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        CollectionAssert.IsSubsetOf(kept, Files());
+        Assert.HasCount(6, Files());
+
+        // Back to the copy of the first day: the base knows nothing of these files, and they stay.
+        kept = Files();
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {Backup.Copies(bench.Folder.Data)[0]}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        CollectionAssert.AreEqual(kept, Files());
+
+        List<string> Files() => [.. Directory.EnumerateFiles(bench.Folder.Data.Root, "*.mp4", SearchOption.AllDirectories).Order()
+            .Select(f => $"{f}: {File.ReadAllText(f)}")];
+    }
+
+    [TestMethod]
+    public async Task Safe1_EveryClipSaysItWasNotChecked()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Render] = (_, start, _) =>
+            Task.FromResult<StepResult?>(start == 1 ? new StepResult.Error("нарочно") : null);
+        await bench.DoAsync("run");
+        Assert.IsTrue(bench.Look(d => d.Connection.Query("SELECT safety FROM clips", r => r.GetString(0))) is ["not_checked", "not_checked"]);
+        var clips = (await bench.DoAsync("status")).Output.Split('\n').Where(l => l.StartsWith("  клип ", StringComparison.Ordinal)).ToList();
+        Assert.HasCount(2, clips);
+        Assert.Contains("не готов, проверку безопасности не проходил", clips[0]);
+        Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
+    }
+
+    /// <summary>No code sets another value; the default is in the schema.</summary>
+    [TestMethod]
+    public void Safe1_NothingCanSayItWasChecked() => Assert.IsEmpty(Sources().Where(s => SetsSafety().IsMatch(s.Text)).Select(s => s.Name));
+
+    /// <summary>
+    /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
+    /// VideoStep is here for recordings.video_path, a column of the same name.
+    /// </summary>
+    [TestMethod]
+    public void Safe2_ClipsGoNowhere()
+    {
+        Assert.MatchesRegex(KnowsClipFiles(), "File.Copy(folder.Clip(clip), to)");
+        CollectionAssert.IsSubsetOf(Sources().Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs" });
+        Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
+    }
+
+    private static List<(string Name, string Text)> Sources()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "ClipForge.slnx")))
+            root = root.Parent!;
+        var files = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\")).Select(f => (Path.GetFileName(f), File.ReadAllText(f))).ToList();
+        Assert.IsGreaterThan(40, files.Count);
+        return files;
+    }
+
+    [GeneratedRegex(@"\bsafety\s*=\s*['$]|INSERT INTO clips[^)]*\bsafety\b")]
+    private static partial Regex SetsSafety();
+
+    [GeneratedRegex(@"\.Clip\(|[Ff]older\.Clips\b|\bvideo_path\b")]
+    private static partial Regex KnowsClipFiles();
+
+    [GeneratedRegex("tiktok|zernio|upload|publish|recipient", RegexOptions.IgnoreCase)]
+    private static partial Regex Recipient();
+}

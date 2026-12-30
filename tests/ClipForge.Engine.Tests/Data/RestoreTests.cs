@@ -193,6 +193,54 @@ public class RestoreTests
         CheckRestored(copy);
     }
 
+    /// <summary>The place of the new file is cleared first, so a copy lying there would be lost.</summary>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("-wal")]
+    public void Db8_ACopyInThePlaceOfTheNewFileIsRefusedAndStays(string suffix)
+    {
+        var copy = CopyThenKill();
+        var place = folder.Data.Database + ".restore" + suffix;
+        File.Move(copy, place);
+        var before = Files();
+        foreach (var name in new[] { place, place.ToUpperInvariant() })
+            StringAssert.Contains(Assert.ThrowsExactly<RefusedException>(() => Restore.Run(folder.Data, name, folder.Clock)).Message, "переименуйте");
+        CollectionAssert.AreEqual(before, Files());
+    }
+
+    [TestMethod]
+    public void Db8_AHeldNewFileIsRefusedAndNothingChanges()
+    {
+        var copy = CopyThenKill();
+        var before = Files();
+        using (new FileStream(folder.Data.Database + ".restore", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            StringAssert.Contains(Assert.ThrowsExactly<RefusedException>(() => Restore.Run(folder.Data, copy, folder.Clock)).Message,
+                "не записать clipforge.db.restore");
+        File.Delete(folder.Data.Database + ".restore");
+        CollectionAssert.AreEqual(before, Files());
+        Restore.Run(folder.Data, copy, folder.Clock);
+        CheckRestored(copy);
+    }
+
+    [TestMethod]
+    public void Db8_NoFolderForTheReplacedBaseIsRefusedAndItStays()
+    {
+        var copy = CopyThenKill();
+        var moved = Path.Combine(folder.Data.Root, "copy.db");
+        File.Move(copy, moved);
+        Directory.Delete(folder.Data.Backups);
+        File.WriteAllText(folder.Data.Backups, "a file where the folder must be");
+        StringAssert.Contains(Assert.ThrowsExactly<RefusedException>(() => Restore.Run(folder.Data, moved, folder.Clock)).Message,
+            "не создать папку");
+        using (var database = folder.Open())
+            Assert.AreEqual(2L, TestFolder.Count(database, "recordings")); // whole, with the last change
+
+        File.Delete(folder.Data.Backups);
+        Restore.Run(folder.Data, moved, folder.Clock);
+        using var restored = folder.Open();
+        Assert.AreEqual(1L, TestFolder.Count(restored, "recordings"));
+    }
+
     /// <summary>A real journal of an unfinished change: SQLite rolls it back into whatever base lies next to it.</summary>
     private static void LeaveJournal(string other, string journal)
     {

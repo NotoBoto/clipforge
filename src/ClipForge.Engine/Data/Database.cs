@@ -12,6 +12,8 @@ public sealed class Database : IDisposable
     internal const int BaseMark = 0x436C4672;
     internal const int CopyMark = 0x436C4363;
 
+    private const string RestoreCommand = "restore <файл из папки backup>";
+
     internal static readonly IReadOnlyList<string> Migrations = ReadMigrations();
 
     private Database(DataFolder folder, TimeProvider clock, SqliteConnection connection) =>
@@ -57,11 +59,11 @@ public sealed class Database : IDisposable
     /// <summary>CMD-4, `status`: only for reading, next to a working `run`. Null: there is no base yet.</summary>
     public static Database? OpenToRead(DataFolder folder, TimeProvider? clock = null)
     {
-        if (!IsThere(folder))
-            return null;
         SqliteConnection? connection = null;
         try
         {
+            if (!IsThere(folder))
+                return null;
             connection = Connect(folder.Database, SqliteOpenMode.ReadOnly);
             // The tables first: the mark comes in one transaction with them, and that may end between the two reads.
             var isEmpty = connection.Scalar<long>("SELECT count(*) FROM sqlite_master") == 0;
@@ -81,6 +83,8 @@ public sealed class Database : IDisposable
         catch (Exception e)
         {
             connection?.Dispose();
+            if (e is IOException or SqliteException { SqliteErrorCode: 14 }) // SQLITE_CANTOPEN: `restore` is moving the files
+                throw new RefusedException("базу сейчас не открыть: идёт restore, или её держит другая программа; повторите позже", e);
             if (Damaged(e) is { } refused)
                 throw refused;
             throw;
@@ -119,16 +123,16 @@ public sealed class Database : IDisposable
             throw new RefusedException("папки данных нет");
         if (new FileInfo(folder.Database) is not { Exists: true, Length: > 0 })
             return Restore.IsUnfinished(folder)
-                ? throw new RefusedException("возврат не закончен, повторите restore")
+                ? throw new RefusedException($"возврат не закончен, повторите {RestoreCommand}")
                 : false;
         // Before SQLite touches the file: a -wal of the former base may lie next to a copy put here by hand.
         if (Mark(folder.Database) == CopyMark)
-            throw new RefusedException("на месте базы лежит копия; вернитесь к ней командой restore");
+            throw new RefusedException($"на месте базы лежит копия; вернитесь к ней командой {RestoreCommand}");
         return true;
     }
 
     private static RefusedException? Damaged(Exception e) => e is SqliteException { SqliteErrorCode: 11 or 26 } // SQLITE_CORRUPT, SQLITE_NOTADB
-        ? new RefusedException("база повреждена; вернитесь к копии командой restore", e)
+        ? new RefusedException($"база повреждена; вернитесь к копии командой {RestoreCommand}", e)
         : null;
 
     /// <summary>Without the pool: a closed connection really lets go of the file, or it could not be renamed.</summary>
