@@ -3,6 +3,7 @@
 // Checks of session 2.4 on the PC. Called by montage_check.py; the texts stay in the data folder.
 //   dotnet run montage.cs widths <words.json> <out.json>     width of every word and the showings of every recording, one line
 //   dotnet run montage.cs clip <video> <sheet.json> <out.mp4>    one clip by an edit list
+//   dotnet run montage.cs arguments <video> <sheet.json> <subtitles.ass> <out.mp4>    the ffmpeg arguments of that clip as JSON (zoom_pairs.py)
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using ClipForge.Engine.Montage;
@@ -25,6 +26,12 @@ if (args is ["clip", var video, var sheet, var clip])
 {
     var renderer = new FfmpegClipRenderer("ffmpeg", "ffprobe", null);
     await renderer.RenderAsync(video, EditList.Parse(File.ReadAllText(sheet)), Path.ChangeExtension(clip, ".ass"), clip, default);
+    return 0;
+}
+if (args is ["arguments", var recording, var list, var subtitles, var output])
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    Console.WriteLine(JsonSerializer.Serialize(FfmpegClipRenderer.Arguments(recording, EditList.Parse(File.ReadAllText(list)), subtitles, output), json));
     return 0;
 }
 return 2;
