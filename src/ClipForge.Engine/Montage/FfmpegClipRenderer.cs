@@ -22,7 +22,7 @@ public sealed class ProgramFailedException(string program, ProgramResult result)
     public ProgramResult Result => result;
 }
 
-/// <summary>One ffmpeg run on the processor: layout, zooms, subtitles, encoding (LAY-3, LAY-9, ZOOM-5, REN-2…REN-5).</summary>
+/// <summary>One ffmpeg run on the processor: blurs, layout, zooms, subtitles, encoding (LAY-3, LAY-9, ZOOM-5, BAN-3, REN-2…REN-5).</summary>
 public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? log) : IClipRenderer
 {
     public const int Width = 1080;
@@ -131,7 +131,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         // Even frames first: scenes are then cut by frame numbers, also in a recording with a variable frame rate (REN-4).
         // A few repeated frames at the end cover a recording whose picture stops just before the border.
         var graph = new StringBuilder().Append(CultureInfo.InvariantCulture,
-            $"[0:v:0]settb=AVTB,setpts=PTS+{Number(FrameShift)}/TB,fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.2,split={pieces.Count}{Labels("i", pieces.Count)}");
+            $"[0:v:0]settb=AVTB,setpts=PTS+{Number(FrameShift)}/TB,fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.2{Blurs(sheet, Frame, frames)},split={pieces.Count}{Labels("i", pieces.Count)}");
         for (var k = 0; k < pieces.Count; k++)
         {
             var (scene, from, to) = pieces[k];
@@ -143,6 +143,35 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         // Silence instead of a hole in the sound, or everything after it would move; no change of loudness (REN-3).
         graph.Append(CultureInfo.InvariantCulture,
             $";[0:a:0]aresample=async=1:first_pts=0,apad,atrim=end={Number((double)frames / fps)}[a]");
+        return graph.ToString();
+    }
+
+    /// <summary>
+    /// BAN-3, in the frame of the recording: whatever a layout takes from it is blurred already. Every place is cut from
+    /// the clean frame, so places that overlap are not blurred twice. Like the outer scenes, a blur that touches the
+    /// first or the last border of the scenes goes on to the border of the clip (EDL-1).
+    /// </summary>
+    private static string Blurs(EditList sheet, Func<double, int> frame, int frames)
+    {
+        int First(Blur b) => b.Start <= sheet.Scenes[0].Start ? 0 : Math.Max(frame(b.Start), 0);
+        // to the border: with the frames repeated after the last one
+        int Last(Blur b) => b.End >= sheet.Scenes[^1].End ? int.MaxValue : frame(b.End) - 1;
+
+        var places = (sheet.Blurs ?? []).Select(b => (b.Place, b.Sigma, From: First(b), To: Last(b)))
+            .Where(b => b.From <= b.To && b.From < frames)
+            .GroupBy(b => (b.Place, b.Sigma), b => $"between(n,{b.From},{b.To})").ToList();
+        if (places.Count == 0)
+        {
+            return "";
+        }
+        var graph = new StringBuilder().Append(CultureInfo.InvariantCulture, $",split={places.Count + 1}[c0]{Labels("p", places.Count)}");
+        for (var k = 0; k < places.Count; k++)
+        {
+            var ((place, sigma), when) = (places[k].Key, Sum([.. places[k]]));
+            graph.Append(CultureInfo.InvariantCulture, $";[p{k}]{Cut(place)},gblur=sigma={Number(sigma)}:steps=3:enable='{when}'[q{k}]");
+            graph.Append(CultureInfo.InvariantCulture, $";[c{k}][q{k}]overlay={place.X}:{place.Y}:enable='{when}'");
+            graph.Append(k + 1 < places.Count ? $"[c{k + 1}]" : "");
+        }
         return graph.ToString();
     }
 

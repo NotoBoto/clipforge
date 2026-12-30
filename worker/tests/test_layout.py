@@ -50,7 +50,9 @@ class LayoutTest(unittest.TestCase):
         program = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "concat", "-i", str(parts), "-c", "copy"]
         subprocess.run([*program, str(self.folder / "video.mkv")], check=True)
 
-    def step(self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg", zoom=False, words=()) -> dict:
+    def step(
+        self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg", zoom=False, words=(), banners=None
+    ) -> dict:
         given = {
             "version": 1,
             "clip": "id",
@@ -63,13 +65,17 @@ class LayoutTest(unittest.TestCase):
         size = {"width": 1920, "height": 1080, "fps": FPS}
         job = {"video": str(self.folder / "video.mkv"), "ffmpeg": ffmpeg, "cameras": cameras, "sheet": given, **size}
         job["zoom"] = zoom
+        if banners:
+            job["banners"] = banners
         file = self.folder / "job.json"
         file.write_text(json.dumps({**job, "out": str(out)}), encoding="utf-8")
         self.said = io.StringIO()
         with contextlib.redirect_stdout(self.said):
             self.assertEqual(main(["layout", str(file)]), 0)
         sheet = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual({k: v for k, v in sheet.items() if k not in ("scenes", "zooms")}, given)
+        self.assertEqual({k: v for k, v in sheet.items() if k not in ("scenes", "zooms", "blurs")}, given)
+        self.assertEqual("blurs" in sheet, bool(banners))
+        self.assertFalse(any("label" in scene for scene in sheet["scenes"]))
         self.assertEqual("zooms" in sheet, zoom)
         self.assertEqual((sheet["scenes"][0]["start"], sheet["scenes"][-1]["end"]), (start, end))
         return sheet
@@ -140,6 +146,16 @@ class LayoutTest(unittest.TestCase):
         same = self.step(0.5, 9, words=words)  # ZOOM-6: switched off, the rest is the same
         self.assertEqual(same["scenes"], sheet["scenes"])
 
+    def test_BAN_2_the_places_of_the_scene_and_of_the_window(self):
+        self.draw((face("1000"), 3), (SCREEN, 3))
+        other, place = [0, 700, 40, 40], [1500, 900, 200, 100]
+        sheet = self.step(
+            0, 6, [[1000, 700, 400, 300], CAMERA], banners={"screen_cam0": [other], "screen_cam1": [place]}
+        )
+        begin = round(sheet["scenes"][1]["start"] - 0.7, 3)
+        found = {"place": layout.named(place), "start": begin, "end": 6, "sigma": 30}
+        self.assertEqual(sheet["blurs"], [found])
+
     def test_LAY_2_LAY_3_the_window_that_is_there_is_taken(self):
         self.draw((SCREEN, 3))
         for cameras in ([CAMERA, [1000, 700, 400, 300]], [[1000, 700, 400, 300], CAMERA]):
@@ -179,6 +195,32 @@ class PartsTest(unittest.TestCase):
         image[100:200, 150:250] = image[700:900, 1300:1500] = (0, 0, 255)
         found = layout.detector()(image)  # the imitation takes everything red in a picture for one face
         self.assertEqual(found, [(150, 100, 1350, 800), (150, 100, 100, 100), (1300, 700, 200, 200)])
+
+    def blurs(self, scenes, banners, width=1920, height=1080):
+        """{place: [(start, end)]} of scenes (start, end, label)."""
+        job = {"width": width, "height": height, "banners": banners}
+        found = layout.blurs(job, [{"start": a, "end": b} for a, b, _ in scenes], [label for _, _, label in scenes])
+        self.assertTrue(all(b["sigma"] == 30 * width / 1920 for b in found))
+        result = {}
+        for b in found:
+            result.setdefault(tuple(b["place"].values()), []).append((b["start"], b["end"]))
+        return result
+
+    def test_BAN_2_near_a_change_the_places_of_both_scenes(self):
+        a, b, c = (0, 0, 40, 40), (100, 0, 40, 40), (200, 0, 40, 40)
+        scenes = [(10, 20, "face"), (20, 22, "screen_cam0"), (22, 30, "face"), (30, 40, "screen")]
+        self.assertEqual(
+            self.blurs(scenes, {"face": [a, b], "screen_cam0": [b, c]}),
+            {a: [(10, 20.7), (21.3, 30.7)], b: [(10, 30.7)], c: [(19.3, 22.7)]},
+        )
+        self.assertEqual(self.blurs(scenes, {"screen": [a]}), {a: [(29.3, 40)]})
+        # shorter than the fades around it: one time, not two over each other
+        short = [(10, 20, "face"), (20, 20.8, "screen"), (20.8, 30, "face")]
+        self.assertEqual(self.blurs(short, {"face": [a]}), {a: [(10, 30)]})
+
+    def test_BAN_2_odd_edges_go_outwards_but_not_out_of_the_frame(self):
+        found = self.blurs([(0, 9, "face")], {"face": [(1001, 601, 100, 101), (1181, 621, 99, 99)]}, 1280, 720)
+        self.assertEqual(list(found), [(1000, 600, 102, 102), (1180, 620, 100, 100)])
 
     def test_LAY_6_the_camera_window_is_not_the_screen(self):
         grays = [np.zeros((1080, 1920), np.uint8) for _ in range(4)]

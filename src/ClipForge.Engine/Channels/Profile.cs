@@ -35,6 +35,8 @@ public sealed partial record Profile
     public IReadOnlyDictionary<string, string> Words { get; init; } = new Dictionary<string, string>();
     /// <summary>Smooth zooms on the face (ZOOM-6).</summary>
     public bool Zoom { get; init; } = true;
+    /// <summary>Places to blur in every kind of scene: face, screen, screen_cam0… by the order of the camera places (BAN-1).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<Rect>>? Banners { get; init; }
     /// <summary>Null: donations are not marked (DON-1).</summary>
     public Rect? DonationArea { get; init; }
     /// <summary>A PNG picture, base64 in the file.</summary>
@@ -83,6 +85,10 @@ public sealed partial record Profile
             yield return "clips — не меньше 1";
         if (Camera is { Kind: CameraKind.Places } camera && (camera.Places.Count == 0 || camera.Places.Any(p => p is null || !p.IsInFrame())))
             yield return "camera — места внутри кадра 1920×1080, хотя бы одно, или no_window, или no_camera";
+        var windows = Camera?.Places.Count ?? 0;
+        if (Banners?.Any(b => !(b.Key is "face" or "screen" || Enumerable.Range(0, windows).Any(i => b.Key == $"screen_cam{i}"))
+            || b.Value is null || b.Value.Any(p => p is null || !p.IsInFrame())) == true)
+            yield return "banners — места внутри кадра 1920×1080 для сцен face, screen и screen_cam0… по номеру места в camera";
         if (SelectionCardForModel == "")
             yield return "selection_card — пустая часть до строки ---";
         if (CaptionCardForModel == "")

@@ -23,6 +23,7 @@ public class ProfileTests
         Assert.AreEqual(("ru", 20, 10), (least.Language, least.MinLength, least.Clips));
         Assert.IsNull(least.Camera);
         Assert.IsTrue(least.Zoom, "ZOOM-6: also in a profile made before the zooms");
+        Assert.IsNull(least.Banners, "BAN-1: also in a profile made before the blurs");
 
         var full = With("""
             "language": "en", "zoom": false, "min_length": 10, "clips": 3, "camera": [[0, 0, 100, 50]], "caption_card": "вторая",
@@ -57,6 +58,34 @@ public class ProfileTests
     [DataRow("\"words\": {\"a\": \"x\", \"A\": \"y\"}")]
     [DataRow("\"caption_card\": \"---\\nзаметки\"")]
     public void Ch1_AWrongFieldIsRefused(string field) => Assert.ThrowsExactly<RefusedException>(() => With(field));
+
+    [TestMethod]
+    public void Ch6_PlacesOfBannersInEveryKindOfScene()
+    {
+        const string text = "\"camera\": [[0, 0, 100, 50]], \"banners\": {\"face\": [[1500, 0, 400, 200], [0, 900, 100, 180]], \"screen\": [], \"screen_cam0\": [[2, 4, 6, 8]]}";
+        var banners = Profile.Parse(With(text).ToJson()).Banners!;
+        CollectionAssert.AreEqual(new Rect[] { new(1500, 0, 400, 200), new(0, 900, 100, 180) }, banners["face"].ToArray());
+        Assert.AreEqual(new Rect(2, 4, 6, 8), banners["screen_cam0"].Single());
+        Assert.IsEmpty(banners["screen"]);
+    }
+
+    [TestMethod]
+    [DataRow("{\"other\": []}")]
+    [DataRow("{\"screen_cam1\": []}")] // there is one window
+    [DataRow("{\"face\": null}")]
+    [DataRow("{\"face\": [null]}")]
+    [DataRow("{\"face\": [[0, 0, 10]]}")]
+    [DataRow("{\"face\": [[0, 0, 10, 0]]}")]
+    [DataRow("{\"face\": [[1900, 0, 100, 50]]}")]
+    [DataRow("{\"face\": [[0, 0, \"nickname\", 1]]}")]
+    [DataRow("{\"face\": [], \"face\": []}")]
+    [DataRow("[[0, 0, 10, 10]]")]
+    public void Ch6_AWrongPlaceIsRefused(string banners)
+    {
+        var message = Assert.ThrowsExactly<RefusedException>(() => With($"\"camera\": [[0, 0, 100, 50]], \"banners\": {banners}")).Message;
+        Assert.Contains("banners", message);
+        Assert.DoesNotContain("nick", message);
+    }
 
     [TestMethod]
     [DataRow("{\"selection_card\": \"карточка\"}")]
@@ -150,7 +179,7 @@ public class ProfileTests
         // Between the selection and the layout: nothing changes any more, even when a step is repeated.
         Channel.FixForSelection(database, TestFolder.Recording);
         var fixedNow = Channel.Current(database, TestFolder.Recording).ToJson();
-        Channel.Set(database, With("\"camera\": [[7, 7, 7, 7]], \"min_length\": 99, \"language\": \"de\""));
+        Channel.Set(database, With("\"camera\": [[7, 7, 7, 7]], \"banners\": {\"face\": [[7, 7, 7, 7]]}, \"min_length\": 99, \"language\": \"de\""));
         Channel.FixForSpeech(database, TestFolder.Recording);
         Channel.FixForSelection(database, TestFolder.Recording);
         Assert.AreEqual(fixedNow, Channel.Current(database, TestFolder.Recording).ToJson());

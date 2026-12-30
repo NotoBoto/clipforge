@@ -10,7 +10,7 @@ using Word = ClipForge.Engine.Montage.Word;
 
 namespace ClipForge.Engine.Pipeline.Work;
 
-/// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6: the edit list. Scenes, crops and zooms come from Python, everything else is given to it ready.</summary>
+/// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6, BAN-2: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
 public sealed class LayoutStep : IStep
 {
     public StepName Name => StepName.Layout;
@@ -54,6 +54,7 @@ public sealed class LayoutStep : IStep
             Fps = fps,
             Cameras = camera.Places.Select(p => p.On(width, height)),
             profile.Zoom,
+            Banners = profile.Banners?.ToDictionary(b => b.Key, b => b.Value.Select(p => p.On(width, height))),
             Out = ReadyFile.Part(sheet),
             Sheet = new
             {
