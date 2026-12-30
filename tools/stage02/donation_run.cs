@@ -5,6 +5,8 @@
 //   dotnet run tools/stage02/donation_run.cs run <data\stage01> <own data folder> <python.exe> <llama-server.exe> <model> <mmproj>
 //                                                    the real steps "alerts" and "alert texts" in the real loop, then marked.json
 //   dotnet run tools/stage02/donation_run.cs run ... --windows    without the model: only the windows, on the processor
+//   dotnet run tools/stage02/donation_run.cs run ... --saved      without the model: the windows anew, their texts from the answers.jsonl of an
+//                                                    earlier run, copied to <own data folder>\recordings\N; a missing answer is an error
 // After a change of worker\ add --no-cache after "run": dotnet does not see that these files are newer.
 // Started again after a stop, it goes on. Recording N is К1-ЗN. Every reading of the video card goes to card.csv.
 // Then: donation_check.py.
@@ -73,8 +75,8 @@ var around = new Surroundings
 {
     Steps = [.. Enum.GetValues<StepName>().Select(name => name switch
     {
-        StepName.AlertWindows => new AlertWindowsStep { AnyCurrency = true }, // off in the product until DON-6 is passed
-        StepName.AlertTexts when !rest.Contains("--windows") => (IStep)new AlertTextsStep(),
+        StepName.AlertWindows => new AlertWindowsStep(),
+        StepName.AlertTexts when rest is [] => (IStep)new AlertTextsStep(),
         StepName.Video => new Given(name, Video),
         StepName.Speech => new Given(name, job =>
         {
@@ -88,6 +90,7 @@ var around = new Surroundings
             File.WriteAllText(Path.Combine(job.Folder.Recording(job.Recording), "shown.json"), JsonSerializer.Serialize(AlertTextsStep.Shown(job), json));
             return Task.FromResult<StepResult>(new StepResult.Error("the end of the run"));
         }),
+        StepName.AlertTexts when rest.Contains("--saved") => new Given(name, _ => Task.FromResult<StepResult>(new StepResult.Done())),
         // Without the model the recording stops before its texts, which a later full run asks.
         StepName.AlertTexts => new Given(name, _ => Task.FromResult<StepResult>(new StepResult.Error("the end of the run"))),
         _ => new Given(name, _ => Task.FromResult<StepResult>(new StepResult.Done())),

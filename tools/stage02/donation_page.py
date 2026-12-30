@@ -2,7 +2,8 @@
 
   python donation_page.py make <own data folder of donation_run.cs>    cards and clips; not again once there are answers
   python donation_page.py serve [folder]    the page on http://127.0.0.1:8733, this PC only; Ctrl+C to stop
-  python donation_page.py count             after the answers: how many of the new windows are not donations
+  python donation_page.py count [own data folder]    after the answers: how many of the new windows are not donations; with a folder
+                                            of a later run only the windows it still has: the same cards, so not a new check
 
 The cards are the new windows (found by the program, unseen by the template "RUB"), and among them 12 bright lines the
 program did not take, so that the page itself does not tell the answer. What is what lies in key.json, which the page never
@@ -78,14 +79,19 @@ def serve(folder: Path) -> None:
     swipe.serve(PORT, FORM, lambda: read(folder / "cards.json"), answers, save, lambda card: folder / "clips" / f"{card}.mp4")
 
 
-def count() -> None:
+def count(own: Path | None) -> None:
     key, answers = read(OUT / "key.json"), read(OUT / "answers.json")
+    if own:
+        found = {rec: windows(own, rec) for rec in "12345"}
+        shown = {rec: [(d["Start"], d["End"]) for d in read(own / "recordings" / rec / "shown.json")] for rec in "12345"}
+        key = {card: k | {"marks": (k["start"], k["end"]) in shown[k["rec"]]} for card, k in key.items() if (k["start"], k["end"]) in found[k["rec"]]}
     new = [card for card, k in key.items() if k["kind"] == "new"]
     # A window without a sum in the text the model read marks nothing (DON-4): counted apart.
     for name, cards in (("new windows", new), ("of them taken for donations", [card for card in new if key[card]["marks"]])):
         wrong = sum(answers[card]["ok"] is False for card in cards if card in answers)
         left = sum(card not in answers for card in cards)
         result = f"{left} not answered yet" if left else "passed" if cards and wrong * 20 <= len(cards) else "NOT passed"
+        result = "the same cards, not a new check" if own else result
         print(f"part 3, {name}: {len(cards)}, not donations {wrong} (not more than 1 of 20): {result}")
 
 
@@ -94,7 +100,7 @@ if __name__ == "__main__":
         make(Path(sys.argv[2]))
     elif sys.argv[1:2] == ["serve"] and len(sys.argv) <= 3:
         serve(Path(sys.argv[2]) if len(sys.argv) == 3 else OUT)
-    elif sys.argv[1:] == ["count"]:
-        count()
+    elif sys.argv[1:2] == ["count"] and len(sys.argv) <= 3:
+        count(Path(sys.argv[2]) if len(sys.argv) == 3 else None)
     else:
         sys.exit(__doc__)

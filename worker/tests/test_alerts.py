@@ -111,7 +111,7 @@ class AlertsTest(unittest.TestCase):
     def test_DON_1_windows(self):
         one, two = "ONE - 250 RUB", "OTHER - 5 USD"
         for size in ((1920, 1080), (1280, 720)):  # CH-3
-            self.video(["", one, one, one, "", two, two, "", "", two, two], size)
+            self.video(["", one, one, one, "", two, two, "", "", two, two, two], size)
             self.assertEqual(
                 self.step(),
                 (
@@ -119,7 +119,7 @@ class AlertsTest(unittest.TestCase):
                     [  # one empty frame between two windows; the last one is open at the end, where ffmpeg drops the last frame
                         {"start": 2, "end": 8, "frame": "000002.jpg"},
                         {"start": 10, "end": 14, "frame": "000010.jpg"},
-                        {"start": 18, "end": 20, "frame": "000018.jpg"},
+                        {"start": 18, "end": 22, "frame": "000018.jpg"},
                     ],
                 ),
                 size,
@@ -140,6 +140,14 @@ class AlertsTest(unittest.TestCase):
         self.job |= {"any_currency": False}
         self.job["template"] = base64.b64encode(cv2.imencode(".png", rouble_template())[1]).decode()
         self.assertEqual([w["start"] for w in self.step()[1]], [0])
+
+    def test_DON_2_one_frame_is_enough_only_for_the_template(self):
+        rouble, other = "ONE - 250 RUB", "OTHER - 5 USD"
+        self.video([other, "", rouble, "", other, other, "", other, rouble, "", other, ""])
+        self.job["template"] = base64.b64encode(cv2.imencode(".png", rouble_template())[1]).decode()
+        windows = self.step()[1]
+        self.assertEqual([(w["start"], w["end"]) for w in windows], [(4, 6), (8, 12), (14, 18)])
+        self.assertEqual(sorted(f.name for f in self.frames.iterdir()), [w["frame"] for w in windows])
 
     def test_a_broken_video_is_a_failure(self):
         Path(self.job["video"]).write_bytes(b"not a video")

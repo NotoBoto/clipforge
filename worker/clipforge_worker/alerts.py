@@ -93,6 +93,11 @@ def run(job: dict, progress) -> None:
     def close(end: int) -> None:
         if not shown:
             return
+        # Only the line itself was seen, and on one frame: not a donation (DON-2). A window of the template stays.
+        if len(shown) == 1 and not is_shown(shown[0], template, False):
+            windows.pop()
+            shown.clear()
+            return
         name = f"{windows[-1]['start']:06}.jpg"
         # the last picture but one: the text is fully there by then
         Path(job["frames"], name).write_bytes(cv2.imencode(".jpg", shown[0], [cv2.IMWRITE_JPEG_QUALITY, 95])[1])

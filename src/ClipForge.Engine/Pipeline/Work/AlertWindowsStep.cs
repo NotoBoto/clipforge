@@ -9,10 +9,10 @@ namespace ClipForge.Engine.Pipeline.Work;
 public sealed class AlertWindowsStep : IStep
 {
     /// <summary>
-    /// DON-2: also look for a donation in any currency. Off here, and so in the product: DON-6 is not passed, only the template of the
-    /// profile works. This is the one place to turn it on, after the word of the user.
+    /// DON-2: also look for a donation in any currency. DON-6 is not passed: it is on by the decision of the user of 30.12.2026.
+    /// This is the one place to turn it off; then only the template of the profile works.
     /// </summary>
-    public bool AnyCurrency { get; init; }
+    public bool AnyCurrency { get; init; } = true;
 
     public StepName Name => StepName.AlertWindows;
 

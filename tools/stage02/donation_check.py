@@ -88,12 +88,16 @@ def verdict(first: bool | None, second: str) -> str:
     return "DON-6 not decided yet: " + ("part 1 is not counted" if first is None else "parts 1 and 2 passed, part 3 is left")
 
 
-def part2(own: Path) -> str:
+def part2(own: Path, whole: bool) -> str:
     places = listed()
     assert len(places["foreign"]) == FOREIGN
     found = [any(overlaps(w, f) for f in windows(own, rec)) for rec, w in places["foreign"]]
     known = next(ok for (rec, w), ok in zip(places["foreign"], found) if (rec, w[0]) == KNOWN)
     result = judged(found, known)
+    if whole:
+        shown = {rec: [(d["Start"], d["End"]) for d in read(own / "recordings" / rec / "shown.json")] for rec in "12345"}
+        taken = sum(any(overlaps(w, f) for f in shown[rec]) for rec, w in places["foreign"])
+        print(f"part 2: taken for donations by their text {taken} of {FOREIGN}")
     print(f"part 2: not in roubles found {sum(found)} of {FOREIGN} (at least 8 of 10), the known miss {'found' if known else 'missed'}: {result}")
     roubles = [any(overlaps(w, f) for f in windows(own, rec)) for rec, w in places["roubles"]]
     print(f"in roubles, missed by the template: found {sum(roubles)} of {len(roubles)}")
@@ -105,7 +109,7 @@ def main(own: Path, whole: bool) -> None:
         now, before = windows(own, rec), template_windows(rec)
         lost = sum(not any(overlaps(b, n) for n in now) for b in before)
         print(f"recording {rec}: windows {len(now)}, by the template of stage 1 {len(before)}, of them lost {lost}")
-    first, second = part1(own) if whole else None, part2(own)
+    first, second = part1(own) if whole else None, part2(own, whole)
     third = "there are answers, donation_page.py count" if ANSWERS.exists() else "waits for the user, donation_page.py serve"
     print(f"part 3: new windows {len(new_windows(own))}: {third}")
     print(verdict(first, second))

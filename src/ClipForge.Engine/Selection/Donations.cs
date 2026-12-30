@@ -133,7 +133,8 @@ public static partial class Donations
     [GeneratedRegex("[a-zа-я0-9]+")]
     private static partial Regex Token();
 
-    /// <summary>The end of «имя - сумма валюта»: a code of three letters or a sign, before the number or after it.</summary>
-    [GeneratedRegex(@"(?:[₽$€]\s*\d[\d\s.,]*|\d[\d\s.,]*(?:[₽$€]|[A-Za-z]{3}))\s*$")]
+    /// <summary>The end of «имя - сумма валюта»: a code of three or four letters or a sign, before the number or after it. A code of four letters
+    /// needs the dash before the sum: without it more nicknames that end in a digit and letters would be sums.</summary>
+    [GeneratedRegex(@"(?:[₽$€]\s*\d[\d\s.,]*|\d[\d\s.,]*(?:[₽$€]|[A-Za-z]{3})|\s[-–—]\s*\d[\d\s.,]*[A-Za-z]{4})\s*$")]
     private static partial Regex Sum();
 }

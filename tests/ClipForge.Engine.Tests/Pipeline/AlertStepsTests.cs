@@ -174,10 +174,10 @@ public sealed class AlertStepsTests : IDisposable
             Assert.Contains(said, status);
     }
 
-    /// <summary>DON-6 is not passed: whoever turns the search on changes this test, too, and by the word of the user.</summary>
+    /// <summary>DON-6 is not passed, the search is on by the decision of the user of 30.12.2026: only another one changes this test.</summary>
     [TestMethod]
-    public void Don6_TheProductLooksOnlyForTheTemplate() =>
-        Assert.IsFalse(new Surroundings().Steps.OfType<AlertWindowsStep>().Single().AnyCurrency);
+    public void Don2_TheProductLooksForAnyCurrency() =>
+        Assert.IsTrue(new Surroundings().Steps.OfType<AlertWindowsStep>().Single().AnyCurrency);
 
     [TestMethod]
     public async Task Don1_NoAreaInTheProfileNoMarks()
@@ -235,7 +235,7 @@ public sealed class AlertStepsTests : IDisposable
         await DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-i", $"color=c=0x202020:s=1920x1080:r=10:d=14{line}",
             "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-pix_fmt", "yuv420p", video], TestContext.CancellationToken);
         bench.Behaviors.Remove(StepName.Selection);
-        var windows = new AlertWindowsStep { AnyCurrency = true };
+        var windows = new AlertWindowsStep();
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
         {
             File.Copy(video, job.Folder.Video(job.Recording), overwrite: true); // the imitation of the video step left a text there
