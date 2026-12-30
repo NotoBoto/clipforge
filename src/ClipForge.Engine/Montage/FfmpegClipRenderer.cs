@@ -153,10 +153,11 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
     /// </summary>
     private static string Blurs(EditList sheet, Func<double, int> frame, int frames)
     {
-        var places = (sheet.Blurs ?? []).Select(b => (b.Place, b.Sigma,
-                From: b.Start <= sheet.Scenes[0].Start ? 0 : Math.Max(frame(b.Start), 0),
-                // the last frame, with the repeated ones after it
-                To: b.End >= sheet.Scenes[^1].End ? int.MaxValue : frame(b.End) - 1))
+        int First(Blur b) => b.Start <= sheet.Scenes[0].Start ? 0 : Math.Max(frame(b.Start), 0);
+        // to the border: with the frames repeated after the last one
+        int Last(Blur b) => b.End >= sheet.Scenes[^1].End ? int.MaxValue : frame(b.End) - 1;
+
+        var places = (sheet.Blurs ?? []).Select(b => (b.Place, b.Sigma, From: First(b), To: Last(b)))
             .Where(b => b.From <= b.To && b.From < frames)
             .GroupBy(b => (b.Place, b.Sigma), b => $"between(n,{b.From},{b.To})").ToList();
         if (places.Count == 0)
