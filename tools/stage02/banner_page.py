@@ -23,11 +23,11 @@ from common.paths import BASE  # noqa: E402
 
 PORT = 8736  # 8731-8735 are the other pages of stage 2
 SECONDS = 6
-NAMES = {"face": "Камера на весь кадр", "screen": "Общий план или заставка, лица не видно", "screen_cam0": "Браузер и видео", "screen_cam1": "Игра"}
+NAMES = {"face": "Камера на весь кадр", "screen": "Общий план и заставка", "screen_cam0": "Браузер и видео", "screen_cam1": "Игра"}
 FORM = {"title": "Размытие баннеров", "group": "Канал", "right": "да, так размывать", "left": "нет",
         "groups": [{"key": "wrong", "title": "Что не так", "multi": True, "when": False, "need": True,
                     "options": [["small", "рамка мала"], ["big", "рамка велика"], ["extra", "лишняя рамка"], ["missed", "баннер пропущен"],
-                                ["other", "другое, напишу ниже"]]}]}
+                                ["other", "другое: раскройте «Другое» ниже"]]}]}
 
 
 def read(path: Path, otherwise=None):
@@ -87,8 +87,6 @@ def make(out: Path) -> None:
 
 
 def save(out: Path, card: str, answer: dict) -> None:
-    if "other" in answer.get("wrong", []) and not str(answer.get("other", "")).strip():
-        raise ValueError("no words")
     swipe.write_json(out / "answers.json", {**read(out / "answers.json", {}), card: answer})
 
 
@@ -123,11 +121,10 @@ def selftest() -> None:
         assert got == f"1900,540,{3 * SECONDS * 30}", got  # the whole frame and the two places that are on
         save(out, "face1", {"ok": False, "wrong": ["small"]})
         assert read(out / "answers.json") == {"face1": {"ok": False, "wrong": ["small"]}}
-        for wrong, call in ((ValueError, lambda: save(out, "face1", {"ok": False, "wrong": ["other"], "other": " "})), (SystemExit, lambda: make(out)),
-                            (SystemExit, lambda: check({"scenes": {"face": [{"place": [1900, 0, 40, 40]}]}})), (SystemExit, lambda: check({"scenes": {"x": [{"place": [0, 0, 4, 4]}]}}))):
+        for call in (lambda: make(out), lambda: check({"scenes": {"face": [{"place": [1900, 0, 40, 40]}]}}), lambda: check({"scenes": {"x": [{"place": [0, 0, 4, 4]}]}})):
             try:
                 call()
-            except wrong:
+            except SystemExit:
                 continue
             raise AssertionError("must be refused")
     print("selftest ok")
