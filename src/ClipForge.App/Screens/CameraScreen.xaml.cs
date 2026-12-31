@@ -22,6 +22,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private CameraStart? start;
     private CameraPage? page;
     private CameraDraft? kept; // as it is in the base; null: there is none
+    private CameraDraft? opened;
     private int saves;
     private bool isDrawing, isTaking;
 
@@ -32,7 +33,13 @@ internal partial class CameraScreen : UserControl, IScreen
         Foot = new() { Press = OnPress, Leave = () => Leave() };
         Channel.Text = channel;
         Thumbs.ItemsSource = thumbs;
-        Frame.Changed = isDone => Draw(keep: isDone);
+        Frame.Changed = isDone =>
+        {
+            if (isDone)
+                Draw(keep: true);
+            else if (page is not null)
+                Frame.Show(page); // other words and buttons take another room, and the picture would move under the hand
+        };
         Frame.Say = words => window?.Say(words);
         Loaded += (_, _) => OnLoaded();
         Unloaded += (_, _) => OnUnloaded();
@@ -85,7 +92,7 @@ internal partial class CameraScreen : UserControl, IScreen
             return;
         }
 
-        var draft = start.Draft ?? CameraDraft.New(recording, start.Length);
+        var draft = opened = start.Draft ?? CameraDraft.New(recording, start.Length);
         var pictures = new Dictionary<double, Picture>();
         foreach (var scene in draft.Scenes)
         {
@@ -155,7 +162,7 @@ internal partial class CameraScreen : UserControl, IScreen
             Seek.Value = now.Now.At;
         Foot.Show(now);
         isDrawing = false;
-        if (keep && !ReferenceEquals(now.Draft, kept) && (kept is not null || now.Draft.Scenes.Any(s => s != new CameraScene(s.At)))) // CAM-12: only looked at — no draft
+        if (keep && !ReferenceEquals(now.Draft, kept ?? opened)) // CAM-12: only looked at — no draft
             Keep(now.Draft);
         GiveUp.Visibility = Seen(kept is not null);
 

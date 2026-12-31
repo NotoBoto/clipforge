@@ -209,6 +209,32 @@ public partial class WindowTests
             }
     });
 
+    /// <summary>In a narrow window the answers of a drawn frame take one more row; the picture must not move before the mouse is let go.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public void Cam7_ThePictureStaysUnderTheHandThatDraws() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var window = Make(() => State());
+        (window.Width, window.Height) = (560, 480);
+        window.Show();
+        var screen = await OpenCameraAsync(window, Desk(bench, new(TimeSpan.FromSeconds(5))));
+        var was = Of();
+        var scale = screen.Frame.ActualWidth / Picture.Width;
+        screen.Frame.Down(new(45 * scale, 705 * scale));
+        screen.Frame.Move(new(515 * scale, 1035 * scale));
+        window.UpdateLayout();
+        await System.Windows.Threading.Dispatcher.Yield();
+        Assert.AreEqual(was, Of());
+        screen.Frame.Up();
+        window.UpdateLayout();
+        Assert.AreNotEqual(was, Of()); // that is what would have happened
+        window.MayClose = true;
+        window.Close();
+
+        Rect Of() => screen.Frame.TransformToAncestor(window.Shell).TransformBounds(new Rect(screen.Frame.RenderSize));
+    });
+
     /// <summary>The whole way: a frame by the mouse and by the keys, the answers, the slider, the draft after a new opening.</summary>
     [TestMethod]
     [Timeout(120_000)]
@@ -232,6 +258,13 @@ public partial class WindowTests
         Assert.IsNull(desk.Read("channel_one")!.Draft); // only looked at
         Assert.IsFalse(screen.GiveUp.IsVisible);
         Assert.AreSame(screen.Question, FocusManager.GetFocusedElement(window)); // no main button here
+
+        screen.Seek.Value = 5000; // CAM-6: only a scene is added, nothing is answered
+        await Until(() => screen.Frame.Opacity == 1);
+        await AnswerAsync(desk, screen, "Добавить эту сцену");
+        await Until(() => desk.Read("channel_one")!.Draft?.Scenes.Count == 9);
+        desk.Save(desk.Read("channel_one")!.ChannelId, null);
+        screen = await OpenCameraAsync(window, desk);
 
         Click(Foot(screen, "Здесь окошка нет")); // CAM-8: too early
         Click(Foot(screen, "Не сейчас"));
