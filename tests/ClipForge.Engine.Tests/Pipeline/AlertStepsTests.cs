@@ -165,6 +165,7 @@ public sealed class AlertStepsTests : IDisposable
     [TestMethod]
     [DataRow("answers.jsonl is lost", 2 + 2)]
     [DataRow("a window is made anew", 2 + 1)]
+    [DataRow("an answer is not readable", 2 + 1)]
     [DataRow("nothing is lost", 2)]
     [DataRow("only the model is lost", 2)]
     public async Task Step6_RetryBringsBackTheMissingTexts(string what, int questions)
@@ -179,6 +180,12 @@ public sealed class AlertStepsTests : IDisposable
             File.Delete(Data.Answers(Bench.First));
         else if (what == "a window is made anew")
             File.WriteAllText(Path.Combine(Data.AlertFrames(Bench.First), "20.jpg"), "three");
+        else if (what == "an answer is not readable")
+        {
+            var saved = File.ReadAllText(Data.Answers(Bench.First));
+            var at = saved.IndexOf("\"readable\":true", StringComparison.Ordinal);
+            File.WriteAllText(Data.Answers(Bench.First), saved[..at] + "\"readable\":false" + saved[(at + "\"readable\":true".Length)..]);
+        }
         else if (what == "only the model is lost") // it has nothing to answer
             foreach (var file in new[] { fake.Program, fake.Model, projector })
                 File.Delete(file);

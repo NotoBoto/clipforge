@@ -558,11 +558,12 @@ public sealed class DownloadTests : IDisposable
         await bench.FillAsync();
         Prepare([new Act(Answer())], [new Act(File: Whole)]);
         PutOwn(name, file, "state = 'Running', attempts = 3");
+        bench.Free = () => bench.Waited < TimeSpan.FromMinutes(3) ? Bench.GiB : 1000 * Bench.GiB; // the wait writes a reason of its own
         await RunAsync();
         Assert.AreEqual(ends, $"{Step(name).State} {Saved("chat")}");
         Assert.AreEqual(0, Count(name == StepName.Video ? "videodownload" : "chatdownload"));
         if (ends == "Failed NULL")
-            Assert.AreEqual("прерван, попытки кончились", Step(name).Reason);
+            Assert.AreEqual("video.mp4: высота 240, а заказана 160; попытки кончились", Step(name).Reason);
     }
 
     /// <summary>The same when only the mark failed, not the program; a mark that always fails is not tried for ever.</summary>
@@ -608,6 +609,69 @@ public sealed class DownloadTests : IDisposable
         CollectionAssert.AreEqual(File.ReadAllBytes(Whole), File.ReadAllBytes(Data.Video(Bench.First)));
     }
 
+    /// <summary>
+    /// The new video does not get its place and Twitch has nothing any more: the rejected one, whole in both cases, is still here,
+    /// and it is not taken by the length of the new one.
+    /// </summary>
+    [TestMethod]
+    [DataRow("whole.mp4", "20", "put aside", StepState.Done)]
+    [DataRow("whole.mp4", "20", "save", StepState.Unavailable)]
+    [DataRow("whole.mp4", "20", "flush", StepState.Unavailable)]
+    [DataRow("whole.mp4", "20", "rename", StepState.Unavailable)]
+    [DataRow("higher.mp4", "NULL", "put aside", StepState.Unavailable)]
+    [DataRow("higher.mp4", "NULL", "save", StepState.Unavailable)]
+    [DataRow("higher.mp4", "NULL", "flush", StepState.Unavailable)]
+    [DataRow("higher.mp4", "NULL", "rename", StepState.Unavailable)]
+    public async Task File2_RejectedOwnVideoIsNotLost(string file, string length, string fails, StepState ends)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        PutOwn(StepName.Video, file, "attempts = 1");
+        Change($"UPDATE recordings SET length_s = {length}");
+        if (fails == "save")
+            Change("CREATE TRIGGER broken BEFORE UPDATE OF length_s ON recordings BEGIN SELECT RAISE(ABORT, 'x'); END");
+        var (video, part) = (Data.Video(Bench.First), ReadyFile.Part(Data.Video(Bench.First)));
+        // Another program holds the ready file during the check, so ffprobe cannot read it; and then whatever has to be renamed.
+        FileStream? held = new(video, FileMode.Open, FileAccess.Read, FileShare.None);
+        using var stop = new CancellationTokenSource();
+        bench.OnWait = stop.Cancel; // after one attempt
+        try
+        {
+            Assert.AreEqual(4, await Commands.RunAsync(["run"], Data.Root, TextWriter.Null, stop.Token, bench.Around with
+            {
+                Steps = [new Between(new VideoStep(), before: () =>
+                {
+                    if (fails != "put aside")
+                        held.Dispose();
+                }, after: () =>
+                {
+                    if (fails is "flush" or "rename")
+                        held = new(part, FileMode.Open, FileAccess.Read, fails == "flush" ? FileShare.Read : FileShare.ReadWrite);
+                }), .. bench.Around.Steps.Skip(1)],
+            }));
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        bench.OnWait = null;
+        Assert.AreEqual((StepState.Queued, 2L, 1), (Step(StepName.Video).State, Step(StepName.Video).Attempts, Count("videodownload")));
+        Assert.AreEqual(fails is "flush" or "rename" ? "20" : length, Saved("length_s"));
+        if (fails == "save")
+            Change("DROP TRIGGER broken");
+
+        Prepare([new Act(NoAnswer)], []);
+        await RunAsync();
+        Assert.AreEqual(ends, Step(StepName.Video).State);
+        var left = Directory.GetFiles(Data.Recording(Bench.First), "video*").Single();
+        CollectionAssert.AreEqual(File.ReadAllBytes(Path.Combine(Drawn, file)), File.ReadAllBytes(left));
+        Assert.AreEqual(fails == "put aside", left == video);
+        if (left != video)
+            Assert.Contains($"файлов, которых база не знает: 1; программа их не меняет и не удаляет{Environment.NewLine}  {Data.Relative(left)}",
+                (await bench.DoAsync("status")).Output);
+    }
+
     /// <summary>The saved length alone is enough only for an own video; without it an own video is checked as a stranger's.</summary>
     [TestMethod]
     [DataRow(false, 20, "higher.mp4", 1)]
@@ -620,7 +684,7 @@ public sealed class DownloadTests : IDisposable
         PutOwn(StepName.Video, file, $"begun = {(own ? 1 : 0)}");
         Change($"UPDATE recordings SET length_s = {length?.ToString() ?? "NULL"}");
         Assert.AreEqual(0, (await RunAsync()).Code);
-        Assert.AreEqual((downloads, own ? 0 : 1), (Count("videodownload"), Directory.GetFiles(Data.Recording(Bench.First), "*.unknown-*").Length));
+        Assert.AreEqual((downloads, downloads), (Count("videodownload"), Directory.GetFiles(Data.Recording(Bench.First), "*.unknown-*").Length));
         Assert.AreEqual(downloads == 0 ? "20 NULL NULL" : "20 3600 0", $"{Saved("length_s")} {Saved("download_age_s")} {Saved("silent_chunks")}");
     }
 
@@ -655,6 +719,23 @@ public sealed class DownloadTests : IDisposable
 
         public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel) =>
             await step.RunAsync(job, cancel) is StepResult.Done && !beforeTheRename ? new StepResult.Done(_ => throw new InvalidOperationException()) : throw new InvalidOperationException();
+    }
+
+    /// <summary>The step as it is, with something happening right before and right after its work.</summary>
+    private sealed class Between(IStep step, Action before, Action after) : IStep
+    {
+        public StepName Name => step.Name;
+        public bool TakesWholeFiles => step.TakesWholeFiles;
+        public IReadOnlyList<StepFile> Files(StepJob job) => step.Files(job);
+        public void SaveTaken(Microsoft.Data.Sqlite.SqliteTransaction transaction, StepJob job) => step.SaveTaken(transaction, job);
+
+        public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
+        {
+            before();
+            var result = await step.RunAsync(job, cancel);
+            after();
+            return result;
+        }
     }
 
     /// <summary>One object of the step serves all recordings: every video is compared with its own.</summary>

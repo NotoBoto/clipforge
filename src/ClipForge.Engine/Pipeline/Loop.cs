@@ -167,9 +167,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             if (step.TakesWholeFiles)
                 foreach (var file in files.Where(f => File.Exists(f.Path)))
                     wrongs[file.Path] = await CheckAsync(row, file, file.Path, cancel);
-            if (row.Attempts >= Attempts && files.Any(f => wrongs.GetValueOrDefault(f.Path, "") is not null)) // it was only a look (MayBeReady)
+            if (row.Attempts >= Attempts && files.FirstOrDefault(f => wrongs.GetValueOrDefault(f.Path, "") is not null) is { } bad) // it was only a look (MayBeReady)
             {
-                GiveUp(row, row.Reason!, row.Attempts);
+                GiveUp(row, $"{Path.GetFileName(bad.Path)}: {wrongs.GetValueOrDefault(bad.Path, "файла нет")}; попытки кончились", row.Attempts);
                 return;
             }
 

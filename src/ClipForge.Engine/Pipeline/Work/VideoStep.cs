@@ -55,10 +55,11 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         }
 
         // FILE-2: before the rename. After a crash between it and the mark Twitch may have nothing to ask any more.
-        // Only of a video that passes the check, and without the rejected one: it would be compared with this length later.
+        // Only of a video that passes the check, and with the rejected one put aside: it would be compared with this length later.
+        // Not deleted: it may be whole (held by another program during the check), and the new one may still fail to get its name.
         if (file is not null && file.Problem(info.Seconds, quality) is null)
         {
-            ReadyFile.Delete(job.Folder.Video(job.Recording));
+            ReadyFile.PutAside(job.Folder.Video(job.Recording), job.Database.Clock);
             job.Database.Write(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
         }
 
