@@ -30,9 +30,12 @@ public sealed class AlertTextsStep : IStep
         var asked = Questions(job);
         if (asked.Count == 0)
             return new StepResult.Done();
+        var model = job.Folder.Setting(ModelSetting);
+        using (var saved = new Answers(job, Name, model, (_, _, _, _) => throw new InvalidOperationException()))
+            if (asked.All(q => saved.IsAnswered(q.Question)))
+                return new StepResult.Done();
         if (SettingsPaths.Missing(job.Folder, SelectionStep.ServerSetting, ModelSetting, ProjectorSetting) is { } wrong)
             return wrong;
-        var model = job.Folder.Setting(ModelSetting);
         var pictures = asked.DistinctBy(q => q.Question).ToDictionary(q => q.Question, q => q.Picture);
         try
         {

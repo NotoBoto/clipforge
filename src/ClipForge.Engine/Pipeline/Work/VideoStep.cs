@@ -44,9 +44,10 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         job.Log?.Write($"recording: {info.Seconds:0} s, {quality.Height}p, {quality.Fps:0} fps, about {info.Bytes >> 20} MiB");
         var part = ReadyFile.Part(job.Folder.Video(job.Recording));
         var refused = await Source(job).VideoAsync(job.Recording, quality, part, cancel);
+        VideoCheck? file;
         try
         {
-            seen[job.Recording] = await VideoCheck.ProbeAsync(ffprobe, part, ProbeHang, cancel);
+            file = seen[job.Recording] = await VideoCheck.ProbeAsync(ffprobe, part, ProbeHang, cancel);
         }
         catch (RefusedException e) when (e is not SettingsException) // that one is an error in the loop
         {
@@ -54,7 +55,13 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         }
 
         // FILE-2: before the rename. After a crash between it and the mark Twitch may have nothing to ask any more.
-        job.Database.Write(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
+        // Only of a video that passes the check, and without the rejected one: it would be compared with this length later.
+        if (file is not null && file.Problem(info.Seconds, quality) is null)
+        {
+            ReadyFile.Delete(job.Folder.Video(job.Recording));
+            job.Database.Write(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
+        }
+
         return new StepResult.Done();
     }
 

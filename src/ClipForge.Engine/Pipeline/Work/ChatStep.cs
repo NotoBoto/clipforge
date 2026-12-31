@@ -37,9 +37,9 @@ public sealed class ChatStep(Func<StepJob, IRecordingSource>? source = null) : I
             ("$chat", new FileInfo(chat).Length == 0 ? "empty" : "yes"), ("$path", job.Folder.Relative(chat)), ("$id", job.Recording));
     }
 
-    /// <summary>An empty file is a chat without messages only right after a download that succeeded.</summary>
+    /// <summary>An empty file is a chat without messages only if our own download made it.</summary>
     private static string? Check(StepJob job, string path) =>
-        new FileInfo(path).Length == 0 ? path == job.Folder.Chat(job.Recording) ? "пуст" : null
+        new FileInfo(path).Length == 0 ? path == job.Folder.Chat(job.Recording) && !job.Begun ? "пуст" : null
         : ChatBurst.Find(File.ReadAllText(path)) is null ? "ни одной строки чата"
         : null;
 }

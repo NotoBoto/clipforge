@@ -57,15 +57,20 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             CleanParts(step);
             if (step.State == StepState.Running)
             {
-                if (step.Attempts >= Attempts)
+                var last = step.Attempts >= Attempts;
+                if (last && !MayBeReady(step))
                     GiveUp(step, "прерван, попытки кончились", step.Attempts);
                 else
-                    Set(step, StepState.Queued, "прерван, начнётся заново", step.Attempts, ended: true);
+                    Set(step, StepState.Queued, last ? "прерван, попытки кончились" : "прерван, начнётся заново", step.Attempts, ended: true);
             }
             else if (step.State.WaitsForUser() && step.State != StepState.WaitsAfterRestore)
                 Set(step, StepState.Queued, null, step.Attempts);
         }
     }
+
+    /// <summary>FILE-2: a video or a chat has its ready name, maybe only the mark is missing. Worth one more look after the last attempt.</summary>
+    private bool MayBeReady(StepRow row) =>
+        around.Steps.Single(s => s.Name == row.Name).TakesWholeFiles && Queue.Files(database, around.Steps, row).All(File.Exists);
 
     /// <summary>A lost file is made again (docs/ARCHITECTURE.md, section 6). The attempts stay counted, or this could go on for ever.</summary>
     private void RequeueMissing()
@@ -162,6 +167,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             if (step.TakesWholeFiles)
                 foreach (var file in files.Where(f => File.Exists(f.Path)))
                     wrongs[file.Path] = await CheckAsync(row, file, file.Path, cancel);
+            if (row.Attempts >= Attempts && files.Any(f => wrongs.GetValueOrDefault(f.Path, "") is not null)) // it was only a look (MayBeReady)
+            {
+                GiveUp(row, row.Reason!, row.Attempts);
+                return;
+            }
+
             if (!Steps.Begin(database, row.Id, [.. files.Select(f => f.Path)], step.TakesWholeFiles ? path => wrongs[path] : null))
             {
                 Complete(row, transaction => step.SaveTaken(transaction, job));
@@ -316,7 +327,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         switch (result)
         {
             case StepResult.Failed failed:
-                if (row.Attempts + 1 >= Attempts)
+                if (row.Attempts + 1 > Attempts || (row.Attempts + 1 == Attempts && !MayBeReady(row)))
                     GiveUp(row, failed.Reason, row.Attempts + 1, failed.NewRound);
                 else
                     Set(row, StepState.Queued, failed.Reason, row.Attempts + 1, ended: true, failed.NewRound);

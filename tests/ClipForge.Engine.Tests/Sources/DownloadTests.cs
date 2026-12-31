@@ -161,6 +161,7 @@ public sealed class DownloadTests : IDisposable
         Assert.AreEqual(1, (await RunAsync()).Code);
         Assert.AreEqual((StepState.Failed, 3L, $"video.mp4: {wrong}"), Step(StepName.Video));
         Assert.AreEqual((3, 3), (Count("info"), Count("videodownload"))); // SRC-3: asked before every attempt
+        Assert.AreEqual("NULL", Saved("length_s")); // FILE-2: only of a video that passed
         NothingIsLeft();
     }
 
@@ -545,15 +546,115 @@ public sealed class DownloadTests : IDisposable
             Assert.AreEqual("yes", Saved("chat"));
     }
 
-    /// <summary>Everything as the step does it, but the mark in the base fails.</summary>
-    private sealed class WithoutMark(IStep step) : IStep
+    /// <summary>A crash after the rename on the third attempt: the file is looked at once more, nothing is downloaded a fourth time.</summary>
+    [TestMethod]
+    [DataRow(StepName.Chat, "chat.txt", "Done yes")]
+    [DataRow(StepName.Chat, "empty.txt", "Done empty")]
+    [DataRow(StepName.Chat, "slower.mp4", "Done none")]
+    [DataRow(StepName.Video, "whole.mp4", "Done yes")]
+    [DataRow(StepName.Video, "higher.mp4", "Failed NULL")]
+    public async Task File2_OwnFileOfTheLastAttemptIsLookedAt(StepName name, string file, string ends)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        PutOwn(name, file, "state = 'Running', attempts = 3");
+        await RunAsync();
+        Assert.AreEqual(ends, $"{Step(name).State} {Saved("chat")}");
+        Assert.AreEqual(0, Count(name == StepName.Video ? "videodownload" : "chatdownload"));
+        if (ends == "Failed NULL")
+            Assert.AreEqual("прерван, попытки кончились", Step(name).Reason);
+    }
+
+    /// <summary>The same when only the mark failed, not the program; a mark that always fails is not tried for ever.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    [DataRow(StepName.Chat, false, "Done yes")]
+    [DataRow(StepName.Chat, true, "Done none")]
+    [DataRow(StepName.Video, false, "Done yes")]
+    [DataRow(StepName.Video, true, "Failed NULL")]
+    public async Task File2_TheMarkFailsOnTheLastAttempt(StepName name, bool always, string ends)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        Change($"UPDATE steps SET attempts = 2 WHERE name = '{name}'");
+        IStep[] steps = [new VideoStep(), new ChatStep()];
+        await Commands.RunAsync(["run"], Data.Root, TextWriter.Null, default, bench.Around with
+        {
+            Steps = [.. steps.Select(s => s.Name == name ? new WithoutMark(s, always: always) : s), .. bench.Around.Steps.Skip(2)],
+        });
+        Assert.AreEqual(ends, $"{Step(name).State} {Saved("chat")}");
+        Assert.AreEqual(1, Count(name == StepName.Video ? "videodownload" : "chatdownload"));
+    }
+
+    /// <summary>An own video that was rejected must not pass later by the length of another download.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task File2_RejectedOwnVideoIsNotTakenLater(bool brokenBeforeTheRename)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: brokenBeforeTheRename ? Whole : Cut), new Act(File: Whole)]);
+        PutOwn(StepName.Video, "higher.mp4", "attempts = 1");
+        using var stop = new CancellationTokenSource();
+        bench.OnWait = stop.Cancel; // after one attempt
+        IStep video = new VideoStep();
+        Assert.AreEqual(4, await Commands.RunAsync(["run"], Data.Root, TextWriter.Null, stop.Token, bench.Around with
+        {
+            Steps = [brokenBeforeTheRename ? new WithoutMark(video, beforeTheRename: true) : video, .. bench.Around.Steps.Skip(1)],
+        }));
+        bench.OnWait = null;
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual(2, Count("videodownload"));
+        CollectionAssert.AreEqual(File.ReadAllBytes(Whole), File.ReadAllBytes(Data.Video(Bench.First)));
+    }
+
+    /// <summary>The saved length alone is enough only for an own video; without it an own video is checked as a stranger's.</summary>
+    [TestMethod]
+    [DataRow(false, 20, "higher.mp4", 1)]
+    [DataRow(true, null, "whole.mp4", 0)]
+    [DataRow(true, null, "higher.mp4", 1)]
+    public async Task File2_WhenTheLengthAloneIsNotEnough(bool own, int? length, string file, int downloads)
+    {
+        await bench.FillAsync();
+        Prepare([new Act(Answer())], [new Act(File: Whole)]);
+        PutOwn(StepName.Video, file, $"begun = {(own ? 1 : 0)}");
+        Change($"UPDATE recordings SET length_s = {length?.ToString() ?? "NULL"}");
+        Assert.AreEqual(0, (await RunAsync()).Code);
+        Assert.AreEqual((downloads, own ? 0 : 1), (Count("videodownload"), Directory.GetFiles(Data.Recording(Bench.First), "*.unknown-*").Length));
+        Assert.AreEqual(downloads == 0 ? "20 NULL NULL" : "20 3600 0", $"{Saved("length_s")} {Saved("download_age_s")} {Saved("silent_chunks")}");
+    }
+
+    private void Change(string sql)
+    {
+        using var database = bench.Folder.Open();
+        database.Write(_ => database.Connection.Execute(sql));
+    }
+
+    /// <summary>A file under the ready name of a step that has begun here.</summary>
+    private void PutOwn(StepName name, string file, string set)
+    {
+        Directory.CreateDirectory(Data.Recording(Bench.First));
+        File.Copy(Path.Combine(Drawn, file), name == StepName.Video ? Data.Video(Bench.First) : Data.Chat(Bench.First));
+        Change($"UPDATE steps SET begun = 1 WHERE name = '{name}'");
+        Change($"UPDATE steps SET {set} WHERE name = '{name}'");
+    }
+
+    /// <summary>Everything as the step does it, but the mark in the base fails, or the work breaks off before the rename.</summary>
+    private sealed class WithoutMark(IStep step, bool beforeTheRename = false, bool always = false) : IStep
     {
         public StepName Name => step.Name;
         public bool TakesWholeFiles => step.TakesWholeFiles;
         public IReadOnlyList<StepFile> Files(StepJob job) => step.Files(job);
 
+        public void SaveTaken(Microsoft.Data.Sqlite.SqliteTransaction transaction, StepJob job)
+        {
+            if (always)
+                throw new InvalidOperationException();
+            step.SaveTaken(transaction, job);
+        }
+
         public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel) =>
-            await step.RunAsync(job, cancel) is StepResult.Done ? new StepResult.Done(_ => throw new InvalidOperationException()) : throw new InvalidOperationException();
+            await step.RunAsync(job, cancel) is StepResult.Done && !beforeTheRename ? new StepResult.Done(_ => throw new InvalidOperationException()) : throw new InvalidOperationException();
     }
 
     /// <summary>One object of the step serves all recordings: every video is compared with its own.</summary>
