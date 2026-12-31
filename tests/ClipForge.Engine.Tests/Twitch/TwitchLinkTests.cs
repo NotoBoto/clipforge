@@ -747,7 +747,7 @@ public sealed class TwitchLinkTests
             "streams" when isUnclear => Json(200, "{}"),
             "videos" when Interlocked.Increment(ref asked) > 0 && videos != 200 => Json(videos, "{}"),
             "streams" => Json(200, isLive ? """{"data": [{"id": "7", "user_id": "1", "title": "x", "type": "live", "started_at": "2026-12-26T10:00:00Z"}], "pagination": {}}""" : """{"data": []}"""),
-            "videos" => Json(200, """{"data": [{"id": "70", "stream_id": "7", "title": "x", "created_at": "2026-12-26T10:00:05Z", "duration": "1h0m5s"}]}"""),
+            "videos" => Json(200, """{"data": [{"id": "70", "stream_id": "7", "title": "x", "created_at": "2026-12-26T10:00:05Z", "duration": "1h0m5s", "user_id": "1", "user_login": "channel_one", "type": "archive"}]}"""),
             _ => null,
         };
         await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with
