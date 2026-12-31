@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200 if looks > 1 and not rules.get("never_ready") else 503, {})
         else:
             self.reply(200, {"data": [{"id": rules.get("name", option["--alias"])}]})
+        with gate, open(folder / "looks.txt", "a", encoding="utf-8") as file:
+            file.write(self.path + "\n")
 
     def do_POST(self):
         global answered

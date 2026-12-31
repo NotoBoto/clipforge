@@ -200,6 +200,20 @@ public sealed class AlertStepsTests : IDisposable
         AssertDrawnWindow();
     }
 
+    /// <summary>The search for any currency is off: only a template that has come to the worker finds the three boxes after the dash.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task Don2_TheTemplateOfTheProfileGoesToTheWorker()
+    {
+        using var drawn = new DrawnVideo();
+        var template = drawn.PathOf("template.png");
+        await DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=black:s=88x32,format=gray"
+            + string.Concat(new[] { 4, 34, 64 }.Select(x => $",drawbox={x}:4:20:24:white:fill")), "-frames:v", "1", template], TestContext.CancellationToken);
+        await RunDrawnAsync(new AlertWindowsStep { AnyCurrency = false },
+            Profile.Replace("}", $", \"donation_template\": \"{Convert.ToBase64String(File.ReadAllBytes(template))}\"}}"));
+        AssertDrawnWindow();
+    }
+
     /// <summary>The first file has its ready name, the folder has not; the step begins anew and the other half does not stay.</summary>
     [TestMethod]
     [Timeout(120_000)]
@@ -225,7 +239,7 @@ public sealed class AlertStepsTests : IDisposable
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
     }
 
-    private async Task<AlertWindowsStep> RunDrawnAsync()
+    private async Task<AlertWindowsStep> RunDrawnAsync(AlertWindowsStep? step = null, string profile = Profile)
     {
         // Letters are drawn as boxes 24 points high with a dash before the last three; shown from 4 s to 8 s.
         var line = string.Concat(new[] { 800, 830, 860, 890, 990, 1020, 1050, 1080 }.Select(x => $",drawbox={x}:36:20:24:white:fill:enable='between(t,4,7.99)'"))
@@ -235,15 +249,46 @@ public sealed class AlertStepsTests : IDisposable
         await DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-i", $"color=c=0x202020:s=1920x1080:r=10:d=14{line}",
             "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-pix_fmt", "yuv420p", video], TestContext.CancellationToken);
         bench.Behaviors.Remove(StepName.Selection);
-        var windows = new AlertWindowsStep();
+        var windows = step ?? new AlertWindowsStep();
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
         {
             File.Copy(video, job.Folder.Video(job.Recording), overwrite: true); // the imitation of the video step left a text there
             return Task.FromResult<StepResult?>(null);
         };
-        await bench.FillAsync(Profile);
+        await bench.FillAsync(profile);
         await RunAsync(windows);
         return windows;
+    }
+
+    /// <summary>The answers that cannot be read are halves of a smiley: valid JSON, but not a string.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Step7_NoReadableTextOfADonationIsAFailure(bool isOneReadable)
+    {
+        bench.Behaviors[StepName.AlertWindows] = (job, _, _) =>
+        {
+            var frames = ReadyFile.Part(job.Folder.AlertFrames(job.Recording));
+            Directory.CreateDirectory(frames);
+            foreach (var at in new[] { 10, 20, 30 })
+                File.WriteAllText(Path.Combine(frames, $"{at}.jpg"), $"picture {at}");
+            File.WriteAllText(ReadyFile.Part(job.Folder.Alerts(job.Recording)), JsonSerializer.Serialize(
+                new[] { 10, 20, 30 }.Select(at => new { start = at, end = at + 4, frame = $"{at}.jpg" })));
+            return Task.FromResult<StepResult?>(new StepResult.Done());
+        };
+        if (isOneReadable)
+            fake.Answer("header", Reply("ИМЯ - 250 RUB", $"вторая {Bait}"), has: Picture("picture 20"));
+        fake.Answer("header", Reply("ИМЯ - 250 RUB", $"первая {Bait} \\ud83d"));
+        await bench.FillAsync(Profile);
+
+        await RunAsync(new AlertTextsStep(), code: isOneReadable ? 0 : 1);
+
+        var step = bench.Step(StepName.AlertTexts);
+        Assert.AreEqual(isOneReadable ? (StepState.Done, 1L) : (StepState.Failed, 3L), (step.State, step.Attempts));
+        if (isOneReadable)
+            Assert.AreEqual("24 25", Marked);
+        else
+            Assert.Contains("окна доната — 3 из 3", step.Reason!);
     }
 
     [TestMethod]

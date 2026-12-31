@@ -15,7 +15,7 @@ public static partial class Replies
     public static (int Score, string Reason)? First(string reply) =>
         Parse(reply) is { } o && Score(o, "score") is { } score ? (score, Text(o, "reason").Trim()) : null;
 
-    /// <summary>Pass 2: clips of a window; one without numbers is skipped. The caption is not read (SEL-5).</summary>
+    /// <summary>Pass 2: clips of a window; one without numbers is skipped, and if all are such, the reply is not readable. The caption is not read (SEL-5).</summary>
     public static List<Proposal>? Second(string reply)
     {
         if (Parse(reply) is not { } o || !o.TryGetProperty("clips", out var clips) || clips.ValueKind != JsonValueKind.Array)
@@ -23,13 +23,14 @@ public static partial class Replies
             return null;
         }
 
-        return [.. from c in clips.EnumerateArray()
-                   where c.ValueKind == JsonValueKind.Object
-                   let score = Score(c, "score")
-                   let start = Number(c, "start")
-                   let end = Number(c, "end")
-                   where score != null && start != null && end != null
-                   select new Proposal(start.Value, end.Value, score.Value, Text(c, "reason").Trim())];
+        List<Proposal> read = [.. from c in clips.EnumerateArray()
+                               where c.ValueKind == JsonValueKind.Object
+                               let score = Score(c, "score")
+                               let start = Number(c, "start")
+                               let end = Number(c, "end")
+                               where score != null && start != null && end != null
+                               select new Proposal(start.Value, end.Value, score.Value, Text(c, "reason").Trim())];
+        return read.Count == 0 && clips.GetArrayLength() > 0 ? null : read;
     }
 
     /// <summary>Are two neighbours about one topic.</summary>
