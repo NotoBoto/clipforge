@@ -90,7 +90,8 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
         foreach (var some in numbers.Values.Distinct().Chunk(PerRequest)) // without `first` only twenty are given
             live.AddRange(TwitchAnswer.Streams(await ask($"streams?first={PerRequest}&{string.Join('&', some.Select(n => $"user_id={n}"))}", stop)));
         database.Write(t => Follow(t, numbers, live));
-        last = new(numbers.Where(n => live.Exists(s => s.UserId == n.Value)).Select(n => n.Key).ToHashSet(), CheckResult.Good);
+        last = new(numbers.Where(n => live.Exists(s => s.UserId == n.Value)).Select(n => n.Key).ToHashSet(),
+            failed is null || asked.Exists(c => c.Watched) ? CheckResult.Good : CheckResult.Failed); // refused were all the names
 
         var now = around.Clock.GetUtcNow();
         foreach (var number in database.Write(t => WatchedStream.Read(t.Connection!).FindAll(s => IsWaiting(s) || MayHaveAnother(t, s, now))).Select(s => numbers.GetValueOrDefault(s.ChannelId)).OfType<string>().Distinct().ToList())

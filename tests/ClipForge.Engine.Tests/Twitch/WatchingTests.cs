@@ -970,6 +970,21 @@ public sealed class WatchingTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    public async Task Watch1_AllTheNamesRefusedIsAFailedCheck(int channels)
+    {
+        for (var i = 1; i <= channels; i++)
+            Watch($"channel_{i}", i);
+        twitch = path => path.StartsWith("users") ? throw new TwitchException(400) : null;
+        await Check();
+        Assert.AreEqual((CheckResult.Failed, false), (watching.Last!.Check, Shown().Polls));
+        twitch = _ => null;
+        await Check();
+        Assert.IsTrue(Shown().Polls);
+    }
+
+    [TestMethod]
     public async Task Src3_ARecordingThatHasGoneIsAskedAboutBySrc3()
     {
         await Stream();
