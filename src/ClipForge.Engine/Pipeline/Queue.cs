@@ -20,6 +20,9 @@ public enum RecordingState { NoClips, Failed, Unavailable, WaitsForUser, InQueue
 /// <param name="Chat">yes, empty, none; null — not decided yet.</param>
 public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat, bool VideoDeleted, IReadOnlyList<StepRow> Steps)
 {
+    /// <summary>WATCH-2: its stream goes on or its recording is not ready, so no step begins.</summary>
+    public bool Held { get; init; }
+
     public RecordingState State => NoClipsReason is not null ? RecordingState.NoClips
         : Has(StepState.Failed) ? RecordingState.Failed
         : Has(StepState.Unavailable) ? RecordingState.Unavailable
@@ -82,11 +85,13 @@ public static class Queue
             ("$recording", recording)).ToLookup(s => s.Recording);
         return database.Connection.Query(
             """
-            SELECT id, no_clips_reason, chat, video_deleted_at FROM recordings
+            SELECT id, no_clips_reason, chat, video_deleted_at, EXISTS (SELECT 1 FROM streams
+                WHERE streams.recording_id = recordings.id AND state IN ('Live', 'WaitsForRecording', 'NotReady')) FROM recordings
             WHERE $recording IS NULL OR id = $recording ORDER BY added_at, rowid
             """,
             r => new RecordingRow(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
-                !r.IsDBNull(3), [.. steps[r.GetString(0)]]),
+                !r.IsDBNull(3), [.. steps[r.GetString(0)]])
+            { Held = r.GetBoolean(4) },
             ("$recording", recording));
     }
 
@@ -107,7 +112,9 @@ public static class Queue
         steps.Single(s => s.Name == row.Name).Files(new StepJob(database, row)).Select(f => f.Path);
 
     /// <summary>CMD-6.</summary>
-    public static void Cancel(Database database, string recording) => database.Write(transaction =>
+    public static void Cancel(Database database, string recording) => database.Write(transaction => Cancel(transaction, database, recording));
+
+    internal static void Cancel(SqliteTransaction transaction, Database database, string recording)
     {
         if (Find(database, recording).State is RecordingState.NoClips or RecordingState.Cancelled or RecordingState.Finished)
             throw new RefusedException("запись уже закончена или отменена");
@@ -116,8 +123,9 @@ public static class Queue
             UPDATE steps SET state = 'Cancelled', reason = 'отменён пользователем'
             WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}
             """, ("$id", recording));
+        database.Connection.Execute("UPDATE streams SET state = 'Queued' WHERE recording_id = $id", ("$id", recording)); // WATCH-2: not asked about any more
         Log(transaction, database, JournalEvent.RecordingCancelled, "отменена пользователем", recording);
-    });
+    }
 
     /// <summary>`retry`: what is done stays done, but for the texts of donations before the selection; the rest begins with new attempts and a new round of questions (STEP-7).</summary>
     /// <param name="onlyStopped">WIN-5: for the window, where the loop is at work: a step that goes or just waits is left alone.</param>
@@ -143,6 +151,8 @@ public static class Queue
         while (Missing(database, steps, Find(database, recording)) is { Count: > 0 } lost)
             foreach (var (step, _) in lost)
                 database.Connection.Execute($"{again} WHERE id = $id", ("$id", step.Id));
+        if (found.Has(StepState.Cancelled)) // WATCH-2: the day and the count anew
+            database.Connection.Execute("UPDATE streams SET wait_since = $now, rejected = 0 WHERE recording_id = $id", ("$now", database.Now()), ("$id", recording));
         Log(transaction, database, JournalEvent.RecordingRequeued, "повтор по команде пользователя", recording);
     });
 

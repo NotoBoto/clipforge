@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
+using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Twitch;
 
@@ -23,6 +24,7 @@ public sealed class Session : IAsyncDisposable
     private readonly TechLog log;
     private readonly Loop loop;
     private readonly CancellationTokenSource stop = new();
+    private readonly Watching watching;
     private readonly Task work, watch;
     private volatile bool broken;
     private RecordingsState seen = new([]);
@@ -36,7 +38,10 @@ public sealed class Session : IAsyncDisposable
         Actions = new Actions(folder, around, loop, log);
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
-        watch = Task.Run(Twitch.RunAsync);
+        watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
+        Twitch.OnAccepted = watching.Retry;
+        // Without the folder of the secrets there is never a key: nothing to ask with.
+        watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask : Task.Run(() => watching.RunAsync(stop.Token)));
     }
 
     public DataFolder Folder { get; }
@@ -96,8 +101,12 @@ public sealed class Session : IAsyncDisposable
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
+            var (key, channels) = (Twitch.State, ChannelsState.Read(read.Connection, watching.Last));
+            // The last request may be about one channel only: the check of all the channels knows.
+            if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
+                key = key with { Check = channels.Check };
             isRead = true;
-            return new(seen, Twitch.State, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
+            return new(seen, key, channels, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {
