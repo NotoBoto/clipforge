@@ -313,7 +313,7 @@ public class WatchingBaseTests
         Restore.Run(folder.Data, copy, folder.Clock);
         using var after = folder.Open();
         Assert.IsTrue(WatchedChannel.Read(after.Connection).Single().AfterRestore);
-        CollectionAssert.AreEqual(new[] { StreamState.Live, StreamState.WaitsForRecording, StreamState.NoRecording },
+        CollectionAssert.AreEqual(new[] { StreamState.Live, StreamState.WaitsForRecording, StreamState.NoRecording, StreamState.Skipped },
             WatchedStream.Read(after.Connection).Where(s => s.AfterRestore).Select(s => s.State).ToArray());
     }
 
