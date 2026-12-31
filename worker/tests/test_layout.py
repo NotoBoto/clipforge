@@ -167,6 +167,16 @@ class LayoutTest(unittest.TestCase):
             ("f" * 24 + "s" * 6 + "f" * 24 + "s" * 30, "f" * 54 + "s" * 30),
             ("sssf" * 6 + "f" * 24, "s" * 23 + "f" * 25),  # the first part is long, with misses in it
             ("sfffff" * 5, "f" * 30),  # no part is long: all of them have a vote
+            # the short parts do not outvote the long one they join
+            ("s" * 18 + "f" * 30 + "s" * 18, "f" * 66),
+            ("f" * 24 + "s" * 18 + "f" * 4 + "s" * 18, "f" * 64),
+            ("s" * 18 + "f" * 4 + "s" * 18 + "f" * 24, "f" * 64),
+            ("s" * 18 + "f" * 20 + "s" * 18, "f" * 56),
+            ("s" * 18 + "f" * 19 + "s" * 18, "s" * 55),  # 9.5 s is not long
+            ("s" * 18 + "ffffs" * 3 + "ffff", "s" * 37),  # in a vote the misses count too
+            # two long parts of different kinds, short ones around them
+            ("f" * 24 + "s" * 18 + "0" * 24 + "s" * 18, "f" * 42 + "0" * 42),
+            ("ffs" * 10, "f" * 30),  # nothing but misses: the kind of a long part is its most frequent one
         ):
             with self.subTest(labels=labels):
                 self.assertEqual(self.held(labels, [np.zeros((180, 320), np.uint8)] * len(labels)), held)

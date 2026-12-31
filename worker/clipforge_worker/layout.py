@@ -8,7 +8,7 @@ blur in every kind of scene, {label of scene.py: [[x, y, width, height]]}, or no
 import json
 import subprocess
 import sys
-from itertools import pairwise
+from itertools import groupby, pairwise
 from pathlib import Path
 
 import cv2
@@ -136,6 +136,11 @@ def another(job, before, after, labels):
     )
 
 
+def most(labels):
+    """The most frequent of them; of equal ones the first met."""
+    return max(labels, key=labels.count)
+
+
 def hold(job, labels, grays):
     """LAY-10: while the picture stays, so does the kind of the scene: a sample gets the most frequent label of its picture,
     or of its part of the picture, if that part lasts LONG."""
@@ -143,11 +148,17 @@ def hold(job, labels, grays):
     result, begin = [], 0
     for i in range(1, len(labels) + 1):
         if i == len(labels) or another(job, small[i - 1], small[i], labels[i - 1 : i + 1]):
+            picture, steady = labels[begin:i], []
             # Short misses go first: a long part full of them is still one part.
-            steady = [label for a, b, label in sc.scenes(labels[begin:i], STEP) for _ in range(round((b - a) / STEP))]
-            for a, b, _ in sc.scenes(steady, STEP, LONG):
-                part = labels[begin + round(a / STEP) : begin + round(b / STEP)]
-                result += [max(part, key=part.count)] * len(part)
+            for a, b, _ in sc.scenes(picture, STEP):
+                part = picture[round(a / STEP) : round(b / STEP)]
+                steady += [most(part)] * len(part)
+            for a, b, label in sc.scenes(steady, STEP, LONG):
+                part = slice(round(a / STEP), round(b / STEP))
+                # A long run never joins another one, so all the long runs of a part have its label. Without one they vote.
+                if max(len(list(run)) for _, run in groupby(steady[part])) * STEP < LONG:
+                    label = most(picture[part])
+                result += [label] * (part.stop - part.start)
             begin = i
     return result
 
