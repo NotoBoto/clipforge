@@ -483,6 +483,7 @@ public class WindowTests
         Assert.IsTrue(screen.Question.IsVisible && !screen.Ask.IsVisible);
         Assert.AreSame(screen.Keep, Focused());
         Assert.IsTrue(Texts(screen).Any(t => t.Text == "Удалить видео, 10,9 ГБ"));
+        Assert.AreEqual("Удалить видео, 10,9 ГБ", System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(screen.Delete).GetName()); // UI-7: not the size alone
         Press(Key.Escape);
         Assert.AreSame(screen.Ask, Focused());
         Assert.IsFalse(screen.Question.IsVisible);

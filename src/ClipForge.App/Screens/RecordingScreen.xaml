@@ -164,7 +164,7 @@
                     <TextBlock Text="{Binding Text}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
                     <WrapPanel Margin="0,12,0,-8">
                         <Button x:Name="Keep" Content="Оставить" Click="OnKeep" Margin="0,0,8,8" AutomationProperties.HelpText="{Binding Text}" />
-                        <Button x:Name="Delete" Style="{DynamicResource Danger}" Content="{Binding Size}" ContentStringFormat="Удалить видео, {0}" Click="OnDelete" Margin="0,0,8,8" />
+                        <Button x:Name="Delete" Style="{DynamicResource Danger}" Content="{Binding Size}" ContentStringFormat="Удалить видео, {0}" AutomationProperties.Name="{Binding Size, StringFormat='Удалить видео, {0}'}" Click="OnDelete" Margin="0,0,8,8" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
