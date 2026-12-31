@@ -3,6 +3,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Shapes;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
@@ -18,6 +20,7 @@ internal partial class RecordingScreen : UserControl, IScreen
     private readonly ObservableCollection<StepLine> steps = [];
     private readonly List<TextBlock> numbers = [];
     private Tape? tape;
+    private DeletionQuestion? asked;
 
     /// <param name="explorer">Starts explorer.exe with these arguments.</param>
     public RecordingScreen(string recording, Action<string> explorer) : this(state => RecordingPage.Of(state, recording), explorer)
@@ -31,10 +34,18 @@ internal partial class RecordingScreen : UserControl, IScreen
         (Boxes.ItemsSource, Clips.ItemsSource, Steps.ItemsSource) = (boxes, clips, steps);
     }
 
+    /// <summary>Does what a button says with this recording.</summary>
+    public Action<ScreenAction> Press { get; init; } = _ => { };
+
+    /// <summary>The user has agreed to this question.</summary>
+    public Action<DeletionQuestion> DeleteVideo { get; init; } = _ => { };
+
     public void Show(ScreenState state)
     {
         if (look(state) is not { } now)
             return;
+        var focused = Window.GetWindow(this) is { } window && FocusManager.GetFocusedElement(window) is FrameworkElement one && IsAncestorOf(one) ? one : null;
+        var action = (focused?.DataContext as ActionButton)?.Action;
         if (!now.Head.Equals(DataContext))
             DataContext = now.Head;
         Change(boxes, now.Boxes);
@@ -43,7 +54,63 @@ internal partial class RecordingScreen : UserControl, IScreen
         ClipsPlace.Visibility = clips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         StepsPlace.Visibility = steps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Draw(now.Tape);
+        if (Cancel.Tag is not bool offers || offers != now.OffersCancel)
+        {
+            Cancel.Tag = now.OffersCancel;
+            Cancel.Content = now.OffersCancel ? new ActionButton(ScreenAction.DoNotProcess, ScreenActions.Of(ScreenAction.DoNotProcess), false) : null;
+            Cancel.Visibility = now.OffersCancel ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (!Equals(VideoPlace.DataContext, now.Deletion))
+        {
+            VideoPlace.DataContext = now.Deletion;
+            VideoPlace.Visibility = now.Deletion is null ? Visibility.Collapsed : Visibility.Visible;
+            if (asked is not null) // REC-4: other consequences are another question
+                ShowQuestion(now.Deletion);
+        }
+
+        if (focused is null)
+            return;
+        UpdateLayout();
+        if (!focused.IsVisible || !IsAncestorOf(focused)) // UI-7: the button is drawn anew or gone
+            ((FrameworkElement?)Buttons(this).FirstOrDefault(b => b.IsVisible && b.DataContext is ActionButton a && a.Action == action) ?? Heading).Focus();
     }
+
+    /// <summary>UI-9: the question and the focus on the answer that changes nothing; null: back to the button.</summary>
+    private void ShowQuestion(DeletionQuestion? question)
+    {
+        asked = question;
+        Question.Visibility = question is null ? Visibility.Collapsed : Visibility.Visible;
+        Offer.Visibility = question is null ? Visibility.Visible : Visibility.Collapsed;
+        if (question is null)
+        {
+            Ask.Focus();
+            return;
+        }
+
+        UpdateLayout();
+        Keep.Focus();
+        Question.BringIntoView(); // after the focus, which scrolls to the button only
+    }
+
+    private void OnAsk(object sender, RoutedEventArgs e) => ShowQuestion((DeletionQuestion)VideoPlace.DataContext);
+
+    private void OnKeep(object sender, RoutedEventArgs e) => ShowQuestion(null);
+
+    private void OnDelete(object sender, RoutedEventArgs e) => DeleteVideo(asked!);
+
+    private void OnAction(object sender, RoutedEventArgs e) => Press(((ActionButton)((FrameworkElement)sender).DataContext).Action);
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || asked is null)
+            return;
+        ShowQuestion(null);
+        e.Handled = true;
+    }
+
+    private static IEnumerable<Button> Buttons(DependencyObject of) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(of))
+        .Select(i => VisualTreeHelper.GetChild(of, i)).SelectMany(c => c is Button button ? [button] : Buttons(c));
 
     /// <summary>What is the same stays: the focus and an opened reason are not lost (UI-7).</summary>
     private static void Change<T>(ObservableCollection<T> shown, IReadOnlyList<T> now)
@@ -70,7 +137,7 @@ internal partial class RecordingScreen : UserControl, IScreen
         if (now.Done > 0)
             Put("TapeDone", 0, now.Done, "").Margin = new(1, 4, 0, 4);
         foreach (var mark in now.Marks)
-            Put("Accent", mark.At, mark.Length, mark.Number);
+            Put("Accent", mark.At, mark.Length, mark.Number).ToolTip = mark.Tip;
 
         Rectangle Put(string brush, double at, double length, string number)
         {

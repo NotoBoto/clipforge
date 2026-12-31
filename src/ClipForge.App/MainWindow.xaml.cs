@@ -27,7 +27,7 @@ internal partial class MainWindow : Window
     private readonly Func<ScreenState> read;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private double textScale = 1;
-    private bool reading;
+    private bool reading, acting;
     private ScreenState? last;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
@@ -51,7 +51,8 @@ internal partial class MainWindow : Window
         IsVisibleChanged += async (_, _) =>
         {
             timer.IsEnabled = IsVisible; // in the tray there is nobody to show to
-            await RefreshAsync();
+            if (IsVisible)
+                await RefreshAsync();
         };
     }
 
@@ -60,6 +61,15 @@ internal partial class MainWindow : Window
 
     /// <summary>SET-6: looks at the key of Twitch; true: the user asked for it.</summary>
     public Func<bool, Task> CheckKey { get; init; } = _ => Task.CompletedTask;
+
+    /// <summary>WIN-2…WIN-5: does what a button says with this recording. The answer: null or what did not work out.</summary>
+    public Func<ScreenAction, string, Task<string?>> Do { get; init; } = (_, _) => Task.FromResult<string?>(null);
+
+    /// <summary>WIN-4: the video of this question; the user has agreed.</summary>
+    public Func<DeletionQuestion, Task<string?>> DeleteVideo { get; init; } = _ => Task.FromResult<string?>(null);
+
+    /// <summary>The data folder, for the button that opens it.</summary>
+    public string Data { get; init; } = "";
 
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
@@ -86,6 +96,38 @@ internal partial class MainWindow : Window
         if (Open())
             session.Shown();
     }));
+
+    /// <summary>A button of any screen or of the tray.</summary>
+    public async void Press(ScreenAction action, string recording = "")
+    {
+        if (action == ScreenAction.OpenData)
+            Explorer($"\"{Data}\"");
+        else
+            await ActAsync(() => Do(action, recording));
+    }
+
+    private async Task ActAsync(Func<Task<string?>> act)
+    {
+        if (acting) // pressed twice
+            return;
+        acting = true;
+        try
+        {
+            Say(await act());
+        }
+        finally
+        {
+            acting = false;
+        }
+
+        await RefreshAsync();
+    }
+
+    private void Say(string? words)
+    {
+        Notice.Text = words;
+        NoticePlace.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     public async Task RefreshAsync()
     {
@@ -134,7 +176,11 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Put(item.Section switch
             {
-                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer))),
+                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer)
+                {
+                    Press = action => Press(action, id),
+                    DeleteVideo = question => _ = ActAsync(() => DeleteVideo(question)),
+                }), action => Press(action)),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),
                 _ => throw new InvalidOperationException(),
@@ -144,6 +190,7 @@ internal partial class MainWindow : Window
     private async void Put(UserControl screen)
     {
         Place.Content = screen;
+        Say(null);
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();

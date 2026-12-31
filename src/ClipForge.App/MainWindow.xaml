@@ -80,6 +80,10 @@
                 </ListBox.ItemContainerStyle>
             </ListBox>
         </Border>
+        <!-- What a button could not do; until the next press or another screen. -->
+        <Border x:Name="NoticePlace" DockPanel.Dock="Bottom" Background="{DynamicResource BadSoft}" Padding="28,12" Visibility="Collapsed">
+            <TextBlock x:Name="Notice" AutomationProperties.LiveSetting="Assertive" />
+        </Border>
         <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <ContentControl x:Name="Place" MaxWidth="1080" HorizontalAlignment="Stretch" Focusable="False" />
         </ScrollViewer>

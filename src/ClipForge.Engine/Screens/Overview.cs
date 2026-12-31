@@ -20,10 +20,11 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
         var items = state.Recordings.Items;
         var (heading, below) =
             state.Broken ? ("Обработка остановилась: ошибка программы", "Программа попробует снова через минуту. Подробности — в техническом журнале, папка logs.")
+            : state.Paused ? ("Пауза: записи не обрабатываются", "")
             : items.FirstOrDefault(i => i.Row.Has(StepState.Running)) is { } running ? ($"Обрабатывается стрим {running.Channel}", "")
             : items.Any(i => i.Row.State == RecordingState.InQueue) ? ("Обработка скоро продолжится", "")
             : items.Any(i => i.Row.State is RecordingState.Failed or RecordingState.Unavailable or RecordingState.WaitsForUser)
-                ? ("Работа ждёт вас", "Кнопок здесь пока нет. Причину и нужную команду показывает ClipForge.Cli status.")
+                ? ("Работа ждёт вас", "Причина — на экране записи. Откройте её.")
             : ("Работы нет", "Новые стримы программа пока не замечает. Запись ставит в очередь команда add, когда ClipForge закрыт.");
         return new(heading, below, [.. items.Reverse().Select(Row)]); // the newest on top
     }

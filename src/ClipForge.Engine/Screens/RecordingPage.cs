@@ -9,7 +9,8 @@ namespace ClipForge.Engine.Screens;
 public sealed record RecordingHead(string Channel, string Title, string Below, string Clips, string VideoGone);
 
 /// <summary>A place in the stream a clip was taken from, as parts of its length.</summary>
-public sealed record TapeMark(string Number, double At, double Length);
+/// <param name="Tip">Which clip it is: the number may be hidden behind another one.</param>
+public sealed record TapeMark(string Number, double At, double Length, string Tip);
 
 /// <param name="Length">In words; empty: not known yet, there is no tape.</param>
 /// <param name="Done">The part where the speech is recognized.</param>
@@ -24,9 +25,16 @@ public sealed record ClipRow(string Title, string Below, string Why, string? Cli
 public sealed record StepLine(string Name, string Note, Mark Mark, bool IsNow, bool IsLast, string Aloud);
 
 /// <summary>The screen of one recording or of a stream without a recording yet (REC-1…REC-3, REC-6).</summary>
+/// <param name="Boxes">Only with the buttons that already work.</param>
 /// <param name="Steps">Empty: nothing to tell about them, the recording is not taken yet.</param>
 public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<Said> Boxes, IReadOnlyList<ClipRow> Clips, IReadOnlyList<StepLine> Steps)
 {
+    /// <summary>WIN-3: it can be cancelled, and no box has the button.</summary>
+    public bool OffersCancel { get; init; }
+
+    /// <summary>REC-4; null: there is no video to delete.</summary>
+    public DeletionQuestion? Deletion { get; init; }
+
     private const int NumbersOnTape = 12;
 
     /// <summary>For the user there are seven steps: the layout and the montage are one (OVR-5).</summary>
@@ -54,18 +62,26 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var ready = item.Clips.Select((clip, n) => (Clip: clip, Number: n + 1))
             .Where(c => row.Steps.Any(s => s.Clip == c.Clip.Id && s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })).ToList();
         var speech = row.Steps.FirstOrDefault(s => s.Name == StepName.Speech);
+        // Task 3.7: the answer to "not ready" is about the stream.
+        var working = ScreenActions.Working & ~(item.Stream is { State: Channels.StreamState.NotReady } ? ScreenAction.CheckAgain : ScreenAction.None);
+        List<Said> boxes = [.. words.Boxes.Select(b => b with { Can = b.Can & working })];
         var isTaken = row.State != RecordingState.Unavailable && item.Stream is null or { State: Channels.StreamState.Queued };
         return new(
             new(item.Channel, Title(all, item.Title, item.StartedAt, item.AddedAt), Below(all, item.StartedAt, item.LengthS), ready.Count == 0 ? "" : Russian.Clips(ready.Count),
                 row.VideoDeleted && !item.VideoLeft ? "Видео записи удалено." : ""),
             item.LengthS is not { } length || length <= 0 ? new("", 0, []) : new(Russian.Length(length),
                 speech is { State: StepState.Running } && all.Going is { } going && going.Id == speech.Id ? Math.Min(1, going.Progress.Done / length) : 0,
-                [.. ready.Select(c => new TapeMark(ready.Count > NumbersOnTape ? "" : $"{c.Number}", Math.Min(1, c.Clip.Start / length), (c.Clip.End - c.Clip.Start) / length))]),
-            words.Boxes,
+                [.. ready.Select(c => new TapeMark(ready.Count > NumbersOnTape ? "" : $"{c.Number}", Math.Min(1, c.Clip.Start / length), (c.Clip.End - c.Clip.Start) / length,
+                    $"Клип {c.Number}, {Russian.Place(c.Clip.Start)}"))]),
+            boxes,
             [.. ready.Select(c => new ClipRow($"{c.Number}. {(c.Clip.Caption == "" ? "Без подписи" : c.Clip.Caption)}",
                 $"{Russian.Place(c.Clip.Start)} · {Math.Round(c.Clip.End - c.Clip.Start)} с",
                 $"{c.Clip.Reason.TrimEnd().TrimEnd('.')}. Балл {Russian.Number(c.Clip.Score)}.", c.Clip.ClipFile))],
-            isTaken ? Lines(all, item, state.Paused) : []);
+            isTaken ? Lines(all, item, state.Paused) : [])
+        {
+            OffersCancel = words.Can.HasFlag(ScreenAction.DoNotProcess) && !boxes.Exists(b => b.Can.HasFlag(ScreenAction.DoNotProcess)),
+            Deletion = DeletionQuestion.Of(all, item),
+        };
     }
 
     /// <summary>The same for a stream that has no recording in the queue.</summary>
@@ -75,7 +91,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var all = state.Recordings;
         return all.Streams.FirstOrDefault(s => s.Row.Id == stream) is not { } item ? null
             : new(new(item.Channel, Title(all, item.Row.Title, item.Row.StartedAt, all.At), Below(all, item.Row.StartedAt, item.Row.LastLength), "", ""),
-                new("", 0, []), RecordingWords.Of(all, item).Boxes, [], []);
+                new("", 0, []), [.. RecordingWords.Of(all, item).Boxes.Select(b => b with { Can = ScreenAction.None })], [], []); // the buttons: task 3.7
     }
 
     /// <summary>REC-1: never the number of the recording.</summary>

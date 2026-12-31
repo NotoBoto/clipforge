@@ -11,7 +11,11 @@ namespace ClipForge.Engine.Screens;
 /// <param name="Line">For a row of a list; empty: it is said only on the screen of the recording.</param>
 /// <param name="Title">Of the box on the screen of the recording; empty: the line is enough, no box.</param>
 /// <param name="Can">The buttons in the box.</param>
-public sealed record Said(Mark Mark, string Line, string Title = "", string Text = "", ScreenAction Can = ScreenAction.None);
+public sealed record Said(Mark Mark, string Line, string Title = "", string Text = "", ScreenAction Can = ScreenAction.None)
+{
+    public IEnumerable<ActionButton> Buttons => Can.Each().Select(a => new ActionButton(a, ScreenActions.Of(a), Mark is Mark.Error or Mark.NeedsYou
+        && a is ScreenAction.CheckAgain or ScreenAction.Continue or ScreenAction.Retry or ScreenAction.MarkCamera));
+}
 
 /// <summary>REC-1: the states of a recording and of a stream in words. No state or reason of the engine is without them.</summary>
 /// <param name="Line">The row of a list.</param>
@@ -40,6 +44,8 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
         if (going && item.Stream is { State: StreamState.Live or StreamState.WaitsForRecording or StreamState.NotReady })
             said = [Of(state, item.Stream), .. said.Where(s => s.Mark is Mark.Error or Mark.NeedsYou)];
         var line = string.Join(". ", said.Select(s => s.Line));
+        if (going && said.FindLastIndex(s => s.Title != "") is >= 0 and var last) // WIN-3; no box: the screen shows it alone
+            said[last] = said[last] with { Can = said[last].Can | ScreenAction.DoNotProcess };
         if (going && paused)
             said.Insert(0, new(Mark.Held, "", "Пауза", "Пока она включена, записи не обрабатываются.", ScreenAction.Resume));
         if (row.Chat == "none" && (row.State != RecordingState.Cancelled || Ready(item) > 0)) // REC-2

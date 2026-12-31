@@ -4,7 +4,10 @@
              xmlns:app="clr-namespace:ClipForge.App"
              x:ClassModifier="internal" Focusable="False">
     <StackPanel>
-        <TextBlock Style="{DynamicResource Heading1}" Text="{Binding Heading}" />
+        <DockPanel>
+            <Button x:Name="Pause" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0" Click="OnPause" />
+            <TextBlock Style="{DynamicResource Heading1}" Text="{Binding Heading}" />
+        </DockPanel>
         <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Below}" Margin="0,4,0,24" />
         <app:Columns>
             <StackPanel>

@@ -28,6 +28,15 @@ public sealed record Surroundings
     /// <summary>DEL-4: before the mark, between the mark and the file, after the file; the tests break `delete` there.</summary>
     internal Action<string> OnDelete { get; init; } = _ => { };
 
+    /// <summary>WIN-3: the loop has chosen a step and has not begun it; the tests press a button there.</summary>
+    internal Action OnTake { get; init; } = () => { };
+
+    /// <summary>
+    /// WIN-3: how long the helpers of a recording may take to close. Less than <see cref="RunningProgram"/> itself waits for a program that
+    /// does not go away (10 s), so such a one is never taken for closed.
+    /// </summary>
+    public TimeSpan CloseLimit { get; init; } = TimeSpan.FromSeconds(8);
+
     /// <summary>STEP-8: how often the disk is looked at during a step.</summary>
     public TimeSpan SpaceCheck { get; init; } = TimeSpan.FromSeconds(10);
 }

@@ -54,7 +54,8 @@ public class WindowTests
         foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
             foreach (var textScale in new[] { 1, 1.5 })
             {
-                var window = Make(() => State(), palette, textScale);
+                var paused = false;
+                var window = Make(() => State() with { Paused = paused }, palette, textScale);
                 (window.Width, window.Height) = (width, height);
                 window.Show();
                 await window.RefreshAsync();
@@ -63,6 +64,13 @@ public class WindowTests
 
                 if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder)
                     Shoot(window, Path.Combine(folder, $"overview-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+
+                paused = true;
+                await window.RefreshAsync();
+                window.UpdateLayout();
+                NothingIsCut(window);
+                if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                    Shoot(window, Path.Combine(shots, $"overview-paused-{width}x{height}-{textScale * 100:0}-{palette}.png"));
 
                 var narrow = width < 58 * 14 * textScale;
                 Assert.AreEqual(narrow ? Dock.Top : Dock.Left, DockPanel.GetDock(window.MenuPlace));
@@ -173,6 +181,18 @@ public class WindowTests
                         Assert.HasCount(10, numbers);
                     foreach (var (one, next) in numbers.Zip(numbers.Skip(1)))
                         Assert.IsLessThanOrEqualTo(Left(next), Left(one) + one.ActualWidth, $"{name}: the numbers {one.Text} and {next.Text}");
+                    if (state.Recordings.Items.Any(i => i.VideoBytes is not null) && screen.VideoPlace.IsVisible && name is "done" or "off" or "running" or "failed")
+                    {
+                        Click(screen.Ask);
+                        window.UpdateLayout();
+                        NothingIsCut(window);
+                        if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder && palette != Palette.Contrast)
+                            Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"ask-{name}.png"));
+                        Click(screen.Keep);
+                        window.Scroll.ScrollToTop();
+                        window.UpdateLayout();
+                    }
+
                     double Left(TextBlock text) => text.TranslatePoint(default, screen.TapeMarks).X;
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots && palette != Palette.Contrast)
                         Shoot(window, Path.Combine(shots, $"{width}x{height}-{textScale * 100:0}-{palette}", $"recording-{name}.png"));
@@ -202,10 +222,10 @@ public class WindowTests
             Explorer = asked.Add,
         };
         window.Show();
-        await Until(() => Buttons().Any());
-        Click(Buttons().Single());
+        await Until(() => Buttons().Any(b => b.DataContext is OverviewRow));
+        Click(Buttons().Single(b => b.DataContext is OverviewRow));
         await Until(() => Texts(window).Any(t => t.Text == "2 клипа"));
-        CollectionAssert.AreEqual(new[] { "Смотреть", "Показать в папке", "Почему выбран", "Смотреть", "Показать в папке", "Почему выбран" }, Buttons().Select(b => b.Content).ToList());
+        CollectionAssert.AreEqual(new[] { "Смотреть", "Показать в папке", "Почему выбран", "Смотреть", "Показать в папке", "Почему выбран", "Удалить видео" }, Buttons().Select(b => b.Content).ToList());
         Assert.AreEqual(2, Texts(window).Count(t => t.Text == "не проверен")); // SAFE-1
         Assert.AreEqual(1, Texts(window).Count(t => t.Text == "Проверку безопасности клипы не проходили: посмотрите сами, прежде чем выкладывать."));
 
@@ -220,7 +240,7 @@ public class WindowTests
         window.UpdateLayout();
         Assert.IsTrue(why.IsVisible && Texts(window).Any(t => t.Text == $"{Imitation.Bait}. Балл 90."), "a refresh does not close it");
 
-        var other = (System.Windows.Controls.Primitives.ToggleButton)Buttons().Last();
+        var other = (System.Windows.Controls.Primitives.ToggleButton)Buttons().SkipLast(1).Last();
         other.IsChecked = true;
         File.Delete(file); // the list does not know it yet: nothing is opened instead
         Click(Buttons().First());
@@ -228,7 +248,7 @@ public class WindowTests
         await window.RefreshAsync();
         window.UpdateLayout();
         Assert.IsTrue(Texts(window).Any(t => t.Text == "Файла нет на диске"));
-        Assert.AreEqual(4, Buttons().Count());
+        Assert.AreEqual(5, Buttons().Count());
         Assert.IsTrue(other.IsVisible && Buttons().Contains(other) && other.IsChecked == true, "the row that did not change is the same");
 
         var item = (ListBoxItem)window.Sections.ItemContainerGenerator.ContainerFromIndex(0);
@@ -238,7 +258,164 @@ public class WindowTests
         window.Close();
 
         IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons() => Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
-        static void Click(UIElement button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    });
+
+    private static void Click(UIElement button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    /// <summary>REC-4, UI-7, UI-9: the question, the focus, the way back, and only the red button deletes.</summary>
+    [TestMethod]
+    public void Rec4_TheQuestionBeforeAVideoIsDeleted() => OnWindowThread(() =>
+    {
+        var item = RecordingPageTests.Item(StepName.Speech, StepState.Running);
+        List<DeletionQuestion> deleted = [];
+        List<ScreenAction> pressed = [];
+        var window = Make(() => State());
+        window.Show();
+        var screen = new App.Screens.RecordingScreen(s => RecordingPage.Of(s, RecordingPageTests.Id), _ => { }) { DeleteVideo = deleted.Add, Press = pressed.Add };
+        window.Place.Content = screen;
+        Show(item);
+        Assert.IsTrue(screen.Ask.IsVisible && !screen.Question.IsVisible);
+
+        Click(screen.Ask);
+        Assert.IsTrue(screen.Question.IsVisible && !screen.Ask.IsVisible);
+        Assert.AreSame(screen.Keep, Focused());
+        Assert.IsTrue(Texts(screen).Any(t => t.Text == "Удалить видео, 10,9 ГБ"));
+        Press(Key.Escape);
+        Assert.AreSame(screen.Ask, Focused());
+        Assert.IsFalse(screen.Question.IsVisible);
+        Click(screen.Ask);
+        Click(screen.Keep);
+        Assert.AreSame(screen.Ask, Focused());
+        Assert.IsEmpty(deleted);
+
+        // Another step with the same consequences leaves the question alone, other consequences ask anew.
+        Click(screen.Ask);
+        screen.Delete.Focus();
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.Running));
+        Assert.AreSame(screen.Delete, Focused());
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.Failed));
+        Assert.IsTrue(screen.Question.IsVisible && Texts(screen).Any(t => t.Text.Contains(" Обработка этой записи прекратится.")));
+        Assert.AreSame(screen.Keep, Focused());
+        Assert.IsEmpty(deleted);
+
+        Click(screen.Delete);
+        Assert.AreEqual((RecordingPageTests.Id, "10,9 ГБ"), (deleted.Single().Recording, deleted[0].Size));
+        Assert.Contains(" Обработка этой записи прекратится.", deleted[0].Text);
+        Show(RecordingPageTests.With(RecordingPageTests.Item(StepName.Selection, StepState.Cancelled), r => r with { VideoDeleted = true }) with { VideoBytes = null });
+        Assert.IsFalse(screen.VideoPlace.IsVisible);
+        Assert.AreSame(screen.Heading, Focused()); // the button is gone
+
+        // A box that is drawn anew keeps the focus on the same button.
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.WaitsForGpu, "занято 6246 МиБ, нужно не больше 4000; 60 °C, нужно не больше 78"));
+        Button(ScreenAction.DoNotProcess).Focus();
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.WaitsForGpu, "занято 7000 МиБ, нужно не больше 4000; 60 °C, нужно не больше 78"));
+        Assert.AreSame(Button(ScreenAction.DoNotProcess), Focused());
+        Click(Button(ScreenAction.DoNotProcess));
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.Failed, "программа зависла и закрыта", 3));
+        Click(Button(ScreenAction.Retry));
+        Show(RecordingPageTests.Item(StepName.Speech, StepState.Running));
+        Click(Button(ScreenAction.DoNotProcess)); // no box: it stands alone
+        CollectionAssert.AreEqual(new[] { ScreenAction.DoNotProcess, ScreenAction.Retry, ScreenAction.DoNotProcess }, pressed);
+        Assert.HasCount(1, deleted);
+
+        window.MayClose = true;
+        window.Close();
+        return Task.CompletedTask;
+
+        void Show(RecordingItem now)
+        {
+            screen.Show(new(RecordingPageTests.Going(now)));
+            window.UpdateLayout();
+        }
+
+        Button Button(ScreenAction action) => Below(screen).OfType<Button>().Single(b => b.IsVisible && b.DataContext is ActionButton a && a.Action == action);
+        IInputElement? Focused() => FocusManager.GetFocusedElement(window);
+        void Press(Key key) => screen.Keep.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = UIElement.KeyDownEvent });
+    });
+
+    /// <summary>The buttons of the window with a real session and imitations of the steps: pause, cancel, return, delete.</summary>
+    [TestMethod]
+    public void Win2_TheButtonsOfTheWindowWork() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Speech] = async (_, start, cancel) =>
+        {
+            if (start < 3)
+                await Task.Delay(Timeout.Infinite, cancel);
+            return null;
+        };
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        List<string> explored = [];
+        var fail = false;
+        var window = new MainWindow(session.Read, Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Do = (action, recording) => fail ? Task.FromResult<string?>("не вышло") : session.Actions.DoAsync(action, recording),
+            DeleteVideo = session.Actions.DeleteVideoAsync,
+            Data = bench.Folder.Data.Root,
+            Explorer = explored.Add,
+        };
+        window.Show();
+        await Until(() => Shows("Обрабатывается стрим channel_one"));
+        Click(Named("Пауза"));
+        await Until(() => Shows("Пауза: записи не обрабатываются"));
+        Assert.IsTrue(bench.Step(StepName.Speech) is { State: StepState.Queued, Attempts: 0 });
+
+        Click(Below(window.Place).OfType<Button>().Single(b => b.DataContext is OverviewRow));
+        await Until(() => Shows("Пока она включена, записи не обрабатываются."));
+        fail = true;
+        Click(Named("Снять паузу"));
+        await Until(() => window.NoticePlace.IsVisible && window.Notice.Text == "не вышло");
+        fail = false;
+        Click(Named("Снять паузу"));
+        await Until(() => !window.NoticePlace.IsVisible && !Shows("Пауза"));
+        await Until(() => bench.Step(StepName.Speech).State == StepState.Running);
+        Click(Named("Не обрабатывать эту запись"));
+        await Until(() => Shows("Вы отменили обработку"));
+        Click(Named("Вернуть в очередь"));
+        await Until(() => Shows("2 клипа"));
+        window.Press(ScreenAction.OpenData);
+        CollectionAssert.AreEqual(new[] { $"\"{bench.Folder.Data.Root}\"" }, explored);
+
+        var video = bench.Folder.Data.Video(Bench.First);
+        Click(Named("Удалить видео"));
+        await window.RefreshAsync();
+        Assert.IsTrue(File.Exists(video));
+        Click(((App.Screens.RecordingScreen)window.Place.Content).Delete);
+        await Until(() => Shows("Видео записи удалено."));
+        Assert.IsFalse(File.Exists(video));
+
+        // NOTE-8: the menu of the tray.
+        var asked = new List<ScreenAction>();
+        using (var tray = new Tray(() => true, () => { }, () => session.Paused, asked.Add))
+            foreach (var word in new[] { "Пауза", "Снять паузу" })
+            {
+                tray.Menu.Show(-5000, -5000);
+                Assert.AreEqual($"Открыть ClipForge, {word}, Выйти: обработка остановится", string.Join(", ", tray.Menu.Items.Cast<System.Windows.Forms.ToolStripItem>().Select(i => i.Text)));
+                tray.Menu.Items[1].PerformClick();
+                tray.Menu.Close();
+                await session.Actions.DoAsync(asked[^1]);
+            }
+
+        CollectionAssert.AreEqual(new[] { ScreenAction.Pause, ScreenAction.Resume }, asked);
+        window.MayClose = true;
+        window.Close();
+
+        Button Named(string name)
+        {
+            window.UpdateLayout();
+            return Below(window.Place).OfType<Button>().Single(b => b.IsVisible && Equals(b.DataContext is ActionButton a ? a.Text : b.Content, name));
+        }
+
+        bool Shows(string text)
+        {
+            window.UpdateLayout();
+            return Texts(window).Any(t => t.Text == text);
+        }
     });
 
     [TestMethod]

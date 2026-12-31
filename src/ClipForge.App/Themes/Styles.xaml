@@ -114,6 +114,31 @@
         </Style.Triggers>
     </Style>
 
+    <!-- The one that helps, and the one that cannot be undone. -->
+    <Style x:Key="Main" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="{DynamicResource Accent}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+        <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Ink}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="{DynamicResource Bad}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
+        <Setter Property="Foreground" Value="{DynamicResource OnBad}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Bad}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Ink}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- A button that looks like a link; the text is written inside with TextWrapping. -->
     <Style x:Key="Link" TargetType="ButtonBase">
         <Setter Property="MinHeight" Value="28" />
