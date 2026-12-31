@@ -117,7 +117,7 @@ public static class Queue
         Log(transaction, database, JournalEvent.RecordingCancelled, "отменена пользователем", recording);
     });
 
-    /// <summary>`retry`: what is done stays done, the rest begins with new attempts and a new round of questions (STEP-7).</summary>
+    /// <summary>`retry`: what is done stays done, but for the texts of donations before the selection; the rest begins with new attempts and a new round of questions (STEP-7).</summary>
     public static void Retry(Database database, IReadOnlyList<IStep> steps, string recording) => database.Write(transaction =>
     {
         var found = Find(database, recording);
@@ -130,6 +130,11 @@ public static class Queue
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
         database.Connection.Execute($"{again} WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}", ("$id", recording));
+        // STEP-6: the texts of donations have no file of their own to miss. Those in answers.jsonl are not asked again.
+        database.Connection.Execute($"""
+            {again} WHERE recording_id = $id AND name = 'AlertTexts'
+            AND EXISTS (SELECT 1 FROM steps s WHERE s.recording_id = $id AND s.name = 'Selection' AND s.state <> 'Done')
+            """, ("$id", recording));
         // Again and again: a step that is back in the queue may itself need a file that is lost.
         while (Missing(database, steps, Find(database, recording)) is { Count: > 0 } lost)
             foreach (var (step, _) in lost)

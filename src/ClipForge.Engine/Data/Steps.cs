@@ -29,17 +29,15 @@ public static class Steps
     /// its ready names is put aside: later it could not be told from the step's own (FILE-2).
     /// </summary>
     /// <param name="files">The ready files and folders of the step, without answers.jsonl: that one is only appended.</param>
-    /// <param name="takeIfWhole">For the video and the chat: the check a stranger's file must pass to be used as it is.</param>
+    /// <param name="takeIfWhole">For the video and the chat: the check a file under the ready name, a stranger's or the step's own, must pass to be used as it is.</param>
     /// <returns>False: every file is already here and whole; nothing began, only <see cref="Complete"/> is left.</returns>
     public static bool Begin(Database database, long step, IReadOnlyList<string> files, Func<string, string?>? takeIfWhole = null)
     {
+        if (takeIfWhole is not null && files.All(f => File.Exists(f) && takeIfWhole(f) is null))
+            return false;
         if (database.Connection.Scalar<long>("SELECT begun FROM steps WHERE id = $id", ("$id", step)) == 0)
-        {
-            if (takeIfWhole is not null && files.All(f => File.Exists(f) && takeIfWhole(f) is null))
-                return false;
             foreach (var file in files)
                 ReadyFile.PutAside(file, database.Clock);
-        }
 
         foreach (var file in files)
         {

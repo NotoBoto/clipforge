@@ -554,6 +554,34 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(0, bench.Step(StepName.Selection).Attempts);
     }
 
+    [TestMethod]
+    public async Task Gpu4_RetryCountsTheStopsAnew()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Selection] = (_, start, _) => Task.FromResult<StepResult?>(start <= 5 ? new StepResult.CardStopped("занято 11950 МиБ") : null);
+        Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(3, bench.Count(StepName.Selection));
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code); // two stops more, not the fourth and the fifth
+        Assert.AreEqual(6, bench.Count(StepName.Selection));
+    }
+
+    [TestMethod]
+    public async Task Log1_RunDeletesTheOldLogs()
+    {
+        await bench.FillAsync();
+        var logs = Directory.CreateDirectory(bench.Folder.Data.Logs).FullName;
+        var (old, recent) = (Path.Combine(logs, "old.log"), Path.Combine(logs, "recent.log"));
+        foreach (var (file, days) in new[] { (old, 15), (recent, 13) })
+        {
+            File.WriteAllText(file, "");
+            File.SetLastWriteTimeUtc(file, bench.Folder.Clock.Time.UtcDateTime.AddDays(-days));
+        }
+
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual((false, true), (File.Exists(old), File.Exists(recent)));
+    }
+
     /// <summary>The clips are saved, and only then the step is stopped or fails, for example while it closes the model.</summary>
     [TestMethod]
     [DataRow(true)]

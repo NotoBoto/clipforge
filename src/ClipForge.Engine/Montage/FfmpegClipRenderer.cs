@@ -39,6 +39,8 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
     /// <summary>For tests: the program that is started.</summary>
     internal Action<string>? Started { get; init; }
 
+    internal HangLimit Hang { get; init; } = HangLimit.Ffmpeg;
+
     public async Task RenderAsync(string video, EditList sheet, string subtitles, string clip, CancellationToken cancel)
     {
         sheet = sheet.Checked() with { End = await EndAsync(video, sheet, cancel) };
@@ -83,7 +85,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         var output = new StringBuilder();
         Started?.Invoke(program);
         var result = await RunningProgram.RunAsync(
-            new(program, arguments) { Hang = HangLimit.Ffmpeg, Growing = growing, HalfOfCores = true, OnOutput = line => output.AppendLine(line) }, log, cancel);
+            new(program, arguments) { Hang = Hang, Growing = growing, HalfOfCores = true, OnOutput = line => output.AppendLine(line) }, log, cancel);
         cancel.ThrowIfCancellationRequested();
         return result.Succeeded ? output.ToString() : throw new ProgramFailedException(program, result);
     }
