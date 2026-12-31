@@ -48,6 +48,10 @@ public static class Prompts
         Ответь только JSON: {"clips": [{"start": число, "end": число, "score": число, "caption": "...", "reason": "..."}]}
         """;
 
+    /// <summary>SEL-6: with 180 the measured words stay as they are, "3 minutes", and so does <see cref="Version"/>: the limit is kept next to it.</summary>
+    public static string Second(string minLength, int maxLength) => SecondTemplate.Replace("{min_len}", minLength)
+        .Replace("до 3 минут:", maxLength == 180 ? "до 3 минут:" : $"до {maxLength} секунд:");
+
     /// <summary>Are two neighbouring clips about one topic (SEL-8).</summary>
     public const string Topic =
         """

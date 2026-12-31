@@ -51,6 +51,7 @@ internal static class Theme
             resources[$"F{size}"] = size * textScale;
         resources["MenuWidth"] = 168 * textScale;
         resources["SideWidth"] = 240 * textScale;
+        resources["NumberWidth"] = 84 * textScale;
         resources["IconSize"] = 1.15 * Frame.Text * textScale;
         element.Resources = resources;
     }

@@ -39,7 +39,7 @@ public partial class App : Application
             return;
         }
 
-        window = new MainWindow(session.Read) { CheckKey = session.Twitch.LookAsync };
+        window = new MainWindow(session.Read) { CheckKey = session.Twitch.LookAsync, Change = session.Change };
         tray = new Tray(open: window.Open, exit: ExitAsync);
         window.Open();
         window.OpenFor(session);
