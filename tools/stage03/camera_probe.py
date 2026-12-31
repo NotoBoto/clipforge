@@ -41,7 +41,7 @@ PORT = 8737  # 8731-8736 are the pages of stage 2
 W, H = 1920, 1080
 # shortcut: 0.8 GB of memory, and a scene shorter than about 3 of 400 parts of a recording is missed; look closer around rare faces if it matters
 SAMPLES = 400
-LEAST = 3  # samples; rarer kinds are not proposed
+LEAST = 3  # samples; a rarer window is not proposed
 SHARE = 0.01  # of all samples: how often a small face is at one place to ask about it
 SPOTS = 8  # places with a small face looked at in one recording
 WINDOW_SHARE = 0.02  # of all samples: a rarer "window" is a photo or a video on the screen; the program asks
@@ -158,9 +158,8 @@ def kinds(boxes, labels, grays):
     result = []
     for label in sorted(set(labels)):
         numbers = [i for i, one in enumerate(labels) if one == label]
-        if len(numbers) >= LEAST:
-            box = boxes[int(label.removeprefix("screen_cam"))] if label.startswith("screen_cam") else None
-            result.append({"kind": label, "box": box, "samples": len(numbers), "show": different(numbers, grays, 1 if box else PLAIN)})
+        box = boxes[int(label.removeprefix("screen_cam"))] if label.startswith("screen_cam") else None
+        result.append({"kind": label, "box": box, "samples": len(numbers), "show": different(numbers, grays, 1 if box else PLAIN)})
     return result
 
 
@@ -212,28 +211,33 @@ def card(image, box, path):
 
 
 def count(cards, answers):
+    """By kinds of scenes, not by cards: a kind without a frame has up to PLAIN cards, one with a window is enough.
+
+    A window seen on such a card may stand where a frame is proposed on another card (a dark frame hides its border): that is
+    not a missed place. The page cannot tell, so these cards are named and looked at once more."""
     left = sum(c["id"] not in answers for c in cards)
     if left or not cards:
         return [f"cards {len(cards)}, not answered yet {left}: the numbers come when all are answered"]
-    said = [(c["kind"], bool(c["box"]), answers[c["id"]]["answer"]) for c in cards]
-    boxes = [a for _, box, a in said if box]
-    asked = [a for kind, _, a in said if kind == "unsure"]
-    silent = [a for kind, box, a in said if not box and kind != "unsure"]
-    return [f"frames proposed {len(boxes)}: right {boxes.count('right')}, not there {boxes.count('away')}, no window at all {boxes.count('none')}",
-            f"asked instead of a frame {len(asked)}: there is a window {asked.count('window')}, there is none {asked.count('none')}",
-            f"said \"no window\" {len(silent)}: silent errors {silent.count('window')}, right {silent.count('none')}"]
+    said = [answers[c["id"]]["answer"] for c in cards if c["box"]]
+    lines = [f"frames proposed {len(said)}: right {said.count('right')}, not there {said.count('away')}, no window at all {said.count('none')}"]
+    for text, asks in (("asked instead of a frame", True), ("silent, said there is no window", False)):
+        plain = [c for c in cards if not c["box"] and (c["kind"] == "unsure") == asks]
+        seen = [c for c in plain if answers[c["id"]]["answer"] == "window"]
+        scenes, wrong = ({(c["recording"], c["kind"]) for c in part} for part in (plain, seen))
+        lines.append(f"{text}: kinds of scenes {len(scenes)}, with a window {len(wrong)}, look at {[c['id'] for c in seen]}")
+    return lines
 
 
 def make(folder):
     if (folder / "answers.json").exists():
         raise SystemExit(f"there are answers already, the cards stay as they are: {folder}")
     (folder / "clips").mkdir(exist_ok=True)
-    asked = [(r["video"], kind, at) for r in read(folder / "proposals.json") for kind in r["kinds"] for at in kind["show"]]
+    asked = [(r, kind, at) for r in read(folder / "proposals.json") for kind in r["kinds"] for at in kind["show"]]
     random.Random("PROBE-1").shuffle(asked)  # neither the recording nor what the program thought shows in the order
     cards = []
-    for n, (video, kind, at) in enumerate(asked):
-        cards.append({"id": f"c{n:03}", "kind": kind["kind"], "box": kind["box"]})
-        card(picture(video, at), kind["box"], folder / "clips" / f"c{n:03}.mp4")
+    for n, (recording, kind, at) in enumerate(asked):
+        cards.append({"id": f"c{n:03}", "recording": recording["id"], "kind": kind["kind"], "box": kind["box"]})
+        card(picture(recording["video"], at), kind["box"], folder / "clips" / f"c{n:03}.mp4")
     swipe.write_json(folder / "cards.json", cards)
     print(len(cards), "cards:", folder)
 

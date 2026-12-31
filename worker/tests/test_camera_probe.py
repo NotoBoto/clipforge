@@ -49,14 +49,20 @@ class CameraProbeTest(unittest.TestCase):
         self.assertEqual(sorted(boxes), [other, WINDOW])
         self.assertEqual(len(set(labels)), 2)
 
+    def test_PROBE_1_a_rare_kind_is_shown(self):
+        grays = [drawn(i) for i in range(20)]
+        boxes, labels = probe.propose([[BIG]] * 19 + [[]], grays)
+        self.assertEqual({k["kind"]: k["show"] for k in probe.kinds(boxes, labels, grays)}["screen"], [19])
+
     def test_PROBE_1_page_and_count(self):
         cards = [
-            {"id": "c0", "kind": "screen_cam0", "box": WINDOW},
-            {"id": "c1", "kind": "unsure", "box": None},
-            {"id": "c2", "kind": "face", "box": None},
+            {"id": "c0", "recording": "p1", "kind": "screen_cam0", "box": WINDOW},
+            {"id": "c1", "recording": "p1", "kind": "unsure", "box": None},
+            {"id": "c2", "recording": "p1", "kind": "face", "box": None},
+            {"id": "c3", "recording": "p1", "kind": "face", "box": None},
         ]
         page = json.dumps(probe.shown(cards))
-        for hidden in ("unsure", "screen_cam", "1500", "kind"):
+        for hidden in ("unsure", "screen_cam", "1500", "kind", "p1"):
             self.assertNotIn(hidden, page)
         with tempfile.TemporaryDirectory() as tmp:
             for cid, answer in (("c0", "away"), ("c1", "window")):
@@ -65,10 +71,10 @@ class CameraProbeTest(unittest.TestCase):
                 probe.save(Path(tmp), "c2", {})
             answers = probe.read(Path(tmp) / "answers.json")
         self.assertEqual(len(probe.count(cards, answers)), 1)  # no numbers until the end
-        lines = probe.count(cards, {**answers, "c2": {"answer": "window"}})
+        lines = probe.count(cards, {**answers, "c2": {"answer": "window"}, "c3": {"answer": "window"}})
         self.assertIn("right 0, not there 1", lines[0])
-        self.assertIn("there is a window 1", lines[1])
-        self.assertIn("silent errors 1", lines[2])
+        self.assertIn("with a window 1, look at ['c1']", lines[1])
+        self.assertIn("kinds of scenes 1, with a window 1, look at ['c2', 'c3']", lines[2])
 
     def test_PROBE_1_no_check_before_the_bar(self):
         with (
