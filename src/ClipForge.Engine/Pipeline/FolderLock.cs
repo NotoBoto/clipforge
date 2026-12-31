@@ -6,6 +6,7 @@ namespace ClipForge.Engine.Pipeline;
 /// <summary>CMD-4: one process for one data folder. Windows lets go of the file even when the process is killed; the file itself stays.</summary>
 internal sealed class FolderLock : IDisposable
 {
+    /// <summary>After "window" goes the signal to it: <see cref="WindowSignal.Holder"/>.</summary>
     public const string Window = "window", Command = "command";
 
     private readonly FileStream file;
@@ -40,6 +41,8 @@ internal sealed class FolderLock : IDisposable
             throw;
         }
     }
+
+    public static bool IsWindow(string holder) => holder.Split(' ')[0] == Window;
 
     /// <summary>Who holds the lock now; empty when it is not known.</summary>
     public static string Holder(DataFolder folder)

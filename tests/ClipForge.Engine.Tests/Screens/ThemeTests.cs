@@ -14,17 +14,23 @@ public class ThemeTests
     {
         var colours = XDocument.Load(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "..", "src", "ClipForge.App", "Themes", $"{theme}.xaml"))
             .Root!.Elements().ToDictionary(e => e.Attributes().Single(a => a.Name.LocalName == "Key").Value, e => e.Attribute("Color")!.Value);
-        var pairs = new List<(string On, string What, double Least)> { ("Accent", "OnAccent", 4.5), ("Bad", "OnBad", 4.5) };
+        var bad = Pairs().Select(p => (p, Is: Contrast(colours[p.On], colours[p.What]))).Where(p => p.Is < p.p.Least).ToList();
+        Assert.IsEmpty(bad, string.Join("; ", bad));
+        CollectionAssert.AreEquivalent(new[] { "Bg", "Rail", "Surface", "Sunken", "Line", "Hover", "OnHover", "Edge", "Ink", "Ink2", "Accent", "OnAccent", "AccentSoft",
+            "Ok", "OkSoft", "Warn", "WarnSoft", "Bad", "BadSoft", "OnBad", "Tape", "TapeDone" }, colours.Keys);
+    }
+
+    /// <summary>What is drawn on what.</summary>
+    internal static List<(string On, string What, double Least)> Pairs()
+    {
+        var pairs = new List<(string On, string What, double Least)> { ("Accent", "OnAccent", 4.5), ("Bad", "OnBad", 4.5), ("Hover", "OnHover", 4.5) };
         foreach (var on in new[] { "Bg", "Rail", "Surface", "Sunken", "AccentSoft", "OkSoft", "WarnSoft", "BadSoft" })
             pairs.AddRange([(on, "Ink", 4.5), (on, "Ink2", 4.5)]);
         foreach (var what in new[] { "Accent", "Ok", "Warn", "Bad" })
             pairs.AddRange([("Bg", what, 4.5), ("Surface", what, 4.5), ($"{what}Soft", what, 4.5)]);
         foreach (var on in new[] { "Bg", "Surface", "Sunken" })
             pairs.Add((on, "Edge", 3));
-        var bad = pairs.Select(p => (p, Is: Contrast(colours[p.On], colours[p.What]))).Where(p => p.Is < p.p.Least).ToList();
-        Assert.IsEmpty(bad, string.Join("; ", bad));
-        CollectionAssert.AreEquivalent(new[] { "Bg", "Rail", "Surface", "Sunken", "Line", "Edge", "Ink", "Ink2", "Accent", "OnAccent", "AccentSoft",
-            "Ok", "OkSoft", "Warn", "WarnSoft", "Bad", "BadSoft", "OnBad", "Tape", "TapeDone" }, colours.Keys);
+        return pairs;
     }
 
     private static double Contrast(string one, string other)

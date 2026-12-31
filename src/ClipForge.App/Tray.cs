@@ -11,7 +11,7 @@ internal sealed class Tray : IDisposable
     private readonly NotifyIcon icon;
     private bool? light;
 
-    public Tray(Action open, Action exit)
+    public Tray(Func<bool> open, Action exit)
     {
         var menu = new ContextMenuStrip { ShowImageMargin = false };
         var first = menu.Items.Add("Открыть ClipForge", null, (_, _) => open());

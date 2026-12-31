@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ClipForge.App.Screens;
+using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 
@@ -26,6 +27,8 @@ internal partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private double textScale = 1;
     private bool reading;
+    private ScreenState? last;
+    private WindowState beforeMinimized;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
     /// <param name="palette">For tests; as in Windows if not given.</param>
@@ -58,14 +61,25 @@ internal partial class MainWindow : Window
     /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
     private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
 
-    /// <summary>From the tray and at the start.</summary>
-    public void Open()
+    /// <summary>From the tray, at the start and for a second start. After the exit has begun there is nothing to show.</summary>
+    /// <returns>False: the program is closing.</returns>
+    public bool Open()
     {
+        if (MayClose)
+            return false;
         Show();
         if (WindowState == WindowState.Minimized)
-            WindowState = WindowState.Normal;
+            WindowState = beforeMinimized;
         Activate();
+        return true;
     }
+
+    /// <summary>UI-5: a second start brings this window forward.</summary>
+    public void OpenFor(Session session) => session.Listen(() => Dispatcher.BeginInvoke(() =>
+    {
+        if (Open())
+            session.Shown();
+    }));
 
     public async Task RefreshAsync()
     {
@@ -74,7 +88,7 @@ internal partial class MainWindow : Window
         reading = true;
         try
         {
-            var state = await Task.Run(read);
+            var state = last = await Task.Run(read);
             if (!IsBusy) // may have begun to type meanwhile
                 (Place.Content as IScreen)?.Show(state);
         }
@@ -98,6 +112,8 @@ internal partial class MainWindow : Window
         base.OnStateChanged(e);
         if (WindowState == WindowState.Minimized)
             Hide();
+        else
+            beforeMinimized = WindowState;
     }
 
     private async void OnSectionChanged(object sender, SelectionChangedEventArgs e)
@@ -111,6 +127,8 @@ internal partial class MainWindow : Window
             Section.Settings => new SettingsScreen(),
             _ => throw new InvalidOperationException(),
         };
+        if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
+            (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
         await RefreshAsync();
     }

@@ -1,4 +1,6 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Screens.State;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Tests.Data;
@@ -129,18 +131,20 @@ public class DatabaseTests
         folder.OpenFilled().Dispose();
         using var ended = new CancellationTokenSource();
         using var together = new Barrier(3);
-        var writers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        var writers = Enumerable.Range(0, 2).Select(n => Task.Run(() =>
         {
             using var database = folder.Open();
             together.SignalAndWait();
             for (var i = 0; i < 100; i++)
+            {
+                Channel.AddRecording(database, "channel_one", $"2{n}{i:000}");
                 database.Write(_ =>
                 {
                     // Read, then write: with a late lock the other thread's change would be lost or refused.
                     var was = database.Connection.Scalar<long>("SELECT max(attempts) FROM steps");
                     database.Connection.Execute("UPDATE steps SET attempts = $n", ("$n", was + 1));
-                    database.Connection.Execute("UPDATE recordings SET silent_chunks = $n", ("$n", was + 1));
                 });
+            }
         })).ToArray();
         var reader = Task.Run(() =>
         {
@@ -148,9 +152,7 @@ public class DatabaseTests
             while (!ended.IsCancellationRequested)
             {
                 using var database = Database.OpenToRead(folder.Data, folder.Clock)!;
-                using var snapshot = database.Connection.BeginTransaction(deferred: true);
-                var steps = database.Connection.Scalar<long>("SELECT max(attempts) FROM steps");
-                Assert.AreEqual(steps, database.Connection.Scalar<long>("SELECT ifnull(max(silent_chunks), 0) FROM recordings"));
+                RecordingsState.Read(database); // it reads twice: a recording added in between would break it
             }
         });
         await Task.WhenAll(writers);

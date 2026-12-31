@@ -47,6 +47,18 @@ public class OverviewTests
     }
 
     [TestMethod]
+    public async Task Overview_ADeletedClipIsNotTheOneThatWaits()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Layout] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нет"));
+        await bench.DoAsync("run");
+        var first = bench.Look(RecordingsState.Read).Items[0].Row.Steps.First(s => s.Clip is not null).Clip;
+        Assert.AreEqual(0, (await bench.DoAsync($"delete clip {first} --yes")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        Assert.AreEqual("В очереди: раскладка клипа 2", Now().Rows[0].State);
+    }
+
+    [TestMethod]
     [DataRow(StepState.WaitsForCamera, "Ждёт вас: отбор, ждёт отметки камеры", Mark.NeedsYou)]
     [DataRow(StepState.WaitsForGpu, "В очереди: отбор, ждёт видеопамяти", Mark.Waits)]
     [DataRow(StepState.Unavailable, "Недоступна: отбор", Mark.Error)]

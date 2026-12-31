@@ -58,17 +58,16 @@ internal static class Theme
     private static ResourceDictionary Load(string name) =>
         new() { Source = new Uri($"pack://application:,,,/ClipForge.App;component/Themes/{name}.xaml") };
 
-    /// <summary>High contrast: every colour is one of Windows.</summary>
+    /// <summary>High contrast: every colour is one of Windows, and text is always on its own pair: Windows promises contrast only inside a pair.</summary>
     private static ResourceDictionary OfWindows()
     {
         var brushes = new ResourceDictionary();
         foreach (var (brush, names) in new (Brush, string)[]
         {
-            (SystemColors.WindowBrush, "Bg Rail Surface Sunken AccentSoft OkSoft WarnSoft BadSoft"),
-            (SystemColors.WindowTextBrush, "Line Edge Ink Ink2 Ok Warn Bad Tape TapeDone"),
-            (SystemColors.HighlightBrush, "Accent"),
-            (SystemColors.HighlightTextBrush, "OnAccent"),
-            (SystemColors.WindowBrush, "OnBad"),
+            (SystemColors.WindowBrush, "Bg Rail Surface Sunken AccentSoft OkSoft WarnSoft BadSoft OnAccent OnBad"),
+            (SystemColors.WindowTextBrush, "Line Edge Ink Ink2 Accent Ok Warn Bad Tape TapeDone"),
+            (SystemColors.HighlightBrush, "Hover"),
+            (SystemColors.HighlightTextBrush, "OnHover"),
         })
             foreach (var name in names.Split(' '))
                 brushes[name] = brush;

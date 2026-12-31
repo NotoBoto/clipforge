@@ -1,5 +1,9 @@
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Processes;
 
 namespace ClipForge.Engine.Tests.Pipeline;
@@ -26,6 +30,8 @@ public class SessionTests
         },
     };
 
+    private static readonly TimeSpan Long = TimeSpan.FromSeconds(30);
+
     private string Data => bench.Folder.Data.Root;
 
     [TestMethod]
@@ -35,7 +41,7 @@ public class SessionTests
         string copy;
         using (var database = bench.Folder.Open())
             copy = Backup.Make(database, Backup.Daily);
-        await using var session = Session.Open(Data, Still);
+        await using var session = Session.Open(Data, Still)!;
         await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the recording is done");
         var before = bench.Result();
         foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "run", "delete video 1000000001 --yes",
@@ -56,7 +62,7 @@ public class SessionTests
     public async Task Win1_WithoutWorkTheLoopWaitsAndTakesWhatCame()
     {
         await bench.SetProfileAsync(Bench.Profile);
-        await using var session = Session.Open(Data, Still);
+        await using var session = Session.Open(Data, Still)!;
         await FakeStep.Until(() => Backup.Copies(bench.Folder.Data).Count == 1, "the loop has begun");
         using (var other = bench.Folder.Open()) // as a button of the window: a connection of its own
             Engine.Channels.Channel.AddRecording(other, "channel_one", Bench.First);
@@ -78,20 +84,91 @@ public class SessionTests
             await Task.Delay(Timeout.Infinite, cancel);
             return null;
         };
-        var session = Session.Open(Data, Still);
+        var session = Session.Open(Data, Still)!;
         await going.Task;
         await session.DisposeAsync();
         Assert.IsTrue(bench.Step(StepName.Speech) is { State: StepState.Queued, Attempts: 0 });
         Assert.IsTrue(LoopTests.IsFree(Path.Combine(Data, "clipforge.lock")));
-        await using var next = Session.Open(Data, Still);
+        await using var next = Session.Open(Data, Still)!;
         await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the recording is done");
     }
 
     [TestMethod]
-    public async Task Ui5_TheSecondStartSaysThatTheFirstIsInTheTray()
+    public async Task Ui5_ASecondStartShowsTheOpenWindowOfThisFolderOnly()
     {
-        await using var session = Session.Open(Data, Still);
-        Assert.AreEqual("ClipForge уже запущен, значок в трее", Refusal(Data));
+        using var other = new TestFolder();
+        await using var session = Session.Open(Data, Still)!;
+        await using var neighbour = Session.Open(other.Data.Root, Still); // a folder of its own is a window of its own
+        Assert.IsNotNull(neighbour);
+        var (shown, shownNextDoor) = (0, 0);
+        session.Listen(() =>
+        {
+            Interlocked.Increment(ref shown);
+            session.Shown();
+        });
+        neighbour.Listen(() => Interlocked.Increment(ref shownNextDoor));
+        foreach (var spelled in new[] { Data, Data.ToUpperInvariant(), Data + Path.DirectorySeparatorChar })
+        {
+            shown = 0;
+            Assert.IsNull(Session.Open(spelled, patience: Long), spelled);
+            Assert.IsGreaterThan(0, shown);
+        }
+
+        Assert.AreEqual(0, shownNextDoor);
+    }
+
+    [TestMethod]
+    public async Task Ui5_AWindowThatIsSilentIsNamedInWords()
+    {
+        await using var session = Session.Open(Data, Still)!;
+        Assert.AreEqual("ClipForge уже запущен, значок в трее", Refusal(Data, TimeSpan.FromMilliseconds(300)));
+        using var asked = new ManualResetEventSlim();
+        session.Listen(asked.Set); // it was only starting: the request has not been lost
+        Assert.IsTrue(asked.Wait(Long));
+        session.Shown();
+        Assert.AreEqual("ClipForge уже запущен, значок в трее", Refusal(Data, TimeSpan.FromMilliseconds(300)), "an old answer is not an answer");
+    }
+
+    [TestMethod]
+    public async Task Ui5_AWindowThatIsClosingGivesItsPlace()
+    {
+        var closing = Session.Open(Data, Still)!;
+        var second = Task.Run(() => Session.Open(Data, Still, Long));
+        await Task.Delay(300);
+        Assert.IsFalse(second.IsCompleted);
+        await closing.DisposeAsync();
+        await using var session = await second;
+        Assert.IsNotNull(session);
+    }
+
+    [TestMethod]
+    public async Task Ui5_OfTwoStartsAtOnceOneWorksAndTheOtherShowsIt()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            using var together = new Barrier(2);
+            var starts = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            {
+                together.SignalAndWait();
+                var session = Session.Open(Data, Still, Long);
+                session?.Listen(session.Shown);
+                return session;
+            })));
+            await using var one = starts.Single(s => s is not null);
+        }
+    }
+
+    [TestMethod]
+    public void Ui5_AWindowWithOtherRightsIsNamedInWords()
+    {
+        var id = Guid.NewGuid();
+        var closed = new EventWaitHandleSecurity();
+        closed.AddAccessRule(new(WindowsIdentity.GetCurrent().User!, EventWaitHandleRights.FullControl, AccessControlType.Deny));
+        using var asked = EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, $@"Local\ClipForge-{id}-asked", out _, closed);
+        using var only = FolderLock.Take(bench.Folder.Data, $"window 1 {id}");
+        var began = Stopwatch.StartNew();
+        Assert.AreEqual("ClipForge уже запущен, значок в трее", Refusal(Data, Long));
+        Assert.IsLessThan(Long, began.Elapsed);
     }
 
     [TestMethod]
@@ -131,7 +208,9 @@ public class SessionTests
         var run = bench.DoAsync("run", stop.Token);
         await going.Task;
         var before = bench.Result();
-        Assert.AreEqual("Записи обрабатывает команда run в другом окне. Остановите её (Ctrl+C) и откройте ClipForge снова.", Refusal(Data));
+        var began = Stopwatch.StartNew();
+        Assert.AreEqual("Записи обрабатывает команда run в другом окне. Остановите её (Ctrl+C) и откройте ClipForge снова.", Refusal(Data, Long));
+        Assert.IsLessThan(Long, began.Elapsed); // there is no window to wait for
         Assert.AreEqual(before, bench.Result());
         await stop.CancelAsync();
         Assert.AreEqual(4, (await run).Code);
@@ -150,7 +229,7 @@ public class SessionTests
         }
 
         var start = clock.Time;
-        await using (Session.Open(Data, Hourly))
+        await using (Session.Open(Data, Hourly)!)
             await FakeStep.Until(() => clock.Time >= start.AddHours(50), "two days"); // from noon: the third day has begun
         var days2 = Backup.Copies(bench.Folder.Data).Select(c => Path.GetFileName(c)[10..18]).ToList();
         CollectionAssert.AreEqual(days2.Distinct().ToList(), days2); // never two for a day
@@ -173,7 +252,7 @@ public class SessionTests
                 clock.Time += TimeSpan.FromMinutes(10);
             },
         };
-        await using var session = Session.Open(Data, minute);
+        await using var session = Session.Open(Data, minute)!;
         await FakeStep.Until(() => Backup.Copies(bench.Folder.Data).Count == 1, "the first copy");
         var block = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Backups, "clipforge.part.db")).FullName;
         await FakeStep.Until(() => clock.Time >= start.AddHours(15), "the next day");
@@ -193,7 +272,7 @@ public class SessionTests
         await bench.FillAsync();
         var block = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Backups, "clipforge.part.db")).FullName;
         var again = new SemaphoreSlim(0);
-        await using var session = Session.Open(Data, bench.Around with { Wait = (_, cancel) => again.WaitAsync(cancel) });
+        await using var session = Session.Open(Data, bench.Around with { Wait = (_, cancel) => again.WaitAsync(cancel) })!;
         await FakeStep.Until(() => session.Read().Broken, "the error is shown");
         Directory.Delete(block);
         again.Release();
@@ -204,7 +283,7 @@ public class SessionTests
     public async Task Win1_ABaseThatCannotBeReadIsShownAsAnError()
     {
         await bench.FillAsync();
-        await using var session = Session.Open(Data, Still);
+        await using var session = Session.Open(Data, Still)!;
         await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the recording is done");
         Assert.IsFalse(session.Read().Broken);
         using (var other = Database.Connect(bench.Folder.Data.Database))
@@ -212,7 +291,7 @@ public class SessionTests
         Assert.IsTrue(session.Read() is { Broken: true, Recordings.Items.Count: 1 });
     }
 
-    private static string Refusal(string? data) => Assert.ThrowsExactly<RefusedException>(() => { _ = Session.Open(data); }).Message;
+    private static string Refusal(string? data, TimeSpan? patience = null) => Assert.ThrowsExactly<RefusedException>(() => { _ = Session.Open(data, patience: patience); }).Message;
 
     private static string ReadShared(string path)
     {

@@ -38,7 +38,7 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
         var going = row.Steps.FirstOrDefault(s => s.State == StepState.Running);
         var (step, mark) = row.State switch
         {
-            RecordingState.InQueue => (going ?? row.Next().First(), going is null ? Mark.Waits : Mark.Works),
+            RecordingState.InQueue => (going ?? row.Next().First(s => !s.ClipDeleted), going is null ? Mark.Waits : Mark.Works),
             RecordingState.Failed => (First(s => s == StepState.Failed), Mark.Error),
             RecordingState.Unavailable => (First(s => s == StepState.Unavailable), Mark.Error),
             RecordingState.WaitsForUser => (First(s => s.WaitsForUser()), Mark.NeedsYou),

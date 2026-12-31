@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Screens.State;
@@ -12,10 +13,11 @@ public sealed class Session : IAsyncDisposable
     public const string UnfinishedRestore = "Возврат к копии базы не закончен. Программа не работает, пока он не завершён. Повторите возврат.";
     public const string CommandWorks = "Записи обрабатывает команда run в другом окне. Остановите её (Ctrl+C) и откройте ClipForge снова.";
 
-    private static readonly TimeSpan BeforeRestart = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan BeforeRestart = TimeSpan.FromMinutes(1), Patience = TimeSpan.FromSeconds(5), Look = TimeSpan.FromMilliseconds(100);
 
     private readonly Surroundings around;
     private readonly FolderLock only;
+    private readonly WindowSignal signal;
     private readonly Database database; // only for the loop: every thread has its own
     private readonly TechLog log;
     private readonly Loop loop;
@@ -25,9 +27,9 @@ public sealed class Session : IAsyncDisposable
     private RecordingsState seen = new([]);
     private bool isRead = true;
 
-    private Session(DataFolder folder, Surroundings around, FolderLock only, Database database)
+    private Session(DataFolder folder, Surroundings around, FolderLock only, WindowSignal signal, Database database)
     {
-        (Folder, this.around, this.only, this.database) = (folder, around, only, database);
+        (Folder, this.around, this.only, this.signal, this.database) = (folder, around, only, signal, database);
         log = TechLog.Daily(folder.Logs, around.Clock);
         loop = new Loop(database, around, log, _ => { }) { StaysOpen = true };
         work = Task.Run(WorkAsync);
@@ -37,24 +39,40 @@ public sealed class Session : IAsyncDisposable
 
     /// <summary>UI-5, UI-11: refuses with the words for the user, and then the base has not changed.</summary>
     /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
-    public static Session Open(string? data, Surroundings? around = null)
+    /// <param name="patience">For tests: how long the window that is already open may be silent.</param>
+    /// <returns>Null: the window that is already open has come forward, there is nothing more to do.</returns>
+    public static Session? Open(string? data, Surroundings? around = null, TimeSpan? patience = null)
     {
         around ??= new Surroundings();
         var folder = DataFolder.Given(data) ?? throw new RefusedException(NoFolder);
-        var only = FolderLock.Take(folder, FolderLock.Window)
-            ?? throw new RefusedException(FolderLock.Holder(folder) == FolderLock.Window ? AlreadyOpen : CommandWorks);
+        var signal = WindowSignal.Create();
+        FolderLock? only = null;
         try
         {
+            only = TakeOrShow(folder, signal.Holder, patience ?? Patience);
+            if (only is null)
+            {
+                signal.Dispose();
+                return null;
+            }
+
             if (new FileInfo(folder.Database) is not { Exists: true, Length: > 0 } && Restore.IsUnfinished(folder))
                 throw new RefusedException(UnfinishedRestore);
-            return new Session(folder, around, only, Database.Open(folder, around.Clock));
+            return new Session(folder, around, only, signal, Database.Open(folder, around.Clock));
         }
         catch
         {
-            only.Dispose();
+            only?.Dispose();
+            signal.Dispose();
             throw;
         }
     }
+
+    /// <summary>UI-5: a second start calls <paramref name="show"/>, on another thread. It answers with <see cref="Shown"/>.</summary>
+    public void Listen(Action show) => signal.Listen(show);
+
+    /// <summary>The window is in front of the user: the second start may end.</summary>
+    public void Shown() => signal.Answer();
 
     /// <summary>For the screens, not on the thread of the window: reads through a connection of its own. One call at a time.</summary>
     public ScreenState Read()
@@ -86,6 +104,37 @@ public sealed class Session : IAsyncDisposable
         log.Dispose();
         database.Dispose();
         only.Dispose();
+        signal.Dispose();
+    }
+
+    /// <summary>
+    /// UI-5: the lock, or null when its holder has shown its window. The holder may be only starting or already closing:
+    /// it is asked again and again, and the lock is tried again too.
+    /// </summary>
+    private static FolderLock? TakeOrShow(DataFolder folder, string me, TimeSpan patience)
+    {
+        for (var began = Stopwatch.GetTimestamp(); ;)
+        {
+            if (FolderLock.Take(folder, me) is { } only)
+                return only;
+            var holder = FolderLock.Holder(folder);
+            if (holder == FolderLock.Command)
+                throw new RefusedException(CommandWorks);
+            var words = FolderLock.IsWindow(holder) ? AlreadyOpen : CommandWorks;
+            try
+            {
+                if (WindowSignal.Ask(holder, Look))
+                    return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new RefusedException(words); // it was started with other rights of Windows
+            }
+
+            if (Stopwatch.GetElapsedTime(began) >= patience)
+                throw new RefusedException(words);
+            Thread.Sleep(Look);
+        }
     }
 
     private async Task WorkAsync()

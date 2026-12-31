@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 
@@ -18,27 +19,45 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var data = Environment.GetEnvironmentVariable("CLIPFORGE_DATA");
         try
         {
             KillOnCloseJob.Enter(); // RUN-2
-            session = Session.Open(Environment.GetEnvironmentVariable("CLIPFORGE_DATA"));
+            session = Session.Open(data);
         }
         catch (Exception error)
         {
             // UI-11, UI-5: the message instead of the window.
-            new MessageWindow(error switch
-            {
-                RefusedException => error.Message,
-                Win32Exception => "Windows не дала связать помощников с программой; работа не начата",
-                _ => $"ClipForge не открылся: ошибка программы ({error.GetType().Name}). Проверьте папку данных: возможно, она закрыта для записи или на диске нет места.",
-            }).ShowDialog();
+            new MessageWindow(Words(error, data)).ShowDialog();
             Shutdown(1);
+            return;
+        }
+
+        if (session is null) // UI-5: the window that was already open is in front of the user
+        {
+            Shutdown();
             return;
         }
 
         window = new MainWindow(session.Read);
         tray = new Tray(open: window.Open, exit: ExitAsync);
         window.Open();
+        window.OpenFor(session);
+    }
+
+    /// <summary>UI-10: no inner words; what they were is in the technical log.</summary>
+    internal static string Words(Exception error, string? data)
+    {
+        if (error is RefusedException)
+            return error.Message;
+        if (DataFolder.Given(data) is { } folder)
+        {
+            using var log = TechLog.Daily(folder.Logs);
+            log.Write("the start", error);
+        }
+
+        return error is Win32Exception ? "Windows не дала связать помощников с программой; работа не начата"
+            : "ClipForge не открылся: ошибка программы. Проверьте папку данных: возможно, она закрыта для записи или на диске нет места. Подробности — в техническом журнале, папка logs.";
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

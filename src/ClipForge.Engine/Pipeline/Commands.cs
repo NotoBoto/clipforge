@@ -124,7 +124,7 @@ public static partial class Commands
     }
 
     private static FolderLock Lock(DataFolder folder) => FolderLock.Take(folder, FolderLock.Command)
-        ?? throw new RefusedException(FolderLock.Holder(folder) == FolderLock.Window
+        ?? throw new RefusedException(FolderLock.IsWindow(FolderLock.Holder(folder))
             ? "ClipForge уже запущен; закройте его через значок в трее и повторите" // WIN-1
             : "уже запущено; остановите run (Ctrl+C) и повторите");
 

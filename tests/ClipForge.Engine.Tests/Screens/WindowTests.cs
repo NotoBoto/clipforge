@@ -8,6 +8,8 @@ using ClipForge.App;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens.State;
+using ClipForge.Engine.Tests.Data;
+using ClipForge.Engine.Tests.Pipeline;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -95,6 +97,7 @@ public class WindowTests
     public void Ui5_TheCrossAndMinimizeOnlyHide() => OnWindowThread(() =>
     {
         var window = Make(() => State());
+        window.ShowActivated = true;
         var closed = false;
         window.Closed += (_, _) => closed = true;
         window.Show();
@@ -106,11 +109,83 @@ public class WindowTests
         Assert.IsFalse(window.IsVisible);
         window.Open();
         Assert.IsTrue(window is { IsVisible: true, WindowState: WindowState.Normal });
+        window.WindowState = WindowState.Maximized;
+        window.WindowState = WindowState.Minimized;
+        window.Open();
+        Assert.IsTrue(window is { IsVisible: true, WindowState: WindowState.Maximized });
         window.MayClose = true;
         window.Close();
         Assert.IsTrue(closed);
         return Task.CompletedTask;
     });
+
+    [TestMethod]
+    public void Ui5_ASecondStartBringsTheWindowBack() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        var data = bench.Folder.Data.Root;
+        await using var session = Session.Open(data, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        var window = Make(session.Read);
+        window.ShowActivated = true; // as in the application: WPF shows a maximized window only so
+        window.Open();
+        window.OpenFor(session);
+        foreach (var (how, state) in new (Action, WindowState)[]
+        {
+            (() => { }, WindowState.Normal),
+            (window.Close, WindowState.Normal),
+            (() => window.WindowState = WindowState.Minimized, WindowState.Normal),
+            (() => window.WindowState = WindowState.Maximized, WindowState.Maximized),
+            (window.Close, WindowState.Maximized),
+        })
+        {
+            how();
+            Assert.IsNull(await Task.Run(() => Session.Open(data, patience: TimeSpan.FromSeconds(30))));
+            Assert.IsTrue(window.IsVisible);
+            Assert.AreEqual(state, window.WindowState);
+        }
+
+        window.MayClose = true; // the exit has begun: no window, no crash, and the second start is told
+        window.Close();
+        var late = await Task.Run(() => Assert.ThrowsExactly<RefusedException>(() => { _ = Session.Open(data, patience: TimeSpan.FromMilliseconds(300)); }));
+        Assert.AreEqual(Session.AlreadyOpen, late.Message);
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        Assert.IsFalse(window.IsVisible);
+    });
+
+    [TestMethod]
+    public void Ui2_InHighContrastEveryTextIsOnItsOwnPair() => OnWindowThread(() =>
+    {
+        var window = Make(() => State(), Palette.Contrast);
+        window.Show();
+        window.UpdateLayout();
+        // Only inside these pairs does Windows promise that the text is seen.
+        var pairs = new[] { (SystemColors.WindowBrush, SystemColors.WindowTextBrush), (SystemColors.HighlightBrush, SystemColors.HighlightTextBrush) };
+        foreach (var (on, what, _) in ThemeTests.Pairs())
+        {
+            var (back, text) = ((SolidColorBrush)window.FindResource(on), (SolidColorBrush)window.FindResource(what));
+            Assert.IsTrue(pairs.Contains((back, text)) || pairs.Contains((text, back)), $"{what} on {on}");
+        }
+
+        var item = (ListBoxItem)window.Sections.ItemContainerGenerator.ContainerFromIndex(0);
+        var hover = item.Template.Triggers.OfType<Trigger>().Single(t => t.Property == UIElement.IsMouseOverProperty).Setters.OfType<Setter>()
+            .ToDictionary(s => s.Property.Name, s => ((DynamicResourceExtension)s.Value).ResourceKey);
+        Assert.AreEqual(("Hover", "OnHover"), (hover["Background"], hover["Foreground"]));
+        window.MayClose = true;
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public void Ui10_AnErrorAtTheStartIsInTheLogAndNotOnTheScreen()
+    {
+        using var folder = new TestFolder();
+        var words = App.App.Words(new UnauthorizedAccessException("secret"), folder.Data.Root);
+        Assert.StartsWith("ClipForge не открылся: ошибка программы.", words);
+        Assert.DoesNotContain("UnauthorizedAccessException", words);
+        var log = File.ReadAllText(Directory.GetFiles(folder.Data.Logs).Single());
+        Assert.Contains("the start: UnauthorizedAccessException", log);
+        Assert.DoesNotContain("secret", log); // LOG-2
+    }
 
     [TestMethod]
     public void Ui7_NothingIsRedrawnWhileThePersonTypes() => OnWindowThread(async () =>
@@ -140,6 +215,11 @@ public class WindowTests
         channel = "third";
         await window.RefreshAsync();
         Assert.IsTrue(Shows("first"));
+
+        // Another screen is filled at once: the mouse button that chose it is still down, a field may still have the focus.
+        window.Sections.SelectedIndex = -1;
+        window.Sections.SelectedIndex = 0;
+        Assert.IsTrue(Shows("second"));
 
         FocusManager.SetFocusedElement(window, other);
         await Until(() => Shows("third")); // the timer of the window itself

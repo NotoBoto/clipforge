@@ -5,6 +5,8 @@
     <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
     <SolidColorBrush x:Key="Sunken" Color="#F2F5F7" />
     <SolidColorBrush x:Key="Line" Color="#CAD2DA" />
+    <SolidColorBrush x:Key="Hover" Color="#CAD2DA" />
+    <SolidColorBrush x:Key="OnHover" Color="#16202B" />
     <SolidColorBrush x:Key="Edge" Color="#74808C" />
     <SolidColorBrush x:Key="Ink" Color="#16202B" />
     <SolidColorBrush x:Key="Ink2" Color="#495765" />
