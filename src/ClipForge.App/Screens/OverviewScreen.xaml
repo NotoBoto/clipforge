@@ -1,0 +1,86 @@
+<UserControl x:Class="ClipForge.App.Screens.OverviewScreen"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False">
+    <StackPanel>
+        <TextBlock Style="{DynamicResource Heading1}" Text="{Binding Heading}" />
+        <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Below}" Margin="0,4,0,24" />
+        <app:Columns>
+            <StackPanel>
+                <TextBlock Style="{DynamicResource Heading2}" Text="Последние записи" Margin="0,0,0,10" />
+                <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8">
+                    <StackPanel>
+                        <TextBlock Text="Записей нет" Margin="16,18">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Rows.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ItemsControl ItemsSource="{Binding Rows}" Focusable="False" AutomationProperties.Name="Последние записи">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,11" MinHeight="56">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition />
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Below}" />
+                                            </StackPanel>
+                                            <ContentControl x:Name="State" Grid.Column="2" VerticalAlignment="Center" Focusable="False" Foreground="{DynamicResource Ink}">
+                                                <DockPanel>
+                                                    <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,7,0" VerticalAlignment="Top">
+                                                        <Path x:Name="Picture" Style="{DynamicResource Icon}" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="{Binding State}" TextWrapping="Wrap" />
+                                                </DockPanel>
+                                            </ContentControl>
+                                        </Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Mark}" Value="Waits">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconWaits}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Mark}" Value="Works">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconWorks}" />
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Accent}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Mark}" Value="NeedsYou">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconNeedsYou}" />
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Warn}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Mark}" Value="Error">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconError}" />
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Bad}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Mark}" Value="Done">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconDone}" />
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Ok}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Mark}" Value="Nothing">
+                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconNothing}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock Style="{DynamicResource Heading2}" Text="Работа" Margin="0,0,0,10" />
+                <TextBlock Text="Крестик закрывает только окно, программа продолжает работать в трее. Выйти совсем можно через значок в трее." />
+            </StackPanel>
+        </app:Columns>
+    </StackPanel>
+</UserControl>

@@ -121,4 +121,42 @@ public class DatabaseTests
         ];
         CollectionAssert.AreEqual(expected, real.Select(data.Relative).ToArray());
     }
+
+    /// <summary>Stage 3: the loop, the screen and the watching of Twitch each have a connection of their own.</summary>
+    [TestMethod]
+    public async Task Db1_ThreadsWithTheirOwnConnectionsLoseNothing()
+    {
+        folder.OpenFilled().Dispose();
+        using var ended = new CancellationTokenSource();
+        using var together = new Barrier(3);
+        var writers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        {
+            using var database = folder.Open();
+            together.SignalAndWait();
+            for (var i = 0; i < 100; i++)
+                database.Write(_ =>
+                {
+                    // Read, then write: with a late lock the other thread's change would be lost or refused.
+                    var was = database.Connection.Scalar<long>("SELECT max(attempts) FROM steps");
+                    database.Connection.Execute("UPDATE steps SET attempts = $n", ("$n", was + 1));
+                    database.Connection.Execute("UPDATE recordings SET silent_chunks = $n", ("$n", was + 1));
+                });
+        })).ToArray();
+        var reader = Task.Run(() =>
+        {
+            together.SignalAndWait();
+            while (!ended.IsCancellationRequested)
+            {
+                using var database = Database.OpenToRead(folder.Data, folder.Clock)!;
+                using var snapshot = database.Connection.BeginTransaction(deferred: true);
+                var steps = database.Connection.Scalar<long>("SELECT max(attempts) FROM steps");
+                Assert.AreEqual(steps, database.Connection.Scalar<long>("SELECT ifnull(max(silent_chunks), 0) FROM recordings"));
+            }
+        });
+        await Task.WhenAll(writers);
+        await ended.CancelAsync();
+        await reader;
+        using var after = folder.Open();
+        Assert.AreEqual(200L, after.Connection.Scalar<long>("SELECT max(attempts) FROM steps"));
+    }
 }

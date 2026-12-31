@@ -1,0 +1,23 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Bg" Color="#12171D" />
+    <SolidColorBrush x:Key="Rail" Color="#0C1015" />
+    <SolidColorBrush x:Key="Surface" Color="#1B222A" />
+    <SolidColorBrush x:Key="Sunken" Color="#151B22" />
+    <SolidColorBrush x:Key="Line" Color="#33404C" />
+    <SolidColorBrush x:Key="Edge" Color="#7D8B98" />
+    <SolidColorBrush x:Key="Ink" Color="#E8EDF2" />
+    <SolidColorBrush x:Key="Ink2" Color="#A6B2BE" />
+    <SolidColorBrush x:Key="Accent" Color="#8FB2FF" />
+    <SolidColorBrush x:Key="OnAccent" Color="#0E1B33" />
+    <SolidColorBrush x:Key="AccentSoft" Color="#22314F" />
+    <SolidColorBrush x:Key="Ok" Color="#7FCD9F" />
+    <SolidColorBrush x:Key="OkSoft" Color="#1A3327" />
+    <SolidColorBrush x:Key="Warn" Color="#F0BB62" />
+    <SolidColorBrush x:Key="WarnSoft" Color="#3A2C12" />
+    <SolidColorBrush x:Key="Bad" Color="#FF9F92" />
+    <SolidColorBrush x:Key="BadSoft" Color="#43221E" />
+    <SolidColorBrush x:Key="OnBad" Color="#2B0B07" />
+    <SolidColorBrush x:Key="Tape" Color="#33404C" />
+    <SolidColorBrush x:Key="TapeDone" Color="#8F9DAB" />
+</ResourceDictionary>
