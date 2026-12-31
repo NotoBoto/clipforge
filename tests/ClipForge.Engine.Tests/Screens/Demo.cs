@@ -21,7 +21,7 @@ internal static class Demo
         bench.Behaviors[StepName.Speech] = (job, _, _) => Task.FromResult<StepResult?>(job.Recording == failed ? new StepResult.Failed("программа закончилась с ошибкой") : null);
         await bench.FillAsync(recordings: [done, failed]);
         await bench.DoAsync("run");
-        foreach (var recording in new[] { going, queued, waiting })
+        foreach (var recording in new[] { waiting, going, queued })
             await bench.DoAsync($"add channel_one {recording}");
         using (var database = bench.Folder.Open())
             database.Write(_ =>
@@ -31,14 +31,14 @@ internal static class Demo
                         ("$title", title), ("$length", Length), ("$id", recording));
             });
         foreach (var recording in new[] { failed, done })
-            Stretch(bench.Folder.Data.Video(recording));
+            Stretch(bench.Folder.Data.Video(recording), 900_000_000);
 
         bench.Free = () => 450 * Bench.GiB;
         foreach (var name in Enum.GetValues<StepName>())
             bench.Behaviors[name] = async (job, _, cancel) =>
             {
-                if (job.Recording == waiting && name == StepName.Video) // fits once a video is deleted or the limit is greater
-                    job.RequireSpaceFor((199L << 30) + 500_000_000);
+                if (job.Recording == waiting && name == StepName.Video) // fits once one of the two first videos is deleted or the limit is greater
+                    job.RequireSpaceFor((200L << 30) - 1_700_000_000);
                 var seconds = name == StepName.Speech ? 90 : 3;
                 for (var i = 0; i < seconds; i++)
                 {
@@ -48,15 +48,15 @@ internal static class Demo
                 }
 
                 if (name == StepName.Chat) // the video is there already
-                    Stretch(bench.Folder.Data.Video(job.Recording));
+                    Stretch(bench.Folder.Data.Video(job.Recording), 300_000_000);
                 return null;
             };
         return bench;
 
-        static void Stretch(string video)
+        static void Stretch(string video, long size)
         {
             using var file = File.OpenWrite(video);
-            file.SetLength(300_000_000);
+            file.SetLength(size);
         }
     }
 
