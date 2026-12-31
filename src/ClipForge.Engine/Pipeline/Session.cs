@@ -99,14 +99,15 @@ public sealed class Session : IAsyncDisposable
         try
         {
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
-            seen = RecordingsState.Read(read) with { Going = loop.Going };
+            DiskState disk = new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, RecordingsLimit.Used(read), (long)CommonSettings.Read(read.Connection).LimitGb << 30);
+            seen = RecordingsState.Read(read).With(disk) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
             var (key, channels) = (Twitch.State, ChannelsState.Read(read.Connection, watching.Last));
             // The last request may be about one channel only: the check of all the channels knows.
             if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
                 key = key with { Check = channels.Check };
             isRead = true;
-            return new(seen, key, channels, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, RecordingsLimit.Used(read), (long)CommonSettings.Read(read.Connection).LimitGb << 30), Broken: broken, ClipLength: length);
+            return new(seen, key, channels, Paused: Paused, Disk: disk, Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {

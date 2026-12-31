@@ -58,9 +58,11 @@ public partial class WindowTests
                 Look("question");
                 window.Scroll.ScrollToEnd();
                 Look("end");
-                state = Videos(0);
+                state = OverviewTests.State(OverviewTests.Numbered(1, RecordingPageTests.Item(StepName.Speech, StepState.Cancelled) with { VideoBytes = null, UnknownBytes = 24L << 30 }));
                 await window.RefreshAsync();
                 await Until(() => screen.Disk.Nothing.IsVisible);
+                Assert.StartsWith("24 ГБ занимают видео, которых нет в списке", screen.Disk.Others.Text);
+                Assert.IsTrue(screen.Disk.Others.IsVisible);
                 window.Scroll.ScrollToTop();
                 Look("empty");
                 window.MayClose = true;
@@ -143,6 +145,10 @@ public partial class WindowTests
         Click(screen.Disk.More);
         window.UpdateLayout();
         Assert.HasCount(7, Offers(screen));
+
+        Click(Offers(screen)[2]); // not the first row: this very video goes and no other
+        Click(Below(screen.Disk.List).OfType<Button>().Single(b => b.IsVisible && b.Name == "Delete"));
+        Assert.AreEqual("1000000004", deleted[^1].Recording);
         window.MayClose = true;
         window.Close();
 

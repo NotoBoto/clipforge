@@ -18,7 +18,8 @@ public sealed record DiskOpen(bool All = false, string? Asked = null);
 /// <summary>SET-1, SET-2: the place on the disk, the limit of the recordings and what takes the place, the biggest on top.</summary>
 /// <param name="Limit">GB.</param>
 /// <param name="More">As in <see cref="Overview"/>.</param>
-public sealed record DiskBlock(DiskWords? Room, int Limit, Same<DiskRow> Rows, string More)
+/// <param name="Others">The videos that count towards the limit, but are not in the list; empty: there are none.</param>
+public sealed record DiskBlock(DiskWords? Room, int Limit, Same<DiskRow> Rows, string More, string Others)
 {
     private const int Few = 5, Least = 50, Most = 100_000;
 
@@ -32,8 +33,14 @@ public sealed record DiskBlock(DiskWords? Room, int Limit, Same<DiskRow> Rows, s
                                  where question is not null
                                  orderby item.VideoBytes descending
                                  select new DiskRow(Overview.Row(state, item), question, item.VideoLeft, item.Row.Id == open.Asked)];
-        return new(Overview.Room(disk), (int)(disk.Limit >> 30), new(rows.Take(open.All ? int.MaxValue : Few)), Overview.More(open.All, rows.Count - Few, "остальные"));
+        return new(Overview.Room(disk), (int)(disk.Limit >> 30), new(rows.Take(open.All ? int.MaxValue : Few)), Overview.More(open.All, rows.Count - Few, "остальные"),
+            Unlisted([.. state.Recordings.Items.Where(i => (i.VideoBytes ?? i.UnknownBytes) is not null && !rows.Exists(r => r.Row.Id == i.Row.Id))]));
     }
+
+    /// <summary>FILE-4: how much they take and where they are; the program does not delete them.</summary>
+    private static string Unlisted(List<RecordingItem> items) => items.Count == 0 ? ""
+        : $"{Russian.Gb(items.Sum(i => i.VideoBytes ?? i.UnknownBytes ?? 0))} занимают видео, которых нет в списке: в базе не отмечено, что их скачала программа. Так бывает после возврата к копии базы. "
+            + "Сама программа эти файлы не удаляет. Они лежат в папке данных: " + string.Join(", ", items.Take(Few).Select(i => $@"recordings\{i.Row.Id}\video.mp4")) + (items.Count > Few ? $" и ещё {items.Count - Few}." : ".");
 
     public static Saved Save(Database database, string text) => database.Write(transaction =>
     {

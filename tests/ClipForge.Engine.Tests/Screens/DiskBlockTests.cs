@@ -22,7 +22,7 @@ public class DiskBlockTests
             Item(StepName.Render, StepState.Done) with { VideoBytes = 3 * Gb },
             With(Item(StepName.Selection, StepState.Cancelled), r => r with { VideoDeleted = true }) with { VideoBytes = 9 * Gb }, // left
             With(Item(StepName.Render, StepState.Done), r => r with { VideoDeleted = true }) with { VideoBytes = null },
-            Item(StepName.Speech, StepState.Queued) with { VideoBytes = null, UnknownVideo = true },
+            Item(StepName.Speech, StepState.Queued) with { VideoBytes = null, UnknownBytes = 2 * Gb },
             Item(StepName.Speech, StepState.Running) with { VideoBytes = 5 * Gb },
         }.Select((item, n) => OverviewTests.Numbered(n + 1, item))]);
         var block = DiskBlock.From(state, new(Asked: "1000000002"))!;
@@ -32,6 +32,8 @@ public class DiskBlockTests
             "1000000006, 5 ГБ, Распознаётся речь, Удалить видео, False",
             "1000000002, 3 ГБ, Готово: 10 клипов, Удалить видео, True",
         }, block.Rows.Select(r => $"{r.Row.Id}, {r.Deletion.Size}, {r.Row.State.Split(':')[0] switch { "Распознаётся речь" => "Распознаётся речь", _ => r.Row.State }}, {r.Offer}, {r.IsAsked}").ToList());
+        Assert.AreEqual("2 ГБ занимают видео, которых нет в списке: в базе не отмечено, что их скачала программа. Так бывает после возврата к копии базы. "
+            + @"Сама программа эти файлы не удаляет. Они лежат в папке данных: recordings\1000000005\video.mp4.", block.Others);
         Assert.AreEqual((200, "", Overview.From(state).Disk), (block.Limit, block.More, block.Room));
         foreach (var row in block.Rows)
             Assert.AreEqual(DeletionQuestion.Of(state.Recordings, state.Recordings.Items.Single(i => i.Row.Id == row.Row.Id)), row.Deletion);
@@ -40,6 +42,10 @@ public class DiskBlockTests
         Assert.AreEqual((5, "Показать остальные 2"), DiskBlock.From(many, new()) is { } few ? (few.Rows.Count, few.More) : default);
         Assert.AreEqual((7, "Свернуть"), DiskBlock.From(many, new(All: true)) is { } all ? (all.Rows.Count, all.More) : default);
         Assert.AreEqual(DiskBlock.From(many, new()), DiskBlock.From(many, new())); // or it would be redrawn every second
+        Assert.AreEqual("", DiskBlock.From(many, new())!.Others);
+        var unknown = DiskBlock.From(OverviewTests.State([.. Enumerable.Range(1, 7).Select(n => OverviewTests.Numbered(n, Item(StepName.Speech, StepState.WaitsAfterRestore) with { VideoBytes = null, UnknownBytes = Gb }))]), new())!;
+        Assert.StartsWith("7 ГБ занимают видео, которых нет в списке", unknown.Others);
+        Assert.EndsWith(@"recordings\1000000005\video.mp4 и ещё 2.", unknown.Others);
         Assert.IsNull(DiskBlock.From(many with { Disk = null }, new()));
     }
 

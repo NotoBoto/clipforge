@@ -132,6 +132,69 @@ public class RecordingsLimitTests
         Assert.AreEqual(what != "delete", File.Exists(Video()));
     }
 
+    /// <summary>
+    /// OVR-3: the loop does not look at the wait, for the step of another recording goes or the stream is live again. The screens still say what is true:
+    /// there is room for the recording, or how much is taken now.
+    /// </summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    [DataRow("speech", false, "delete")]
+    [DataRow("speech", true, "delete")]
+    [DataRow("speech", false, "greater")]
+    [DataRow("live", false, "delete")]
+    [DataRow("live", true, "delete")]
+    public async Task Ovr3_TheAffairLeavesWithItsReason(string busy, bool stays, string what)
+    {
+        await FillAsync([(Bench.Second, stays ? Bench.GiB + 1 : Bench.GiB * 3 / 4), .. busy == "speech" ? [(Third, 1L)] : Array.Empty<(string, long)>()]);
+        using (var file = File.OpenWrite(Video()))
+            file.SetLength(Bench.GiB / 2);
+        bench.Behaviors[StepName.Speech] = async (_, _, cancel) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancel);
+            return null;
+        };
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        await FakeStep.Until(() => bench.Step(StepName.Video, Bench.Second).State == StepState.WaitsForLimit && (busy == "live" || bench.Step(StepName.Speech, Third).State == StepState.Running), "the loop is busy");
+        if (busy == "live")
+            Write($"""
+                INSERT INTO streams (channel_id, stream_id, started_at, state, recording_id)
+                SELECT channel_id, '4000000001', '2026-12-25T16:05:00.000Z', 'Live', id FROM recordings WHERE id = '{Bench.Second}'
+                """);
+        var state = session.Read();
+        Assert.IsTrue(Overview.From(state).Affairs.Any(a => a.Title == "Записи дошли до предела"));
+        Assert.Contains($"Сейчас они занимают 0,5 ГБ, а этой нужно ещё {(stays ? "1,1" : "0,8")} ГБ", string.Concat(RecordingPage.Of(state, Bench.Second)!.Boxes.Select(b => b.Text)));
+
+        if (what == "delete")
+            Assert.IsNull(await session.Actions.DeleteVideoAsync(DeletionQuestion.Of(state.Recordings, state.Recordings.Items[0])!));
+        else
+            Write("UPDATE settings SET recordings_limit_gb = 50");
+        state = session.Read();
+        var words = string.Concat(RecordingPage.Of(state, Bench.Second)!.Boxes.Select(b => b.Text));
+        Assert.AreEqual(stays, Overview.From(state).Affairs.Any(a => a.Title == "Записи дошли до предела"));
+        Assert.AreEqual(stays, words.Contains("Сейчас они занимают 0 ГБ, а этой нужно ещё 1,1 ГБ", StringComparison.Ordinal));
+        Assert.AreEqual(stays, words.Contains("предел", StringComparison.Ordinal));
+        Assert.AreEqual(StepState.WaitsForLimit, bench.Step(StepName.Video, Bench.Second).State); // the loop has not looked
+    }
+
+    /// <summary>SET-1, SET-2, FILE-4: after a return to a copy the video is in the count, and the screen says where it is. The same count holds the download back.</summary>
+    [TestMethod]
+    public async Task Set1_TheScreenAndTheLimitCountTheSame()
+    {
+        await FillAsync((Bench.Second, Bench.GiB));
+        Write($"UPDATE steps SET state = 'WaitsAfterRestore', begun = 0 WHERE recording_id = '{Bench.First}'"); // as DB-8 leaves them
+        using (var file = File.OpenWrite(Video()))
+            file.SetLength(3 * Bench.GiB);
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        await FakeStep.Until(() => bench.Step(StepName.Video, Bench.Second).State == StepState.WaitsForLimit, "it waits for the limit");
+        var state = session.Read();
+        Assert.AreEqual((3 * Bench.GiB, 3 * Bench.GiB), (state.Disk!.Recordings, bench.Look(RecordingsLimit.Used)));
+        var block = DiskBlock.From(state, new())!;
+        Assert.IsEmpty(block.Rows);
+        Assert.StartsWith("3 ГБ занимают видео, которых нет в списке", block.Others);
+        Assert.Contains(bench.Folder.Data.Relative(Video()), block.Others);
+        Assert.IsTrue(File.Exists(Video()));
+    }
+
     /// <summary>Both the limit and the disk are in the way: the limit is said, before the question to Twitch, right after it and a minute later.</summary>
     [TestMethod]
     public async Task Disk1_TheLimitIsSaidBeforeTheDisk()
