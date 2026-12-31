@@ -15,6 +15,7 @@ from pathlib import Path
 # libraries inside run, so that the rest works and is tested without them.
 STEPS: dict[str, str] = {
     "alerts": "clipforge_worker.alerts",
+    "frame_kind": "clipforge_worker.frame_kind",
     "layout": "clipforge_worker.layout",
     "speech": "clipforge_worker.speech",
 }
