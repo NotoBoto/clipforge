@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -395,6 +396,33 @@ public sealed class SelectionStepTests : IDisposable
 
         Assert.IsTrue(fake.Requests("clips").All(r => FakeLlama.User(r).Contains("Карточка")) && fake.Requests("caption").All(r => FakeLlama.User(r).Contains("Другая")));
         Assert.IsTrue(fake.Requests().All(r => !r.GetProperty("body").GetProperty("messages").GetRawText().Contains("заметка")));
+    }
+
+    [TestMethod]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": "Подпись"}""", "Отбор", "Подпись")]
+    [DataRow("""{"selection_card": "Отбор"}""", "Отбор", "Отбор")]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": ""}""", "Отбор", "Отбор")]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": "---\nзаметки"}""", "Отбор", "Отбор")]
+    [DataRow("""{"caption_card": "Подпись"}""", null, "Подпись")]
+    [DataRow("""{"selection_card": "---\nзаметки", "caption_card": "Подпись"}""", null, "Подпись")]
+    [DataRow("{}", null, null)]
+    [DataRow("""{"selection_card": "", "caption_card": ""}""", null, null)]
+    [DataRow("""{"selection_card": null, "caption_card": null}""", null, null)]
+    public async Task Ch2_EachCardMayBeAbsent(string cards, string? selection, string? caption)
+    {
+        seconds = 60; // one window, its lines are all the speech
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 29, 90))).Answer("caption", """{"caption": ""}""");
+        var profile = JsonNode.Parse(cards)!.AsObject();
+        (profile["name"], profile["camera"]) = ("channel_one", "no_window");
+        await bench.FillAsync(profile.ToJsonString());
+
+        await RunAsync();
+
+        Assert.AreEqual(Card(selection) + (selection is null ? "" : "Расшифровка:\n") + Lines(6, n => $"[{n}–{n + 9}] "), FakeLlama.User(fake.Requests("clips").Single()));
+        Assert.AreEqual($"{Card(caption)}Расшифровка клипа:\n{Lines(3, _ => "")}\n\n{Prompts.CaptionReminder}", FakeLlama.User(fake.Requests("caption").Single()));
+
+        static string Card(string? card) => card is null ? "" : $"Карточка канала:\n{card}\n\n";
+        static string Lines(int count, Func<int, string> time) => string.Join('\n', Enumerable.Range(0, count).Select(n => $"{time(n * 10)}{Bait} {n * 10}."));
     }
 
     [TestMethod]

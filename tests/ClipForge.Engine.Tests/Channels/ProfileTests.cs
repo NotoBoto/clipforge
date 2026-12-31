@@ -56,7 +56,6 @@ public class ProfileTests
     [DataRow("\"donation_template\": \"AAAA\"")]
     [DataRow("\"words\": {\"a\": null}")]
     [DataRow("\"words\": {\"a\": \"x\", \"A\": \"y\"}")]
-    [DataRow("\"caption_card\": \"---\\nзаметки\"")]
     public void Ch1_AWrongFieldIsRefused(string field) => Assert.ThrowsExactly<RefusedException>(() => With(field));
 
     [TestMethod]
@@ -89,7 +88,6 @@ public class ProfileTests
 
     [TestMethod]
     [DataRow("{\"selection_card\": \"карточка\"}")]
-    [DataRow("{\"name\": \"channel_one\"}")]
     [DataRow("{\"name\": \"../x\", \"selection_card\": \"карточка\"}")]
     [DataRow("{\"name\": \"channel_one\", \"selection_card\": \"карточка")]
     [DataRow("null")]
