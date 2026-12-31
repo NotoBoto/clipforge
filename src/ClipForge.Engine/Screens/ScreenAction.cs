@@ -1,0 +1,41 @@
+namespace ClipForge.Engine.Screens;
+
+/// <summary>What the user can do about a recording (REC-1), in the order of the buttons. Task 3.4 and later ones show a button once its action works.</summary>
+[Flags]
+public enum ScreenAction
+{
+    None = 0,
+    CheckAgain = 1,
+    Continue = 1 << 1,
+    ProcessAnyway = 1 << 2,
+    Requeue = 1 << 3,
+    MarkCamera = 1 << 4,
+    FreeSpace = 1 << 5,
+    OpenData = 1 << 6,
+    Retry = 1 << 7,
+    DeleteAgain = 1 << 8,
+    Resume = 1 << 9,
+    DoNotProcess = 1 << 10,
+}
+
+public static class ScreenActions
+{
+    /// <summary>The words on the button of one action.</summary>
+    public static string Of(ScreenAction one) => one switch
+    {
+        ScreenAction.CheckAgain => "Проверить ещё раз",
+        ScreenAction.Continue => "Продолжить обработку",
+        ScreenAction.ProcessAnyway => "Всё равно обработать",
+        ScreenAction.Requeue => "Вернуть в очередь",
+        ScreenAction.MarkCamera => "Отметить камеру",
+        ScreenAction.FreeSpace => "Освободить место",
+        ScreenAction.OpenData => "Открыть папку данных",
+        ScreenAction.Retry => "Повторить",
+        ScreenAction.DeleteAgain => "Удалить файл ещё раз",
+        ScreenAction.Resume => "Снять паузу",
+        ScreenAction.DoNotProcess => "Не обрабатывать эту запись",
+        _ => throw new ArgumentOutOfRangeException(nameof(one)),
+    };
+
+    public static IEnumerable<ScreenAction> Each(this ScreenAction all) => Enum.GetValues<ScreenAction>().Where(a => a != ScreenAction.None && all.HasFlag(a));
+}

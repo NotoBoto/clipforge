@@ -7,6 +7,9 @@ using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Pipeline;
 
+/// <summary>How far the step with this number is (RUN-4); only for the screens, it is not in the base.</summary>
+public sealed record GoingStep(long Id, StepProgress Progress);
+
 /// <summary>`run`: one step at a time, while anything can go on without the user (STEP-1…STEP-11); in the window — until the exit (WIN-1).</summary>
 public sealed class Loop(Database database, Surroundings around, TechLog log, Action<string> say)
 {
@@ -30,6 +33,11 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
     /// <summary>WIN-1: nothing to do is not the end, the loop waits.</summary>
     public bool StaysOpen { get; init; }
+
+    /// <summary>The last progress a step reported; read from another thread. The step may have ended since.</summary>
+    public GoingStep? Going => going;
+
+    private volatile GoingStep? going;
 
     private DataFolder Folder => database.Folder;
     private DateTimeOffset Now => around.Clock.GetUtcNow();
@@ -134,17 +142,17 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             ("$now", database.Now()));
     });
 
+    /// <summary>SRC-5; a step without the network has nothing to wait for.</summary>
+    internal static TimeSpan Pause(StepRow step) => step switch
+    {
+        { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 1 } => Minute,
+        { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 2 } => TimeSpan.FromMinutes(10),
+        _ => TimeSpan.Zero,
+    };
+
     private DateTimeOffset NotBefore(StepRow step, DateTimeOffset now)
     {
-        var pause = step switch
-        {
-            { State: StepState.WaitsForSpace } => AfterSpaceStop,
-            // SRC-5; a step without the network has nothing to wait for.
-            { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 1 } => Minute,
-            { State: StepState.Queued, Name: StepName.Video or StepName.Chat, Attempts: 2 } => TimeSpan.FromMinutes(10),
-            _ => TimeSpan.Zero,
-        };
-        var at = step.FinishedAt is { } end ? end + pause : DateTimeOffset.MinValue;
+        var at = step.FinishedAt is { } end ? end + (step.State == StepState.WaitsForSpace ? AfterSpaceStop : Pause(step)) : DateTimeOffset.MinValue;
         return looks.TryGetValue(step.Id, out var look) && look > at && look <= now + Minute ? look : at;
     }
 
@@ -181,11 +189,13 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
         looks.Remove(row.Id);
         needs.Remove(row.Id);
+        going = null;
         using var stepLog = TechLog.ForStep(Folder.Logs, row.Name.ToString(), around.Clock);
         stepLog.Write($"recording {row.Recording}, clip {row.Clip}, attempt {row.Attempts + 1}" + (card is null ? "" : $", video card: {card}"));
         await StartAsync(step, row, new StepJob(database, row, stepLog, step.CardStartMiB is null ? null : guard)
         {
             FreeBytes = () => around.FreeBytes(Folder.Root),
+            OnProgress = progress => going = new(row.Id, progress),
         }, cancel);
     }
 

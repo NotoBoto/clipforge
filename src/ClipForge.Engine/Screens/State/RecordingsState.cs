@@ -1,26 +1,88 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Screens.State;
 
+/// <summary>A clip whose place in the stream is known; whether it is made says its step.</summary>
+/// <param name="File">The full path; null: not on the disk.</param>
+public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? File);
+
 /// <param name="StartedAt">When the stream began; null: not asked yet.</param>
 /// <param name="LengthS">The length of the stream; null: not asked yet.</param>
-public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOffset AddedAt, DateTimeOffset? StartedAt, double? LengthS);
+public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOffset AddedAt, DateTimeOffset? StartedAt, double? LengthS)
+{
+    /// <summary>Null: Twitch was not asked (WIN-7).</summary>
+    public string? Title { get; init; }
 
-/// <summary>The recordings, in the order they were added.</summary>
+    /// <summary>The size of the downloaded file; null: there is none.</summary>
+    public long? VideoBytes { get; init; }
+
+    /// <summary>DON-1: nothing to look for, the place is not marked.</summary>
+    public bool NoDonationPlace { get; init; }
+
+    /// <summary>In the order of their numbers, the deleted ones too.</summary>
+    public IReadOnlyList<ClipItem> Clips { get; init; } = [];
+
+    /// <summary>WATCH-2: its row in the table of streams, if it has one.</summary>
+    public WatchedStream? Stream { get; init; }
+
+    /// <summary>DEL-4: marked as deleted, but the file is still here.</summary>
+    public bool VideoLeft => Row.VideoDeleted && VideoBytes is not null;
+}
+
+public sealed record StreamItem(WatchedStream Row, string Channel);
+
+/// <summary>The recordings, in the order they were added. Times are local.</summary>
 public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
 {
+    /// <summary>All rows of the table, also of streams whose recording is in <see cref="Items"/>.</summary>
+    public IReadOnlyList<StreamItem> Streams { get; init; } = [];
+
+    /// <summary>When it was read.</summary>
+    public DateTimeOffset At { get; init; }
+
+    /// <summary>How far the going step is, if it says so.</summary>
+    public GoingStep? Going { get; init; }
+
     /// <summary>One moment of the base, whatever the loop writes meanwhile.</summary>
     public static RecordingsState Read(Database database)
     {
         using var snapshot = database.Connection.BeginTransaction(deferred: true);
+        var (connection, folder, zone) = (database.Connection, database.Folder, database.Clock.LocalTimeZone);
         var rows = Queue.Read(database).ToDictionary(r => r.Id);
-        return new(database.Connection.Query(
+        // shortcut: looks at every file each second; past some thousands of clips look only at those of the opened recording.
+        var clips = connection.Query("SELECT recording_id, id, start_s, end_s, score, reason, caption FROM clips ORDER BY rowid",
+            r => (Recording: r.GetString(0), Clip: new ClipItem(r.GetGuid(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetString(5), r.GetString(6),
+                folder.Clip(r.GetGuid(1)) is var file && File.Exists(file) ? file : null))).ToLookup(c => c.Recording, c => c.Clip);
+        var channels = connection.Query("SELECT id, name FROM channels", r => (r.GetString(0), r.GetString(1))).ToDictionary();
+        var streams = WatchedStream.Read(connection).ConvertAll(s => new StreamItem(s with { StartedAt = Local(s.StartedAt) }, channels[s.ChannelId]));
+        return new(connection.Query(
             """
-            SELECT r.id, c.name, r.added_at, r.stream_started_at, r.length_s FROM recordings r JOIN channels c ON c.id = r.channel_id
-            ORDER BY r.added_at, r.rowid
+            SELECT r.id, c.name, r.added_at, r.stream_started_at, r.length_s, r.title,
+                json_extract(coalesce(r.profile_speech, c.profile), '$.donation_area') IS NULL
+            FROM recordings r JOIN channels c ON c.id = r.channel_id ORDER BY r.added_at, r.rowid
             """,
-            r => new RecordingItem(rows[r.GetString(0)], r.GetString(1), r.GetDateTimeOffset(2), r.IsDBNull(3) ? null : r.GetDateTimeOffset(3),
-                r.IsDBNull(4) ? null : r.GetDouble(4))));
+            r =>
+            {
+                var row = rows[r.GetString(0)];
+                var video = new FileInfo(folder.Video(row.Id));
+                return new RecordingItem(row, r.GetString(1), Local(r.GetDateTimeOffset(2)), r.Time(3) is { } start ? Local(start) : null,
+                    r.IsDBNull(4) ? null : r.GetDouble(4))
+                {
+                    Title = r.Text(5),
+                    VideoBytes = row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists ? video.Length : null, // FILE-4
+                    NoDonationPlace = r.GetBoolean(6),
+                    Clips = [.. clips[row.Id]],
+                    Stream = streams.Find(s => s.Row.RecordingId == row.Id)?.Row,
+                };
+            }))
+        {
+            Streams = streams,
+            At = database.Clock.GetLocalNow(),
+        };
+
+        DateTimeOffset Local(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, zone);
     }
 }

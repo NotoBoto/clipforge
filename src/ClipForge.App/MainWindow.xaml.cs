@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -60,6 +61,9 @@ internal partial class MainWindow : Window
     /// <summary>SET-6: looks at the key of Twitch; true: the user asked for it.</summary>
     public Func<bool, Task> CheckKey { get; init; } = _ => Task.CompletedTask;
 
+    /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
+    public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
+
     /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
     private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
 
@@ -116,17 +120,30 @@ internal partial class MainWindow : Window
             Hide();
     }
 
-    private async void OnSectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
+
+    /// <summary>The section of an opened recording is still chosen in the menu: choosing it again leads back.</summary>
+    private void OnSectionAgain(object sender, InputEventArgs e)
     {
-        if (Sections.SelectedItem is not MenuItem item)
-            return;
-        Place.Content = item.Section switch
-        {
-            Section.Overview => new OverviewScreen(),
-            Section.Channels => new ChannelsScreen(),
-            Section.Settings => new SettingsScreen(CheckKey),
-            _ => throw new InvalidOperationException(),
-        };
+        if (Place.Content is RecordingScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
+            OpenSection();
+    }
+
+    private void OpenSection()
+    {
+        if (Sections.SelectedItem is MenuItem item)
+            Put(item.Section switch
+            {
+                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer))),
+                Section.Channels => new ChannelsScreen(),
+                Section.Settings => new SettingsScreen(CheckKey),
+                _ => throw new InvalidOperationException(),
+            });
+    }
+
+    private async void Put(UserControl screen)
+    {
+        Place.Content = screen;
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();

@@ -73,6 +73,7 @@ public sealed partial class KeepingTests : IDisposable
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
+    /// The screen of a recording (REC-6) looks whether the file is there and gives its path to explorer.exe, nothing else.
     /// VideoStep is here for recordings.video_path, a column of the same name.
     /// </summary>
     [TestMethod]
@@ -82,7 +83,8 @@ public sealed partial class KeepingTests : IDisposable
             "Func<Guid, string> path = data.Clip;", "Directory.GetFiles(x.Clips)", "var from = job.Folder.Clips;", "Path.Combine(root, \"clips\", name)", "root + @\"\\clips\\\"", "root + \"/clips/\"" })
             Assert.MatchesRegex(KnowsClipFiles(), code);
         CollectionAssert.IsSubsetOf(Sources().Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs",
+                "RecordingsState.cs", "RecordingPage.cs", "RecordingWords.cs", "RecordingScreen.xaml.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
