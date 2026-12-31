@@ -6,7 +6,7 @@ public enum Section { Overview, Channels, Settings }
 public static class Menu
 {
     /// <summary>A section comes here together with its screen: what is not written yet is not seen.</summary>
-    public static IReadOnlyList<Section> Ready { get; } = [Section.Overview];
+    public static IReadOnlyList<Section> Ready { get; } = [Section.Overview, Section.Settings];
 
     public static string Of(Section section) => section switch
     {

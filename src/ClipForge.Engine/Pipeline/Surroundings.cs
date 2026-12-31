@@ -16,6 +16,12 @@ public sealed record Surroundings
     public Func<string, long> FreeBytes { get; init; } = folder => new DriveInfo(folder).AvailableFreeSpace;
     public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
 
+    /// <summary>SET-6: the value of CLIPFORGE_SECRETS. Only the window gives it: nothing else asks Twitch with the key.</summary>
+    public string? Secrets { get; init; }
+
+    /// <summary>What sends the requests to the API of Twitch.</summary>
+    public Func<HttpMessageHandler> Network { get; init; } = Twitch.TwitchApi.Network;
+
     /// <summary>DB-8: before and after every rename of `restore`; the tests break it there.</summary>
     internal Action<string> OnRestoreRename { get; init; } = _ => { };
 
