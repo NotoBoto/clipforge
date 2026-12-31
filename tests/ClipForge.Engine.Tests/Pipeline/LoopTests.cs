@@ -306,7 +306,6 @@ public sealed class LoopTests : IDisposable
 
     [TestMethod]
     [DataRow("Selection", StepState.WaitsForCamera, 3)]
-    [DataRow("Selection", StepState.WaitsForClipLook, 3)]
     [DataRow("Selection", StepState.WaitsForSwearWords, 3)]
     [DataRow("Video", StepState.WaitsAfterRestore, 3)]
     [DataRow("Video", StepState.Unavailable, 3)]
@@ -323,13 +322,12 @@ public sealed class LoopTests : IDisposable
         });
         if (state is StepState.WaitsAfterRestore or StepState.Failed or StepState.Cancelled)
             SetSteps($"state = '{state}'", $"recording_id = '{Bench.First}'");
-        if (state is StepState.WaitsForCamera or StepState.WaitsForClipLook) // the second recording fixes its profile before the change
+        if (state == StepState.WaitsForCamera) // the second recording fixes its profile before the change
         {
             SetSteps("state = 'Cancelled'", $"recording_id = '{Bench.First}'");
             await bench.DoAsync("run");
             await bench.DoAsync($"retry {Bench.First}");
-            await bench.SetProfileAsync(state == StepState.WaitsForCamera ? TestFolder.Profile
-                : Bench.Profile.Replace("[[0, 0, 400, 300]]", "\"no_camera\""));
+            await bench.SetProfileAsync(TestFolder.Profile);
         }
 
         var (code, output) = await bench.DoAsync("run");
@@ -356,12 +354,16 @@ public sealed class LoopTests : IDisposable
     [TestMethod]
     [DataRow("no_window")]
     [DataRow("no_camera")]
-    public async Task Lay7_ChannelWithoutAWindowWaitsBeforeTheSelection(string camera)
+    public async Task Lay7_ARecordingThatWaitedBeforeTheUpdateGoesOn(string camera)
     {
-        await bench.FillAsync(Bench.Profile.Replace("[[0, 0, 400, 300]]", $"\"{camera}\""));
+        await bench.FillAsync(TestFolder.Profile);
         Assert.AreEqual(3, (await bench.DoAsync("run")).Code);
-        Assert.AreEqual((StepState.WaitsForClipLook, 0L), (bench.Step(StepName.Selection).State, bench.Look(d => TestFolder.Count(d, "clips"))));
-        Assert.AreEqual(0, bench.Count(StepName.Selection));
+        await bench.SetProfileAsync(Bench.Profile.Replace("[[0, 0, 400, 300]]", $"\"{camera}\""));
+        SetSteps("state = 'WaitsForClipLook'", "name = 'Selection'"); // as the older program left it
+        Assert.Contains(Words.Of(RecordingState.InQueue), (await bench.DoAsync("status")).Output);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual((1, 2L), (bench.Count(StepName.Speech), bench.Look(d => TestFolder.Count(d, "clips"))));
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
     }
 
     [TestMethod]

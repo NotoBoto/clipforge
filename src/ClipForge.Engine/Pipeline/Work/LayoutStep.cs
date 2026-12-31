@@ -10,7 +10,7 @@ using Word = ClipForge.Engine.Montage.Word;
 
 namespace ClipForge.Engine.Pipeline.Work;
 
-/// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6, BAN-2, BAN-6: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
+/// <summary>LAY-1…LAY-7, LAY-9, ZOOM-1…ZOOM-6, BAN-2, BAN-6: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
 public sealed class LayoutStep : IStep
 {
     internal HangLimit ProbeHang { get; init; } = HangLimit.Ffmpeg;
@@ -22,8 +22,8 @@ public sealed class LayoutStep : IStep
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
     {
         var (folder, profile) = (job.Folder, job.Profile);
-        if (profile.Camera is not { Kind: CameraKind.Places } camera)
-            return new StepResult.Error("нет места камеры в профиле записи"); // LAY-7: the loop stops such a recording before the selection
+        if (profile.Camera is not { } camera)
+            return new StepResult.Error("камера не отмечена в профиле записи"); // CH-4: the loop stops such a recording before the selection
 
         if (SettingsPaths.Missing(folder, "python", "ffmpeg", "ffprobe") is { } wrong)
             return wrong;
@@ -55,6 +55,7 @@ public sealed class LayoutStep : IStep
             Height = height,
             Fps = fps,
             Cameras = camera.Places.Select(p => p.On(width, height)),
+            Faces = camera.Kind != CameraKind.None,
             profile.Zoom,
             Banners = profile.Banners?.ToDictionary(b => b.Key, b => b.Value.Select(p => p.On(width, height))),
             Out = ReadyFile.Part(sheet),

@@ -171,7 +171,6 @@ public sealed class CommandsTests : IDisposable
     [DataRow(StepState.WaitsForGpu)]
     [DataRow(StepState.WaitsForSpace)]
     [DataRow(StepState.WaitsForCamera)]
-    [DataRow(StepState.WaitsForClipLook)]
     [DataRow(StepState.WaitsForSwearWords)]
     [DataRow(StepState.WaitsAfterRestore)]
     [DataRow(StepState.Failed)]
