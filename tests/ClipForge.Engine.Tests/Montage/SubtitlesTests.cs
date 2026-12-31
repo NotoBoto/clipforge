@@ -105,6 +105,12 @@ public class SubtitlesTests
     }
 
     [TestMethod]
+    [DataRow(1.0, 1)]
+    [DataRow(1.01, 2)] // joined over a longer pause, the second part would not be shown when it is said
+    public void Sub3_AWordIsNotJoinedOverAPause(double second, int events) =>
+        Assert.HasCount(events, Events(Subtitles.ToAss([new(0, 0.3, "куда"), new(second, 1.3, "-то")], Look, Font)));
+
+    [TestMethod]
     public void Sub3_BothLinesAreThereFromTheFirstWord()
     {
         var events = Events(Subtitles.ToAss(Words("очень длинная фраза"), Look, Font));

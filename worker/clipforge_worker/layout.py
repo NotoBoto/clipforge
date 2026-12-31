@@ -154,47 +154,37 @@ def followed(job, scenes, faces):
     return result
 
 
-def on_place(face, place, frame_w):
+def on_place(face, place):
     """Any overlap counts."""
     x, y, w, h = place
-    return face[2] >= sc.SMALL * frame_w and x - face[2] < face[0] < x + w and y - face[3] < face[1] < y + h
+    return x - face[2] < face[0] < x + w and y - face[3] < face[1] < y + h
 
 
-def uncovered(job, scenes, labels, faces, banners):
-    """BAN-6: {place: [(start, end)]}, when the face of the streamer is on the place: this layout is not in the profile.
+def streamer_place(job, label, places, faces):
+    """BAN-6: the place of a banner where the face of the streamer is in this scene, or None: then this layout is not in
+    the profile. Decided once for the whole scene, so the blur does not blink when the detector loses the face.
 
-    With a camera window its own places are measured by the face in the window: another face on them is a part of the
-    screen. Everywhere else a face is taken for the streamer after AWAY samples with gaps of no more than AWAY."""
-    times = [scenes[0]["start"] + i * STEP + LATE for i in range(len(faces))]
-    where = [max(n for n, s in enumerate(scenes) if s["start"] <= t) for t in times]  # the scene of every sample
-    stays = []  # (place, numbers of the samples where the face is on it)
-    for place in {p for places in banners.values() for p in places}:
-        runs = [[]]
-        for i, (found, n) in enumerate(zip(faces, where, strict=True)):
-            label = labels[n]
-            if label.startswith("screen_cam") and place in banners.get(label, []):
-                face = sc.face_in(found, job["cameras"][int(label.removeprefix("screen_cam"))], job["width"])
-                found = [face] if face else []
-            if any(on_place(face, place, job["width"]) for face in found):
-                if runs[-1] and i - runs[-1][-1] > sc.AWAY + 1:
-                    runs.append([])
-                runs[-1].append(i)
-        stays += [(place, run) for run in runs if len(run) >= sc.AWAY]
-    result = {}
-    for place, run in stays:
-        # The streamer is one: if a face is seen twice as often on another place all this time, this one is a logo.
-        if any(p != place and r[0] <= run[0] and run[-1] <= r[-1] and len(r) >= 2 * len(run) for p, r in stays):
-            continue
-        # A hand may hide the face before the first sample and after the last one, but the next scene is another matter.
-        start = max(times[run[0]] - sc.AWAY * STEP, scenes[where[run[0]]]["start"])
-        end = min(times[run[-1]] + sc.AWAY * STEP, scenes[where[run[-1]]]["end"])
-        result.setdefault(place, []).append((round(start, 3), round(end, 3)))
-    return result
+    faces: of the samples of the scene. The drawing of a banner may pass for a face, so of two places the one with more
+    samples is taken. With a camera window only the faces in it count: the others are a part of the screen."""
+    if label.startswith("screen_cam"):
+        x, y, w, h = job["cameras"][int(label.removeprefix("screen_cam"))]
+        faces = [[f for f in found if on_place((*sc.centre(f), 0, 0), (x, y, w, h))] for found in faces]
+    width = job["width"]
+    seen = {p: sum(any(f[2] >= sc.SMALL * width and on_place(f, p) for f in found) for found in faces) for p in places}
+    place = max(seen, key=seen.get, default=None)
+    if not place or seen[place] < max(1, min(sc.AWAY, len(faces))):
+        return None
+    if label == "face":
+        # The streamer is the big face, and a small one on the place is a picture; but a face in a game is big as well.
+        big = sum(bool(sc.big_face(found, width)) for found in faces)
+        if big > 2 * seen[place]:
+            return None
+    return place
 
 
 def blurs(job, scenes, labels, faces):
-    """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip, but not while the
-    face of the streamer is on it (BAN-6)."""
+    """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip, but not in a scene
+    where the face of the streamer is on it (BAN-6)."""
 
     def even(x, y, w, h):
         # The colours of a video have half its points: an odd edge goes outwards.
@@ -202,27 +192,36 @@ def blurs(job, scenes, labels, faces):
         return left, top, min(x + w + 1, job["width"]) // 2 * 2 - left, min(y + h + 1, job["height"]) // 2 * 2 - top
 
     banners = {label: [even(*place) for place in places] for label, places in job["banners"].items()}
-    times = {}  # place -> [(start, end)]
+    times = [scenes[0]["start"] + i * STEP + LATE for i in range(len(faces))]
+    spans, holes = {}, []  # place -> [(start, end)]; [(place, start, end)]
     for scene, label in zip(scenes, labels, strict=True):
+        places = banners.get(label, [])
+        part = [found for time, found in zip(times, faces, strict=True) if scene["start"] <= time < scene["end"]]
+        streamer = streamer_place(job, label, places, part)
+        if streamer:
+            holes.append((streamer, scene["start"], scene["end"]))
+            print(
+                f"BAN-6: no blur {scene['start']}-{scene['end']} s, the face is there: is this layout in the profile?",
+                file=sys.stderr,
+            )
         start = max(round(scene["start"] - FADE, 3), scenes[0]["start"])
         end = min(round(scene["end"] + FADE, 3), scenes[-1]["end"])
-        for place in banners.get(label, []):
-            spans = times.setdefault(place, [])
-            if spans and start <= spans[-1][1]:
-                spans[-1] = (spans[-1][0], end)
+        for place in places:
+            if place == streamer:
+                continue  # no margin either: there is no banner to cover in this scene
+            before = spans.setdefault(place, [])
+            if before and start <= before[-1][1]:
+                before[-1] = (before[-1][0], end)
             else:
-                spans.append((start, end))
-    for place, holes in uncovered(job, scenes, labels, faces, banners).items():
-        for a, b in holes:
-            before = times.get(place, [])
-            times[place] = [s for x, y in before for s in ((x, min(y, a)), (max(x, b), y)) if s[0] < s[1]]
-            if times[place] != before:
-                print(f"BAN-6: no blur {a}-{b} s, the face is there: is this layout in the profile?", file=sys.stderr)
+                before.append((start, end))
+    for place, a, b in holes:
+        left = [part for x, y in spans.get(place, []) for part in ((x, min(y, a)), (max(x, b), y))]
+        spans[place] = [(x, y) for x, y in left if x < y]
     sigma = round(SIGMA * job["width"], 2)
     return [
         {"place": named(place), "start": start, "end": end, "sigma": sigma}
-        for place, spans in times.items()
-        for start, end in spans
+        for place, found in spans.items()
+        for start, end in found
     ]
 
 

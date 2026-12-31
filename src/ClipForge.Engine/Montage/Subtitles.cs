@@ -70,7 +70,7 @@ public static partial class Subtitles
             .Aggregate(new List<Word>(), (all, w) =>
             {
                 // SUB-3: the recognizer cuts a word at its hyphen; a long chain that has no room stays in parts
-                if (all.Count > 0 && Tail().IsMatch(w.Text) && Width(all[^1].Text + w.Text) <= style.LineWidth)
+                if (all.Count > 0 && w.Start - all[^1].End <= Pause && Tail().IsMatch(w.Text) && Width(all[^1].Text + w.Text) <= style.LineWidth)
                     all[^1] = all[^1] with { End = w.End, Text = all[^1].Text + w.Text };
                 else
                     all.Add(w);
