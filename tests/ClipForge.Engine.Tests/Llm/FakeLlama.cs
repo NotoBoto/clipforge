@@ -59,6 +59,10 @@ internal sealed class FakeLlama : IDisposable
             .Where(r => kind is null || r.GetProperty("kind").GetString() == kind)]
         : [];
 
+    /// <summary>Has this path been asked for and answered: "/health", "/v1/models".</summary>
+    public bool HasAnswered(string path) =>
+        File.Exists(Path.Combine(folder, "looks.txt")) && File.ReadAllLines(Path.Combine(folder, "looks.txt")).Contains(path);
+
     public static string User(JsonElement request) => request.GetProperty("body").GetProperty("messages")[1].GetProperty("content").GetString()!;
     public static int Seed(JsonElement request) => request.GetProperty("body").GetProperty("seed").GetInt32();
 

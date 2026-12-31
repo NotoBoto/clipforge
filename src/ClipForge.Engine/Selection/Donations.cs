@@ -27,7 +27,7 @@ public static partial class Donations
                     ? (header.GetString()!, text.GetString()!)
                     : null;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException) // the second: half of a smiley ("\\ud83d"), as in Replies
         {
             return null;
         }

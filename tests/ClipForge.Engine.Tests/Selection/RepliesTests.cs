@@ -27,6 +27,7 @@ public class RepliesTests
 
         Assert.AreEqual(new Proposal(100, 131.5, 80, "Развязка."), clips!.Single());
         Assert.IsEmpty(Replies.Second("""{"clips": []}""")!);
+        Assert.IsNull(Replies.Second("""{"clips": [{"start": "?", "end": 150, "score": 50}, 7]}"""));
         Assert.IsNull(Replies.Second("нет клипов"));
         Assert.IsNull(Replies.Second("""{"clips": 5}"""));
     }

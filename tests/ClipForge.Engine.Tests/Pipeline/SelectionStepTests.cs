@@ -323,6 +323,7 @@ public sealed class SelectionStepTests : IDisposable
     [DataRow(600, """{"clips": []}""", "модель не предложила ни одного клипа")]
     [DataRow(600, """{"clips": [{"start": 100, "end": 109, "score": 90, "caption": "", "reason": ""}]}""", "всё предложенное моделью короче минимума 20 с")]
     [DataRow(90, FakeLlama.Bad, null)]
+    [DataRow(90, """{"clips": [{"start": "100", "end": 139, "score": 90, "caption": "", "reason": ""}]}""", null)]
     public async Task Sel14_NoClipsIsNotAnErrorUnlessAnAnswerIsUnreadable(int length, string second, string? reason)
     {
         seconds = length;
@@ -337,6 +338,67 @@ public sealed class SelectionStepTests : IDisposable
         Assert.IsEmpty(fake.Requests("caption"));
         Assert.AreEqual(0, bench.Count(StepName.Layout));
         Assert.DoesNotContain(Prompts.ChatNote, fake.Requests("clips")[0].GetRawText());
+    }
+
+    /// <summary>Four neighbours: three questions about pairs, four captions.</summary>
+    private void GiveNeighbours() => fake.Answer("score", Score(50))
+        .Answer("clips", Clips((0, 29, 90), (40, 69, 80), (80, 109, 70), (120, 149, 60)), Window(0)).Answer("clips", NoClips);
+
+    [TestMethod]
+    [DataRow("same_topic", "соседи — 3 из 3")]
+    [DataRow("caption", "подписи — 4 из 4")]
+    public async Task Step7_NoReadableAnswerAboutNeighboursOrCaptionsIsAFailure(string kind, string reason)
+    {
+        GiveNeighbours();
+        fake.Answer(kind, FakeLlama.Bad).Answer("same_topic", """{"reason": "", "same_topic": false}""");
+        await bench.FillAsync();
+
+        await RunAsync(code: 1);
+
+        Assert.AreEqual((StepState.Failed, 3L), bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts) : default);
+        Assert.Contains(reason, step.Reason!);
+        Assert.AreEqual(0, Read("SELECT count(*) FROM clips", r => r.GetInt32(0)).Single());
+    }
+
+    [TestMethod]
+    public async Task Step7_UnreadablePairStaysTwoClipsAndUnreadableCaptionIsEmpty()
+    {
+        GiveNeighbours();
+        fake.Answer("same_topic", FakeLlama.Bad, has: @" 80\.").Answer("same_topic", """{"reason": "", "same_topic": true}""");
+        fake.Answer("caption", FakeLlama.Bad, has: @" 80\.").Answer("caption", """{"caption": "своя"}""");
+        await bench.FillAsync();
+
+        await RunAsync();
+
+        Assert.AreEqual("0-69 своя | 80-109  | 120-149 своя", string.Join(" | ", Read(
+            "SELECT start_s, end_s, caption FROM clips ORDER BY start_s", r => $"{r[0]}-{r[1]} {r[2]}")));
+    }
+
+    [TestMethod]
+    public async Task Ch2_NotesBelowTheLineOfBothCardsAreNotSent()
+    {
+        GiveClips();
+        await bench.FillAsync("""
+            {"name": "channel_one", "selection_card": "Карточка\n---\nзаметка", "caption_card": "Другая\n---\nзаметка", "camera": [[0, 0, 400, 300]]}
+            """);
+
+        await RunAsync();
+
+        Assert.IsTrue(fake.Requests("clips").All(r => FakeLlama.User(r).Contains("Карточка")) && fake.Requests("caption").All(r => FakeLlama.User(r).Contains("Другая")));
+        Assert.IsTrue(fake.Requests().All(r => !r.GetProperty("body").GetProperty("messages").GetRawText().Contains("заметка")));
+    }
+
+    [TestMethod]
+    [DataRow(10, "100-119 -")]
+    [DataRow(20, "100-119 короче минимума 20 с")]
+    public async Task Sel6_TheShortestClipIsThatOfTheProfile(int length, string expected)
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((100, 119, 90)), Window(0)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync($$"""{"name": "channel_one", "selection_card": "Карточка", "camera": [[0, 0, 400, 300]], "min_length": {{length}}}""");
+
+        await RunAsync();
+
+        Assert.AreEqual(expected, Read("SELECT start_s, end_s, ifnull(not_clip_reason, '-') FROM candidates", r => $"{r[0]}-{r[1]} {r[2]}").Single());
     }
 
     [TestMethod]
