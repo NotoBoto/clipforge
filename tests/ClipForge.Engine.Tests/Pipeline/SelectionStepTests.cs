@@ -451,6 +451,37 @@ public sealed class SelectionStepTests : IDisposable
         Assert.Contains($"({none})", await RunAsync(command: "status"));
     }
 
+    /// <summary>SEL-6, SEL-14: one was too short by itself, the other became so because of the longest clip.</summary>
+    [TestMethod]
+    public async Task Sel6_EachShortClipHasItsOwnReason()
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 19, 80), (100, 189, 90)), Window(0)).Answer("clips", NoClips);
+        await bench.FillAsync("""{"name": "channel_one", "selection_card": "Карточка", "camera": [[0, 0, 400, 300]], "min_length": 50}""");
+        SetLongest(55);
+
+        await RunAsync();
+
+        CollectionAssert.AreEqual(new[] { "0-19 короче минимума 50 с", "100-149 после обрезки до 55 с короче минимума 50 с" },
+            Read("SELECT start_s, end_s, not_clip_reason FROM candidates ORDER BY start_s", r => $"{r[0]}-{r[1]} {r[2]}"));
+        Assert.AreEqual("всё предложенное моделью отброшено по длине: от 50 до 55 с", bench.Row().NoClipsReason);
+        Assert.AreEqual("обрезано до 55 с: 1", Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)).Single());
+    }
+
+    /// <summary>SEL-6: the number has the overlapped clips too, and its line belongs to the recording.</summary>
+    [TestMethod]
+    public async Task Sel6_TheNumberOfCutClipsCountsTheOverlappedOnes()
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 99, 90), (10, 129, 80)), Window(0)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync();
+        SetLongest(60);
+
+        await RunAsync();
+
+        CollectionAssert.AreEqual(new[] { "-", "пересёкся с лучшим" }, Read("SELECT ifnull(not_clip_reason, '-') FROM candidates ORDER BY start_s", r => r.GetString(0)));
+        Assert.AreEqual((Bench.First, "обрезано до 60 с: 2"),
+            Read("SELECT ifnull(recording_id, '-'), reason FROM journal WHERE event = 'CandidatesCut'", r => (r.GetString(0), r.GetString(1))).Single());
+    }
+
     private static string ReasonsOf(string journalEvent) => $"SELECT reason FROM journal WHERE event = '{journalEvent}'";
 
     private void SetLongest(int seconds)
