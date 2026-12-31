@@ -16,7 +16,7 @@ public static class Channel
         var connection = database.Connection;
         var (id, before) = connection.Query("SELECT id, profile FROM channels WHERE name = $name",
             r => (r.GetString(0), (string?)r.GetString(1)), ("$name", profile.Name)).SingleOrDefault();
-        var after = profile.ToJson();
+        var after = profile.Within(CommonSettings.Read(connection).MaxLength).ToJson();
         if (before == after)
             return false;
 

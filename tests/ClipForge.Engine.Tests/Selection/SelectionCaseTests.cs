@@ -79,7 +79,7 @@ public class SelectionCaseTests
         var words = c.GetProperty("words").EnumerateArray()
             .Select(w => new Word(w[0].GetDouble(), w[1].GetDouble(), w[2].GetString()!, w[3].GetBoolean()));
         var selector = new MomentSelector(
-            words, ChatBurst.Find(Str(c, "chat")), Str(c, "card"), c.GetProperty("min_len").GetDouble());
+            words, ChatBurst.Find(Str(c, "chat")), Str(c, "card"), c.GetProperty("min_len").GetDouble(), 180);
 
         var first = Pass("p1", selector.Windows(), selector.First);
         var shortlist = MomentSelector.Shortlist(first.Select(x => (x.Window, Replies.First(x.Reply)?.Score)));
@@ -89,7 +89,7 @@ public class SelectionCaseTests
 
         var pairs = Rows("p3");
         var next = 0;
-        var clips = MomentSelector.Join(found.Clips, (a, b) =>
+        var clips = selector.Join(found.Clips, (a, b) =>
         {
             if (next == pairs.Count)
             {

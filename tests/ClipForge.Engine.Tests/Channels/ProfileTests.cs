@@ -135,6 +135,32 @@ public class ProfileTests
     }
 
     [TestMethod]
+    [DataRow(180, null, 20)]
+    [DataRow(20, null, 20)]
+    [DataRow(15, null, 15)]
+    [DataRow(15, 15, 15)]
+    [DataRow(15, 16, null)]
+    [DataRow(15, 20, null)]
+    public void Ch1_TheShortestClipIsNotLongerThanTheCommonLongestOne(int longest, int? given, int? written)
+    {
+        using var database = folder.OpenFilled();
+        database.Write(t => CommonSettings.Change(t, folder.Clock, s => s with { MaxLength = longest }));
+        var (rows, before) = (TestFolder.Events(database).Count, Channel.Current(database, TestFolder.Recording).ToJson());
+
+        var profile = Profile.Parse($$"""{"name": "channel_one", "selection_card": "новая"{{(given is null ? "" : $", \"min_length\": {given}")}}}""");
+        if (written is null)
+        {
+            Assert.Contains($"min_length — не больше {longest}", Assert.ThrowsExactly<RefusedException>(() => Channel.Set(database, profile)).Message);
+            Assert.AreEqual((rows, before), (TestFolder.Events(database).Count, Channel.Current(database, TestFolder.Recording).ToJson()));
+            return;
+        }
+
+        Assert.IsTrue(Channel.Set(database, profile));
+        Assert.AreEqual((long)written, database.Connection.Scalar<long>("SELECT json_extract(profile, '$.min_length') FROM channels"));
+        Assert.IsFalse(Channel.Set(database, profile));
+    }
+
+    [TestMethod]
     public void Ch2_OnlyThePartAboveTheLineGoesToAModel()
     {
         var one = With("\"caption_card\": \"x\"");
