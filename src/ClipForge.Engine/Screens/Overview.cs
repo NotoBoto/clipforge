@@ -56,7 +56,7 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
 
         StepRow First(Func<StepState, bool> which) => row.Steps.First(s => which(s.State) && !s.ClipDeleted);
 
-        string Number(StepRow of) => of.Clip is null ? ""
-            : $" клипа {row.Steps.Where(s => s.Clip is not null).Select(s => s.Clip).Distinct().ToList().IndexOf(of.Clip) + 1}";
+        string Number(StepRow of) => of is not { Clip: { } clip } ? ""
+            : $" клипа {row.Steps.Where(s => s.Clip is not null).Select(s => s.Clip!.Value).Distinct().ToList().IndexOf(clip) + 1}";
     }
 }
