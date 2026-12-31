@@ -10,7 +10,7 @@ internal sealed record LiveStream(string Id, string UserId, string? Title, DateT
 
 /// <param name="Seconds">Grows while the stream goes on.</param>
 /// <param name="UserId">The number of its channel; <paramref name="Owner"/> is the name.</param>
-/// <param name="IsStream">Not a highlight and not an upload.</param>
+/// <param name="IsStream">Made by Twitch from a stream, and not by the channel itself.</param>
 internal sealed record Archive(string Id, string? StreamId, string? Title, DateTimeOffset CreatedAt, double Seconds, string UserId, string? Owner, bool IsStream)
 {
     public DateTimeOffset End => CreatedAt.AddSeconds(Seconds);
