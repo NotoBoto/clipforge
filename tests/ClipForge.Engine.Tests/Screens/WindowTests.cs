@@ -1187,8 +1187,11 @@ public partial class WindowTests
         }
     }
 
-    private static IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons(MainWindow window) =>
-        Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+    private static IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons(MainWindow window)
+    {
+        window.UpdateLayout(); // the rows of a list appear only with the layout, later than the text around them
+        return Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+    }
 
     /// <summary>Also of a text of several parts.</summary>
     private static string WordsOf(TextBlock text) => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
