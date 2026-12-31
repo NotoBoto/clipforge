@@ -15,47 +15,6 @@
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
-        <!-- The icon of a mark and its colour. -->
-        <Style x:Key="Sign" TargetType="ContentControl">
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="VerticalAlignment" Value="Top" />
-            <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
-            <Setter Property="Tag" Value="{DynamicResource IconNothing}" />
-            <Setter Property="ContentTemplate">
-                <Setter.Value>
-                    <DataTemplate>
-                        <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,0,0">
-                            <Path Style="{DynamicResource Icon}" Data="{Binding Tag, RelativeSource={RelativeSource AncestorType=ContentControl}}" />
-                        </Viewbox>
-                    </DataTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Mark}" Value="Waits">
-                    <Setter Property="Tag" Value="{DynamicResource IconWaits}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Mark}" Value="Held">
-                    <Setter Property="Tag" Value="{DynamicResource IconHeld}" />
-                    <Setter Property="Foreground" Value="{DynamicResource Warn}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Mark}" Value="Works">
-                    <Setter Property="Tag" Value="{DynamicResource IconWorks}" />
-                    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Mark}" Value="NeedsYou">
-                    <Setter Property="Tag" Value="{DynamicResource IconNeedsYou}" />
-                    <Setter Property="Foreground" Value="{DynamicResource Warn}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Mark}" Value="Error">
-                    <Setter Property="Tag" Value="{DynamicResource IconError}" />
-                    <Setter Property="Foreground" Value="{DynamicResource Bad}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Mark}" Value="Done">
-                    <Setter Property="Tag" Value="{DynamicResource IconDone}" />
-                    <Setter Property="Foreground" Value="{DynamicResource Ok}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
     </UserControl.Resources>
     <StackPanel>
         <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Channel}" />
@@ -78,7 +37,7 @@
                 <DataTemplate>
                     <Border x:Name="Box" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="18,16" Margin="0,0,0,16">
                         <DockPanel>
-                            <ContentControl Style="{StaticResource Sign}" DockPanel.Dock="Left" Margin="0,0,10,0" />
+                            <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Left" Margin="0,0,10,0" />
                             <StackPanel>
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
@@ -167,7 +126,7 @@
                         <DataTemplate>
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Left" Margin="0,0,12,0">
-                                    <ContentControl Style="{StaticResource Sign}" DockPanel.Dock="Top" />
+                                    <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Top" />
                                     <Rectangle x:Name="Thread" Width="2" MinHeight="12" Margin="0,4,0,2" Fill="{DynamicResource Line}" />
                                 </DockPanel>
                                 <StackPanel Margin="0,0,0,14">

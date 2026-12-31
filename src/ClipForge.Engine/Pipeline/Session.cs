@@ -97,7 +97,7 @@ public sealed class Session : IAsyncDisposable
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
             isRead = true;
-            return new(seen, Twitch.State, Paused: Paused, Broken: broken, ClipLength: length);
+            return new(seen, Twitch.State, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {

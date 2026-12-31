@@ -11,6 +11,7 @@
     <Geometry x:Key="IconError">M4 4 L12 12 M12 4 L4 12</Geometry>
     <Geometry x:Key="IconDone">M3 8.5 L6.2 11.7 L13 4.8</Geometry>
     <Geometry x:Key="IconNothing">M4 8 H12</Geometry>
+    <Geometry x:Key="IconLive">M8 5.5 A2.5 2.5 0 1 0 8 10.5 A2.5 2.5 0 0 0 8 5.5 M3.5 3.5 A6.4 6.4 0 0 0 3.5 12.5 M12.5 3.5 A6.4 6.4 0 0 1 12.5 12.5</Geometry>
 
     <Style x:Key="Focus">
         <Setter Property="Control.Template">
@@ -55,6 +56,48 @@
         <Setter Property="StrokeEndLineCap" Value="Round" />
         <Setter Property="StrokeLineJoin" Value="Round" />
         <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ContentControl}}" />
+    </Style>
+
+    <!-- The icon of a mark and its colour. -->
+    <Style x:Key="Sign" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
+        <Setter Property="Tag" Value="{DynamicResource IconNothing}" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,0,0">
+                        <Path Style="{DynamicResource Icon}" Data="{Binding Tag, RelativeSource={RelativeSource AncestorType=ContentControl}}" />
+                    </Viewbox>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Mark}" Value="Waits">
+                <Setter Property="Tag" Value="{DynamicResource IconWaits}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Held">
+                <Setter Property="Tag" Value="{DynamicResource IconHeld}" />
+                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Works">
+                <Setter Property="Tag" Value="{DynamicResource IconWorks}" />
+                <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="NeedsYou">
+                <Setter Property="Tag" Value="{DynamicResource IconNeedsYou}" />
+                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Error">
+                <Setter Property="Tag" Value="{DynamicResource IconError}" />
+                <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Done">
+                <Setter Property="Tag" Value="{DynamicResource IconDone}" />
+                <Setter Property="Foreground" Value="{DynamicResource Ok}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <!-- The one of Windows is light in the dark theme. -->
@@ -160,6 +203,15 @@
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{DynamicResource Bad}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource Ink}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Takes no room when it has no words. -->
+    <Style x:Key="IfWords" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Style.Triggers>
+            <Trigger Property="Content" Value="">
+                <Setter Property="Visibility" Value="Collapsed" />
             </Trigger>
         </Style.Triggers>
     </Style>
