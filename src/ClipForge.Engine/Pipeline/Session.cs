@@ -113,6 +113,7 @@ public sealed class Session : IAsyncDisposable
     /// </summary>
     private static FolderLock? TakeOrShow(DataFolder folder, string me, TimeSpan patience)
     {
+        string? asked = null;
         for (var began = Stopwatch.GetTimestamp(); ;)
         {
             if (FolderLock.Take(folder, me) is { } only)
@@ -123,8 +124,9 @@ public sealed class Session : IAsyncDisposable
             var words = FolderLock.IsWindow(holder) ? AlreadyOpen : CommandWorks;
             try
             {
-                if (WindowSignal.Ask(holder, Look))
+                if (WindowSignal.Ask(holder, Look, again: holder == asked))
                     return null;
+                asked = holder;
             }
             catch (UnauthorizedAccessException)
             {

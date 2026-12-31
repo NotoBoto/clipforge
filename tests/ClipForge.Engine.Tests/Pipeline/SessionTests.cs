@@ -130,6 +130,32 @@ public class SessionTests
     }
 
     [TestMethod]
+    [DataRow(130)]
+    [DataRow(150)]
+    [DataRow(350)]
+    public async Task Ui5_ASlowAnswerIsNotLost(int delay)
+    {
+        await using var session = Session.Open(Data, Still)!;
+        var asked = 0;
+        session.Listen(() =>
+        {
+            if (Interlocked.Increment(ref asked) > 1)
+                return; // one answer, between two requests: a new request must not erase it
+            Thread.Sleep(delay);
+            session.Shown();
+        });
+        Assert.IsNull(Session.Open(Data, patience: TimeSpan.FromSeconds(10)));
+    }
+
+    [TestMethod]
+    public async Task Ui5_AnAnswerAfterTheExitDoesNoHarm()
+    {
+        var session = Session.Open(Data, Still)!;
+        await session.DisposeAsync();
+        session.Shown(); // on a thread of the pool an exception would end the program
+    }
+
+    [TestMethod]
     public async Task Ui5_AWindowThatIsClosingGivesItsPlace()
     {
         var closing = Session.Open(Data, Still)!;

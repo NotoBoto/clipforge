@@ -63,37 +63,44 @@ public sealed class TechLog : IDisposable
     }
 
     /// <summary>A log that cannot be written (the disk is full) does not stop the work.</summary>
-    public void Write(string line)
+    /// <returns>False: the line is not in the log.</returns>
+    public bool Write(string line)
     {
         lock (gate)
         {
             if (disposed)
             {
-                return;
+                return false;
             }
 
             var now = time.GetLocalNow();
             try
             {
                 Open(name(now)).WriteLine($"{now:HH:mm:ss.fff} {AddressFilter.Clean(line)}");
+                return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Close();
+                return false;
             }
         }
     }
 
     /// <summary>LOG-2: the types and the place of an exception, without its text: the text may hold speech or chat.</summary>
-    public void Write(string what, Exception error)
+    /// <returns>False: the log does not hold it all.</returns>
+    public bool Write(string what, Exception error)
     {
+        var written = true;
         for (var e = error; e is not null; e = e.InnerException)
         {
             var frames = new StackTrace(e, fNeedFileInfo: true).GetFrames();
             var frame = frames.FirstOrDefault(f => f.GetMethod()?.DeclaringType?.Namespace?.StartsWith("ClipForge") == true) ?? frames.FirstOrDefault();
             var method = frame?.GetMethod();
-            Write($"{what}: {e.GetType().Name} in {method?.DeclaringType?.Name}.{method?.Name}, line {frame?.GetFileLineNumber() ?? 0}");
+            written &= Write($"{what}: {e.GetType().Name} in {method?.DeclaringType?.Name}.{method?.Name}, line {frame?.GetFileLineNumber() ?? 0}");
         }
+
+        return written;
     }
 
     public void Dispose()

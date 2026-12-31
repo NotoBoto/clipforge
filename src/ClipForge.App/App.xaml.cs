@@ -45,19 +45,21 @@ public partial class App : Application
         window.OpenFor(session);
     }
 
-    /// <summary>UI-10: no inner words; what they were is in the technical log.</summary>
+    /// <summary>UI-10: no inner words; what they were is in the technical log, and it is named only if it could be written.</summary>
     internal static string Words(Exception error, string? data)
     {
         if (error is RefusedException)
             return error.Message;
+        var written = false;
         if (DataFolder.Given(data) is { } folder)
         {
             using var log = TechLog.Daily(folder.Logs);
-            log.Write("the start", error);
+            written = log.Write("the start", error);
         }
 
         return error is Win32Exception ? "Windows не дала связать помощников с программой; работа не начата"
-            : "ClipForge не открылся: ошибка программы. Проверьте папку данных: возможно, она закрыта для записи или на диске нет места. Подробности — в техническом журнале, папка logs.";
+            : "ClipForge не открылся: ошибка программы. Проверьте папку данных: возможно, она закрыта для записи или на диске нет места."
+                + (written ? " Подробности — в техническом журнале, папка logs." : "");
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

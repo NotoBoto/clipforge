@@ -28,13 +28,24 @@ internal sealed class WindowSignal : IDisposable
     public void Listen(Action show) =>
         listening = ThreadPool.RegisterWaitForSingleObject(asked, (_, _) => show(), null, Timeout.Infinite, executeOnlyOnce: false);
 
-    public void Answer() => shown.Set();
+    public void Answer()
+    {
+        try
+        {
+            shown.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window has closed meanwhile: nobody is waiting for the answer.
+        }
+    }
 
     /// <summary>The second start: asks and waits a little. May be repeated.</summary>
     /// <param name="holder">What the lock says.</param>
+    /// <param name="again">This holder has been asked already: its answer may have come between the requests.</param>
     /// <returns>True: the window has come forward.</returns>
     /// <exception cref="UnauthorizedAccessException">The window works with other rights of Windows.</exception>
-    public static bool Ask(string holder, TimeSpan wait)
+    public static bool Ask(string holder, TimeSpan wait, bool again)
     {
         if (holder.Split(' ') is not [FolderLock.Window, var process, var id] || !int.TryParse(process, out var number)
             || !EventWaitHandle.TryOpenExisting(Asked(id), out var asked))
@@ -46,7 +57,8 @@ internal sealed class WindowSignal : IDisposable
             using (shown)
             {
                 _ = AllowSetForegroundWindow(number); // only who was started by the user may pass the foreground on
-                shown.Reset(); // an answer to somebody else
+                if (!again)
+                    shown.Reset(); // an answer to somebody else
                 asked.Set();
                 return shown.WaitOne(wait);
             }
