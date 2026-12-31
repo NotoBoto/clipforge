@@ -12,6 +12,7 @@ namespace ClipForge.Engine.Processes;
 public static class KillOnCloseJob
 {
     private const int ExtendedLimitInformation = 9;
+    private const int BasicAccounting = 1;
     private const uint KillOnJobClose = 0x2000;
 
     private static readonly Lock Gate = new();
@@ -51,6 +52,20 @@ public static class KillOnCloseJob
         return created;
     }
 
+    /// <summary>Closes everything in the job, but does not wait; the job stays open to be asked with <see cref="HasProcesses"/>.</summary>
+    internal static void Terminate(SafeFileHandle? job)
+    {
+        if (job is not null)
+        {
+            _ = TerminateJobObject(job, 1); // refused: closing the job does the same
+        }
+    }
+
+    /// <summary>A process counts until Windows has taken it down completely. No answer is not "nobody".</summary>
+    internal static bool HasProcesses(SafeFileHandle? job) =>
+        job is not null
+        && (!QueryInformationJobObject(job, BasicAccounting, out var now, Marshal.SizeOf<Accounting>(), 0) || now.ActiveProcesses > 0);
+
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateJobObjectW(nint attributes, string? name);
 
@@ -61,6 +76,27 @@ public static class KillOnCloseJob
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, nint process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting now, int size, nint returned);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Accounting
+    {
+        public long TotalUserTime;
+        public long TotalKernelTime;
+        public long ThisPeriodTotalUserTime;
+        public long ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount;
+        public uint TotalProcesses;
+        public uint ActiveProcesses;
+        public uint TotalTerminatedProcesses;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits

@@ -47,6 +47,19 @@ public sealed class RunningProgramTests : IDisposable
         await AssertGone(tree);
     }
 
+    /// <summary>No waiting here: whoever got the result may rely on it that no process is left.</summary>
+    [TestMethod]
+    public async Task Run1_TheEndIsReportedWhenTheSlowestChildIsGone()
+    {
+        using var cancel = new CancellationTokenSource();
+        var running = RunningProgram.RunAsync(step.Start("heavy"), log: null, cancel.Token);
+        var tree = await step.TreeAsync();
+        Assert.IsTrue(tree.All(process => !process.SafeHandle.IsInvalid)); // opened now: a closing process cannot be opened
+        await cancel.CancelAsync();
+        await running;
+        Assert.IsTrue(tree.All(process => process.WaitForExit(0))); // HasExited is true already while Windows takes it down
+    }
+
     [TestMethod]
     public async Task Run1_ServerIsClosedByDispose()
     {
