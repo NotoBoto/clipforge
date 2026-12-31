@@ -14,6 +14,8 @@ internal static class JobHost
     {
         if (args is ["show"])
             return Screens.Demo.Run();
+        if (args is ["app" or "app-there", ..])
+            return Screens.WindowTests.RunApp(args);
         if (args is ["show", "camera", var shown, .. var video])
             return Screens.Demo.RunCamera(shown, video.FirstOrDefault());
         if (args is ["loop", var folder, var step, var where, var marker])

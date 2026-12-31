@@ -26,6 +26,7 @@ internal static class Words
         StepState.Running => "идёт",
         StepState.WaitsForGpu => "ждёт видеопамяти",
         StepState.WaitsForSpace => "ждёт места",
+        StepState.WaitsForLimit => "ждёт места из-за предела записей",
         StepState.WaitsForCamera => "ждёт отметки камеры",
         StepState.WaitsForSwearWords => "ждёт словаря брани",
         StepState.WaitsAfterRestore => "ждёт вас после возврата",

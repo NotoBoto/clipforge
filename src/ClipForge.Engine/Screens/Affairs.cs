@@ -17,7 +17,7 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
     public AffairButton Button { get; init; }
 
     /// <summary>The main button, for all its recordings at once; none: its task has not come yet.</summary>
-    public ScreenAction Do => Can & ScreenActions.Working & ~(ScreenAction.OpenData | ScreenAction.DoNotProcess);
+    public ScreenAction Do => Can.HasFlag(ScreenAction.Retry) ? ScreenAction.Retry : Can & ScreenActions.Working & ~(ScreenAction.OpenData | ScreenAction.DoNotProcess);
 
     public string DoWords => Do switch
     {
@@ -48,8 +48,8 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 /// <summary>OVR-4: every affair, in the order they are shown.</summary>
 internal static class Affairs
 {
-    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", Restored = "restored";
-    private const int SpacePlace = 7;
+    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", LimitTitle = "Записи дошли до предела", Restored = "restored", Full = "limit";
+    private const int SpacePlace = 7; // and after it the limit
 
     // shortcut: a command instead of the button, until the screen of the camera (3.14)
     private const string MarkCamera = "Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.",
@@ -75,7 +75,7 @@ internal static class Affairs
         var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.Channel}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);
         // What does not stop the work is below everything that does.
-        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. Limit(state.Disk)]).OrderBy(a => !a.Stops)];
+        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk)]).OrderBy(a => !a.Stops)];
 
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
@@ -103,6 +103,7 @@ internal static class Affairs
                     + " " + MarkCamera),
                 Restored => (one ? kind.One : $"{kind.Title}: {records}", (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + $"{kind.Text} {Again(group)}"),
                 Space => ("Мало места: " + Russian.Count(group.Count, "запись ждёт", "записи ждут", "записей ждут"), kind.Text),
+                Full => (LimitTitle, $"{Overview.LimitWords(state.Disk)} Новые ждут.".TrimStart()),
                 _ => (one ? kind.One.Replace("{канал}", group[0].Channel) : $"{kind.Title}: {records}",
                     (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + kind.Text),
             };
@@ -144,6 +145,7 @@ internal static class Affairs
         (_, ScreenAction.MarkCamera) => MarkCamera,
         (_, ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Нажмите «Проверить ещё раз». Не нужна — нажмите «Не обрабатывать эту запись».",
         (_, ScreenAction.FreeSpace) => "Освободите место на диске: программа продолжит сама.",
+        (_, ScreenAction.OpenDisk) => "Удалите ненужные видео или увеличьте предел: программа продолжит сама.",
         (_, ScreenAction.DeleteAgain) => "Откройте запись и нажмите «Удалить файл ещё раз».",
         _ => null,
     };
@@ -169,6 +171,7 @@ internal static class Affairs
             (Mark.NeedsYou, ScreenAction.Retry) => new(5, notGiven, notGiven, notGiven + ": {канал}", why),
             (Mark.NeedsYou, ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => new(6, notReady, notReady, notReady + ": {канал}", why),
             (Mark.NeedsYou, ScreenAction.FreeSpace) => new(SpacePlace, Space, "", "", why),
+            (Mark.NeedsYou, ScreenAction.OpenDisk) => new(SpacePlace + 1, Full, "", "", ""),
             _ => null,
         };
     }
@@ -200,5 +203,5 @@ internal static class Affairs
     }
 
     private static IEnumerable<Affair> Limit(DiskState? disk) => !Overview.IsFull(disk) ? []
-        : [new("limit", "Записи дошли до предела", $"Записям разрешено занимать не больше {Russian.Gb(disk!.Limit)}. Новые ждут.", Mark.NeedsYou)];
+        : [new(Full, LimitTitle, $"{Overview.LimitWords(disk)} Новые ждут.", Mark.NeedsYou, Can: ScreenAction.OpenDisk)];
 }
