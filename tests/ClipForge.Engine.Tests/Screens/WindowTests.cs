@@ -386,7 +386,7 @@ public class WindowTests
                         Assert.HasCount(10, numbers);
                     foreach (var (one, next) in numbers.Zip(numbers.Skip(1)))
                         Assert.IsLessThanOrEqualTo(Left(next), Left(one) + one.ActualWidth, $"{name}: the numbers {one.Text} and {next.Text}");
-                    if (state.Recordings.Items.Any(i => i.VideoBytes is not null) && screen.VideoPlace.IsVisible && name is "done" or "off" or "running" or "failed")
+                    if (state.Recordings.Items.Any(i => i.VideoBytes is not null) && screen.VideoPlace.IsVisible && name is "done" or "done-left" or "off" or "running")
                     {
                         Click(screen.Ask);
                         window.UpdateLayout();
@@ -624,6 +624,14 @@ public class WindowTests
         await window.RefreshAsync(); // the affair is gone, the focus is not (UI-7)
         await Until(() => !Buttons(window).Any(b => b.Content is "Повторить все"));
         Assert.AreSame(((App.Screens.OverviewScreen)window.Place.Content).Heading, FocusManager.GetFocusedElement(window));
+
+        done.Clear();
+        Click(Buttons(window).Single(b => b.Content is "Пауза"));
+        state = state with { Paused = true };
+        await window.RefreshAsync();
+        await Until(() => Buttons(window).Any(b => b.Content is "Снять паузу"));
+        Click(Buttons(window).Single(b => b.Content is "Снять паузу"));
+        CollectionAssert.AreEqual(new[] { (ScreenAction.Pause, ""), (ScreenAction.Resume, "") }, done);
 
         Click(Buttons(window).Single(b => b.Content is "Открыть настройки"));
         Assert.IsInstanceOfType<App.Screens.SettingsScreen>(window.Place.Content);

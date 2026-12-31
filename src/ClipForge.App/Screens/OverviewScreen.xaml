@@ -101,10 +101,10 @@
                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <TextBlock x:Name="Text" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
-                                    <WrapPanel x:Name="Buttons" Grid.Column="2" VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <WrapPanel x:Name="Buttons" Grid.Column="2" VerticalAlignment="Center" Margin="16,0,-8,0">
                                         <Button Style="{DynamicResource IfWords}" Content="{Binding DoWords}" Click="OnAffairDo" Margin="0,2,8,2" />
                                         <Button Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnAffairButton" Margin="0,2,8,2" />
-                                        <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore"
+                                        <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore" Margin="0,2,8,2"
                                                 AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding More}" />
                                     </WrapPanel>
                                 </Grid>
@@ -129,7 +129,7 @@
                             <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
                                 <Setter TargetName="Buttons" Property="Grid.Column" Value="1" />
                                 <Setter TargetName="Buttons" Property="Grid.Row" Value="1" />
-                                <Setter TargetName="Buttons" Property="Margin" Value="0,8,0,0" />
+                                <Setter TargetName="Buttons" Property="Margin" Value="0,8,-8,0" />
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>

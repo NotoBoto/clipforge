@@ -66,6 +66,7 @@ public class RecordingPageTests
         yield return ("running", Item(StepName.Speech, StepState.Running), false, "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", Mark.Works, DoNotProcess);
         yield return ("running-clips", Item(StepName.Render, StepState.Running, others: 3), false, "Собираются клипы: 3 из 10", Mark.Works, DoNotProcess);
         yield return ("running-paused", Item(StepName.Speech, StepState.Queued), true, "На паузе, шаг «Распознать речь»", Mark.Held, DoNotProcess | Resume);
+        yield return ("stopping", Item(StepName.Speech, StepState.Running), true, "Останавливается, шаг «Распознать речь»", Mark.Held, DoNotProcess | Resume);
         yield return ("again-video", Item(StepName.Video, StepState.Queued, "нет сети", 2, 1), false, "Видео не скачалось, повторим через 9 минут", Mark.Held, DoNotProcess);
         yield return ("again-chat", Item(StepName.Chat, StepState.Queued, "нет сети", 1, 0.5), false, "Чат не скачался, повторим через минуту", Mark.Held, DoNotProcess);
         yield return ("card", Item(StepName.Selection, StepState.WaitsForGpu, Card.Replace("81", "60")), false, "Ждёт видеокарту: занято 6,1 ГБ, нужно не больше 3,9", Mark.Held, DoNotProcess);

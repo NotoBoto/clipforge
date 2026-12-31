@@ -7,7 +7,7 @@ using ClipForge.Engine.Tests.Pipeline;
 namespace ClipForge.Engine.Tests.Screens;
 
 /// <summary>
-/// The window to be tried by hand: <c>ClipForge.Engine.Tests.exe show</c>. Invented recordings in a new folder next to the program,
+/// The window to be tried by hand: <c>ClipForge.Engine.Tests.exe show</c>. Invented recordings in a new folder next to the program, gone at the exit,
 /// imitations of the steps; no network, no video card, no helpers.
 /// </summary>
 internal static class Demo
@@ -69,6 +69,7 @@ internal static class Demo
             var window = new MainWindow(session.Read)
             {
                 CheckKey = session.Twitch.LookAsync,
+                Change = session.Change,
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
@@ -86,6 +87,15 @@ internal static class Demo
         thread.Start();
         thread.Join();
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        try
+        {
+            bench.Dispose();
+        }
+        catch (IOException) // a file is open in another program
+        {
+            Console.WriteLine($"left: {folder}");
+        }
+
         return 0;
     }
 }
