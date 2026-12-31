@@ -1,4 +1,6 @@
 using System.Text.Json;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
 using ClipForge.Engine.Montage;
 using ClipForge.Engine.Processes;
 
@@ -14,28 +16,39 @@ internal static class Worker
     public static async Task<StepResult?> RunAsync(StepJob job, string step, object work, CancellationToken cancel)
     {
         Directory.CreateDirectory(job.Folder.Temp);
-        var file = Path.Combine(job.Folder.Temp, $"{step}.json");
+        return StepResult.Of(await RunAsync(job.Folder, Path.Combine(job.Folder.Temp, $"{step}.json"), step, work, job.Log, start => start with
+        {
+            Card = job.Card,
+            OnProgress = job.OnProgress,
+            HalfOfCores = job.Card is null, // RUN-5: a step without the video card works on the processor
+        }, cancel));
+    }
+
+    /// <summary>The same outside the loop.</summary>
+    /// <param name="file">Where job.json lies while the program works.</param>
+    public static async Task<ProgramResult> RunAsync(
+        DataFolder folder, string file, string step, object work, TechLog? log, Func<ProgramStart, ProgramStart> watched, CancellationToken cancel)
+    {
         try
         {
             await File.WriteAllTextAsync(file, JsonSerializer.Serialize(work, MontageJson.Options), cancel);
-            var start = ProgramStart.Python(job.Folder.Setting("python"), Folder, step, file) with
-            {
-                Card = job.Card,
-                OnProgress = job.OnProgress,
-                HalfOfCores = job.Card is null, // RUN-5: a step without the video card works on the processor
-            };
-            return StepResult.Of(await RunningProgram.RunAsync(start, job.Log, cancel));
+            return await RunningProgram.RunAsync(watched(ProgramStart.Python(folder.Setting("python"), Folder, step, file)), log, cancel);
         }
         finally
         {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                job.Log?.Write("cleaning", e); // held by another program; the loop clears tmp\ before the next step and at the start (STEP-10)
-            }
+            Delete(file, log);
+        }
+    }
+
+    public static void Delete(string file, TechLog? log)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Write("cleaning", e); // held by another program; the loop clears tmp\ before the next step and at the start (STEP-10)
         }
     }
 }

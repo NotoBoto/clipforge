@@ -32,8 +32,8 @@ public sealed partial record Profile
     public int Clips { get; init; } = 10;
     /// <summary>Null: not answered yet (CH-4).</summary>
     public Camera? Camera { get; init; }
-    /// <summary>Texts of the cards, not paths: the profile is copied into a recording whole (CH-5).</summary>
-    public string SelectionCard { get; init; } = "";
+    /// <summary>Texts of the cards, not paths: the profile is copied into a recording whole (CH-5). Both may be absent (CH-2).</summary>
+    public string? SelectionCard { get; init; }
     public string? CaptionCard { get; init; }
     /// <summary>For subtitles: as heard → as written (SUB-7).</summary>
     public IReadOnlyDictionary<string, string> Words { get; init; } = new Dictionary<string, string>();
@@ -46,11 +46,11 @@ public sealed partial record Profile
     /// <summary>A PNG picture, base64 in the file.</summary>
     public byte[]? DonationTemplate { get; init; }
 
-    /// <summary>What a model may see (CH-2): notes below the "---" line are not for it.</summary>
+    /// <summary>What a model may see (CH-2): notes below the "---" line are not for it. Empty: there is no card.</summary>
     [JsonIgnore]
     public string SelectionCardForModel => Top(SelectionCard);
     [JsonIgnore]
-    public string CaptionCardForModel => Top(CaptionCard ?? SelectionCard);
+    public string CaptionCardForModel => Top(CaptionCard) is { Length: > 0 } own ? own : SelectionCardForModel;
 
     public static Profile Parse(string json)
     {
@@ -98,10 +98,6 @@ public sealed partial record Profile
         if (Banners?.Any(b => !(b.Key is "face" or "screen" || Enumerable.Range(0, windows).Any(i => b.Key == $"screen_cam{i}"))
             || b.Value is null || b.Value.Any(p => p is null || !p.IsInFrame())) == true)
             yield return "banners — места внутри кадра 1920×1080 для сцен face, screen и screen_cam0… по номеру места в camera";
-        if (SelectionCardForModel == "")
-            yield return "selection_card — пустая часть до строки ---";
-        if (CaptionCardForModel == "")
-            yield return "caption_card — пустая часть до строки ---";
         if (Words.Any(w => string.IsNullOrWhiteSpace(w.Key) || string.IsNullOrWhiteSpace(w.Value))
             || Words.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Words.Count)
             yield return "words — пустое или повторённое слово";
@@ -112,7 +108,7 @@ public sealed partial record Profile
     }
 
     /// <summary>The same cut as in stage 1 (check07_moments/run.py, card_top).</summary>
-    private static string Top(string card) => ("\n" + card.ReplaceLineEndings("\n")).Split("\n---")[0].Trim();
+    private static string Top(string? card) => ("\n" + card?.ReplaceLineEndings("\n")).Split("\n---")[0].Trim();
 
     [GeneratedRegex(@"\A[a-z0-9_]{1,25}\z")]
     internal static partial Regex Login();

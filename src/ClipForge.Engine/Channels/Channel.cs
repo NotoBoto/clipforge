@@ -44,6 +44,10 @@ public static class Channel
             });
     });
 
+    /// <summary>CH-2: whether the channel, if there is one, has a card for the selection.</summary>
+    internal static bool HasSelectionCard(Database database, string name) => database.Connection.Scalar<string>(
+        "SELECT profile FROM channels WHERE name = $name", ("$name", name)) is { } profile && Profile.Parse(profile).SelectionCardForModel != "";
+
     /// <summary>Puts a recording into the queue with all its steps.</summary>
     /// <param name="byHand">The reason for the journal when the user put it there (DB-6); null: the program did.</param>
     /// <param name="title">Of the stream; null: Twitch was not asked.</param>
