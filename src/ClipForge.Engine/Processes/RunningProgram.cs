@@ -196,7 +196,6 @@ public sealed class RunningProgram : IAsyncDisposable
 
             // Closing is only a request: Windows takes the processes down after it, and a child may take longer than its parent.
             var limit = Task.Delay(Tail);
-            if (start.Environment.ContainsKey("OLDWAY")) { job?.Dispose(); job = null; }
             while (job is not null && KillOnCloseJob.CloseRest(job) && !limit.IsCompleted)
             {
                 await Task.Delay(10);
