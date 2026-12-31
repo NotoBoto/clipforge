@@ -63,12 +63,17 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
     private async Task CheckAsync(Database database, CancellationToken stop)
     {
+        // The clock was ahead and was set right: the hour and the day begin now, or they would last until that date.
+        database.Write(_ => database.Connection.Execute("""
+            UPDATE streams SET ended_at = min(ended_at, $now), search_since = min(search_since, $now), wait_since = min(wait_since, $now)
+            WHERE ended_at > $now OR search_since > $now OR wait_since > $now
+            """, ("$now", database.Now())));
         var open = WatchedStream.Read(database.Connection).Where(s => s.IsOpen).Select(s => s.ChannelId).ToHashSet();
         var asked = WatchedChannel.Read(database.Connection).FindAll(c => c.Watched || open.Contains(c.Id));
         var users = new Dictionary<string, string>();
-        foreach (var some in asked.Chunk(PerRequest))
-            foreach (var (id, login) in TwitchAnswer.Users(await ask("users?" + string.Join('&', some.Select(c => c.TwitchId is { } n ? $"id={n}" : $"login={c.Name}")), stop)))
-                users[id] = login;
+        Exception? failed = null;
+        foreach (var some in asked.Chunk(PerRequest).ToList())
+            await MeetAsync(some);
         var numbers = database.Write(t => Meet(t, [.. asked.Select(c => c.Id)], users));
 
         var live = new List<LiveStream>();
@@ -77,8 +82,8 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
         database.Write(t => Follow(t, numbers, live));
         last = new(numbers.Where(n => live.Exists(s => s.UserId == n.Value)).Select(n => n.Key).ToHashSet(), true);
 
-        Exception? failed = null;
-        foreach (var number in WatchedStream.Read(database.Connection).Where(IsWaiting).Select(s => numbers.GetValueOrDefault(s.ChannelId)).OfType<string>().Distinct().ToList())
+        var now = around.Clock.GetUtcNow();
+        foreach (var number in database.Write(t => WatchedStream.Read(t.Connection!).FindAll(s => IsWaiting(s) || MayHaveAnother(t, s, now))).Select(s => numbers.GetValueOrDefault(s.ChannelId)).OfType<string>().Distinct().ToList())
             try
             {
                 var videos = TwitchAnswer.Videos(await ask($"videos?user_id={number}&type=archive&first={PerRequest}", stop));
@@ -91,7 +96,30 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             }
 
         Trouble(failed);
+
+        // A name Twitch calls wrong spoils the whole request: the others are asked without it, and about it we do not know.
+        async Task MeetAsync(WatchedChannel[] some)
+        {
+            try
+            {
+                foreach (var (id, login) in TwitchAnswer.Users(await ask("users?" + string.Join('&', some.Select(c => c.TwitchId is { } n ? $"id={n}" : $"login={c.Name}")), stop)))
+                    users[id] = login;
+            }
+            catch (TwitchException e) when (e.Status == 400)
+            {
+                failed = e;
+                if (some.Length == 1)
+                    asked.Remove(some[0]);
+                else
+                    foreach (var half in some.Chunk((some.Length + 1) / 2))
+                        await MeetAsync(half);
+            }
+        }
     }
+
+    /// <summary>WATCH-2: for an hour after the end Twitch may still show a second recording of the same stream.</summary>
+    private static bool MayHaveAnother(SqliteTransaction transaction, WatchedStream row, DateTimeOffset now) =>
+        row is { State: StreamState.Queued or StreamState.Skipped, EndedAt: { } end } && now - end < Search && VideoOf(transaction, row) != Video.Cancelled;
 
     private static bool IsWaiting(WatchedStream row) => row is { State: StreamState.WaitsForRecording, Cancelled: false };
 
@@ -222,12 +250,18 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
         var isKnown = IsKnown(transaction, video.Id);
         var next = row with { RecordingId = video.Id, Title = video.Title ?? row.Title, LastLength = video.Seconds };
-        if (isKnown && row.RecordingId is null) // put there by hand meanwhile
+        // Put there by hand meanwhile. One that SRC-3 refused because of the stream waits here until it is ready.
+        if (isKnown && row.RecordingId is null && !IsRefused())
             return next with { State = StreamState.Queued };
         if (video.Seconds > 0 && video.Seconds == row.LastLength)
         {
             if (isKnown)
+            {
+                if (IsRefused())
+                    transaction.Connection!.Execute("UPDATE steps SET state = 'Queued', reason = NULL WHERE recording_id = $id AND name = 'Video'", ("$id", video.Id));
                 return next with { State = StreamState.Queued };
+            }
+
             if (video.Seconds < Shortest)
                 return next with { State = StreamState.Skipped };
             Channel.AddRecording(transaction, around.Clock, row.ChannelId, video.Id, title: next.Title);
@@ -238,6 +272,9 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
         late[row.Id] = now - (row.WaitSince ?? row.StartedAt) < WatchedStream.Patience ? 0 : late.GetValueOrDefault(row.Id) + 1;
         return late[row.Id] < 2 ? next : next with { State = StreamState.NotReady, WasNotReady = true };
+
+        bool IsRefused() => transaction.Connection!.Scalar<long>(
+            "SELECT count(*) FROM steps WHERE recording_id = $id AND name = 'Video' AND state = 'Unavailable'", ("$id", video.Id)) > 0;
     }
 
     private static bool IsKnown(SqliteTransaction transaction, string? recording) =>

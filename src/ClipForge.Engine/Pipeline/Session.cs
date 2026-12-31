@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
+using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Twitch;
 
@@ -89,9 +90,12 @@ public sealed class Session : IAsyncDisposable
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
-            var channels = ChannelsState.Read(read.Connection, watching.Last, Twitch.State?.NoConnection ?? false);
+            var (key, channels) = (Twitch.State, ChannelsState.Read(read.Connection, watching.Last));
+            // The last request may be about one channel only, and an answer nobody can read is no connection too: the check of all the channels knows.
+            if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
+                key = key with { NoConnection = channels.NoConnection };
             isRead = true;
-            return new(seen, Twitch.State, channels, Broken: broken, ClipLength: length);
+            return new(seen, key, channels, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {

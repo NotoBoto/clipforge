@@ -95,6 +95,7 @@ public sealed class DownloadTests : IDisposable
     [TestMethod]
     [DataRow("longer by 5 s", true)]
     [DataRow("longer by 6 s", false)]
+    [DataRow("grew before", false)]
     [DataRow("live", false)]
     [DataRow("live before", false)]
     [DataRow("for subscribers", true)]
@@ -122,7 +123,7 @@ public sealed class DownloadTests : IDisposable
             "live" => new Act(Answer(status: "RECORDING")),
             _ => new Act(Answer(26)),
         };
-        Prepare(before ? [new Act(Answer(status: "RECORDING"))] : [new Act(Answer()), second, new Act(Answer())], [new Act(File: Whole)]);
+        Prepare(before ? [new Act(Answer(status: "RECORDING"))] : [new Act(Answer(what == "grew before" ? 10 : 20)), second, new Act(Answer())], [new Act(File: Whole)]);
         var (_, output) = await RunAsync();
         Assert.AreEqual(taken, File.Exists(Data.Video(Bench.First)), output);
         Assert.AreEqual(before ? 0 : 1, Count("videodownload"));

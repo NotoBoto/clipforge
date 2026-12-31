@@ -411,6 +411,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         // WATCH-2: together with the row of the stream, or after a crash the count of the attempts or of the files would be wrong.
         bool GoBack(bool downloaded) => database.Write(transaction =>
         {
+            if (database.Connection.Scalar<long>("SELECT count(*) FROM steps WHERE id = $id AND state = 'Running'", ("$id", row.Id)) == 0)
+                return true; // cancelled meanwhile: it stays so
             if (!WatchedStream.Return(transaction, around.Clock, row.Recording, downloaded))
                 return false;
             database.Connection.Execute("UPDATE steps SET state = 'Queued', reason = NULL, attempts = $attempts, finished_at = NULL WHERE id = $id",

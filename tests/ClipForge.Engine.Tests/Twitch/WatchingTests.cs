@@ -179,13 +179,13 @@ public sealed class WatchingTests : IDisposable
         Assert.IsTrue(Shown().Polls);
     }
 
-    private ChannelsState Shown() => bench.Look(d => ChannelsState.Read(d.Connection, watching.Last, false))!;
+    private ChannelsState Shown() => bench.Look(d => ChannelsState.Read(d.Connection, watching.Last))!;
 
     [TestMethod]
     public async Task Watch2_TheWholeWayOfAStream()
     {
         Watch();
-        Assert.IsNull(bench.Look(d => ChannelsState.Read(d.Connection, watching.Last, false))); // SET-6: nothing is said before the first check
+        Assert.IsNull(bench.Look(d => ChannelsState.Read(d.Connection, watching.Last))); // SET-6: nothing is said before the first check
         await Check();
         Assert.IsEmpty(Rows());
         live[1] = 70000;
@@ -209,6 +209,10 @@ public sealed class WatchingTests : IDisposable
         Assert.AreEqual(1, queued); // the loop is told
         asked.Clear();
         watching = Start();
+        await Check(58);
+        Assert.IsTrue(asked.Exists(a => a.StartsWith("videos"))); // for an hour after the end: perhaps there is another one
+        await Check();
+        asked.Clear();
         await Check(3);
         Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
         CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());
@@ -244,9 +248,11 @@ public sealed class WatchingTests : IDisposable
         Assert.HasCount(state == StreamState.Queued ? 1 : 0, InQueue());
         if (state == StreamState.Queued)
             return;
+        await Check(60);
         asked.Clear();
         await Check(3);
         Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
+        States(StreamState.Skipped);
         Assert.IsTrue(Do(ScreenAction.ProcessAnyway));
         Assert.IsFalse(Do(ScreenAction.ProcessAnyway)); // the second click
         NotReady(1, downloaded: false);
@@ -423,6 +429,101 @@ public sealed class WatchingTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow(59, true)]
+    [DataRow(61, false)]
+    public async Task Watch2_TheSecondRecordingComesLater(int minute, bool found)
+    {
+        await Stream();
+        await Check(minute - 3);
+        videos.Add((Second, 1, 70000, Hour));
+        await Check(3);
+        CollectionAssert.AreEqual(found ? [$"{Video}", $"{Second}"] : new[] { $"{Video}" }, InQueue());
+    }
+
+    [TestMethod]
+    [DataRow("no recording")]
+    [DataRow("never ready")]
+    [DataRow("another one")]
+    public async Task Watch2_TheClockWasAhead(string what)
+    {
+        Watch();
+        live[1] = 70000;
+        await Check();
+        bench.Folder.Clock.Time += TimeSpan.FromDays(30);
+        live.Clear();
+        if (what != "no recording")
+            videos.Add((Video, 1, 70000, Hour));
+        await Check(what == "another one" ? 2 : 1);
+        bench.Folder.Clock.Time -= TimeSpan.FromDays(30);
+        for (var i = 1; i < (what == "never ready" ? 24 : 1) * 60; i++)
+        {
+            if (what == "never ready")
+                Length(Hour + i);
+            await Check();
+        }
+
+        States(what == "another one" ? StreamState.Queued : StreamState.WaitsForRecording);
+        for (var i = 1; i <= 3; i++)
+        {
+            if (what == "never ready")
+                Length(i);
+            await Check();
+        }
+
+        asked.Clear();
+        await Check();
+        States(what switch { "no recording" => StreamState.NoRecording, "never ready" => StreamState.NotReady, _ => StreamState.Queued });
+        Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
+    }
+
+    [TestMethod]
+    public async Task Watch2_TheLengthIsForgottenWhenTheRecordingIsNotInTheAnswer()
+    {
+        Watch();
+        live[1] = 70000;
+        videos.Add((Video, 1, 70000, Hour));
+        await Check();
+        live.Clear();
+        await Check();
+        videos.Clear();
+        await Check();
+        videos.Add((Video, 1, 70000, Hour));
+        await Check();
+        States(StreamState.WaitsForRecording);
+        await Check();
+        States(StreamState.Queued);
+    }
+
+    /// <summary>What the user cancelled during the step stays cancelled.</summary>
+    [TestMethod]
+    public async Task Src3_NotReadyDoesNotReturnACancelledRecording()
+    {
+        await Stream();
+        bench.Behaviors[StepName.Video] = (job, _, _) =>
+        {
+            Queue.Cancel(job.Database, job.Recording);
+            return Task.FromResult<StepResult?>(new StepResult.NotReady("", Downloaded: true));
+        };
+        await Run();
+        Assert.AreEqual((StreamState.Queued, 0), (Row().State, Row().Rejected));
+        Assert.AreEqual(RecordingState.Cancelled, bench.Row($"{Video}").State);
+        await Check(3);
+        await Run();
+        Assert.AreEqual(1, bench.Count(StepName.Video, $"{Video}"));
+    }
+
+    /// <summary>SRC-6: the video is there already, so the chat does not hold the recording.</summary>
+    [TestMethod]
+    public async Task Src3_NotReadyAtTheChatIsNoChat()
+    {
+        await Stream();
+        bench.Behaviors[StepName.Chat] = (_, _, _) => throw new RecordingGoneException("стрим ещё идёт, или запись не готова", notReady: true);
+        await Run();
+        States(StreamState.Queued);
+        Assert.AreEqual((RecordingState.Finished, "none"), (bench.Row($"{Video}").State, bench.Row($"{Video}").Chat));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task Src3_NotReadyGoesBackToWaiting(bool downloaded)
@@ -596,7 +697,7 @@ public sealed class WatchingTests : IDisposable
         }
         else if (when == "during")
         {
-            var first = true;
+            var (first, during) = (true, new List<WatchedStream>());
             bench.Behaviors[StepName.Video] = async (_, _, _) =>
             {
                 if (!first)
@@ -604,10 +705,11 @@ public sealed class WatchingTests : IDisposable
                 first = false;
                 live[1] = 70000;
                 await Check(3);
-                States(StreamState.Queued); // the download is not touched, and there is no second row
+                during = Rows(); // looked at below: the loop would catch a failure here
                 return new StepResult.NotReady("", Downloaded: true);
             };
             await Run();
+            Assert.AreEqual(StreamState.Queued, during.Single().State); // the download is not touched, and there is no second row
             await Check();
             States(StreamState.Live);
         }
@@ -817,6 +919,44 @@ public sealed class WatchingTests : IDisposable
         await Check();
         Assert.AreEqual((StreamState.Queued, $"{Video}"), (Row().State, Row().RecordingId));
         Assert.HasCount(1, InQueue());
+    }
+
+    /// <summary>Put by hand during the stream, it was refused because of the stream: when it is ready it goes on by itself.</summary>
+    [TestMethod]
+    public async Task Watch2_ARecordingPutByHandTooEarlyGoesOn()
+    {
+        Watch();
+        live[1] = 70000;
+        videos.Add((Video, 1, 70000, Hour));
+        await Check();
+        Change(d => Channel.AddRecording(d, "channel_one", $"{Video}", "по ссылке"));
+        NotReady(1, downloaded: false);
+        await Run();
+        Assert.AreEqual(StepState.Unavailable, bench.Step(StepName.Video, $"{Video}").State);
+        live.Clear();
+        await Check();
+        States(StreamState.WaitsForRecording);
+        await Check();
+        States(StreamState.Queued);
+        await Run();
+        Assert.AreEqual(RecordingState.Finished, bench.Row($"{Video}").State);
+    }
+
+    /// <summary>Not seen at Twitch, only possible: one name spoils the request for all.</summary>
+    [TestMethod]
+    public async Task Watch1_AWrongNameDoesNotHoldTheOthers()
+    {
+        for (var i = 1; i <= 101; i++)
+            Watch($"channel_{i}", i);
+        twitch = path => path.StartsWith("users") && path.Contains("login=channel_7&") | path.EndsWith("login=channel_7") ? throw new TwitchException(400) : null;
+        for (var i = 1; i <= 101; i++)
+            live[i] = 70000 + i;
+        await Check();
+        Assert.HasCount(100, Rows());
+        Assert.IsLessThan(20, asked.Count);
+        await Check(70);
+        Assert.IsFalse(Channel_("channel_7").Gone); // we do not know
+        Assert.IsTrue(Shown().Polls);
     }
 
     [TestMethod]

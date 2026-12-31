@@ -733,11 +733,14 @@ public sealed class TwitchLinkTests
     {
         using var bench = new Bench();
         await MakeCopyAsync();
-        var (isLive, status) = (false, 200);
+        var isUnclear = false;
+        var (isLive, status, videos, asked) = (false, 200, 200, 0);
         twitch = (request, _) => request.RequestUri!.AbsolutePath.Split('/')[^1] switch
         {
             "users" => Json(200, """{"data": [{"id": "1", "login": "channel_one"}]}"""),
             "streams" when status != 200 => Json(status, "{}"),
+            "streams" when isUnclear => Json(200, "{}"),
+            "videos" when Interlocked.Increment(ref asked) > 0 && videos != 200 => Json(videos, "{}"),
             "streams" => Json(200, isLive ? """{"data": [{"id": "7", "user_id": "1", "title": "x", "type": "live", "started_at": "2026-12-26T10:00:00Z"}], "pagination": {}}""" : """{"data": []}"""),
             "videos" => Json(200, """{"data": [{"id": "70", "stream_id": "7", "title": "x", "created_at": "2026-12-26T10:00:05Z", "duration": "1h0m5s"}]}"""),
             _ => null,
@@ -759,13 +762,23 @@ public sealed class TwitchLinkTests
         status = 429;
         await Says("Нет связи с Twitch.", "Проверим снова через минуту.");
         Assert.IsFalse(session.Read().Channels!.Polls);
-        (status, isLive) = (200, true);
+        (status, isUnclear) = (200, true); // it is an answer, but nobody can read it
+        await Says("Связь есть.", "Каналы проверяются раз в минуту.", not: true);
+        await FakeStep.Until(() => session.Read() is { Key.NoConnection: true, Channels.NoConnection: true } now && Overview.From(now) is { Heading: "Нет связи с Twitch" }, "unclear");
+        await Task.Delay(200);
+        Assert.IsTrue(session.Read().Key!.NoConnection);
+        (isUnclear, isLive) = (false, true);
         await FakeStep.Until(() => session.Read().Channels is { Items: [{ Live: true }], NoConnection: false }, "the stream is seen");
-        isLive = false;
+        Assert.AreEqual(("Ждём новых стримов", "Каналы проверяются раз в минуту.", "Сейчас в эфире: channel_one"),
+            Overview.From(session.Read()) is var live ? (live.Heading, live.Below, live.Channels!.Live) : default);
+        (videos, isLive) = (500, false); // about one channel only: the others are checked
+        for (asked = 0; asked < 10; await Task.Delay(5))
+            Assert.IsTrue(session.Read() is { Key.NoConnection: false, Channels.Polls: true });
+        videos = 200;
         await FakeStep.Until(() => session.Read().Recordings.Items is [{ Row: { Id: "70", State: RecordingState.Finished } }], "the recording is processed");
 
-        Task Says(string title, string below) =>
-            FakeStep.Until(() => session.Read() is var now && TwitchBlock.From(now.Key, now.Channels is { Polls: true }) is var block && (block.Title, block.Below) == (title, below), title + below);
+        Task Says(string title, string below, bool not = false) =>
+            FakeStep.Until(() => session.Read() is var now && TwitchBlock.From(now.Key, now.Channels is { Polls: true }) is var block && ((block.Title, block.Below) == (title, below)) != not, title + below);
     }
 
     [TestMethod]
