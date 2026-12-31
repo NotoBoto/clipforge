@@ -228,9 +228,14 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             }
 
             if (isNew && channels.Find(c => c is { Watched: true, Gone: false } && numbers[c.Id] == stream.UserId) is { } channel)
-                WatchedStream.Add(transaction, new(channel.Id, stream.Id, stream.StartedAt, StreamState.Live) { Title = stream.Title });
+                WatchedStream.Add(transaction, new(channel.Id, stream.Id, stream.StartedAt, StreamState.Live) { Title = stream.Title, AfterRestore = IsOlderThanRestore(transaction, stream.StartedAt) });
         }
     }
+
+    /// <summary>WIN-8: the user may have cancelled the stream after the copy. A return in the future, by a clock that was ahead, does not count.</summary>
+    private bool IsOlderThanRestore(SqliteTransaction transaction, DateTimeOffset began) => transaction.Connection!.Scalar<long>(
+        "SELECT count(*) FROM journal WHERE event = 'Restored' AND at > $began AND at <= $now",
+        ("$began", Database.Stamp(began)), ("$now", Database.Stamp(around.Clock))) > 0;
 
     private enum Video { None, Going, Downloaded, Cancelled }
 
@@ -262,6 +267,11 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             isQueued |= next.State == StreamState.Queued;
         }
 
+        // `add` does not ask Twitch whose stream it is: a cancelled row, or one without a recording, meets its recording here (WATCH-2).
+        foreach (var row in WatchedStream.Read(transaction.Connection!).Where(r => r is { RecordingId: null, IsOpen: false } && channels.Contains(r.ChannelId)))
+            if (videos.Find(v => v.StreamId == row.StreamId && !IsTaken(v.Id) && IsKnown(transaction, v.Id)) is { } known)
+                WatchedStream.PutByHand(transaction, around.Clock, row.Id, known.Id, known.Title);
+
         if (WatchedChannel.Read(transaction.Connection!).Find(c => c is { Watched: true, Gone: false } && channels.Contains(c.Id)) is not { } channel)
             return isQueued;
         var search = SearchOf(channel);
@@ -281,7 +291,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
                 {
                     Title = video.Title,
                     RecordingId = video.Id,
-                    AfterRestore = channel.AfterRestore, // WIN-8
+                    AfterRestore = channel.AfterRestore || IsOlderThanRestore(transaction, same.Select(r => r.StartedAt).Append(video.CreatedAt).Min()), // WIN-8
                 }.Waiting(now) with
                 { EndedAt = video.End < now ? video.End : now, LastLength = video.Seconds });
         }

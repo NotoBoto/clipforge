@@ -664,6 +664,29 @@ public class ActionsTests
         Assert.AreEqual(1, bench.Count(StepName.Speech));
     }
 
+    /// <summary>What is missing is still said after a start during the pause; the look at it is after the pause.</summary>
+    [TestMethod]
+    public async Task Win2_AStartDuringThePauseKeepsTheAffair()
+    {
+        await bench.FillAsync();
+        var there = false;
+        bench.Behaviors[StepName.Selection] = (_, _, _) => Task.FromResult<StepResult?>(there ? null : new StepResult.NoSwearWords("файла нет"));
+        await using (var session = Open())
+        {
+            await FakeStep.Until(() => bench.Step(StepName.Selection).State == StepState.WaitsForSwearWords, "waits for the dictionary");
+            await session.Actions.DoAsync(ScreenAction.Pause);
+        }
+
+        waits = 0;
+        await using var next = Open();
+        await FakeStep.Until(() => waits > 0, "the loop waits for the end of the pause");
+        Assert.AreEqual(StepState.WaitsForSwearWords, bench.Step(StepName.Selection).State);
+        Assert.IsTrue(Overview.From(next.Read()).Affairs.Any(a => a.Do.HasFlag(ScreenAction.CheckAgain)));
+        there = true;
+        await next.Actions.DoAsync(ScreenAction.Resume);
+        await Finished();
+    }
+
     [TestMethod]
     [DataRow(StepName.Speech, " Идущий шаг остановится, обработка этой записи прекратится.")]
     [DataRow(StepName.Render, " Идущий шаг остановится, обработка этой записи прекратится.")]

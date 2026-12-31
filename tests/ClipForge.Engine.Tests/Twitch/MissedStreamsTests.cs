@@ -2,6 +2,7 @@ using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Sources;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Twitch;
@@ -425,7 +426,7 @@ public sealed partial class WatchingTests
         if (what == "began after")
         {
             await Check();
-            live[1] = 70000;
+            (live[1], liveSince) = (70000, Now);
             await Check();
             live.Clear();
             Passed(Video, Now, stream: 70000);
@@ -448,6 +449,122 @@ public sealed partial class WatchingTests
         Assert.IsEmpty(bench.Started);
         await SearchIsOver();
         Assert.IsFalse(Channel_("channel_one").AfterRestore);
+    }
+
+    /// <summary>The copy does not know what was done with the stream after it; the bound has long moved when the stream ends.</summary>
+    [TestMethod]
+    [DataRow("cancelled")]
+    [DataRow("cancelled, two recordings")]
+    [DataRow("skipped in the copy")]
+    [DataRow("the clock was ahead")]
+    public async Task Win8_AStreamThatGoesOnDuringTheReturn(string what)
+    {
+        await Worked();
+        liveSince = Now;
+        if (what == "skipped in the copy")
+        {
+            live[1] = 70000;
+            Passed(Video, Now, 300, 70000);
+            await Check();
+            live.Clear();
+            await Check(2);
+            States(StreamState.Skipped);
+        }
+
+        var copy = Change(d => Backup.Make(d, "test"));
+        live[1] = 70000;
+        await Check();
+        States(StreamState.Live);
+        if (what.StartsWith("cancelled"))
+            Assert.IsTrue(Do(ScreenAction.DoNotProcess));
+        var isAhead = what == "the clock was ahead";
+        bench.Folder.Clock.Time += TimeSpan.FromDays(isAhead ? 365 : 0);
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        bench.Folder.Clock.Time -= TimeSpan.FromDays(isAhead ? 365 : 0);
+        watching = Start();
+        await Check();
+        await SearchIsOver();
+        await SearchIsOver();
+        Assert.IsFalse(Channel_("channel_one").AfterRestore);
+        live.Clear();
+        videos.Clear();
+        Passed(Video, Now.AddMinutes(-1), stream: 70000);
+        if (what == "cancelled, two recordings")
+            Passed(Second, Now, stream: 70000);
+        await Check(3);
+        Queue_(what == "cancelled, two recordings" ? [Video, Second] : [Video]);
+        foreach (var id in InQueue())
+            Assert.AreEqual(isAhead ? RecordingState.InQueue : RecordingState.WaitsForUser, bench.Row(id).State);
+    }
+
+    /// <summary>The command does not ask Twitch: the row that has the number goes with the recording at once, the others at the first look.</summary>
+    [TestMethod]
+    [DataRow("skipped")]
+    [DataRow("not ready")]
+    [DataRow("cancelled")]
+    [DataRow("no recording")]
+    public async Task Watch2_TheCommandAddTakesTheRowOfItsStream(string what)
+    {
+        var hasNumber = what is "skipped" or "not ready";
+        if (what == "skipped")
+            await Stream(300);
+        else
+        {
+            Watch();
+            live[1] = 70000;
+            await Check();
+            if (what == "cancelled")
+                Assert.IsTrue(Do(ScreenAction.DoNotProcess));
+            live.Clear();
+            if (what == "not ready")
+                Change(d => d.Write(t => { WatchedStream.Change(t, d.Clock, Row().Id, s => s with { State = StreamState.NotReady, RecordingId = $"{Video}" }); return true; }));
+            else
+                await Check(62);
+            videos.Add((Video, 1, 70000, Hour));
+        }
+
+        States(what switch { "skipped" => StreamState.Skipped, "not ready" => StreamState.NotReady, "cancelled" => StreamState.Live, _ => StreamState.NoRecording });
+        if (what == "not ready")
+        {
+            var (code, output) = await bench.DoAsync("run");
+            Assert.AreEqual(3, code, output); // STEP-11: also when it has never been in the queue
+            Assert.Contains($"{Video}, не готова: откройте ClipForge", output);
+        }
+
+        Assert.AreEqual(0, (await bench.DoAsync($"add channel_one {Video}")).Code);
+        if (!hasNumber)
+        {
+            Closed(1);
+            await Check();
+        }
+
+        Assert.AreEqual((StreamState.Queued, $"{Video}", false), (Row().State, Row().RecordingId, Row().Cancelled));
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        var state = new ScreenState(bench.Look(RecordingsState.Read));
+        Assert.IsNotEmpty(RecordingPage.Of(state, $"{Video}")!.Steps);
+        Assert.AreEqual(RecordingState.Finished, bench.Row($"{Video}").State);
+        if (hasNumber)
+            Assert.AreEqual("Название", state.Recordings.Items.Single().Title);
+        await Check(3);
+        States(StreamState.Queued);
+    }
+
+    /// <summary>STEP-11: it stands in the queue, and only the button of the window helps.</summary>
+    [TestMethod]
+    public async Task Step11_RunTellsOfARecordingThatIsNotReady()
+    {
+        await Stream();
+        NotReady(2, downloaded: true);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code); // waits by itself
+        await Check(2);
+        var (code, output) = await bench.DoAsync("run");
+        States(StreamState.NotReady);
+        Assert.AreEqual(3, code, output);
+        Assert.Contains("итог: ждёт вас — 1", output);
+        Assert.Contains($"{Video}, не готова: откройте ClipForge и нажмите «Проверить ещё раз»", output);
+        Assert.Contains($"запись {Video}: ждёт вас, не готова; что сделать: откройте ClipForge и нажмите «Проверить ещё раз»", (await bench.DoAsync("status")).Output);
+        Do(ScreenAction.DoNotProcess);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
     }
 
     [TestMethod]

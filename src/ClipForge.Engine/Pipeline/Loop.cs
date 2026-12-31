@@ -55,6 +55,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         (tidied, failedToTidy, exit) = (null, null, cancel);
         TidyDaily();
         Recover();
+        var isAsked = false;
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
@@ -67,6 +68,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 continue;
             }
 
+            if (!isAsked) // not during the pause: nothing would look at the answer, and the screen would no longer say what is missing
+                AskAgain();
+            isAsked = true;
             var now = Now; // one for all: between two looks at the clock a pause may end
             var waiting = Queue.Read(database).Where(r => !r.Held).SelectMany(r => r.Next())
                 .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit && !Helpers.IsHeld(s.Recording))
@@ -105,7 +109,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }
     }
 
-    /// <summary>What the former start left (STEP-5, STEP-10), and what the user could have answered since then (STEP-11).</summary>
+    /// <summary>What the former start left (STEP-5, STEP-10).</summary>
     private void Recover()
     {
         CleanTemp();
@@ -120,9 +124,14 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 else
                     Set(step, StepState.Queued, last ? "прерван, попытки кончились" : "прерван, начнётся заново", step.Attempts, ended: true);
             }
-            else if (step.State.WaitsForUser() && step.State != StepState.WaitsAfterRestore)
-                Set(step, StepState.Queued, null, step.Attempts);
         }
+    }
+
+    /// <summary>What the user could have answered since the former start (STEP-11).</summary>
+    private void AskAgain()
+    {
+        foreach (var step in Queue.Read(database).SelectMany(r => r.Steps).Where(s => s.State.WaitsForUser() && s.State != StepState.WaitsAfterRestore))
+            Set(step, StepState.Queued, null, step.Attempts);
     }
 
     /// <summary>FILE-2: a video or a chat has its ready name, maybe only the mark is missing. Worth one more look after the last attempt.</summary>

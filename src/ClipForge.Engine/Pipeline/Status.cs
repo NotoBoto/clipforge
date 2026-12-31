@@ -17,11 +17,12 @@ internal static class Status
     {
         using var snapshot = database.Connection.BeginTransaction(deferred: true); // `run` may be writing between two reads
         var recordings = Queue.Read(database);
+        var notReady = WatchedStream.NotReady(database.Connection);
         if (recordings.Count == 0)
             output.WriteLine("записей нет");
         foreach (var recording in recordings)
         {
-            output.WriteLine($"запись {recording.Id}: {Words.Of(recording.State)}"
+            output.WriteLine($"запись {recording.Id}: {(notReady.Contains(recording.Id) ? $"{Words.Of(RecordingState.WaitsForUser)}, не готова; что сделать: {Words.PressCheckAgain}" : Words.Of(recording.State))}"
                 + (recording.NoClipsReason is { } no ? $" ({no})" : "")
                 + (Words.WhatToDo(recording) is { } todo ? $"; что сделать: {todo}" : ""));
             if (recording.Chat is "none" or "empty")

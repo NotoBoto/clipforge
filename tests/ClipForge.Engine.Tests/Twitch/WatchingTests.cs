@@ -28,6 +28,7 @@ public sealed partial class WatchingTests : IDisposable
     private Func<string, JsonElement?> twitch = _ => null; // null: the ordinary answer
     private Watching watching;
     private int queued;
+    private DateTimeOffset liveSince = new(2026, 12, 26, 10, 0, 0, TimeSpan.Zero);
 
     public WatchingTests()
     {
@@ -59,7 +60,7 @@ public sealed partial class WatchingTests : IDisposable
             "users" => users.Where(u => values["id"].Contains($"{u.Key}") || values["login"].Contains(u.Value))
                 .Select(u => (object)new { id = $"{u.Key}", login = u.Value, display_name = u.Value.ToUpperInvariant(), type = "", broadcaster_type = "partner" }),
             "streams" => live.Where(s => values["user_id"].Contains($"{s.Key}")).Take(int.Parse(values["first"].SingleOrDefault() ?? "20"))
-                .Select(s => (object)new { id = $"{s.Value}", user_id = $"{s.Key}", user_login = "x", type = "live", title = "Название", viewer_count = 5, started_at = "2026-12-26T10:00:00Z" }),
+                .Select(s => (object)new { id = $"{s.Value}", user_id = $"{s.Key}", user_login = "x", type = "live", title = "Название", viewer_count = 5, started_at = $"{liveSince:yyyy-MM-dd'T'HH:mm:ss'Z'}" }),
             "videos" => videos.Where(v => values["id"].Contains($"{v.Id}") || values["user_id"].Contains($"{v.User}") && values["type"].Single() == "archive" && !uploads.Contains(v.Id))
                 .Select(v => (object)new
                 {
