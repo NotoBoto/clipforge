@@ -111,7 +111,7 @@ public sealed partial record Profile
     private static string Top(string? card) => ("\n" + card?.ReplaceLineEndings("\n")).Split("\n---")[0].Trim();
 
     [GeneratedRegex(@"\A[a-z0-9_]{1,25}\z")]
-    private static partial Regex Login();
+    internal static partial Regex Login();
 
     [GeneratedRegex(@"\A[a-z]{2,3}\z")]
     private static partial Regex LanguageCode();

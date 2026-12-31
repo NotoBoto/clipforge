@@ -11,7 +11,6 @@ internal partial class OverviewScreen : UserControl, IScreen
 {
     private readonly Action<string, bool> openRecording;
     private readonly Action<string> openFolder;
-    private readonly Action<long> openStream;
     private readonly Action openSettings;
     private readonly ObservableCollection<Affair> affairs = [];
     private readonly Action<ScreenAction, string> press;
@@ -19,12 +18,12 @@ internal partial class OverviewScreen : UserControl, IScreen
     private bool paused;
     private ScreenState? last;
 
-    /// <param name="openRecording">Opens the screen of the recording with this number; true: at its clips.</param>
-    /// <param name="openStream">The same for a stream without a recording.</param>
-    /// <param name="press">Does this with the recording; with none — about all of them.</param>
+    /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>; true: at its clips.</param>
+    /// <param name="openStream">Not used: the screen it opens has buttons that do nothing. Goes with the next change of the main window.</param>
+    /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
     public OverviewScreen(Action<string, bool> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press)
     {
-        (this.openRecording, this.openStream, this.openFolder, this.openSettings, this.press) = (openRecording, openStream, openFolder, openSettings, press);
+        (this.openRecording, this.openFolder, this.openSettings, this.press) = (openRecording, openFolder, openSettings, press);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
         ShowPause();
@@ -68,13 +67,7 @@ internal partial class OverviewScreen : UserControl, IScreen
         Show(last!);
     }
 
-    private void Open(OverviewRow row)
-    {
-        if (row.Recording is { } recording)
-            openRecording(recording, false);
-        else
-            openStream(row.Stream);
-    }
+    private void Open(OverviewRow row) => openRecording(row.Id, false);
 
     private void OnRow(object sender, RoutedEventArgs e) => Open((OverviewRow)((FrameworkElement)sender).DataContext);
 
@@ -104,10 +97,12 @@ internal partial class OverviewScreen : UserControl, IScreen
             press(affair.Do, "");
         else
             foreach (var row in affair.About)
-                press(affair.Do, row.Recording!);
+                press(affair.Do, row.Id);
     }
 
     private void OnRoom(object sender, RoutedEventArgs e) => press(ScreenAction.FreeSpace, "");
+
+    private void OnAffairCancel(object sender, RoutedEventArgs e) => press(ScreenAction.DoNotProcess, ((Affair)((FrameworkElement)sender).DataContext).About[0].Id);
 
     private void OnAffairButton(object sender, RoutedEventArgs e)
     {

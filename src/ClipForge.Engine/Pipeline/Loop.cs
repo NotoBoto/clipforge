@@ -63,12 +63,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             RestartPauses();
             if (Paused)
             {
-                await WaitAsync(Minute, cancel);
+                await around.WaitAsync(Minute, wake, cancel);
                 continue;
             }
 
             var now = Now; // one for all: between two looks at the clock a pause may end
-            var waiting = Queue.Read(database).SelectMany(r => r.Next())
+            var waiting = Queue.Read(database).Where(r => !r.Held).SelectMany(r => r.Next())
                 .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit && !Helpers.IsHeld(s.Recording))
                 .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
             if (waiting.Count == 0 && !StaysOpen)
@@ -76,19 +76,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             if (waiting.FirstOrDefault(s => s.At <= now).Step is { } step)
                 await TakeAsync(step);
             else // in short pieces: the PC may sleep, the clock may be moved
-                await WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), cancel);
+                await around.WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), wake, cancel);
         }
     }
 
     /// <summary>The queue was changed from another thread: look at it now.</summary>
     public void Wake() => wake.Release();
-
-    private async Task WaitAsync(TimeSpan time, CancellationToken cancel)
-    {
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        await await Task.WhenAny(around.Wait(time, either.Token), wake.WaitAsync(either.Token));
-        await either.CancelAsync();
-    }
 
     /// <summary>
     /// The copy of the base (DB-7) and the old logs (LOG-1): at the start and once a day, for the window works for weeks. A failure
@@ -172,13 +165,13 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
     /// <summary>
     /// WIN-2…WIN-4: until the turn is given back, a pause, a cancel and a deletion of this recording wait for this step to close. What they
-    /// or a repeat did after the row was read is seen here.
+    /// or a repeat did after the row was read is seen here, and so is a stream that is live again (WATCH-2).
     /// </summary>
     private async Task TakeAsync(StepRow row)
     {
         around.OnTake();
         using var turn = Helpers.Begin(row.Recording, exit, isStep: true);
-        if (turn is null || Paused || !IsAsRead(row))
+        if (turn is null || Paused || !IsAsRead(row) || Queue.Find(database, row.Recording).Held)
             return;
         try
         {
@@ -297,7 +290,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }
         catch (RecordingGoneException e)
         {
-            result = new StepResult.Unavailable(e.Message);
+            result = e.NotReady && row.Name == StepName.Video ? new StepResult.NotReady(e.Message) : new StepResult.Unavailable(e.Message);
         }
         catch (SettingsException e)
         {
@@ -426,6 +419,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             case StepResult.Error error:
                 Set(row, StepState.Failed, error.Reason, row.Attempts + 1, ended: true); // the chat too: `retry` brings it back
                 break;
+            case StepResult.NotReady no when GoBack(no.Downloaded):
+                Say(row, no.Reason);
+                break;
+            case StepResult.NotReady no:
+                Settle(row, new StepResult.Unavailable(no.Reason), free);
+                break;
             case StepResult.Unavailable { Reason: var reason }:
                 if (row.Name == StepName.Chat)
                     GiveUp(row, reason, row.Attempts);
@@ -444,6 +443,18 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 Stopped("space_stops", StepState.WaitsForSpace, $"место кончилось посреди шага: {NoSpace(free, Reserve)}");
                 break;
         }
+
+        // WATCH-2: together with the row of the stream, or after a crash the count of the attempts or of the files would be wrong.
+        bool GoBack(bool downloaded) => database.Write(transaction =>
+        {
+            if (!IsAsRead(row))
+                return true; // cancelled meanwhile: it stays so
+            if (!WatchedStream.Return(transaction, around.Clock, row.Recording, downloaded))
+                return false;
+            database.Connection.Execute("UPDATE steps SET state = 'Queued', reason = NULL, attempts = $attempts, finished_at = NULL WHERE id = $id",
+                ("$attempts", row.Attempts), ("$id", row.Id));
+            return true;
+        });
 
         // GPU-4, STEP-8: not an attempt, but not for ever either; the count is in the base.
         void Stopped(string count, StepState wait, string reason)

@@ -16,8 +16,8 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 {
     public AffairButton Button { get; init; }
 
-    /// <summary>The main button, for all its recordings at once; none: its task has not come yet. "Not ready" is about the stream, the answer comes with 3.7.</summary>
-    public ScreenAction Do => Can.HasFlag(ScreenAction.DoNotProcess) ? ScreenAction.None : Can.HasFlag(ScreenAction.Retry) ? ScreenAction.Retry : Can & ScreenActions.Working & ~ScreenAction.OpenData;
+    /// <summary>The main button, for all its recordings at once; none: its task has not come yet.</summary>
+    public ScreenAction Do => Can.HasFlag(ScreenAction.Retry) ? ScreenAction.Retry : Can & ScreenActions.Working & ~(ScreenAction.OpenData | ScreenAction.DoNotProcess);
 
     public string DoWords => Do switch
     {
@@ -26,6 +26,9 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
         ScreenAction.Continue when About.Count > 1 => "Продолжить все",
         var one => ScreenActions.Of(one),
     };
+
+    /// <summary>The words on the button of <see cref="ScreenAction.DoNotProcess"/>; empty: there is none. Several are not cancelled by one press.</summary>
+    public string CancelWords => Can.HasFlag(ScreenAction.DoNotProcess) && About.Count == 1 ? ScreenActions.Of(ScreenAction.DoNotProcess) : "";
 
     /// <summary>The words on <see cref="Button"/>; empty: there is none.</summary>
     public string ButtonWords => Button switch { AffairButton.Settings => "Открыть настройки", AffairButton.Folder => "Открыть папку", _ => "" };
@@ -140,7 +143,7 @@ internal static class Affairs
         (_, ScreenAction.Continue) => "Нажмите «Продолжить обработку». Не нужна — откройте запись и снимите её с обработки.",
         (_, ScreenAction.CheckAgain | ScreenAction.OpenData) => ReturnFile,
         (_, ScreenAction.MarkCamera) => MarkCamera,
-        (_, ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Решите, проверить ли её ещё раз. Кнопок для этого пока нет.",
+        (_, ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Нажмите «Проверить ещё раз». Не нужна — нажмите «Не обрабатывать эту запись».",
         (_, ScreenAction.FreeSpace) => "Освободите место на диске: программа продолжит сама.",
         (_, ScreenAction.OpenDisk) => "Удалите ненужные видео или увеличьте предел: программа продолжит сама.",
         (_, ScreenAction.DeleteAgain) => "Откройте запись и нажмите «Удалить файл ещё раз».",
@@ -176,8 +179,8 @@ internal static class Affairs
     private static IEnumerable<Affair> OfTwitch(ScreenState state)
     {
         var key = TwitchBlock.From(state.Key);
-        if (key.Heading is null && Overview.NoConnection(state)) // without a key there is nothing to connect with
-            yield return new("connection", "Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, Stops: false);
+        if (key.Heading is null && Overview.Check(state) is not CheckResult.Good and var check) // without a key there is nothing to connect with
+            yield return new("connection", TwitchBlock.Of(check), (check == CheckResult.Failed ? "Twitch ответил ошибкой или непонятно, либо это сбой самой программы. " : "") + "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, Stops: false);
 
         if (key.Affair is { } title)
         {

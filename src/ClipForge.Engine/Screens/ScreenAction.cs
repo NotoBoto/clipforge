@@ -25,8 +25,8 @@ public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain)
 
 public static class ScreenActions
 {
-    /// <summary>A button is shown once its action works. A later task adds its own here: MarkCamera — 3.14; those of a stream — 3.7.</summary>
-    public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
+    /// <summary>A button is shown once its action works. A later task adds its own here: MarkCamera — 3.14.</summary>
+    public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.ProcessAnyway | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
         | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | Room;
 
     /// <summary>These two only lead to the place on the disk in the settings: the user deletes there.</summary>

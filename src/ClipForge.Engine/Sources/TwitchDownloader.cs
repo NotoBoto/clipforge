@@ -155,7 +155,7 @@ internal sealed partial class TwitchDownloader(DataFolder folder, TechLog? log) 
             if (video.ValueKind == JsonValueKind.Null)
                 throw playlist.All(line => line.Length == 0) && answer.ElementAtOrDefault(first + 1) is "null" ? NotGivenNow() : Unclear();
             if (video.GetProperty("status").GetString() is var status && status != "RECORDED")
-                throw status is null ? Unclear() : new RecordingGoneException("стрим ещё идёт, или запись не готова");
+                throw status is null ? Unclear() : new RecordingGoneException("стрим ещё идёт, или запись не готова", notReady: true);
             var seconds = video.GetProperty("lengthSeconds").GetDouble();
             return seconds > 0 && playlist.Contains("#EXTM3U")
                 ? new RecordingInfo(video.GetProperty("createdAt").GetDateTimeOffset(), seconds, Quality.Best(playlist))

@@ -6,6 +6,7 @@ using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Processes;
 using ClipForge.Engine.Twitch;
 
 namespace ClipForge.Engine.Tests.Twitch;
@@ -104,7 +105,7 @@ public sealed class TwitchLinkTests
     {
         await link.LookAsync(again);
         seen.Add($"{link.State} {TwitchBlock.From(link.State)}");
-        Assert.AreEqual((file, copy, offline), (link.State!.File, link.State.Copy, link.State.NoConnection));
+        Assert.AreEqual((file, copy, offline), (link.State!.File, link.State.Copy, link.State.Check != CheckResult.Good));
         return TwitchBlock.From(link.State);
     }
 
@@ -140,10 +141,13 @@ public sealed class TwitchLinkTests
         Directory.CreateDirectory(folder.Data.Logs);
         var block = TwitchBlock.From(new(file, copy, SecretsFolder.There, "folder"));
         Assert.AreEqual((words, affair, stops, heading, "folder"), ($"{block.Title} {block.Below}".Trim(), block.Affair, block.Stops, block.Heading, block.Folder));
-        var offline = TwitchBlock.From(new(file, copy, SecretsFolder.There, "folder", NoConnection: true));
+        var offline = TwitchBlock.From(new(file, copy, SecretsFolder.There, "folder", Check: CheckResult.NoConnection));
         Assert.Contains("Нет связи с Twitch. Проверим снова через минуту.", $"{offline.Title} {offline.Below} {offline.Connection}");
         Assert.DoesNotContain("Связь есть", offline.Title);
         Assert.AreEqual((affair, heading), (offline.Affair, offline.Heading));
+        var failed = TwitchBlock.From(new(file, copy, SecretsFolder.There, "folder", Check: CheckResult.Failed));
+        Assert.Contains("Проверить каналы не получилось. Проверим снова через минуту.", $"{failed.Title} {failed.Below} {failed.Connection}");
+        Assert.DoesNotContain("вязь", $"{failed.Title} {failed.Connection}");
     }
 
     private const string Refused = "Twitch не принял ключ Если файл twitch.json на месте, проверьте, нет ли в нём опечатки. Опечатки нет или файл удалён — "
@@ -390,6 +394,7 @@ public sealed class TwitchLinkTests
         };
         var link = Link();
         await LookAsync(link, KeyFile.NotChecked, KeyCopy.Works, offline: true);
+        Assert.AreEqual(what is "no answer" or "timeout" ? CheckResult.NoConnection : CheckResult.Failed, link.State!.Check); // OVR-1
         CollectionAssert.AreEqual(before, File.ReadAllBytes(Copy));
         await NoAnswerAsync(link);
         var tried = sent;
@@ -724,6 +729,104 @@ public sealed class TwitchLinkTests
                 await Task.Delay(50);
             }
         }
+    }
+
+    /// <summary>WATCH-1 in the whole program: a stream begins and ends, its recording is processed; the words of SET-6 are said only while the channels are really checked.</summary>
+    [TestMethod]
+    public async Task Set6_Watch1_TheChannelsAreCheckedInTheWindow()
+    {
+        using var bench = new Bench();
+        await MakeCopyAsync();
+        var (isUnclear, isDown) = (false, false);
+        var (isLive, status, videos, asked) = (false, 200, 200, 0);
+        twitch = (request, _) => request.RequestUri!.AbsolutePath.Split('/')[^1] switch
+        {
+            _ when isDown => throw new HttpRequestException("down"),
+            "users" => Json(200, """{"data": [{"id": "1", "login": "channel_one"}]}"""),
+            "streams" when status != 200 => Json(status, "{}"),
+            "streams" when isUnclear => Json(200, "{}"),
+            "videos" when Interlocked.Increment(ref asked) > 0 && videos != 200 => Json(videos, "{}"),
+            "streams" => Json(200, isLive ? """{"data": [{"id": "7", "user_id": "1", "title": "x", "type": "live", "started_at": "2026-12-26T10:00:00Z"}], "pagination": {}}""" : """{"data": []}"""),
+            "videos" => Json(200, """{"data": [{"id": "70", "stream_id": "7", "title": "x", "created_at": "2026-12-26T10:00:05Z", "duration": "1h0m5s"}]}"""),
+            _ => null,
+        };
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with
+        {
+            Secrets = Secrets,
+            Network = () => new Fake(Answer),
+            Wait = async (time, cancel) =>
+            {
+                await Task.Delay(20, cancel);
+                lock (bench)
+                    bench.Folder.Clock.Time += time;
+            },
+        })!;
+        await Says("Связь есть.", ""); // there is nothing to check
+        Assert.IsNotNull(session.Change(d => $"{Engine.Channels.Channel.Set(d, Engine.Channels.Profile.Parse(Bench.Profile))}"));
+        await Says("Связь есть.", "Каналы проверяются раз в минуту.");
+        status = 429;
+        await Says("Проверить каналы не получилось.", "Проверим снова через минуту.");
+        Assert.IsFalse(session.Read().Channels!.Polls);
+        isDown = true;
+        await Says("Нет связи с Twitch.", "Проверим снова через минуту.");
+        isDown = false;
+        (status, isUnclear) = (200, true); // it is an answer, but nobody can read it
+        await Says("Связь есть.", "Каналы проверяются раз в минуту.", not: true);
+        await FakeStep.Until(() => session.Read() is { Key.Check: CheckResult.Failed, Channels.Check: CheckResult.Failed } now && Overview.From(now) is { Heading: "Проверить каналы не получилось" }, "unclear");
+        await Task.Delay(200);
+        Assert.AreEqual(CheckResult.Failed, session.Read().Key!.Check);
+        (isUnclear, isLive) = (false, true);
+        await FakeStep.Until(() => session.Read().Channels is { Items: [{ Live: true }], Check: CheckResult.Good }, "the stream is seen");
+        Assert.AreEqual(("Ждём новых стримов", "Каналы проверяются раз в минуту.", "Сейчас в эфире: channel_one"),
+            Overview.From(session.Read()) is var live ? (live.Heading, live.Below, live.Channels!.Live) : default);
+        await session.Actions.DoAsync(ScreenAction.Pause); // WIN-2: the channels are checked and the recording is queued all the same
+        (videos, isLive) = (500, false); // about one channel only: the others are checked
+        for (asked = 0; asked < 10; await Task.Delay(5))
+            Assert.IsTrue(session.Read() is { Key.Check: CheckResult.Good, Channels.Polls: true });
+        videos = 200;
+        await FakeStep.Until(() => session.Read().Recordings is { Items: [{ Row.Id: "70" }], Streams: [{ Row.State: Engine.Channels.StreamState.Queued }] }, "the recording is queued");
+        await Task.Delay(200);
+        Assert.IsEmpty(bench.Started);
+        await session.Actions.DoAsync(ScreenAction.Resume);
+        await FakeStep.Until(() => session.Read().Recordings.Items is [{ Row: { Id: "70", State: RecordingState.Finished } }], "the recording is processed");
+
+        Task Says(string title, string below, bool not = false) =>
+            FakeStep.Until(() => session.Read() is var now && TwitchBlock.From(now.Key, now.Channels is { Polls: true }) is var block && ((block.Title, block.Below) == (title, below)) != not, title + below);
+    }
+
+    /// <summary>OVR-1: the clock stands still, so everything after the repair happens without waiting for a minute.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    [DataRow("no key")]
+    [DataRow("no connection")]
+    public async Task Ovr1_AfterTheRepairTheChannelsAreCheckedAtOnce(string what)
+    {
+        using var bench = new Bench();
+        Directory.CreateDirectory(folder.Data.Logs);
+        using (var database = bench.Folder.Open())
+            Engine.Channels.Channel.Set(database, Engine.Channels.Profile.Parse(Bench.Profile));
+        var isDown = what == "no connection";
+        if (isDown)
+            await MakeCopyAsync();
+        twitch = (request, _) => isDown ? throw new HttpRequestException("down") : request.RequestUri!.AbsolutePath.Split('/')[^1] switch
+        {
+            "users" => Json(200, """{"data": [{"id": "1", "login": "channel_one"}]}"""),
+            "streams" => Json(200, """{"data": []}"""),
+            _ => null,
+        };
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Secrets = Secrets, Network = () => new Fake(Answer), Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        await FakeStep.Until(() => session.Read() is { Channels: not null } now && Overview.From(now).Heading == (isDown ? "Нет связи с Twitch" : "Новые стримы не видны: нет ключа Twitch"), "the failure is said");
+        Assert.AreEqual(isDown ? CheckResult.NoConnection : CheckResult.Failed, session.Read().Channels!.Check); // without a key nobody was asked
+        isDown = false;
+        if (what == "no key")
+            Put(Good);
+        await session.Twitch.LookAsync(again: true);
+        Assert.IsTrue(Overview.From(session.Read()).Heading is "Проверяем связь с Twitch…" or "Ждём новых стримов", Overview.From(session.Read()).Heading);
+        await FakeStep.Until(() => session.Read().Channels is { Polls: true }, "the channels are checked");
+        var all = sent;
+        await session.Twitch.LookAsync(again: true); // nothing was wrong: only the key is asked about
+        await Task.Delay(100);
+        Assert.IsLessThanOrEqualTo(all + 2, sent);
     }
 
     [TestMethod]

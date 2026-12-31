@@ -16,9 +16,9 @@ internal partial class TwitchBlock : UserControl
 
     public Func<bool, Task> Check { get; set; } = _ => Task.CompletedTask;
 
-    public void Show(KeyState? key)
+    public void Show(KeyState? key, bool polls)
     {
-        var now = Engine.Screens.TwitchBlock.From(key);
+        var now = Engine.Screens.TwitchBlock.From(key, polls);
         if (now.Equals(DataContext))
             return;
         DataContext = now;

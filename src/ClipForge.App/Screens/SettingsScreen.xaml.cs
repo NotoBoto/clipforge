@@ -29,6 +29,6 @@ internal partial class SettingsScreen : UserControl, IScreen
         Disk.Show(state);
         Startup.Show();
         ClipLength.Show(state.ClipLength);
-        Twitch.Show(state.Key);
+        Twitch.Show(state.Key, state.Channels is { Polls: true });
     }
 }

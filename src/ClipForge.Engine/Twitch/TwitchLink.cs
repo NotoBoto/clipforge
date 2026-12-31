@@ -29,7 +29,7 @@ public sealed class TwitchLink : IDisposable
     private TwitchKey? unsaved; // from the file, accepted, but there is no copy of it
     private TwitchKey? working; // the one the token was given for
     private string token = "";
-    private bool noConnection;
+    private CheckResult check;
     private long? failedAt; // a request for a token had no answer, and there was none after it; not by the clock of the PC
     private volatile KeyState? state;
 
@@ -44,6 +44,9 @@ public sealed class TwitchLink : IDisposable
 
     /// <summary>Null: the first check has not ended yet.</summary>
     public KeyState? State => state;
+
+    /// <summary>Called when Twitch has accepted a key outside of a request of <see cref="GetAsync"/>.</summary>
+    internal Action OnAccepted { get; set; } = () => { };
 
     /// <summary>At the start and once a minute, until the exit.</summary>
     internal async Task RunAsync()
@@ -77,7 +80,10 @@ public sealed class TwitchLink : IDisposable
 
         try
         {
+            var before = token;
             await CheckAsync(again, evenSoon: again, stop);
+            if (token != before)
+                OnAccepted();
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
@@ -106,8 +112,8 @@ public sealed class TwitchLink : IDisposable
             {
                 try
                 {
-                    var answer = await api.GetAsync(working ?? throw new TwitchException(null), token, path, both.Token);
-                    noConnection = false;
+                    var answer = await api.GetAsync(working ?? throw new TwitchException(null) { Check = check == CheckResult.NoConnection ? check : CheckResult.Failed }, token, path, both.Token);
+                    check = CheckResult.Good;
                     Renew();
                     return answer;
                 }
@@ -116,9 +122,9 @@ public sealed class TwitchLink : IDisposable
                     working = null; // the token has expired or was revoked
                     await CheckAsync(again: false, evenSoon: true, both.Token);
                 }
-                catch (TwitchException) when (working is not null)
+                catch (TwitchException e) when (working is not null)
                 {
-                    noConnection = true;
+                    check = e.Check;
                     Renew();
                     throw;
                 }
@@ -145,7 +151,7 @@ public sealed class TwitchLink : IDisposable
         }
         else
         {
-            (open, inFile, copy, fresh, unsaved, working, noConnection) = (null, null, null, null, null, null, false);
+            (open, inFile, copy, fresh, unsaved, working, check) = (null, null, null, null, null, null, CheckResult.Good);
         }
 
         Renew();
@@ -177,7 +183,7 @@ public sealed class TwitchLink : IDisposable
     /// <summary>The token in hand stays until there is a new one or a refusal.</summary>
     private async Task AskAsync(bool again, CancellationToken cancel)
     {
-        (noConnection, failedAt) = (false, null);
+        (check, failedAt) = (CheckResult.Good, null);
         var renew = again || fresh is null;
         if (fresh is { } key && await IsAcceptedAsync(key, cancel))
         {
@@ -213,7 +219,7 @@ public sealed class TwitchLink : IDisposable
             log.Write($"no token. {e.Message}"); // only the status
             if (!e.Refused)
             {
-                (noConnection, failedAt) = (true, around.Clock.GetTimestamp());
+                (check, failedAt) = (e.Check, around.Clock.GetTimestamp());
                 return false;
             }
 
@@ -239,9 +245,9 @@ public sealed class TwitchLink : IDisposable
             : rejected.Contains(copy) ? KeyCopy.Rejected
             : KeyCopy.Works;
         var folder = path is null ? SecretsFolder.NotSet : Directory.Exists(path) ? SecretsFolder.There : SecretsFolder.Missing;
-        var now = new KeyState(file, ofCopy, folder, path, noConnection);
+        var now = new KeyState(file, ofCopy, folder, path, check);
         if (now != state) // only names of states: nothing of the key, no path
-            log.Write($"Twitch: file {file}, copy {ofCopy}, folder {folder}{(noConnection ? ", no connection" : "")}");
+            log.Write($"Twitch: file {file}, copy {ofCopy}, folder {folder}{(check == CheckResult.Good ? "" : $", {check}")}");
         state = now;
     }
 }

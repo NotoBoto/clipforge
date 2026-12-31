@@ -62,9 +62,12 @@ public sealed record StepFile(string Path, Func<string, CancellationToken, Task<
 /// </summary>
 /// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
 /// <param name="sure">False: a failure of Twitch looks just the same (SRC-3).</param>
-public sealed class RecordingGoneException(string reason, bool sure = true) : Exception(reason)
+public sealed class RecordingGoneException(string reason, bool sure = true, bool notReady = false) : Exception(reason)
 {
     public bool Sure => sure;
+
+    /// <summary>The stream goes on, or Twitch still works on the recording.</summary>
+    public bool NotReady => notReady;
 }
 
 public abstract record StepResult
@@ -85,6 +88,10 @@ public abstract record StepResult
 
     /// <summary>SRC-3: Twitch does not give the recording to everybody.</summary>
     public sealed record Unavailable(string Reason) : StepResult;
+
+    /// <summary>SRC-3: the recording goes back to waiting (WATCH-2); without a stream in the table it is <see cref="Unavailable"/>.</summary>
+    /// <param name="Downloaded">It was seen after the download: the file is not taken.</param>
+    public sealed record NotReady(string Reason, bool Downloaded = false) : StepResult;
 
     /// <summary>CAP-3: the user has to put the dictionary in its place.</summary>
     public sealed record NoSwearWords(string Reason) : StepResult;
