@@ -5,6 +5,11 @@ namespace ClipForge.Engine.Data;
 /// <summary>FILE-1: where everything lies in the data folder.</summary>
 public sealed record DataFolder(string Root)
 {
+    /// <summary>CMD-3: the folder from CLIPFORGE_DATA; null: not set, not a full path or not there.</summary>
+    public static DataFolder? Given(string? path) => string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !Directory.Exists(path)
+        ? null
+        : new(Path.GetFullPath(path));
+
     public string Database => Path.Combine(Root, "clipforge.db");
     public string Backups => Path.Combine(Root, "backup");
     public string Temp => Path.Combine(Root, "tmp");

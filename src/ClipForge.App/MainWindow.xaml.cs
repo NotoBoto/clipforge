@@ -1,11 +1,152 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using ClipForge.App.Screens;
+using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
 
 namespace ClipForge.App;
 
-public partial class MainWindow : Window
+/// <summary>A screen shows what the engine has decided and nothing else.</summary>
+internal interface IScreen
 {
-    public MainWindow()
+    void Show(ScreenState state);
+}
+
+internal sealed record MenuItem(Section Section, string Name, Geometry Icon);
+
+/// <summary>The frame: the menu, the place for a screen, the refresh of what is shown.</summary>
+internal partial class MainWindow : Window
+{
+    private readonly Func<ScreenState> read;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private double textScale = 1;
+    private bool reading;
+    private ScreenState? last;
+    private WindowState beforeMinimized;
+
+    /// <param name="read">The state for the screens; called on another thread.</param>
+    /// <param name="palette">For tests; as in Windows if not given.</param>
+    public MainWindow(Func<ScreenState> read, Palette? palette = null, double textScale = 1)
     {
+        this.read = read;
         InitializeComponent();
+        if (palette is { } given)
+        {
+            Theme.Apply(this, given, textScale);
+            this.textScale = textScale;
+        }
+        else
+            Theme.Follow(this, OnTextScale);
+        Sections.ItemsSource = Engine.Screens.Menu.Ready.Select(s => new MenuItem(s, Engine.Screens.Menu.Of(s), (Geometry)FindResource($"Icon{s}"))).ToList();
+        Sections.SelectedIndex = 0;
+        SizeChanged += (_, _) => Arrange();
+        timer.Tick += async (_, _) => await RefreshAsync();
+        Loaded += (_, _) => Arrange();
+        IsVisibleChanged += async (_, _) =>
+        {
+            timer.IsEnabled = IsVisible; // in the tray there is nobody to show to
+            await RefreshAsync();
+        };
+    }
+
+    /// <summary>UI-5: true only at the exit; otherwise the cross only hides the window.</summary>
+    public bool MayClose { get; set; }
+
+    /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
+    private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
+
+    /// <summary>From the tray, at the start and for a second start. After the exit has begun there is nothing to show.</summary>
+    /// <returns>False: the program is closing.</returns>
+    public bool Open()
+    {
+        if (MayClose)
+            return false;
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = beforeMinimized;
+        Activate();
+        return true;
+    }
+
+    /// <summary>UI-5: a second start brings this window forward.</summary>
+    public void OpenFor(Session session) => session.Listen(() => Dispatcher.BeginInvoke(() =>
+    {
+        if (Open())
+            session.Shown();
+    }));
+
+    public async Task RefreshAsync()
+    {
+        if (reading || !IsVisible || IsBusy)
+            return;
+        reading = true;
+        try
+        {
+            var state = last = await Task.Run(read);
+            if (!IsBusy) // may have begun to type meanwhile
+                (Place.Content as IScreen)?.Show(state);
+        }
+        finally
+        {
+            reading = false;
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (MayClose)
+            return;
+        e.Cancel = true;
+        Hide();
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState == WindowState.Minimized)
+            Hide();
+        else
+            beforeMinimized = WindowState;
+    }
+
+    private async void OnSectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Sections.SelectedItem is not MenuItem item)
+            return;
+        Place.Content = item.Section switch
+        {
+            Section.Overview => new OverviewScreen(),
+            Section.Channels => new ChannelsScreen(),
+            Section.Settings => new SettingsScreen(),
+            _ => throw new InvalidOperationException(),
+        };
+        if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
+            (Place.Content as IScreen)?.Show(last);
+        Scroll.ScrollToTop();
+        await RefreshAsync();
+    }
+
+    private void OnTextScale(double scale)
+    {
+        textScale = scale;
+        Arrange();
+    }
+
+    /// <summary>UI-3: once for all screens; the right column of a screen is <see cref="Columns"/>.</summary>
+    private void Arrange()
+    {
+        var narrow = Engine.Screens.Frame.IsNarrow(Shell.ActualWidth, textScale);
+        Columns.SetIsNarrow(this, narrow);
+        DockPanel.SetDock(MenuPlace, narrow ? Dock.Top : Dock.Left);
+        MenuPlace.Width = narrow ? double.NaN : (double)FindResource("MenuWidth");
+        MenuPlace.Padding = narrow ? new(10, 6, 10, 6) : new(8, 12, 8, 12);
+        Place.Margin = narrow ? new(16, 18, 16, 32) : new(28, 24, 28, 40);
     }
 }

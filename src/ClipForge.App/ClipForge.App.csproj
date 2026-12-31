@@ -2,7 +2,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
+    <!-- Only for the icon in the tray (Tray.cs): WPF has none of its own. -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <InternalsVisibleTo Include="ClipForge.Engine.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ClipForge.Engine\ClipForge.Engine.csproj" />
   </ItemGroup>

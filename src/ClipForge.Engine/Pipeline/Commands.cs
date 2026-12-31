@@ -64,9 +64,8 @@ public static partial class Commands
 
         try
         {
-            if (string.IsNullOrWhiteSpace(data) || !Path.IsPathFullyQualified(data) || !Directory.Exists(data))
-                throw new RefusedException("переменная CLIPFORGE_DATA не задана, или такой папки нет; нужен полный путь к папке данных");
-            var folder = new DataFolder(Path.GetFullPath(data));
+            var folder = DataFolder.Given(data)
+                ?? throw new RefusedException("переменная CLIPFORGE_DATA не задана, или такой папки нет; нужен полный путь к папке данных");
             if (arguments is ["status"])
             {
                 using var read = Database.OpenToRead(folder, around.Clock);
@@ -124,18 +123,10 @@ public static partial class Commands
             : Ok;
     }
 
-    /// <summary>CMD-4: Windows lets go of the file even when the process is killed. The file itself stays.</summary>
-    private static FileStream Lock(DataFolder folder)
-    {
-        try
-        {
-            return new FileStream(Path.Combine(folder.Root, "clipforge.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException e) when (e.HResult == unchecked((int)0x80070020)) // ERROR_SHARING_VIOLATION
-        {
-            throw new RefusedException("уже запущено; остановите run (Ctrl+C) и повторите", e);
-        }
-    }
+    private static FolderLock Lock(DataFolder folder) => FolderLock.Take(folder, FolderLock.Command)
+        ?? throw new RefusedException(FolderLock.IsWindow(FolderLock.Holder(folder))
+            ? "ClipForge уже запущен; закройте его через значок в трее и повторите" // WIN-1
+            : "уже запущено; остановите run (Ctrl+C) и повторите");
 
     private static string ReadProfile(string file)
     {
