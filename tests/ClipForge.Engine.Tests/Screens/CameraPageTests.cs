@@ -334,6 +334,6 @@ public class CameraPageTests
         page.Open(100);
         CollectionAssert.AreEqual(new[] { (new Rect(0, 0, 1920, 1080), new Rect(0, 656, 1080, 608)) }, page.ClipOf(page.Now).ToArray());
         page.LookAt(5);
-        Assert.IsEmpty(page.Clips);
+        Assert.IsEmpty(page.Examples);
     }
 }

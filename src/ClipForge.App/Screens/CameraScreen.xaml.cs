@@ -171,7 +171,7 @@ internal partial class CameraScreen : UserControl, IScreen
         if (isBlurring)
             return;
         isBlurring = true;
-        while (!stop.IsCancellationRequested && page is { } now && now.Clips.FirstOrDefault(c => c.Blurred.Count > 0 && !(blurred.TryGetValue(c.Scene.At, out var made) && made.Places.Equals(c.Blurred))) is { Scene: { } scene } next)
+        while (!stop.IsCancellationRequested && page is { } now && now.Examples.FirstOrDefault(c => c.Blurred.Count > 0 && !(blurred.TryGetValue(c.Scene.At, out var made) && made.Places.Equals(c.Blurred))) is { Scene: { } scene } next)
         {
             var picture = await desk.BlurAsync(now.Draft.Recording, now.PictureOf(scene.At), next.Blurred, stop.Token);
             if (stop.IsCancellationRequested || now != page)
@@ -186,8 +186,8 @@ internal partial class CameraScreen : UserControl, IScreen
     private void DrawClips(CameraPage now)
     {
         var views = now.Stage == CameraStage.Sum ? [.. Cards.Items.Cast<FrameworkElement>().Select(c => (ClipView)c.Tag)] : new[] { Sample };
-        NoBlur.Visibility = now.Clips.Any(c => c.Blurred.Count > 0 && blurred.TryGetValue(c.Scene.At, out var made) && made.Places.Equals(c.Blurred) && made.Picture is null) ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var ((scene, places), view) in now.Clips.Zip(views))
+        NoBlur.Visibility = now.Examples.Any(c => c.Blurred.Count > 0 && blurred.TryGetValue(c.Scene.At, out var made) && made.Places.Equals(c.Blurred) && made.Picture is null) ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var ((scene, places), view) in now.Examples.Zip(views))
             view.Show(now.ClipOf(scene), places.Count > 0 && blurred.TryGetValue(scene.At, out var made) && made.Places.Equals(places) && made.Picture is { } picture ? picture : now.PictureOf(scene.At));
     }
 

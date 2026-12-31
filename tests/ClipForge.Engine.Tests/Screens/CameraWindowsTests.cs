@@ -307,7 +307,7 @@ public class CameraWindowsTests
         Draw(Ad);
         Assert.AreEqual("Верно, размывать", page.Buttons[0].Text);
         page.Switch(0);
-        Assert.AreEqual(("Не размывать, дальше", "Баннер 1, выключен", 0), (page.Buttons[0].Text, page.Boxes.Single().Tag, page.Clips.Single().Blurred.Count));
+        Assert.AreEqual(("Не размывать, дальше", "Баннер 1, выключен", 0), (page.Buttons[0].Text, page.Boxes.Single().Tag, page.Examples.Single().Blurred.Count));
         page.AddBanner();
         page.RemoveBanner(1);
         page.Switch(0);

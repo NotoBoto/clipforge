@@ -232,7 +232,7 @@ public sealed class CameraPage
     private static readonly IReadOnlyList<(Rect From, Rect To)> Whole = [(new(0, 0, 1920, 1080), new(0, 656, 1080, 608))];
 
     /// <summary>The scenes whose clips are shown now, with what is blurred there.</summary>
-    public IReadOnlyList<(CameraScene Scene, Same<Rect> Blurred)> Clips => Look is not null ? []
+    public IReadOnlyList<(CameraScene Scene, Same<Rect> Blurred)> Examples => Look is not null ? []
         : [.. (Stage == CameraStage.Sum ? Scenes : [Now]).Select(s => (s, new Same<Rect>(IsOfBanners ? BannerList.On(List.Places) : Draft.List(s).Blurred)))];
 
     /// <summary>CAM-11.</summary>
