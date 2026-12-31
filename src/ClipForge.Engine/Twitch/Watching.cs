@@ -18,7 +18,8 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 {
     private const int PerRequest = 100, UntilGone = 60;
     internal const double Shortest = 600;
-    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1), Search = TimeSpan.FromHours(1),
+    internal static readonly TimeSpan Search = TimeSpan.FromHours(1);
+    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1),
         Break = TimeSpan.FromMinutes(5); // a stream of ten minutes cannot pass unseen in a shorter one
 
     private readonly Dictionary<string, int> misses = []; // answers in a row without the channel (WATCH-7)
@@ -80,10 +81,10 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
     private async Task CheckAsync(Database database, CancellationToken stop)
     {
-        // The clock was ahead and was set right: the hour and the day begin now, or they would last until that date.
+        // The clock was ahead and was set right: the bound, the hour and the day begin now, or they would last until that date.
         // WATCH-3: a channel without a bound is looked at for the first time, its old recordings are not taken.
         database.Write(_ => database.Connection.Execute("""
-            UPDATE channels SET search_from = $now WHERE search_from IS NULL AND watched = 1;
+            UPDATE channels SET search_from = $now WHERE (search_from IS NULL OR search_from > $now) AND watched = 1;
             UPDATE streams SET ended_at = min(ended_at, $now), search_since = min(search_since, $now), wait_since = min(wait_since, $now)
             WHERE ended_at > $now OR search_since > $now OR wait_since > $now
             """, ("$now", database.Now())));
@@ -109,7 +110,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             .Concat(followed.Where(c => SearchOf(c) is not null).Select(c => c.Id)).Select(c => numbers.GetValueOrDefault(c)).OfType<string>().Distinct().ToList())
             try
             {
-                // shortcut: only the newest hundred; read the further pages if a channel makes more recordings than that in one absence.
+                // shortcut: only the newest hundred, the log tells of a loss; read the further pages if a channel makes more recordings than that in one absence.
                 var videos = TwitchAnswer.Videos(await ask($"videos?user_id={number}&type=archive&first={PerRequest}", stop));
                 if (database.Write(t => Find(t, database, [.. numbers.Where(n => n.Value == number).Select(n => n.Key)], videos)))
                     queued();
@@ -287,7 +288,12 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
         // Together with what was found, or a crash between the two would lose it.
         if (search is not null && now - search.Began >= Search)
+        {
+            if (videos.Count >= PerRequest && videos[0].End > channel.SearchFrom)
+                log.Write($"watching: the last {PerRequest} recordings all ended after the bound, older ones may be lost");
             Save(transaction, channel, channel with { SearchFrom = search.Began, AfterRestore = false });
+        }
+
         return isQueued;
 
         bool IsTaken(string video) => transaction.Connection!.Scalar<long>("SELECT count(*) FROM streams WHERE recording_id = $id", ("$id", video)) > 0;

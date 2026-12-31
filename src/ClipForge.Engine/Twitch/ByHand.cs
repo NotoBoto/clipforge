@@ -6,8 +6,8 @@ using ClipForge.Engine.Sources;
 
 namespace ClipForge.Engine.Twitch;
 
-/// <summary>What came of a link. Only the first two changed something.</summary>
-internal enum PutResult { Queued, Skipped, AlreadyThere, OtherChannel, NotAStream, NotFound }
+/// <summary>What came of a link. Only the first three changed something. Waits: too short, but it may still grow.</summary>
+internal enum PutResult { Queued, Skipped, Waits, AlreadyThere, OtherChannel, NotAStream, NotFound }
 
 /// <summary>
 /// WATCH-4, WATCH-5: a recording the user asks for. It gets no special rights: whether it is open to everybody is asked by SRC-3 before
@@ -20,6 +20,7 @@ internal sealed class ByHand(DataFolder folder, Surroundings around, Func<string
 {
     /// <summary>WATCH-4: the newest ended recording open to everybody; the button gives its number to <see cref="PutAsync"/>.</summary>
     /// <returns>Null: there is none, or it is in the program already.</returns>
+    /// <exception cref="RecordingGoneException">Not ready, or closed or a failure: we do not know which one is the last.</exception>
     public async Task<(Archive Recording, RecordingInfo Info)?> LastAsync(string channel, CancellationToken cancel)
     {
         using var database = Database.Open(folder, around.Clock);
@@ -30,15 +31,17 @@ internal sealed class ByHand(DataFolder folder, Surroundings around, Func<string
         // shortcut: ten questions at most, a program is started for each; more if a channel hides ten in a row.
         foreach (var video in videos.Where(v => v.Seconds >= Watching.Shortest && !live.Exists(s => s.Id == v.StreamId)).OrderByDescending(v => v.CreatedAt).Take(10))
         {
-            if (database.Write(t => Watching.IsKnown(t, video.Id)))
-                return null;
+            RecordingInfo info;
             try
             {
-                return (video, await look(video.Id, cancel));
+                info = await look(video.Id, cancel);
             }
-            catch (RecordingGoneException) // only for subscribers, or not ready
+            catch (RecordingGoneException e) when (e is { Sure: true, NotReady: false }) // only for subscribers
             {
+                continue;
             }
+
+            return database.Write(t => Watching.IsKnown(t, video.Id)) ? null : (video, info);
         }
 
         return null;
@@ -78,10 +81,15 @@ internal sealed class ByHand(DataFolder folder, Surroundings around, Func<string
                 return PutResult.AlreadyThere;
             var now = around.Clock.GetUtcNow();
             var isShort = video is { Seconds: < Watching.Shortest, StreamId: not null } && !isLive;
-            var state = isShort ? StreamState.Skipped : StreamState.Queued;
             var rows = WatchedStream.Read(transaction.Connection!);
+            var row = rows.Find(r => r.RecordingId == id) ?? rows.Find(r => r.RecordingId is null && r.StreamId == video.StreamId);
+            // WATCH-2: only a length that is ready is too short; just after the end it still grows.
+            var result = !isShort ? PutResult.Queued
+                : now - video.End < Watching.Search || row is { State: StreamState.Live or StreamState.WaitsForRecording or StreamState.NotReady } ? PutResult.Waits
+                : PutResult.Skipped;
+            var state = result switch { PutResult.Queued => StreamState.Queued, PutResult.Waits => StreamState.WaitsForRecording, _ => StreamState.Skipped };
             // The row of its stream takes the number: from now on it is one with the recording, and no longer cancelled (WATCH-2).
-            if ((rows.Find(r => r.RecordingId == id) ?? rows.Find(r => r.RecordingId is null && r.StreamId == video.StreamId)) is { } row)
+            if (row is not null)
                 WatchedStream.Change(transaction, around.Clock, row.Id, r => r.Waiting(now) with
                 {
                     State = state,
@@ -93,10 +101,14 @@ internal sealed class ByHand(DataFolder folder, Surroundings around, Func<string
                     AfterRestore = false,
                 });
             else if (isShort)
-                WatchedStream.Add(transaction, new(channel, video.StreamId!, video.CreatedAt, state) { RecordingId = id, Title = video.Title, EndedAt = video.End });
+                WatchedStream.Add(transaction, new WatchedStream(channel, video.StreamId!, video.CreatedAt, state) { RecordingId = id, Title = video.Title }.Waiting(now) with
+                {
+                    State = state,
+                    EndedAt = video.End < now ? video.End : now,
+                });
             if (!isShort)
                 Channel.AddRecording(transaction, around.Clock, channel, id, "запись поставлена пользователем", video.Title);
-            return isShort ? PutResult.Skipped : PutResult.Queued;
+            return result;
         }), video.Owner);
     }
 

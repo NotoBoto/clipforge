@@ -210,6 +210,54 @@ public sealed partial class WatchingTests
         Queue_(101);
     }
 
+    /// <summary>The clock was a day ahead until the bound moved to tomorrow, then it was set right and the program was closed within the hour.</summary>
+    [TestMethod]
+    [DataRow("close")]
+    [DataRow("sleep")]
+    public async Task Watch3_ABoundInTheFutureIsPutRight(string how)
+    {
+        await Worked();
+        bench.Folder.Clock.Time += TimeSpan.FromDays(1);
+        await SearchIsOver();
+        bench.Folder.Clock.Time -= TimeSpan.FromDays(1);
+        Assert.IsGreaterThan(Now, Bound!.Value);
+        await Check();
+        var right = Now;
+        Assert.AreEqual(right, Bound);
+        await Check(10);
+        if (how == "close")
+            Closed(120);
+        else
+            bench.Folder.Clock.Time += TimeSpan.FromMinutes(120);
+        Passed(101, right.AddSeconds(-1));
+        Passed(102, Now.AddMinutes(-20));
+        await Check(2);
+        Queue_(102);
+        await SearchIsOver();
+        Queue_(102);
+        Assert.IsLessThan(Now, Bound!.Value);
+    }
+
+    /// <summary>Twitch is asked for a hundred recordings: what is older than all of them is lost, but not silently.</summary>
+    [TestMethod]
+    [DataRow(100, 1, 1)]
+    [DataRow(99, 1, 0)]
+    [DataRow(100, -1, 0)] // the oldest of them ended before the bound: nothing is lost
+    public async Task Watch3_MoreThanAHundredRecordingsAreToldOfInTheLog(int count, int oldest, int lines)
+    {
+        await Worked();
+        var bound = Bound!.Value;
+        for (var i = 0; i < count; i++)
+            Passed(101 + i, bound.AddMinutes(i == 0 ? oldest : i + 1), 300);
+        Closed(7 * 24 * 60);
+        await SearchIsOver();
+        await Check(3);
+        Assert.IsGreaterThan(bound, Bound!.Value);
+        log.Dispose();
+        var written = string.Concat(Directory.GetFiles(bench.Folder.Data.Logs).Select(File.ReadAllText));
+        Assert.HasCount(lines + 1, written.Split("the last 100 recordings"));
+    }
+
     [TestMethod]
     public async Task Watch3_WithoutABoundTheOldRecordingsAreNotTaken()
     {
@@ -426,8 +474,36 @@ public sealed partial class WatchingTests
         await Assert.ThrowsExactlyAsync<RefusedException>(Last); // we do not know, and an older one is not the last
         users.Clear();
         Assert.IsNull(await Last());
+    }
 
-        async Task<string?> Last() => (await Hand.LastAsync(Channel_("channel_one").Id, default))?.Recording.Id;
+    private async Task<string?> Last() => (await Hand.LastAsync(Channel_("channel_one").Id, default))?.Recording.Id;
+
+    [TestMethod]
+    public async Task Watch4_AClosedRecordingInTheProgramDoesNotHideTheOpenOneBeforeIt()
+    {
+        Watch();
+        Passed(101, Now.AddDays(-2));
+        Passed(102, Now.AddDays(-1));
+        await Put("102");
+        Assert.IsNull(await Last()); // open and known
+        closed[102] = new RecordingGoneException("только для подписчиков");
+        Assert.AreEqual("101", await Last());
+        await Put("101");
+        Assert.IsNull(await Last());
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task Watch4_AnUnclearAnswerIsNotAClosedRecording(bool sure, bool notReady)
+    {
+        Watch();
+        Passed(101, Now.AddDays(-2));
+        Passed(102, Now);
+        closed[102] = new RecordingGoneException("x", sure, notReady);
+        await Assert.ThrowsExactlyAsync<RecordingGoneException>(Last);
+        closed.Clear();
+        Assert.AreEqual("102", await Last());
     }
 
     [TestMethod]
@@ -530,6 +606,48 @@ public sealed partial class WatchingTests
         live[1] = 70000; // short only because it goes on
         Passed(102, Now, 300, 70000);
         Assert.AreEqual(PutResult.Queued, (await Put("102")).Result);
+    }
+
+    /// <summary>WATCH-2: just after the end the length still grows, and only a ready one is too short.</summary>
+    [TestMethod]
+    [DataRow("waits", 620)]
+    [DataRow("waits", 590)]
+    [DataRow("live", 620)]
+    [DataRow("not ready", 620)]
+    [DataRow("cancelled", 620)]
+    [DataRow("never seen", 620)]
+    [DataRow("never seen", 590)]
+    [DataRow("not watched", 620)]
+    public async Task Watch5_ALinkJustAfterTheEnd(string row, int ready)
+    {
+        await Worked();
+        if (row == "not watched")
+            Switch("channel_one", false);
+        if (row is not ("never seen" or "not watched"))
+        {
+            live[1] = 70000;
+            await Check();
+            if (row == "cancelled")
+                Do(ScreenAction.DoNotProcess);
+            live.Clear();
+            if (row != "live")
+                await Check();
+            if (row == "not ready")
+                Change(d => d.Write(t => { WatchedStream.Change(t, d.Clock, Row().Id, s => s with { State = StreamState.NotReady }); return true; }));
+        }
+
+        Passed(Video, row is "never seen" or "not watched" ? Now : Now.AddHours(-2), 590, 70000);
+        Assert.AreEqual(PutResult.Waits, (await Put($"{Video}")).Result);
+        States(StreamState.WaitsForRecording);
+        Assert.IsFalse(Row().Cancelled);
+        Length(ready - 5);
+        await Check();
+        Length(ready);
+        await Check();
+        States(StreamState.WaitsForRecording);
+        await Check();
+        States(ready < 600 ? StreamState.Skipped : StreamState.Queued);
+        Queue_(ready < 600 ? [] : [Video]);
     }
 
     /// <summary>The user gives the link of a recording the program has given up: the day and the count anew.</summary>
