@@ -108,6 +108,8 @@ public partial class WindowTests
 
         Click(Offers(screen)[0]);
         Assert.AreEqual(("Keep", true, 4), (Focused().Name, screen.IsAsking, Offers(screen).Count));
+        NavigationCommands.BrowseBack.Execute(null, Focused()); // UI-12: not away from a question
+        Assert.AreSame(screen, window.Place.Content);
         Assert.IsTrue(Texts(screen).Any(t => t.Text.Contains(" Идущий шаг остановится, обработка этой записи прекратится.")));
         Focused().RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape) { RoutedEvent = UIElement.KeyDownEvent });
         Assert.AreEqual((false, 5), (screen.IsAsking, Offers(screen).Count));
