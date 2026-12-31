@@ -1,4 +1,11 @@
-<!-- Not written yet and not shown: task 3.9. -->
+<!-- The other blocks: tasks 3.9, 3.10 and 3.16. -->
 <UserControl x:Class="ClipForge.App.Screens.SettingsScreen"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settings="clr-namespace:ClipForge.App.Screens.Settings"
+             x:ClassModifier="internal" Focusable="False">
+    <StackPanel>
+        <TextBlock Style="{DynamicResource Heading1}" Text="Настройки" Margin="0,0,0,24" />
+        <settings:TwitchBlock x:Name="Twitch" />
+    </StackPanel>
+</UserControl>

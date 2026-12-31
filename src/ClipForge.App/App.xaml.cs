@@ -23,7 +23,7 @@ public partial class App : Application
         try
         {
             KillOnCloseJob.Enter(); // RUN-2
-            session = Session.Open(data);
+            session = Session.Open(data, new Surroundings { Secrets = Environment.GetEnvironmentVariable("CLIPFORGE_SECRETS") });
         }
         catch (Exception error)
         {
@@ -39,7 +39,7 @@ public partial class App : Application
             return;
         }
 
-        window = new MainWindow(session.Read);
+        window = new MainWindow(session.Read) { CheckKey = session.Twitch.LookAsync };
         tray = new Tray(open: window.Open, exit: ExitAsync);
         window.Open();
         window.OpenFor(session);
