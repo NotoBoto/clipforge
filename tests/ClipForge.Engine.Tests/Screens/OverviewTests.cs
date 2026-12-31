@@ -104,7 +104,7 @@ public class OverviewTests
             One(StepName.Speech, StepState.Failed, Error), queued);
         yield return ("Клип 4 не собрался, остальные готовы", day + "Попыток было 3.", Mark.Error, true, ScreenAction.Retry, AffairButton.None, "Подробнее",
             One(StepName.Render, StepState.Failed, Error), One(StepName.Render, StepState.Done));
-        yield return ("Ждёт вас после возврата к копии", day + "Копия не помнит, что было потом, поэтому сама программа не продолжает.", Mark.NeedsYou, true, ScreenAction.Continue, AffairButton.None, "Подробнее",
+        yield return ("Ждёт вас после возврата к копии", day + "Копия не помнит, что было потом, поэтому сама программа не продолжает. Видео на месте. Если вы потом удалили видео или отменили запись, она всё равно вернётся в работу.", Mark.NeedsYou, true, ScreenAction.Continue, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsAfterRestore), queued);
         yield return ("Нет словаря брани", day + "Файл words.tsv не найден, пуст или неполон. Без него подписи к клипам не проверить, поэтому моменты не выбираются. Верните файл в папку данных и нажмите «Проверить ещё раз».", Mark.NeedsYou, true,
             ScreenAction.CheckAgain | ScreenAction.OpenData, AffairButton.Folder, "Подробнее", One(StepName.Selection, StepState.WaitsForSwearWords), queued);
@@ -231,6 +231,43 @@ public class OverviewTests
         foreach (var row in several.Past.Skip(1).Concat(several.Queue).Concat(several.Affairs[0].About))
             Assert.AreEqual(("", ""), (row.Needs, row.Watch));
         Assert.AreEqual("Ошибка: клип 4 не собрался, остальные готовы", several.Past[1].State);
+    }
+
+    /// <summary>OVR-4, DB-8: before the press it is seen what is downloaded again, and that the deleted ones come back.</summary>
+    [TestMethod]
+    public void Ovr4_WhatContinueDownloadsAgain()
+    {
+        const string back = " Вернутся в работу и те, что вы потом удалили или отменили.", copy = "Копия не помнит, что было потом, поэтому сама программа не продолжает. ";
+        var here = Item(StepName.Speech, StepState.WaitsAfterRestore);
+        var (gone, unknown) = (here with { VideoBytes = null }, here with { VideoBytes = null, LengthS = null });
+        string Text(params RecordingItem[] items) => Overview.From(State([.. items.Select((item, n) => Numbered(n + 1, item))])).Affairs.Single().Text;
+        Assert.AreEqual($"{copy}Видео у всех на месте.{back}", Text(here, here));
+        Assert.AreEqual($"{copy}Заново придётся скачать 1 запись из 2: около 10,9 ГБ.{back}", Text(here, gone));
+        Assert.AreEqual($"{copy}Заново придётся скачать 3 записи из 4: около 21,8 ГБ и ещё 1 неизвестного размера.{back}", Text(here, gone, gone, unknown));
+        Assert.AreEqual($"{copy}Заново придётся скачать 2 записи из 2: сколько это места, неизвестно.{back}", Text(unknown, unknown));
+        Assert.EndsWith("Видео нет. Если продолжить, оно скачается заново, около 10,9 ГБ. Если вы потом удалили видео или отменили запись, она всё равно вернётся в работу.", Text(gone));
+        Assert.EndsWith("Видео нет. Если продолжить, оно скачается заново. Если вы потом удалили видео или отменили запись, она всё равно вернётся в работу.", Text(unknown));
+    }
+
+    /// <summary>DB-8: both were downloaded after the copy, one was deleted then. The file that is here is taken, not downloaded.</summary>
+    [TestMethod]
+    public async Task Ovr4_AfterARealReturnToACopy()
+    {
+        using var bench = new Bench();
+        await bench.FillAsync(recordings: [Bench.First, Bench.Second]);
+        string copy;
+        using (var database = bench.Folder.Open())
+            copy = Backup.Make(database, Backup.Daily);
+        await bench.DoAsync("run");
+        await bench.DoAsync($"delete video {Bench.Second} --yes");
+        await bench.DoAsync($"restore {copy}");
+        var affair = Overview.From(new(bench.Look(RecordingsState.Read))).Affairs.Single();
+        Assert.AreEqual(("Ждёт вас после возврата к копии: 2 записи", "Продолжить все"), (affair.Title, affair.DoWords));
+        Assert.Contains("Заново придётся скачать 1 запись из 2: сколько это места, неизвестно.", affair.Text);
+        foreach (var row in affair.About)
+            await bench.DoAsync($"retry {row.Id}");
+        await bench.DoAsync("run");
+        Assert.AreEqual((1, 2), (bench.Count(StepName.Video), bench.Count(StepName.Video, Bench.Second)));
     }
 
     /// <summary>OVR-3.</summary>

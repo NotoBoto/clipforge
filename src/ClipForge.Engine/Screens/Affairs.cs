@@ -45,7 +45,7 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 /// <summary>OVR-4: every affair, in the order they are shown.</summary>
 internal static class Affairs
 {
-    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera";
+    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", Restored = "restored";
     private const int SpacePlace = 7;
 
     // shortcut: a command instead of the button, until the screen of the camera (3.14)
@@ -98,11 +98,25 @@ internal static class Affairs
                     ? "Запись разобрана и ждёт только этого. Без отметки клипы не делаются."
                     : "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.")
                     + " " + MarkCamera),
+                Restored => (one ? kind.One : $"{kind.Title}: {records}", (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + $"{kind.Text} {Again(group)}"),
                 Space => ("Мало места: " + Russian.Count(group.Count, "запись ждёт", "записи ждут", "записей ждут"), kind.Text),
                 _ => (one ? kind.One.Replace("{канал}", group[0].Channel) : $"{kind.Title}: {records}",
                     (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + kind.Text),
             };
             return new(key, title, text.TrimEnd(), said.Mark == Mark.Error ? Mark.Error : Mark.NeedsYou, Can: said.Can) { Button = said.Can.HasFlag(ScreenAction.OpenData) ? AffairButton.Folder : AffairButton.None, About = Overview.Rows(group.Select(f => f.Row)), IsOpen = open == key && !one };
+        }
+
+        // The base of the copy cannot tell which of them were deleted or cancelled after it (DB-8).
+        string Again(List<Found> group)
+        {
+            var items = all.Items.Where(i => group.Exists(f => f.Row.Id == i.Row.Id)).ToList();
+            if (items is [var only])
+                return $"{RecordingWords.Again(only)} Если вы потом удалили видео или отменили запись, она всё равно вернётся в работу.";
+            var gone = items.FindAll(RecordingWords.NoVideo);
+            var sizes = gone.Select(RecordingWords.Download).OfType<long>().ToList();
+            var size = sizes.Count == 0 ? "сколько это места, неизвестно" : $"около {Russian.Gb(sizes.Sum())}" + (sizes.Count < gone.Count ? $" и ещё {gone.Count - sizes.Count} неизвестного размера" : "");
+            return (gone.Count == 0 ? "Видео у всех на месте." : $"Заново придётся скачать {Russian.Count(gone.Count, "запись", "записи", "записей")} из {items.Count}: {size}.")
+                + " Вернутся в работу и те, что вы потом удалили или отменили.";
         }
     }
 
@@ -144,7 +158,7 @@ internal static class Affairs
         return (said.Mark, said.Can) switch
         {
             (Mark.Error, _) => said.Title.StartsWith("Клип", StringComparison.Ordinal) ? new(0, "clips", "Клипы не собрались", said.Title, why) : new(0, said.Title, said.Title, said.Title, why),
-            (Mark.NeedsYou, ScreenAction.Continue) => new(1, said.Title, said.Title, said.Title, "Копия не помнит, что было потом, поэтому сама программа не продолжает."),
+            (Mark.NeedsYou, ScreenAction.Continue) => new(1, Restored, said.Title, said.Title, "Копия не помнит, что было потом, поэтому сама программа не продолжает."),
             (Mark.NeedsYou, ScreenAction.CheckAgain | ScreenAction.OpenData) => new(2, said.Title, said.Title, said.Title,
                 $"{why} {ReturnFile}"),
             (Mark.NeedsYou, ScreenAction.MarkCamera) => new(3, Camera, "", "", ""),

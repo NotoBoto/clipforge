@@ -45,6 +45,9 @@ public class WindowTests
         yield return ("affairs", Only(Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Render),
             RecordingPageTests.Item(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), RecordingPageTests.Item(StepName.Selection, StepState.WaitsForSwearWords)) with
         { Key = OverviewTests.NoKey, Channels = channels }, "Новые стримы не видны: нет ключа Twitch");
+        var restored = RecordingPageTests.Item(StepName.Speech, StepState.WaitsAfterRestore);
+        yield return ("restored-one", Only(restored with { VideoBytes = null }), "Работа ждёт вас");
+        yield return ("restored", Only(restored, restored with { VideoBytes = null }, restored with { VideoBytes = null }, restored with { VideoBytes = null, LengthS = null }), "Работа ждёт вас");
         yield return ("card", Only(RecordingPageTests.Item(StepName.Selection, StepState.WaitsForGpu, RecordingPageTests.Card)), "Ждём свободную видеокарту");
         yield return ("pause", Only(RecordingPageTests.Item(StepName.Speech, StepState.Queued)) with { Paused = true }, "Пауза: записи не обрабатываются");
         yield return ("stopping", Only(RecordingPageTests.Item(StepName.Speech, StepState.Running)) with { Paused = true }, "Останавливаем: идущий шаг ещё не закрылся");

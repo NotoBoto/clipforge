@@ -128,8 +128,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
             case StepState.WaitsAfterRestore:
                 yield return new(Mark.NeedsYou, "Ждёт вас после возврата к копии", "Ждёт вас после возврата к копии",
                     "Базу вернули из копии. Копия не помнит, что было с этой записью потом, поэтому сама программа её не продолжает. "
-                    + (item.VideoBytes is not null ? "Видео на месте." : "Видео нет. Если продолжить, оно скачается заново"
-                        + (item.LengthS is { } length ? $", около {Russian.Gb(new RecordingInfo(default, length, null).Bytes)}." : ".")), ScreenAction.Continue);
+                    + Again(item), ScreenAction.Continue);
                 break;
             case StepState.Unavailable:
                 yield return Unavailable(reason);
@@ -143,6 +142,15 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
 
         static string Gb(int mib) => Russian.Number(mib / 1024.0);
     }
+
+    /// <summary>DB-8: what "Продолжить" costs.</summary>
+    internal static string Again(RecordingItem item) => !NoVideo(item) ? "Видео на месте."
+        : "Видео нет. Если продолжить, оно скачается заново" + (Download(item) is { } bytes ? $", около {Russian.Gb(bytes)}." : ".");
+
+    internal static bool NoVideo(RecordingItem item) => item is { VideoBytes: null, UnknownVideo: false };
+
+    /// <summary>How much a download takes; null: the length is not known.</summary>
+    internal static long? Download(RecordingItem item) => item.LengthS is { } length ? new RecordingInfo(default, length, null).Bytes : null;
 
     /// <summary>The errors of the recording; clips that failed for one reason say it together, without the reason's own title (REC-3).</summary>
     internal static List<Said> Failed(RecordingItem item)
