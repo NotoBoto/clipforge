@@ -12,6 +12,8 @@ from pathlib import Path
 from clipforge_worker.runner import main
 
 SLEEP = "import time; time.sleep(600)"
+# Windows needs a while to take its memory back: the process is closed, but not at once.
+HEAVY = "import time; held = b'x' * (400 << 20); print(flush=True); time.sleep(600)"
 # Starts a process, prints its id and ends.
 MIDDLE = f"import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', {SLEEP!r}]).pid)"
 
@@ -54,6 +56,12 @@ def run(job: dict, progress) -> None:
             out.with_suffix(".tmp").replace(out)
             if do == "tree":
                 time.sleep(600)
+        case "heavy":
+            child = subprocess.Popen([sys.executable, "-c", HEAVY], stdout=subprocess.PIPE)
+            child.stdout.readline()
+            out.with_suffix(".tmp").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+            out.with_suffix(".tmp").replace(out)
+            time.sleep(600)
         case "grandchild":  # the grandchild holds stderr of the step and has no living parent
             with out.open("w", encoding="utf-8") as file:
                 subprocess.run([sys.executable, "-c", MIDDLE], stdout=file, check=True)
