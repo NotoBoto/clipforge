@@ -45,14 +45,14 @@ internal static class Affairs
     private sealed record Found(Kind Kind, Said Said, string Channel, string Day, OverviewRow Row, bool Stands);
 
     /// <param name="open">The key of the affair whose recordings are shown.</param>
-    /// <param name="standing">How many recordings and streams wait for the user, those without room apart.</param>
+    /// <param name="standing">How many recordings and streams wait for the user.</param>
     public static List<Affair> Of(ScreenState state, string? open, out int standing)
     {
         var all = state.Recordings;
         var found = all.Items.SelectMany(i => Find(all, i, state.Paused))
             .Concat(all.Streams.Where(s => all.Items.All(i => i.Row.Id != s.Row.RecordingId))
                 .SelectMany(s => RecordingWords.Of(all, s).Boxes.Select(b => Make(b, s.Channel, s.Row.StartedAt, () => Overview.Row(all, s))).OfType<Found>())).ToList();
-        standing = found.Where(f => f is { Stands: true, Kind.Key: not Space }).DistinctBy(f => f.Row.Id).Count();
+        standing = found.Where(f => f.Stands).DistinctBy(f => f.Row.Id).Count();
         var manyCameras = found.Where(f => f.Kind.Key == Camera).DistinctBy(f => f.Channel).Count() > 2;
         var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.Channel}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);

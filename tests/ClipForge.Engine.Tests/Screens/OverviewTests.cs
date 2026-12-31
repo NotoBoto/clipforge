@@ -139,6 +139,8 @@ public class OverviewTests
             Assert.IsEmpty(Overview.From(without).Affairs, title);
         }
 
+        Assert.HasCount(1, Overview.From(State() with { Key = NoKey with { NoConnection = true } }).Affairs, "without a key there is nothing to connect with");
+
         // REC-5: only the row of the list says it.
         var left = Overview.From(State(With(Item(StepName.Render, StepState.Done), r => r with { VideoDeleted = true })));
         Assert.IsEmpty(left.Affairs);
@@ -165,6 +167,8 @@ public class OverviewTests
             (Item(StepName.Selection, StepState.WaitsForCamera), "Отметьте камеру: primer_studio"),
         })
             Assert.AreEqual(title, Overview.From(State(Several(2, item))).Affairs.Single().Title);
+        Assert.AreEqual("Клипы не собрались: 2 записи", Overview.From(State(Numbered(1, Item(StepName.Render, StepState.Failed, Error, 3)),
+            Numbered(2, Item(StepName.Render, StepState.Failed, Error, 3, others: 2)))).Affairs.Single().Title); // whatever clips they are
         var camera = Item(StepName.Selection, StepState.WaitsForCamera);
         Assert.HasCount(2, Overview.From(State(Several(2, camera, false))).Affairs);
         Assert.AreEqual("Отметьте камеру: 3 канала", Overview.From(State(Several(3, camera, false))).Affairs.Single().Title);
