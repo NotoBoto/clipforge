@@ -9,7 +9,12 @@ namespace ClipForge.Engine.Twitch;
 internal sealed record LiveStream(string Id, string UserId, string? Title, DateTimeOffset StartedAt);
 
 /// <param name="Seconds">Grows while the stream goes on.</param>
-internal sealed record Archive(string Id, string? StreamId, string? Title, DateTimeOffset CreatedAt, double Seconds);
+/// <param name="UserId">The number of its channel; <paramref name="Owner"/> is the name.</param>
+/// <param name="IsStream">Not a highlight and not an upload.</param>
+internal sealed record Archive(string Id, string? StreamId, string? Title, DateTimeOffset CreatedAt, double Seconds, string UserId, string? Owner, bool IsStream)
+{
+    public DateTimeOffset End => CreatedAt.AddSeconds(Seconds);
+}
 
 /// <summary>The answers of users, streams and videos: https://dev.twitch.tv/docs/api/reference/. One wrong row makes the whole answer unclear: "we do not know" (WATCH-7).</summary>
 internal static partial class TwitchAnswer
@@ -21,7 +26,8 @@ internal static partial class TwitchAnswer
         new LiveStream(Number(stream, "id"), Number(stream, "user_id"), Text(stream, "title"), stream.GetProperty("started_at").GetDateTimeOffset()));
 
     public static List<Archive> Videos(JsonElement answer) => Rows(answer, video =>
-        new Archive(Number(video, "id"), Text(video, "stream_id"), Text(video, "title"), video.GetProperty("created_at").GetDateTimeOffset(), Seconds(Text(video, "duration"))));
+        new Archive(Number(video, "id"), Text(video, "stream_id"), Text(video, "title"), video.GetProperty("created_at").GetDateTimeOffset(), Seconds(Text(video, "duration")),
+            Number(video, "user_id"), Text(video, "user_login"), Text(video, "type") == "archive"));
 
     private static List<T> Rows<T>(JsonElement answer, Func<JsonElement, T> row)
     {

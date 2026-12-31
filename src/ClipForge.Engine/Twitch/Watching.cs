@@ -9,7 +9,7 @@ using Microsoft.Data.Sqlite;
 namespace ClipForge.Engine.Twitch;
 
 /// <summary>
-/// WATCH-1, WATCH-2, WATCH-7: once a minute asks Twitch about the watched channels, follows every stream to its recording and puts it
+/// WATCH-1, WATCH-2, WATCH-3, WATCH-7: once a minute asks Twitch about the watched channels, follows every stream to its recording and puts it
 /// into the queue. A request that failed says nothing: the check is as if it had not been (WATCH-7, "we do not know").
 /// </summary>
 /// <param name="ask">A request of the API; <see cref="TwitchException"/>: no useful answer.</param>
@@ -17,17 +17,24 @@ namespace ClipForge.Engine.Twitch;
 internal sealed class Watching(DataFolder folder, Surroundings around, TechLog log, Func<string, CancellationToken, Task<JsonElement>> ask, Action queued)
 {
     private const int PerRequest = 100, UntilGone = 60;
-    private const double Shortest = 600;
-    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1), Search = TimeSpan.FromHours(1);
+    internal const double Shortest = 600;
+    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1), Search = TimeSpan.FromHours(1),
+        Break = TimeSpan.FromMinutes(5); // a stream of ten minutes cannot pass unseen in a shorter one
 
     private readonly Dictionary<string, int> misses = []; // answers in a row without the channel (WATCH-7)
     private readonly Dictionary<long, int> late = []; // good checks after the day of waiting that did not find the recording ready
+    private readonly Dictionary<string, Missed> searches = []; // of the streams that passed without the program; by the channel
     private readonly SemaphoreSlim retry = new(0);
     private string? trouble;
     private volatile LastLook? last;
 
     /// <param name="Live">The channels (our ids) that were live at the last good check.</param>
     internal sealed record LastLook(IReadOnlySet<string> Live, CheckResult Check);
+
+    /// <summary>WATCH-3: a search goes on for an hour, then the bound of the channel moves to its beginning.</summary>
+    /// <param name="From">The bound it looks from, as it is in the base.</param>
+    /// <param name="SeenAt">The last good check of the channel.</param>
+    private sealed record Missed(string? From, DateTimeOffset Began, DateTimeOffset SeenAt);
 
     /// <summary>Null: the first check has not ended yet.</summary>
     public LastLook? Last => last;
@@ -74,7 +81,9 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
     private async Task CheckAsync(Database database, CancellationToken stop)
     {
         // The clock was ahead and was set right: the hour and the day begin now, or they would last until that date.
+        // WATCH-3: a channel without a bound is looked at for the first time, its old recordings are not taken.
         database.Write(_ => database.Connection.Execute("""
+            UPDATE channels SET search_from = $now WHERE search_from IS NULL AND watched = 1;
             UPDATE streams SET ended_at = min(ended_at, $now), search_since = min(search_since, $now), wait_since = min(wait_since, $now)
             WHERE ended_at > $now OR search_since > $now OR wait_since > $now
             """, ("$now", database.Now())));
@@ -94,9 +103,13 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             failed is null || asked.Exists(c => c.Watched) ? CheckResult.Good : CheckResult.Failed); // refused were all the names
 
         var now = around.Clock.GetUtcNow();
-        foreach (var number in database.Write(t => WatchedStream.Read(t.Connection!).FindAll(s => IsWaiting(s) || MayHaveAnother(t, s, now))).Select(s => numbers.GetValueOrDefault(s.ChannelId)).OfType<string>().Distinct().ToList())
+        var followed = WatchedChannel.Read(database.Connection).FindAll(c => numbers.ContainsKey(c.Id));
+        followed.ForEach(c => GoOn(c, now));
+        foreach (var number in database.Write(t => WatchedStream.Read(t.Connection!).FindAll(s => IsWaiting(s) || MayHaveAnother(t, s, now))).Select(s => s.ChannelId)
+            .Concat(followed.Where(c => SearchOf(c) is not null).Select(c => c.Id)).Select(c => numbers.GetValueOrDefault(c)).OfType<string>().Distinct().ToList())
             try
             {
+                // shortcut: only the newest hundred; read the further pages if a channel makes more recordings than that in one absence.
                 var videos = TwitchAnswer.Videos(await ask($"videos?user_id={number}&type=archive&first={PerRequest}", stop));
                 if (database.Write(t => Find(t, database, [.. numbers.Where(n => n.Value == number).Select(n => n.Key)], videos)))
                     queued();
@@ -127,6 +140,23 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             }
         }
     }
+
+    /// <summary>WATCH-3: the channel was looked at. The search begins anew after a start, a sleep, a lost connection and "Watch".</summary>
+    private void GoOn(WatchedChannel channel, DateTimeOffset now)
+    {
+        if (misses.ContainsKey(channel.Id)) // WATCH-7: Twitch does not find it, the bound stays
+            return;
+        var from = Database.Stamp(channel.SearchFrom);
+        var search = searches.GetValueOrDefault(channel.Id);
+        if (search is null || (now - search.SeenAt).Duration() > Break || (from != search.From && from != Database.Stamp(search.Began)))
+            search = new(from, now, now);
+        searches[channel.Id] = search with { SeenAt = now };
+    }
+
+    /// <summary>Null: it has ended (the bound is where it began), or the bound was moved by a button and the next check begins another one.</summary>
+    private Missed? SearchOf(WatchedChannel channel) =>
+        channel is { Watched: true, Gone: false } && !misses.ContainsKey(channel.Id) && searches.GetValueOrDefault(channel.Id) is { } search
+        && Database.Stamp(channel.SearchFrom) == search.From && search.From != Database.Stamp(search.Began) ? search : null;
 
     /// <summary>WATCH-2: for an hour after the end Twitch may still show a second recording of the same stream.</summary>
     private static bool MayHaveAnother(SqliteTransaction transaction, WatchedStream row, DateTimeOffset now) =>
@@ -231,19 +261,33 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             isQueued |= next.State == StreamState.Queued;
         }
 
-        // Twitch gave one stream two recordings: the second one has a row of its own.
-        var rows = WatchedStream.Read(transaction.Connection!);
-        foreach (var video in videos)
-            if (rows.FindAll(r => r.StreamId == video.StreamId) is { Count: > 0 } same && !IsTaken(video.Id) && !IsKnown(transaction, video.Id)
-                && same.TrueForAll(r => r.RecordingId is not null && VideoOf(transaction, r) != Video.Cancelled)
-                && WatchedChannel.Read(transaction.Connection!).Find(c => c is { Watched: true, Gone: false } && channels.Contains(c.Id)) is { } channel)
+        if (WatchedChannel.Read(transaction.Connection!).Find(c => c is { Watched: true, Gone: false } && channels.Contains(c.Id)) is not { } channel)
+            return isQueued;
+        var search = SearchOf(channel);
+        foreach (var video in videos.Where(v => v.StreamId is not null && !IsTaken(v.Id) && !IsKnown(transaction, v.Id)))
+        {
+            var same = WatchedStream.Read(transaction.Connection!).FindAll(r => r.StreamId == video.StreamId);
+            var isMissed = search is not null && video.End > channel.SearchFrom;
+            if (same.Exists(r => VideoOf(transaction, r) == Video.Cancelled))
+                continue;
+            if (same.Find(r => r.RecordingId is null) is { } empty)
+            {
+                if (isMissed && empty.State == StreamState.NoRecording)
+                    Save(transaction, empty, empty.Waiting(now) with { RecordingId = video.Id, Title = video.Title ?? empty.Title, LastLength = video.Seconds });
+            }
+            else if (isMissed || same.Exists(r => IsWaiting(r) || now - r.EndedAt < Search)) // Twitch gave one stream two recordings: each has a row
                 WatchedStream.Add(transaction, new WatchedStream(channel.Id, video.StreamId!, video.CreatedAt, StreamState.WaitsForRecording)
                 {
                     Title = video.Title,
                     RecordingId = video.Id,
                     AfterRestore = channel.AfterRestore, // WIN-8
                 }.Waiting(now) with
-                { EndedAt = now, LastLength = video.Seconds });
+                { EndedAt = video.End < now ? video.End : now, LastLength = video.Seconds });
+        }
+
+        // Together with what was found, or a crash between the two would lose it.
+        if (search is not null && now - search.Began >= Search)
+            Save(transaction, channel, channel with { SearchFrom = search.Began, AfterRestore = false });
         return isQueued;
 
         bool IsTaken(string video) => transaction.Connection!.Scalar<long>("SELECT count(*) FROM streams WHERE recording_id = $id", ("$id", video)) > 0;
@@ -288,7 +332,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             "SELECT count(*) FROM steps WHERE recording_id = $id AND name = 'Video' AND state = 'Unavailable'", ("$id", video.Id)) > 0;
     }
 
-    private static bool IsKnown(SqliteTransaction transaction, string? recording) =>
+    internal static bool IsKnown(SqliteTransaction transaction, string? recording) =>
         transaction.Connection!.Scalar<long>("SELECT count(*) FROM recordings WHERE id = $id", ("$id", recording)) > 0;
 
     private void Save(SqliteTransaction transaction, WatchedChannel before, WatchedChannel after)
