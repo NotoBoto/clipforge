@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Processes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -47,6 +48,81 @@ public sealed class RunningProgramTests : IDisposable
         await AssertGone(tree);
     }
 
+    /// <summary>No waiting here: whoever got the result may rely on it that no process is left.</summary>
+    [TestMethod]
+    public async Task Run1_TheEndIsReportedWhenTheSlowestChildIsGone()
+    {
+        using var cancel = new CancellationTokenSource();
+        var running = RunningProgram.RunAsync(step.Start("heavy"), log: null, cancel.Token);
+        var tree = await step.TreeAsync();
+        Assert.IsTrue(tree.All(process => !process.SafeHandle.IsInvalid)); // opened now: a closing process cannot be opened
+        await cancel.CancelAsync();
+        await running;
+        Assert.IsTrue(tree.All(process => process.WaitForExit(0))); // HasExited is true already while Windows takes it down
+    }
+
+    /// <summary>A child under a debugger that does not answer: closed, but Windows cannot take it down.</summary>
+    [TestMethod]
+    public async Task Run1_WhatDoesNotGoAwayEndsAtTheLimitAndIsInTheLog()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        Process child;
+        using (var log = TechLog.ForStep(step.Folder, "fake"))
+        {
+            await using var program = RunningProgram.Start(step.Start("tree"), log, cancel.Token); // closed also when a check fails
+            child = (await step.TreeAsync())[1];
+            Assert.IsFalse(child.SafeHandle.IsInvalid); // opened now, as above
+            var attached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var debugger = new Thread(() => // one thread attaches and detaches: Windows asks for that
+            {
+                attached.SetResult(DebugActiveProcess(child.Id));
+                release.Wait();
+                DebugActiveProcessStop(child.Id);
+            });
+            debugger.Start();
+            try
+            {
+                Assert.IsTrue(await attached.Task);
+                await cancel.CancelAsync();
+                Assert.AreEqual(ProgramEnd.Cancelled, (await program.Completion.WaitAsync(TimeSpan.FromSeconds(60))).End);
+                Assert.IsFalse(child.WaitForExit(0));
+            }
+            finally
+            {
+                release.Set();
+                debugger.Join();
+            }
+        }
+
+        Assert.IsTrue(child.WaitForExit(30_000));
+        Assert.Contains("does not go away", File.ReadAllText(Directory.GetFiles(step.Folder, "*.log").Single()));
+    }
+
+    [TestMethod]
+    public async Task Run1_WhatWentAwayAtTheVeryLimitIsGone()
+    {
+        var limit = new TaskCompletionSource();
+        var looks = 0;
+        Assert.IsTrue(await RunningProgram.GoneAsync(() =>
+        {
+            if (looks++ == 0)
+            {
+                return true;
+            }
+
+            limit.SetResult(); // the limit is over by the look that finds nobody
+            return false;
+        }, exit: Task.CompletedTask, limit.Task));
+    }
+
+    [TestMethod]
+    public void Run1_NoAnswerAboutTheJobIsNotNobody()
+    {
+        using var notAJob = File.OpenHandle(typeof(RunningProgramTests).Assembly.Location);
+        Assert.IsTrue(KillOnCloseJob.CloseRest(notAJob));
+    }
+
     [TestMethod]
     public async Task Run1_ServerIsClosedByDispose()
     {
@@ -74,7 +150,7 @@ public sealed class RunningProgramTests : IDisposable
         var end = await RunningProgram.RunAsync(step.Start("grandchild"), log: null);
         Assert.IsTrue(end.Succeeded, end.Reason);
         var id = int.Parse(File.ReadAllText(step.Out));
-        await FakeStep.Until(() => Process.GetProcesses().All(process => process.Id != id), "the grandchild is still running");
+        Assert.DoesNotContain(id, Process.GetProcesses().Select(process => process.Id));
     }
 
     [TestMethod]
@@ -216,6 +292,14 @@ public sealed class RunningProgramTests : IDisposable
     [DataRow(0b111L, 0b100L)]
     [DataRow(0b1L, 0b1L)]
     public void Run5_UpperHalf(long all, long half) => Assert.AreEqual((nint)half, RunningProgram.UpperHalf((nint)all));
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DebugActiveProcess(int id);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DebugActiveProcessStop(int id);
 
     private static HangLimit Short => new(TimeSpan.FromSeconds(3));
 
