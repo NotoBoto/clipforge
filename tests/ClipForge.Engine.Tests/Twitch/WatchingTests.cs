@@ -428,9 +428,11 @@ public sealed class WatchingTests : IDisposable
     public async Task Src3_NotReadyGoesBackToWaiting(bool downloaded)
     {
         await Stream();
+        var since = Row().WaitSince;
         NotReady(1, downloaded);
         await Run();
         Assert.AreEqual((StreamState.WaitsForRecording, null, downloaded ? 1 : 0), (Row().State, Row().LastLength, Row().Rejected));
+        Assert.AreEqual(since, Row().WaitSince); // the day goes on
         Assert.AreEqual((StepState.Queued, 0L, null), (bench.Step(StepName.Video, $"{Video}").State, bench.Step(StepName.Video, $"{Video}").Attempts, bench.Step(StepName.Video, $"{Video}").Reason));
         await Run();
         Assert.AreEqual(1, bench.Count(StepName.Video, $"{Video}")); // it waits
@@ -613,7 +615,11 @@ public sealed class WatchingTests : IDisposable
         {
             await Run();
             if (when == "deleted")
+            {
                 await bench.DoAsync($"delete video {Video} --yes");
+                Change(d => d.Connection.Execute("UPDATE steps SET state = 'Failed' WHERE name = 'Video'")); // deleted counts by itself
+            }
+
             live[1] = 70000;
             await Check(3);
             States(StreamState.Queued, StreamState.Live);
@@ -785,22 +791,15 @@ public sealed class WatchingTests : IDisposable
         await NobodyAsks();
         live[1] = 70000; // and live again
         await Check(2);
-        if (!whileLive)
-            live.Clear();
+        live.Clear();
         await Check(2);
         Assert.AreEqual(before, Row());
         Assert.IsEmpty(InQueue());
 
         Assert.IsTrue(Do(ScreenAction.Requeue));
         Assert.IsFalse(Do(ScreenAction.Requeue));
-        await Check();
-        if (whileLive)
-        {
-            States(StreamState.Live); // the poll itself puts it back
-            live.Clear();
-            await Check();
-        }
-
+        await Check(); // the poll itself notices the end
+        States(StreamState.WaitsForRecording);
         await Check();
         States(StreamState.Queued);
         CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());

@@ -203,7 +203,8 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
                     Title = video.Title,
                     RecordingId = video.Id,
                     AfterRestore = channel.AfterRestore, // WIN-8
-                }.Waiting(now) with { EndedAt = now, LastLength = video.Seconds });
+                }.Waiting(now) with
+                { EndedAt = now, LastLength = video.Seconds });
         return isQueued;
 
         bool IsTaken(string video) => transaction.Connection!.Scalar<long>("SELECT count(*) FROM streams WHERE recording_id = $id", ("$id", video)) > 0;

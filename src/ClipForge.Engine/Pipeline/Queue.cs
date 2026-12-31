@@ -89,7 +89,8 @@ public static class Queue
             WHERE $recording IS NULL OR id = $recording ORDER BY added_at, rowid
             """,
             r => new RecordingRow(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
-                !r.IsDBNull(3), [.. steps[r.GetString(0)]]) { Held = r.GetBoolean(4) },
+                !r.IsDBNull(3), [.. steps[r.GetString(0)]])
+            { Held = r.GetBoolean(4) },
             ("$recording", recording));
     }
 
