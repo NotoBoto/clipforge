@@ -204,6 +204,12 @@ class PartsTest(unittest.TestCase):
         found = layout.detector()(image)  # the imitation takes everything red in a picture for one face
         self.assertEqual(found, [(150, 100, 1350, 800), (150, 100, 100, 100), (1300, 700, 200, 200)])
 
+    def test_LAY_4_no_change_between_the_first_and_the_last_frame(self):
+        # the kind of the scene is told wrongly, the picture is the same at both ends of the window
+        still, moved = np.zeros((180, 320, 3), np.uint8), np.full((180, 320, 3), 9, np.uint8)
+        with mock.patch.object(layout, "frames", return_value=[still, moved, still]):
+            self.assertEqual(layout.cut_time({"fps": FPS}, 5.0), 5.0)
+
     def blurs(self, scenes, banners, width=1920, height=1080):
         """{place: [(start, end)]} of scenes (start, end, label)."""
         job = {"width": width, "height": height, "banners": banners}
