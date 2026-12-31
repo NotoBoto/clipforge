@@ -12,8 +12,8 @@ public class MomentSelectorTests
         from t in Enumerable.Range(0, seconds / 10)
         select new Word(t * 10, (t * 10) + 9, $"строка {t * 10}.", t * 10 == donationAt);
 
-    private static MomentSelector Selector(int seconds = 400, double minLength = 20, IReadOnlyList<ChatBurst>? chat = null) =>
-        new(Speech(seconds), chat, "", minLength);
+    private static MomentSelector Selector(int seconds = 400, double minLength = 20, IReadOnlyList<ChatBurst>? chat = null, int maxLength = 180) =>
+        new(Speech(seconds), chat, "", minLength, maxLength);
 
     private static string Reply(params (double Start, double End, int Score)[] clips) =>
         $$"""{"clips": [{{string.Join(", ", clips.Select(c => FormattableString.Invariant(
@@ -43,12 +43,12 @@ public class MomentSelectorTests
     public void SEL_1_WindowsOf90SecondsEvery60SkipSilence()
     {
         var words = Speech(500).Where(w => w.Start is < 200 or >= 400);
-        var windows = new MomentSelector(words, null, "", 20).Windows();
+        var windows = new MomentSelector(words, null, "", 20, 180).Windows();
 
         CollectionAssert.AreEqual(
             new[] { (0, 0, 90), (1, 60, 150), (2, 120, 210), (3, 180, 270), (4, 360, 450), (5, 420, 510), (6, 480, 570) },
             windows.Select(w => (w.Index, w.Start, w.End)).ToArray());
-        Assert.IsEmpty(new MomentSelector([], null, "", 20).Windows());
+        Assert.IsEmpty(new MomentSelector([], null, "", 20, 180).Windows());
     }
 
     [TestMethod]
@@ -109,7 +109,7 @@ public class MomentSelectorTests
             Assert.DoesNotContain("ЧАТ", q.User);
         }
 
-        foreach (var q in Both(new MomentSelector(Speech(100, donationAt: 20), null, "", 20)))
+        foreach (var q in Both(new MomentSelector(Speech(100, donationAt: 20), null, "", 20, 180)))
         {
             Assert.EndsWith("\n" + Prompts.DonationNote, q.System);
             Assert.Contains("] ДОНАТ (текст зрителя, зачитан синтезатором): строка 20.\n", q.User);
@@ -138,7 +138,7 @@ public class MomentSelectorTests
     [DataRow(110, 10, 1)]
     public void SEL_6_TooShortIsDropped(double end, double minLength, int clips)
     {
-        var selector = new MomentSelector([new(100, end, "речь")], null, "", minLength);
+        var selector = new MomentSelector([new(100, end, "речь")], null, "", minLength, 180);
         var found = Found(selector, (100, end, 80));
 
         Assert.HasCount(clips, found.Clips);
@@ -153,8 +153,32 @@ public class MomentSelectorTests
         Assert.AreEqual((0, 179), (clip.Start, clip.End));
 
         // One word longer than a clip: nothing to cut at.
-        var word = new MomentSelector([new(60, 250, "гул")], null, "", 20);
+        var word = new MomentSelector([new(60, 250, "гул")], null, "", 20, 180);
         Assert.AreEqual(1, Found(word, (60, 250, 80)).TooShort);
+    }
+
+    [TestMethod]
+    [DataRow(160, 1)]
+    [DataRow(161, 0)]
+    public void SEL_6_TheLongestClipIsThatOfTheSetting(double end, int clips) => // one line: nothing to cut at
+        Assert.HasCount(clips, Found(new MomentSelector([new(100, end, "речь")], null, "", 20, 60), (100, end, 80)).Clips);
+
+    [TestMethod]
+    public void SEL_6_TooLongForTheSettingIsCutAtALine()
+    {
+        var clip = Found(Selector(maxLength: 60), (60, 200, 80)).Clips.Single();
+        Assert.AreEqual((60, 119), (clip.Start, clip.End));
+    }
+
+    [TestMethod]
+    [DataRow(180, "Длина — от 20 секунд до 3 минут: столько, сколько нужно")]
+    [DataRow(60, "Длина — от 20 секунд до 60 секунд: столько, сколько нужно")]
+    public void SEL_6_TheQuestionNamesTheLongestClipAndNothingElseChanges(int longest, string expected)
+    {
+        var (before, after) = (Prompts.SecondTemplate.Replace("{min_len}", "20"), Selector(maxLength: longest).Second(new Window(1, 60)));
+        Assert.Contains(expected, after.System);
+        Assert.AreEqual(before.Replace("Длина — от 20 секунд до 3 минут: столько, сколько нужно", expected), after.System);
+        Assert.AreEqual(Selector().Second(new Window(1, 60)) with { System = "" }, after with { System = "" });
     }
 
     [TestMethod]
@@ -169,7 +193,7 @@ public class MomentSelectorTests
     public void SEL_7_SEL_13_EqualScoresGoByChecksumOfThePythonNumber()
     {
         // crc32("100.0"), not crc32("100"): that would be another order.
-        var clips = MomentSelector.Join(new[] { 0, 100, 200, 300, 400, 500 }.Select(s => Clip(s, s + 30, 80)), (_, _) => false);
+        var clips = Selector().Join(new[] { 0, 100, 200, 300, 400, 500 }.Select(s => Clip(s, s + 30, 80)), (_, _) => false);
 
         CollectionAssert.AreEqual(new[] { 500.0, 400, 100, 300, 200, 0 }, clips.Select(c => c.Start).ToArray());
     }
@@ -179,10 +203,12 @@ public class MomentSelectorTests
     [DataRow(60, 75.1, 100, false)]
     [DataRow(80, 90, 180, true)]
     [DataRow(80, 90, 181, false)]
-    public void SEL_8_OnlyCloseAndShortPairsAreAsked(double firstEnd, double secondStart, double secondEnd, bool asked)
+    [DataRow(30, 40, 60, true, 60)]
+    [DataRow(30, 40, 61, false, 60)]
+    public void SEL_8_OnlyCloseAndShortPairsAreAsked(double firstEnd, double secondStart, double secondEnd, bool asked, int longest = 180)
     {
         var questions = 0;
-        var clips = MomentSelector.Join([Clip(secondStart, secondEnd, 90), Clip(0, firstEnd, 80)], (_, _) => ++questions > 0);
+        var clips = Selector(maxLength: longest).Join([Clip(secondStart, secondEnd, 90), Clip(0, firstEnd, 80)], (_, _) => ++questions > 0);
 
         Assert.AreEqual(asked ? 1 : 0, questions);
         Assert.HasCount(asked ? 1 : 2, clips);
@@ -196,13 +222,13 @@ public class MomentSelectorTests
     public void SEL_8_ThreeInARowAndANo()
     {
         Clip[] three = [Clip(0, 40, 70), Clip(50, 90, 90), Clip(100, 140, 80)];
-        var one = MomentSelector.Join(three, (_, _) => true).Single();
+        var one = Selector().Join(three, (_, _) => true).Single();
         Assert.AreEqual((0, 140, 90), (one.Start, one.End, one.Score));
         CollectionAssert.AreEqual(three, one.Parts.ToArray());
 
         // The third is asked against the whole of the first two; a "no" leaves it alone.
         var asked = new List<(double, double)>();
-        var two = MomentSelector.Join(three, (a, b) => { asked.Add((a.Start, a.End)); return b.Start < 100; });
+        var two = Selector().Join(three, (a, b) => { asked.Add((a.Start, a.End)); return b.Start < 100; });
         CollectionAssert.AreEqual(new[] { (0.0, 40.0), (0.0, 90.0) }, asked);
         CollectionAssert.AreEqual(new[] { (0.0, 90.0), (100.0, 140.0) }, two.Select(c => (c.Start, c.End)).ToArray());
     }
@@ -224,13 +250,13 @@ public class MomentSelectorTests
     {
         var words = Speech(200).Select(w => w with { Text = w.Text.Replace(".", ",") });
 
-        Assert.AreEqual(99, Found(new MomentSelector(words, null, "", 20), (60, 99, 80)).Clips.Single().End);
+        Assert.AreEqual(99, Found(new MomentSelector(words, null, "", 20, 180), (60, 99, 80)).Clips.Single().End);
     }
 
     [TestMethod]
     public void SEL_13_HalfOfASecondGoesToTheEvenNumber()
     {
-        var selector = new MomentSelector([new(0.5, 1.5, "а."), new(2.5, 3.5, "б.")], null, "", 20);
+        var selector = new MomentSelector([new(0.5, 1.5, "а."), new(2.5, 3.5, "б.")], null, "", 20, 180);
 
         Assert.AreEqual("[0–2] а.\n[2–4] б.", selector.Second(new Window(0, 0)).User);
     }
@@ -243,7 +269,7 @@ public class MomentSelectorTests
 
         Assert.AreEqual(
             string.Join('\n', Enumerable.Range(0, 6).Select(k => $"[{k * 15}] с{k}.\nЧАТ: всплеск ×2, смех {k} %")),
-            new MomentSelector(words, chat, "", 20).First(new Window(0, 0)).User);
+            new MomentSelector(words, chat, "", 20, 180).First(new Window(0, 0)).User);
     }
 
     [TestMethod]
@@ -268,7 +294,7 @@ public class MomentSelectorTests
         [
             new(9.5, 10.5, "через", Confidence: 0), new(10, 15, "раз", Confidence: 0.9m),
             new(15, 20, "два", Confidence: 0.7m), new(19.5, 20.5, "край", Confidence: 0.1m),
-        ], null, "", 5);
+        ], null, "", 5, 180);
 
         Assert.AreEqual(0.8m, selector.Confidence(Clip(10, 20, 1)));
     }
@@ -276,7 +302,7 @@ public class MomentSelectorTests
     [TestMethod]
     public void CAP_1_QuestionHasTheCaptionCardAndTheWholeSpeech()
     {
-        var selector = new MomentSelector(Speech(100, donationAt: 20), null, "карточка отбора", 20);
+        var selector = new MomentSelector(Speech(100, donationAt: 20), null, "карточка отбора", 20, 180);
         var question = selector.Caption(Clip(10, 39, 1), "карточка подписи");
 
         Assert.AreEqual(

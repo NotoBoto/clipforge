@@ -32,7 +32,8 @@ public sealed record Found(List<Clip> Clips, int Unparsed, List<Clip> Short, Lis
 /// <param name="chat">Bursts of the chat; null when there is no chat or it is empty.</param>
 /// <param name="card">The channel card for the selection, only the part for the model; empty when there is none.</param>
 /// <param name="minLength">The shortest clip of the channel, seconds.</param>
-public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBurst>? chat, string card, double minLength)
+/// <param name="maxLength">The longest clip, seconds (SET-5).</param>
+public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBurst>? chat, string card, double minLength, int maxLength)
 {
     /// <summary>SEL-15: with a lower mean confidence of its words a piece does not become a clip.</summary>
     public const decimal MinConfidence = 0.85m;
@@ -41,7 +42,6 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     private const int ShortlistSize = 24;
     private const int ContextBefore = 60;
     private const int ContextAfter = 120;
-    internal const int MaxLength = 180;
     private const double JoinGap = 15;
     private const double Rounded = 0.01;  // the borders of clips are rounded to this
 
@@ -89,7 +89,7 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     }
 
     public Question Second(Window window) => new(
-        Prompts.SecondTemplate.Replace("{min_len}", PythonNumbers.General(minLength)) + Notes,
+        Prompts.Second(PythonNumbers.General(minLength), maxLength) + Notes,
         WithCard(Shown(window.Start - ContextBefore, window.End + ContextAfter, withEnd: true)),
         Prompts.SecondSchema,
         900);
@@ -124,16 +124,16 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     }
 
     /// <summary>
-    /// Neighbours at most 15 s apart and at most 180 s together become one clip if <paramref name="sameTopic"/> says so;
+    /// Neighbours at most 15 s apart and not longer than the longest clip together become one clip if <paramref name="sameTopic"/> says so;
     /// the first argument is what is joined so far. The score and the reason are of the best part. The best first.
     /// </summary>
-    public static List<Clip> Join(IEnumerable<Clip> clips, Func<Clip, Clip, bool> sameTopic)
+    public List<Clip> Join(IEnumerable<Clip> clips, Func<Clip, Clip, bool> sameTopic)
     {
         var joined = new List<Clip>();
         foreach (var next in clips.OrderBy(c => c.Start))
         {
             if (joined.Count > 0 && joined[^1] is var last
-                && next.Start - last.End <= JoinGap && next.End - last.Start <= MaxLength
+                && next.Start - last.End <= JoinGap && next.End - last.Start <= maxLength
                 && sameTopic(last, next))
             {
                 joined[^1] = Ranked([last, next]).First() with
@@ -197,10 +197,10 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         var start = inside.MinBy(l => Math.Abs(l.Start - proposal.Start))?.Start ?? window.Start;
         var ends = inside.Select(l => l.End).Where(e => e > start).ToList();
         var end = ends.OrderBy(e => Math.Abs(e - proposal.End)).FirstOrDefault(start);
-        if (end - start > MaxLength)
+        if (end - start > maxLength)
         {
             // A line is 15 s at most, but a single word may be longer than a clip.
-            end = ends.Where(e => e - start <= MaxLength).DefaultIfEmpty(start).Max();
+            end = ends.Where(e => e - start <= maxLength).DefaultIfEmpty(start).Max();
         }
 
         // Nothing at all is left of some dropped ones; the list of candidates still wants a length.

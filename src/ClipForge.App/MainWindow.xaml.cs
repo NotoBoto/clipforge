@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ClipForge.App.Screens;
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
@@ -26,7 +27,9 @@ internal partial class MainWindow : Window
     private readonly Func<ScreenState> read;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private double textScale = 1;
-    private bool reading;
+    private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
+    private Action? undo;
     private ScreenState? last;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
@@ -46,6 +49,11 @@ internal partial class MainWindow : Window
         Sections.SelectedIndex = 0;
         SizeChanged += (_, _) => Arrange();
         timer.Tick += async (_, _) => await RefreshAsync();
+        silence.Tick += (_, _) =>
+        {
+            if (!Undo.IsKeyboardFocused && !Said.IsMouseOver) // not from under the hands (UI-7)
+                Say(null);
+        };
         Loaded += (_, _) => Arrange();
         IsVisibleChanged += async (_, _) =>
         {
@@ -59,6 +67,9 @@ internal partial class MainWindow : Window
 
     /// <summary>SET-6: looks at the key of Twitch; true: the user asked for it.</summary>
     public Func<bool, Task> CheckKey { get; init; } = _ => Task.CompletedTask;
+
+    /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
+    public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
     /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
     private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
@@ -85,9 +96,8 @@ internal partial class MainWindow : Window
 
     public async Task RefreshAsync()
     {
-        if (reading || !IsVisible || IsBusy)
+        if (!IsVisible || IsBusy || !one.Wait(0))
             return;
-        reading = true;
         try
         {
             var state = last = await Task.Run(read);
@@ -96,8 +106,39 @@ internal partial class MainWindow : Window
         }
         finally
         {
-            reading = false;
+            one.Release();
         }
+    }
+
+    /// <summary>UI-8: saves what was typed into a field and shows the screen as it is now.</summary>
+    public async Task<Saved?> SaveAsync(TextBox field, Func<Database, Saved> change)
+    {
+        await one.WaitAsync();
+        try
+        {
+            var saved = await Task.Run(() => Change(change));
+            last = await Task.Run(read);
+            if (!IsBusy || field.IsFocused) // the hands may already be in another field
+                (Place.Content as IScreen)?.Show(last);
+            return saved;
+        }
+        finally
+        {
+            one.Release();
+        }
+    }
+
+    /// <param name="words">Null: silence.</param>
+    /// <param name="undo">Null: there is nothing to take back.</param>
+    public void Say(string? words, Action? undo = null)
+    {
+        silence.Stop();
+        this.undo = undo;
+        SaidWords.Text = words;
+        Said.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
+        Undo.Visibility = undo is null ? Visibility.Collapsed : Visibility.Visible;
+        if (words is not null)
+            silence.Start();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -131,6 +172,13 @@ internal partial class MainWindow : Window
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
         await RefreshAsync();
+    }
+
+    private void OnUndo(object sender, RoutedEventArgs e)
+    {
+        var action = undo;
+        Say(null);
+        action?.Invoke();
     }
 
     private void OnTextScale(double scale)

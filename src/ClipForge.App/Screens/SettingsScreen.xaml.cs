@@ -13,5 +13,9 @@ internal partial class SettingsScreen : UserControl, IScreen
         _ = Task.Run(() => checkKey(false));
     }
 
-    public void Show(ScreenState state) => Twitch.Show(state.Key);
+    public void Show(ScreenState state)
+    {
+        ClipLength.Show(state.ClipLength);
+        Twitch.Show(state.Key);
+    }
 }

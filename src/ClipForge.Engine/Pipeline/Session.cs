@@ -85,8 +85,9 @@ public sealed class Session : IAsyncDisposable
         {
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read);
+            var length = ClipLengthState.Read(read);
             isRead = true;
-            return new(seen, Twitch.State, Broken: broken);
+            return new(seen, Twitch.State, Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {
@@ -94,6 +95,22 @@ public sealed class Session : IAsyncDisposable
                 log.Write("the screen", e);
             isRead = false;
             return new(seen, Twitch.State, Broken: true);
+        }
+    }
+
+    /// <summary>A change made in the window, not on its thread.</summary>
+    /// <returns>Null: nothing was saved; why is in the technical log.</returns>
+    public T? Change<T>(Func<Database, T> change) where T : class
+    {
+        try
+        {
+            using var database = Database.Open(Folder, around.Clock);
+            return change(database);
+        }
+        catch (Exception e)
+        {
+            log.Write("a change in the window", e);
+            return null;
         }
     }
 

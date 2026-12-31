@@ -9,6 +9,9 @@ namespace ClipForge.Engine.Channels;
 /// <summary>CH-1: the profile of a channel; the file of `channel set` has the same fields in snake_case.</summary>
 public sealed partial record Profile
 {
+    /// <summary>The limits of the length of a clip, seconds: of the shortest one of a channel and of the common longest one (SET-5).</summary>
+    public const int LeastLength = 10, MostLength = 180;
+
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -23,7 +26,8 @@ public sealed partial record Profile
     public string Name { get; init; } = "";
     public string Language { get; init; } = "ru";
     /// <summary>The shortest clip, seconds.</summary>
-    public int MinLength { get; init; } = 20;
+    public int MinLength { get => minLength ?? 20; init => minLength = value; }
+    private readonly int? minLength;
     /// <summary>Clips from one recording (В2).</summary>
     public int Clips { get; init; } = 10;
     /// <summary>Null: not answered yet (CH-4).</summary>
@@ -73,14 +77,19 @@ public sealed partial record Profile
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 
+    /// <summary>CH-1: the shortest clip is not longer than the common longest one; one that is not given fits itself to it.</summary>
+    internal Profile Within(int longest) => MinLength <= longest ? this
+        : minLength is null ? this with { MinLength = longest }
+        : throw new RefusedException($"профиль не принят: min_length — не больше {longest}: это самый длинный клип, он задан в настройках программы");
+
     private IEnumerable<string> Problems()
     {
         if (!Login().IsMatch(Name))
             yield return "name — имя канала Twitch: латинские буквы, цифры и _";
         if (!LanguageCode().IsMatch(Language))
             yield return "language — код языка, например ru";
-        if (MinLength is < 10 or > 180)
-            yield return "min_length — от 10 до 180 секунд";
+        if (MinLength is < LeastLength or > MostLength)
+            yield return $"min_length — от {LeastLength} до {MostLength} секунд";
         if (Clips < 1)
             yield return "clips — не меньше 1";
         if (Camera is { Kind: CameraKind.Places } camera && (camera.Places.Count == 0 || camera.Places.Any(p => p is null || !p.IsInFrame())))

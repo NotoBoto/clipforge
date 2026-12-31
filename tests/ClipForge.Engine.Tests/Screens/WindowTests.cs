@@ -148,6 +148,114 @@ public class WindowTests
             }
     });
 
+    /// <summary>SET-5, UI-8 with the real session and base: every state of the field; nothing is cut.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(560, 480)]
+    public void Set5_Ui8_TheFieldOfTheLongestClip(int width, int height) => OnWindowThread(async () =>
+    {
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                using var bench = new Bench();
+                using (var database = bench.Folder.Open())
+                    foreach (var (name, shortest) in new[] { ("primer_studio", 20), ("severny_veter_i_dlinnoe", 30) })
+                        Engine.Channels.Channel.Set(database, Engine.Channels.Profile.Parse($$"""{"name": "{{name}}", "selection_card": "x", "min_length": {{shortest}}}"""));
+                await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+                var fails = false;
+                var window = new MainWindow(session.Read, palette, textScale)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -5000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    Width = width,
+                    Height = height,
+                    Change = change => session.Change(d => fails ? throw new IOException() : change(d)),
+                };
+                window.Show();
+                window.Sections.SelectedIndex = 1;
+                var block = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength;
+                var input = block.Field.Input;
+                await Until(() => input.Text == "180");
+                Look("rest");
+                Assert.IsFalse(window.Said.IsVisible);
+                Leave(input); // nothing was typed
+                Assert.IsFalse(input.IsReadOnly);
+
+                await Type("60", "60", "Сохранено", undo: true);
+                Look("saved");
+                await Type("90", "90", "Сохранено", undo: true); // two in a row: back to the last one
+                await Undo("60");
+                await Type("181", "180", "Можно от 30 до 180. Сохранено: 180", undo: true);
+                await Undo("60");
+                await Type("", "60", "Можно от 30 до 180. Сохранено: 60", undo: false);
+                Look("empty");
+                await Type("49", "49", "Сохранено", undo: true, enter: true);
+                Look("close");
+                Assert.EndsWith("Каналы: severny_veter_i_dlinnoe.", block.WarningWords.Text);
+                await Type("5", "30", "Можно от 30 до 180. Сохранено: 30. Меньше не даёт самый короткий клип. Каналы: severny_veter_i_dlinnoe.", undo: true);
+                Look("held");
+                fails = true;
+                await Type("70", "30", "Не сохранено: ошибка программы.", undo: false);
+                Look("failed");
+                fails = false;
+
+                // "Отменить" from another screen: the field is no longer in the window.
+                await Type("180", "180", "Сохранено", undo: true);
+                window.Sections.SelectedIndex = 0;
+                window.Undo.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Until(() => bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength == 30);
+                window.Sections.SelectedIndex = 1;
+                await Until(() => ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input.Text == "30");
+                Assert.AreEqual(0, bench.Look(d => d.Connection.Query("SELECT count(*) FROM journal WHERE event = 'MaxLengthChanged' AND details LIKE '%:70%'", r => r.GetInt32(0))).Single());
+                window.MayClose = true;
+                window.Close();
+
+                async Task Type(string text, string shown, string words, bool undo, bool enter = false)
+                {
+                    window.Say(null);
+                    input.Text = text;
+                    if (enter)
+                        input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input), 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                    else
+                        Leave(input);
+                    await Until(() => window.Said.IsVisible);
+                    Assert.AreEqual((shown, words, undo, false), (input.Text, window.SaidWords.Text, window.Undo.IsVisible, input.IsReadOnly));
+                    Shown(shown);
+                }
+
+                async Task Undo(string shown)
+                {
+                    window.Undo.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    await Until(() => input.Text == shown && !input.IsReadOnly);
+                    Assert.IsFalse(window.Said.IsVisible);
+                    Shown(shown);
+                }
+
+                void Shown(string value) // in the base, and the warning is of this value
+                {
+                    Assert.AreEqual(value, $"{bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength}");
+                    Assert.AreEqual(int.Parse(value) < 50, block.Warning.IsVisible);
+                }
+
+                void Look(string name)
+                {
+                    window.UpdateLayout();
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                        Shoot(window, Path.Combine(shots, $"length-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    foreach (var text in Texts(window).Where(t => t.Text != ""))
+                    {
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, text.TransformToAncestor(window.Shell).TransformBounds(new Rect(text.RenderSize)).Right, text.Text);
+                        Assert.IsNull(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(text), $"cut: {text.Text}");
+                    }
+                }
+            }
+
+        static void Leave(TextBox field) => field.RaiseEvent(
+            new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, field, null) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+    });
+
     [TestMethod]
     public void Ui4_OnlyWhatIsWrittenIsInTheMenu() => OnWindowThread(() =>
     {

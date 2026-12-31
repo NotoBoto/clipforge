@@ -78,8 +78,18 @@
                 </ListBox.ItemContainerStyle>
             </ListBox>
         </Border>
-        <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-            <ContentControl x:Name="Place" MaxWidth="1080" HorizontalAlignment="Stretch" Focusable="False" />
-        </ScrollViewer>
+        <Grid>
+            <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <ContentControl x:Name="Place" MaxWidth="1080" HorizontalAlignment="Stretch" Focusable="False" />
+            </ScrollViewer>
+            <!-- UI-8. The colours of the text and of the background change places. -->
+            <Border x:Name="Said" Visibility="Collapsed" Background="{DynamicResource Ink}" CornerRadius="8" Padding="16,6" Margin="16"
+                    MinHeight="40" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                <DockPanel>
+                    <Button x:Name="Undo" DockPanel.Dock="Right" Content="Отменить" Margin="14,0,0,0" VerticalAlignment="Center" Click="OnUndo" />
+                    <TextBlock x:Name="SaidWords" Foreground="{DynamicResource Surface}" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+        </Grid>
     </DockPanel>
 </Window>

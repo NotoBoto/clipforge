@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClipForge.Engine.Screens;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
@@ -20,12 +21,20 @@ public sealed class SelectionStepTests : IDisposable
     private readonly Surroundings around;
     private int seconds = 600;
     private string? chat;
+    private Action? onStart; // the step is already at work
     private Func<int, double?> confidence = _ => null; // of the line that begins at this second; null: the transcript has none
 
     public SelectionStepTests()
     {
         // Marks the line of the 130th second, as session 2.13 will do.
-        var step = new SelectionStep { MarkDonations = (_, words) => [.. words.Select(w => w with { Donation = w.Start == 130 })] };
+        var step = new SelectionStep
+        {
+            MarkDonations = (_, words) =>
+            {
+                onStart?.Invoke();
+                return [.. words.Select(w => w with { Donation = w.Start == 130 })];
+            },
+        };
         around = bench.Around with { Steps = [.. bench.Around.Steps.Select(s => s.Name == StepName.Selection ? step : s)] };
         // A line of 9 s every 10 s; windows begin every 60 s.
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
@@ -399,6 +408,34 @@ public sealed class SelectionStepTests : IDisposable
         await RunAsync();
 
         Assert.AreEqual(expected, Read("SELECT start_s, end_s, ifnull(not_clip_reason, '-') FROM candidates", r => $"{r[0]}-{r[1]} {r[2]}").Single());
+    }
+
+    /// <summary>SET-5, CH-5: the setting of the moment when the selection began, in the questions, the clips and the journal; a change on the way is for the next one.</summary>
+    [TestMethod]
+    [DataRow(60, 180, "120-179", "до 60 секунд:")]
+    [DataRow(180, 60, "120-189", "до 3 минут:")]
+    public async Task Ch5_TheLongestClipIsTheOneCopiedIntoTheRecording(int before, int during, string clip, string asked)
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((120, 189, 90)), Window(120)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync();
+        SetLongest(before);
+        onStart = () => SetLongest(during);
+
+        await RunAsync();
+
+        Assert.AreEqual(during, bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength);
+        Assert.IsTrue(fake.Requests("clips").All(r => r.GetProperty("body").GetProperty("messages")[0].GetProperty("content").GetString()!.Contains(asked)));
+        Assert.AreEqual((clip, before, before, before), Read(
+            """
+            SELECT c.start_s || '-' || c.end_s, c.max_length_s, r.max_length_s, json_extract(j.settings, '$.max_length')
+            FROM clips c JOIN recordings r ON r.id = c.recording_id JOIN journal j ON j.clip_id = c.id AND j.event = 'ClipCreated'
+            """, r => (r.GetString(0).Replace(".0", ""), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3))).Single());
+
+        void SetLongest(int seconds)
+        {
+            using var database = bench.Folder.Open(); // as the window: a connection of its own
+            ClipLengthBlock.Save(database, $"{seconds}");
+        }
     }
 
     [TestMethod]
