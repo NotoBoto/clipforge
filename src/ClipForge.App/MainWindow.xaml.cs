@@ -57,6 +57,9 @@ internal partial class MainWindow : Window
     /// <summary>UI-5: true only at the exit; otherwise the cross only hides the window.</summary>
     public bool MayClose { get; set; }
 
+    /// <summary>SET-6: looks at the key of Twitch; true: the user asked for it.</summary>
+    public Func<bool, Task> CheckKey { get; init; } = _ => Task.CompletedTask;
+
     /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
     private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
 
@@ -121,7 +124,7 @@ internal partial class MainWindow : Window
         {
             Section.Overview => new OverviewScreen(),
             Section.Channels => new ChannelsScreen(),
-            Section.Settings => new SettingsScreen(),
+            Section.Settings => new SettingsScreen(CheckKey),
             _ => throw new InvalidOperationException(),
         };
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here

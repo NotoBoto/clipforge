@@ -299,7 +299,7 @@ stage01/                      скрипты этапа 1, продукт их �
 | Что | Версия | Лицензия | Зачем | Этап |
 |---|---|---|---|---|
 | `Microsoft.Data.Sqlite` | 10.0.16 | MIT; внутри SQLitePCLRaw, Apache-2.0 | база | 2 |
-| `System.Security.Cryptography.ProtectedData` | ветка 10, номер не проверен | MIT (по 11.0.1) | шифрование токенов | 3 |
+| `System.Security.Cryptography.ProtectedData` | 10.0.16 (автор и подпись — Microsoft; «да» 31.12.2026) | MIT | шифрование ключа Twitch и токенов | 3 |
 | `ruff` | 0.17.8 | MIT | формат и ошибки Python | 2 |
 | `faster-whisper` | 1.2.1 | MIT | речь | 2 |
 | `ctranslate2` | 4.9.4 | MIT (по 4.9.5) | им считает faster-whisper | 2 |

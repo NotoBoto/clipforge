@@ -81,13 +81,80 @@ public class WindowTests
             }
     });
 
+    /// <summary>SET-6 in the window: nothing is cut, the buttons work.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Set6_TheBlockOfTwitch(int width, int height) => OnWindowThread(async () =>
+    {
+        const string folder = @"D:\Primer\secrets";
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                KeyState? key = null;
+                var asked = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+                var window = new MainWindow(() => State() with { Key = key }, palette, textScale)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -5000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    Width = width,
+                    Height = height,
+                    CheckKey = again =>
+                    {
+                        asked.Enqueue(again);
+                        return Task.CompletedTask;
+                    },
+                };
+                window.Show();
+                window.Sections.SelectedIndex = 1;
+                await Until(() => asked.Count == 1);
+                foreach (var (name, now) in new (string, KeyState?)[]
+                {
+                    ("asking", null),
+                    ("works", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder)),
+                    ("offline", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, NoConnection: true)),
+                    ("delete", new(KeyFile.Accepted, KeyCopy.Works, SecretsFolder.There, folder)),
+                    ("new-offline", new(KeyFile.NotChecked, KeyCopy.None, SecretsFolder.There, folder, NoConnection: true)),
+                    ("rejected", new(KeyFile.Rejected, KeyCopy.None, SecretsFolder.There, folder)),
+                    ("none", new(KeyFile.None, KeyCopy.None, SecretsFolder.There, folder)),
+                    ("no-folder", new(KeyFile.None, KeyCopy.None, SecretsFolder.Missing, folder)),
+                })
+                {
+                    key = now;
+                    await window.RefreshAsync();
+                    await Until(() => Texts(window).Any(t => t.Text == Engine.Screens.TwitchBlock.From(now).Title));
+                    window.UpdateLayout();
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                        Shoot(window, Path.Combine(shots, $"twitch-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    foreach (var text in Texts(window).Where(t => t.Text != ""))
+                    {
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, text.TransformToAncestor(window.Shell).TransformBounds(new Rect(text.RenderSize)).Right, text.Text);
+                        Assert.IsNull(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(text), $"cut: {text.Text}");
+                    }
+
+                    var block = ((App.Screens.SettingsScreen)window.Place.Content).Twitch;
+                    Assert.AreEqual(now is { Folder: SecretsFolder.There }, block.OpenFolder.IsEnabled);
+                    Assert.IsTrue(block.Again is { IsEnabled: true, IsVisible: true });
+                }
+
+                ((App.Screens.SettingsScreen)window.Place.Content).Twitch.Again.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Until(() => asked.Count == 2);
+                CollectionAssert.AreEqual(new[] { false, true }, asked.ToArray());
+                window.MayClose = true;
+                window.Close();
+            }
+    });
+
     [TestMethod]
     public void Ui4_OnlyWhatIsWrittenIsInTheMenu() => OnWindowThread(() =>
     {
         var window = Make(() => State());
         window.Show();
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Обзор" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
+        CollectionAssert.AreEqual(new[] { "Обзор", "Настройки" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
         window.MayClose = true;
         window.Close();
         return Task.CompletedTask;

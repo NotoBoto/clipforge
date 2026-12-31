@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Screens.State;
+using ClipForge.Engine.Twitch;
 
 namespace ClipForge.Engine.Pipeline;
 
@@ -22,7 +23,7 @@ public sealed class Session : IAsyncDisposable
     private readonly TechLog log;
     private readonly Loop loop;
     private readonly CancellationTokenSource stop = new();
-    private readonly Task work;
+    private readonly Task work, watch;
     private volatile bool broken;
     private RecordingsState seen = new([]);
     private bool isRead = true;
@@ -32,10 +33,13 @@ public sealed class Session : IAsyncDisposable
         (Folder, this.around, this.only, this.signal, this.database) = (folder, around, only, signal, database);
         log = TechLog.Daily(folder.Logs, around.Clock);
         loop = new Loop(database, around, log, _ => { }) { StaysOpen = true };
+        Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
+        watch = Task.Run(Twitch.RunAsync);
     }
 
     public DataFolder Folder { get; }
+    public TwitchLink Twitch { get; }
 
     /// <summary>UI-5, UI-11: refuses with the words for the user, and then the base has not changed.</summary>
     /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
@@ -82,14 +86,14 @@ public sealed class Session : IAsyncDisposable
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read);
             isRead = true;
-            return new(seen, Broken: broken);
+            return new(seen, Twitch.State, Broken: broken);
         }
         catch (Exception e)
         {
             if (isRead) // once, not every second
                 log.Write("the screen", e);
             isRead = false;
-            return new(seen, Broken: true);
+            return new(seen, Twitch.State, Broken: true);
         }
     }
 
@@ -101,6 +105,8 @@ public sealed class Session : IAsyncDisposable
     {
         await stop.CancelAsync();
         await work;
+        await watch;
+        Twitch.Dispose();
         log.Dispose();
         database.Dispose();
         only.Dispose();
