@@ -193,6 +193,8 @@ public sealed class CameraDeskTests : IDisposable
     public async Task Win6_AFailureInTheMiddleLeavesTheFormerProfile()
     {
         await bench.FillAsync("""{"name": "channel_one"}""");
+        await bench.SetProfileAsync("""{"name": "channel_two"}""");
+        await bench.DoAsync($"add channel_two {Bench.Second}");
         await bench.DoAsync("run");
         var id = Channels("id")!;
         var desk = Desk();
@@ -203,7 +205,7 @@ public sealed class CameraDeskTests : IDisposable
         Assert.AreEqual(before, (Channels("profile"), Channels("scenes"), Channels("draft"), bench.Look(d => TestFolder.Events(d).Count)));
         Change("DROP TRIGGER broken");
         Assert.IsTrue(desk.Finish(id, Marked(Bench.First)));
-        Assert.AreEqual(StepState.Queued, bench.Step(StepName.Selection).State);
+        Assert.AreEqual((StepState.Queued, StepState.WaitsForCamera), (bench.Step(StepName.Selection).State, bench.Step(StepName.Selection, Bench.Second).State));
     }
 
     /// <summary>WIN-6: "save" holds the base at the moment when the loop looks for the camera; whoever is first, the recording does not stay waiting.</summary>
@@ -213,28 +215,30 @@ public sealed class CameraDeskTests : IDisposable
     {
         await bench.FillAsync("""{"name": "channel_one"}""");
         var id = Channels("id")!;
-        var saved = false;
-        bench.Behaviors[StepName.AlertTexts] = async (_, _, _) =>
+        Task? saving = null;
+        bench.Free = () => // the last thing the loop looks at before the camera
         {
-            var held = new TaskCompletionSource();
-            _ = Task.Run(async () =>
+            if (saving is null && bench.Step(StepName.AlertTexts).State == StepState.Done)
             {
-                using var database = bench.Folder.Open();
-                database.Write(transaction =>
+                using var held = new ManualResetEventSlim();
+                saving = Task.Run(() =>
                 {
-                    held.SetResult();
-                    Thread.Sleep(300); // the loop comes to its check meanwhile
-                    database.Connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", Bench.Profile), ("$id", id));
-                    Queue.CameraMarked(transaction, id);
+                    using var database = bench.Folder.Open();
+                    database.Write(transaction =>
+                    {
+                        held.Set();
+                        Thread.Sleep(300); // the loop comes to its check meanwhile
+                        database.Connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", Bench.Profile), ("$id", id));
+                        Queue.CameraMarked(transaction, id);
+                    });
                 });
-                saved = true;
-                await Task.CompletedTask;
-            });
-            await held.Task;
-            return new StepResult.Done();
+                held.Wait(TestContext.CancellationToken);
+            }
+
+            return 1000 * Bench.GiB;
         };
         await bench.DoAsync("run");
-        Assert.IsTrue(saved);
+        await saving!;
         Assert.AreEqual(RecordingState.Finished, bench.Row().State);
     }
 

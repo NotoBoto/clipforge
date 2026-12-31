@@ -211,13 +211,13 @@ public sealed class CameraPage
         ? new CameraThumb(s.At, $"Сцена {Number(s)}", list.IsAnswered ? list.Blurred.Count() is > 0 and var n ? $"размыто {Count(n)}" : "баннеров нет" : list.Places.Count > 0 ? "проверьте" : "ответьте",
             list.IsAnswered ? Mark.Done : Mark.NeedsYou, Look is null && s.At == Now.At)
         : new CameraThumb(s.At, $"Сцена {Number(s)}", s switch
-    {
-        { Answer: CameraAnswer.Right } => "верно",
-        { Answer: CameraAnswer.NoWindow } => "окошка нет",
-        { Answer: CameraAnswer.Face } => "лицо на весь кадр",
-        { Place: not null } => "проверьте",
-        _ => "ответьте",
-    }, s.Answer switch { null => Mark.NeedsYou, CameraAnswer.NoWindow => Mark.Nothing, _ => Mark.Done }, Look is null && s.At == Now.At)));
+        {
+            { Answer: CameraAnswer.Right } => "верно",
+            { Answer: CameraAnswer.NoWindow } => "окошка нет",
+            { Answer: CameraAnswer.Face } => "лицо на весь кадр",
+            { Place: not null } => "проверьте",
+            _ => "ответьте",
+        }, s.Answer switch { null => Mark.NeedsYou, CameraAnswer.NoWindow => Mark.Nothing, _ => Mark.Done }, Look is null && s.At == Now.At)));
 
     /// <summary>LAY-3: what of the picture goes where in the clip of 1080×1920, over a blurred copy of it; empty: not known yet. The crops are in the middle, the program looks for a better place.</summary>
     public IReadOnlyList<(Rect From, Rect To)> ClipOf(CameraScene scene) => scene switch
