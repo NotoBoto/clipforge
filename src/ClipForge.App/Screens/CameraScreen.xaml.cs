@@ -152,7 +152,7 @@ internal partial class CameraScreen : UserControl, IScreen
                 continue;
             var (was, buttons) = (now.Now, now.Buttons);
             now.Told(question, kind);
-            if (was.At != now.Now.At || now.Stage == CameraStage.Banners)
+            if (was.At != now.Now.At)
                 Opened();
             else if (!Frame.IsMouseCaptured) // otherwise it is drawn when the hand lets the frame go
             {
@@ -186,6 +186,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private void DrawClips(CameraPage now)
     {
         var views = now.Stage == CameraStage.Sum ? [.. Cards.Items.Cast<FrameworkElement>().Select(c => (ClipView)c.Tag)] : new[] { Sample };
+        NoBlur.Visibility = now.Clips.Any(c => c.Blurred.Count > 0 && blurred.TryGetValue(c.Scene.At, out var made) && made.Places.Equals(c.Blurred) && made.Picture is null) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var ((scene, places), view) in now.Clips.Zip(views))
             view.Show(now.ClipOf(scene), places.Count > 0 && blurred.TryGetValue(scene.At, out var made) && made.Places.Equals(places) && made.Picture is { } picture ? picture : now.PictureOf(scene.At));
     }
@@ -359,7 +360,8 @@ internal partial class CameraScreen : UserControl, IScreen
         Foot.IsEnabled = Sum.IsEnabled = true;
         if (!isSaved)
         {
-            window?.Say("Не сохранено: ошибка программы. Прежняя отметка не изменилась.");
+            window?.Say("Не сохранено: ошибка программы. Прежняя отметка не изменилась."
+                + (now.Draft.OnlyBanners ? " Если камеру с тех пор меняли, отмените изменения и отметьте баннеры заново." : ""));
             return;
         }
 

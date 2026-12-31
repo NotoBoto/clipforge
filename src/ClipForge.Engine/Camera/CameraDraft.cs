@@ -143,7 +143,7 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
         return OnlyBanners ? former! with { Lists = lists } : this with
         {
             Scenes = [.. Scenes.Select(s => s with { Former = null, Gone = null })],
-            Windows = Kept,
+            Windows = [.. Kept.Select(w => w with { IsFormer = !Of(w).Any() })], // one that was met here goes away like any other (CAM-10)
             Lists = lists,
             Kind = Kept.Count > 0 ? null : Camera.Kind,
         };

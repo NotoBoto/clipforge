@@ -255,7 +255,7 @@ public sealed class CameraPage
             var open = Scenes.Where(s => !Draft.List(s).IsAnswered).ToList();
             if (gone.Count > 0)
                 notes.Add(new("Проверьте баннеры", $"{Numbers("Сцена", "Сцены", gone)}: раньше здесь размывались баннеры, теперь прежние места не действуют, потому что вы изменили ответ о камере.", true));
-            if (Draft.Blurred is null)
+            if (Draft.Blurred is null && open.Count == Scenes.Count)
                 notes.Add(new("Баннеры не отмечены", "Реклама на экране стримера будет видна в клипах. Отмечать не обязательно. В готовых клипах баннеры потом не размыть.", false));
             else if (open.Count > 0)
                 notes.Add(new("Размытие будет не везде", $"{Numbers("Сцена", "Сцены", open)}: баннеры не отмечены. Если там есть реклама, она будет видна в клипах.", true));
@@ -428,13 +428,13 @@ public sealed class CameraPage
         told.Add(question.At);
         if (Draft.OnlyBanners)
         {
+            if (kind is not null)
+                Draft = Draft with { Scenes = [.. Draft.Scenes.Select(s => s.At == question.At ? Draft.Told(s, kind) : s)] };
             if (adding != question.At)
-                return;
+                return; // the user has gone to another scene and stays there; the new one is among the pictures
             (adding, isFailed) = (null, kind is null);
-            if (kind is null)
-                return;
-            Draft = Draft with { Scenes = [.. Draft.Scenes.Select(s => s.At == question.At ? Draft.Told(s, kind) : s)] };
-            Open(question.At, CameraStage.Banners);
+            if (kind is not null)
+                Open(question.At, CameraStage.Banners);
         }
         else if (kind is not null && CameraDraft.IndexOf(kind) is { } index && index < question.Windows.Count && Draft.Windows.FirstOrDefault(w => w.Number == question.Windows[index]) is { } window)
             SetFormer(question.At, window);

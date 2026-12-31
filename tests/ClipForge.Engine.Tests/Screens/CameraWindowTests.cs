@@ -426,6 +426,41 @@ public partial class WindowTests
         Button? Mark() => Below(window).OfType<Button>().FirstOrDefault(b => b.IsVisible && (b.Content as string ?? (b.Content as TextBlock)?.Text) == "Отметить камеру");
     });
 
+    /// <summary>CHN-4: another recording of a channel with a camera; Python is a command file.</summary>
+    [TestMethod]
+    public void Chn4_TheKindsOfTheFramesInTheWindow() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await bench.SetProfileAsync("""{"name": "channel_one", "camera": [[40, 700, 480, 340]]}""");
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        Python("@exit 1");
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        await Until(() => window.Place.Content is CameraScreen { MessageTitle.Text: var title } && title == CameraMessage.Failed.Title); // no kind is known
+
+        Python($"@if not exist \"{root}\\go\" ping -n 2 127.0.0.1 >nul\r\n@<nul set /p=screen_cam0>\"%~dpn4.kind\"\r\n@exit 0");
+        var screen = await OpenCameraAsync(window, desk);
+        Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", screen.Question.Text); // it is not waited for
+        screen.Frame.Down(new(1, 1)); // and what is begun stays
+        await AnswerAsync(desk, screen, "Здесь окошка нет");
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        await Until(() => screen.Below.Text == "Окошко стояло здесь на прежней записи. Проверьте рамку.");
+        Assert.AreEqual("Отвечено: 1 из 8", screen.Foot.Answered.Text);
+
+        desk.Save(desk.Read("channel_one")!.ChannelId, null);
+        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
+        Assert.AreEqual(("Какие баннеры размыть", "Сцена 1 из 8. Есть ли здесь баннеры?", 8), (screen.Heading.Text, screen.Question.Text, screen.Thumbs.Items.Count));
+        window.MayClose = true;
+        window.Close();
+
+        void Python(string lines) => File.WriteAllText(Path.Combine(root, "python.cmd"), lines);
+    });
+
     /// <summary>WIN-6, UI-12: the base refuses; the answers are here and can be saved again.</summary>
     [TestMethod]
     public void Win6_ARefusalKeepsTheAnswersOnTheScreen() => OnWindowThread(async () =>

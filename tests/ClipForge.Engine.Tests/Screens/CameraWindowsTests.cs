@@ -326,6 +326,15 @@ public class CameraWindowsTests
     }
 
     [TestMethod]
+    public void Cam11_NoBannersIsAnAnswerToo()
+    {
+        Answer(CameraButton.NoWindow, 1, 2, 3, 4);
+        Assert.AreEqual("Баннеры не отмечены", Notes);
+        Press(CameraButton.Banners, CameraButton.BlurRight);
+        Assert.AreEqual((CameraStage.Sum, ""), (page.Stage, Notes));
+    }
+
+    [TestMethod]
     [DataRow(CameraButton.BlurSo, "screen ad ad2")]
     [DataRow(CameraButton.BlurAsBefore, "screen ad")]
     public void Cam10_ChangedPlacesAreAskedAbout(CameraButton answer, string blurred)
@@ -432,6 +441,14 @@ public class CameraWindowsTests
         Assert.IsTrue(Save());
         Assert.AreEqual("face ad; screen_cam0 ad; screen_cam1 ad2", Blurred);
 
+        var saved = page.Draft.ToSave(null);
+        CollectionAssert.AreEqual(new[] { false, true }, saved.Windows.Select(w => w.IsFormer).ToArray());
+        var again = Make(saved);
+        again.Open(At(1));
+        clock.Add(TimeSpan.FromSeconds(0.9));
+        again.Press(CameraButton.NoWindow); // the window that was met here goes away like any other
+        CollectionAssert.AreEqual(new[] { B }, again.Draft.Camera.Places.ToArray());
+
         page.RemoveWindow(page.Notes.Single(n => n.Window is not null).Window!.Value);
         CollectionAssert.AreEqual(new[] { A }, Windows);
         Assert.AreEqual("face ad; screen_cam0 ad", Blurred);
@@ -493,6 +510,13 @@ public class CameraWindowsTests
         }
 
         Assert.AreEqual((1010, "screen_cam0"), (page.Now.At, page.Draft.Banners(page.Now)));
+        page.LookAt(1050);
+        page.Found(1050, Empty);
+        Press(CameraButton.AddScene);
+        var late = page.Asks!;
+        page.Open(At(2)); // the user does not wait
+        page.Told(late, "face");
+        Assert.AreEqual((At(2), 5), (page.Now.At, page.Scenes.Count));
         var former = CameraDraft.Saved(Marked, null);
         var saved = page.Draft.ToSave(former);
         Assert.AreEqual((former.Recording, 0, 2), (saved.Recording, saved.Scenes.Count, saved.Windows.Count)); // the marking of the camera is as it was
