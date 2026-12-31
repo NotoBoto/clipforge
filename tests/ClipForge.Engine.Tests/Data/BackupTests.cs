@@ -49,7 +49,7 @@ public class BackupTests
         var copies = Backup.Copies(folder.Data);
         Assert.HasCount(7, copies);
         Assert.AreEqual(6, copies.Count(c => c.Contains("daily")));
-        StringAssert.Contains(copies[^1], "20270102-120700-upgrade-v1"); // the freshest one
+        StringAssert.Contains(copies[^1], $"20270102-120700-upgrade-v{Database.Migrations.Count}"); // the freshest one
     }
 
     [TestMethod]

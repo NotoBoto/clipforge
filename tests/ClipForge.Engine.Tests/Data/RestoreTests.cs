@@ -47,7 +47,7 @@ public class RestoreTests
         using var database = folder.Open();
         Assert.AreEqual(1L, TestFolder.Count(database, "recordings"));
         Assert.AreEqual(6L, TestFolder.Count(database, $"steps WHERE state = '{StepState.WaitsAfterRestore}' AND begun = 0"));
-        CollectionAssert.AreEqual(new[] { "ProfileChanged", "Restored" }, TestFolder.Events(database));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "Restored" }, TestFolder.Events(database));
         Assert.AreEqual(1L, TestFolder.Count(database, "journal WHERE event = 'Restored' AND actor = 'User'"));
     }
 

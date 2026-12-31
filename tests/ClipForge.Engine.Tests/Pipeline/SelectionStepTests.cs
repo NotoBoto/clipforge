@@ -132,12 +132,12 @@ public sealed class SelectionStepTests : IDisposable
         Assert.IsTrue(fake.Requests("caption").All(r => FakeLlama.User(r).Contains("Другая") && !FakeLlama.User(r).Contains("Карточка " + Bait)));
 
         // DB-5
-        var (bursts, donations, model, version, length, design) = Read(
-            "SELECT chat_bursts, donations, model, requests_version, min_length_s, design FROM clips ORDER BY rowid LIMIT 1",
-            r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetString(5))).Single();
+        var (bursts, donations, model, version, length, longest, design) = Read(
+            "SELECT chat_bursts, donations, model, requests_version, min_length_s, max_length_s, design FROM clips ORDER BY rowid LIMIT 1",
+            r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetInt32(5), r.GetString(6))).Single();
         Assert.StartsWith("""[{"at":135,"times":""", bursts);
         Assert.AreEqual("""[{"start":130,"end":139}]""", donations);
-        Assert.AreEqual(("model.gguf", Prompts.Version, 20), (model, version, length));
+        Assert.AreEqual(("model.gguf", Prompts.Version, 20, 180), (model, version, length, longest));
         Assert.Contains("font_file", design);
 
         // LOG-2

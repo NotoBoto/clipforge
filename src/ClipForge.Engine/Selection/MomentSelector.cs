@@ -41,7 +41,7 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
     private const int ShortlistSize = 24;
     private const int ContextBefore = 60;
     private const int ContextAfter = 120;
-    private const double MaxLength = 180;
+    internal const int MaxLength = 180;
     private const double JoinGap = 15;
     private const double Rounded = 0.01;  // the borders of clips are rounded to this
 

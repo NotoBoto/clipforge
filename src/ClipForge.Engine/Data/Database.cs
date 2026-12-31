@@ -113,8 +113,10 @@ public sealed class Database : IDisposable
 
     public void Dispose() => Connection.Dispose();
 
-    internal static string Stamp(TimeProvider clock) =>
-        clock.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+    internal static string Stamp(TimeProvider clock) => Stamp(clock.GetUtcNow())!;
+
+    internal static string? Stamp(DateTimeOffset? time) =>
+        time?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
     /// <summary>For names of files and folders, in local time: the user reads them.</summary>
     internal static string FileStamp(TimeProvider clock) =>

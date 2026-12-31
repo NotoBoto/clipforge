@@ -9,7 +9,7 @@ internal sealed class TestFolder(string? existing = null) : IDisposable
     public const string Recording = "1000000001";
     public const string Profile = """{"name": "channel_one", "selection_card": "Выдуманная карточка"}""";
 
-    public static readonly SelectionSettings Settings = new("model.gguf", "v1", 20, 10, """{"font": "x"}""");
+    public static readonly SelectionSettings Settings = new("model.gguf", "v1", 20, 90, 10, """{"font": "x"}""");
 
     public DataFolder Data { get; } = new(existing ?? Directory.CreateTempSubdirectory("clipforge-test-").FullName);
     public TestClock Clock { get; } = new();

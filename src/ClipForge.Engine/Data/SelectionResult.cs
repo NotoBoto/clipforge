@@ -12,7 +12,7 @@ public sealed record Candidate(
     string Caption = "", string? ErasedCaption = null);
 
 /// <summary>What the choice was made with. Design is JSON.</summary>
-public sealed record SelectionSettings(string Model, string RequestsVersion, int MinLength, int Clips, string Design);
+public sealed record SelectionSettings(string Model, string RequestsVersion, int MinLength, int MaxLength, int Clips, string Design);
 
 public static class SelectionResult
 {
@@ -36,6 +36,7 @@ public static class SelectionResult
             model = settings.Model,
             requests_version = settings.RequestsVersion,
             min_length = settings.MinLength,
+            max_length = settings.MaxLength,
             clips = settings.Clips,
             design = design.RootElement,
         }, Journal.Json);
@@ -93,15 +94,15 @@ public static class SelectionResult
         connection.Execute(
             """
             INSERT INTO clips (id, recording_id, candidate_id, start_s, end_s, first_score, first_reason, score, reason,
-                chat_bursts, donations, model, requests_version, min_length_s, design, caption, video_path, sheet_path)
+                chat_bursts, donations, model, requests_version, min_length_s, max_length_s, design, caption, video_path, sheet_path)
             VALUES ($id, $recording, $candidate, $start, $end, $first_score, $first_reason, $score, $reason,
-                $bursts, $donations, $model, $requests, $min_length, $design, $caption, $video, $sheet)
+                $bursts, $donations, $model, $requests, $min_length, $max_length, $design, $caption, $video, $sheet)
             """,
             ("$id", clip.ToString()), ("$recording", recording), ("$candidate", id), ("$start", candidate.Start),
             ("$end", candidate.End), ("$first_score", candidate.FirstScore), ("$first_reason", candidate.FirstReason),
             ("$score", candidate.Score), ("$reason", candidate.Reason), ("$bursts", candidate.ChatBursts),
             ("$donations", candidate.Donations), ("$model", settings.Model), ("$requests", settings.RequestsVersion),
-            ("$min_length", settings.MinLength), ("$design", settings.Design), ("$caption", candidate.Caption),
+            ("$min_length", settings.MinLength), ("$max_length", settings.MaxLength), ("$design", settings.Design), ("$caption", candidate.Caption),
             ("$video", database.Folder.Relative(database.Folder.Clip(clip))),
             ("$sheet", database.Folder.Relative(database.Folder.Sheet(recording, clip))));
         Steps.Add(transaction, recording, clip.ToString(), StepName.Layout, StepName.Render);
