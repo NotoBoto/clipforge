@@ -1,4 +1,4 @@
-"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, BAN-2, EDL-1).
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, BAN-2, BAN-6, EDL-1).
 
 job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
 [[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; banners - places to
@@ -7,6 +7,7 @@ blur in every kind of scene, {label of scene.py: [[x, y, width, height]]}, or no
 
 import json
 import subprocess
+import sys
 from itertools import pairwise
 from pathlib import Path
 
@@ -153,26 +154,74 @@ def followed(job, scenes, faces):
     return result
 
 
-def blurs(job, scenes, labels):
-    """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip."""
-    times = {}  # place -> [[start, end]]
+def on_place(face, place):
+    """Any overlap counts."""
+    x, y, w, h = place
+    return x - face[2] < face[0] < x + w and y - face[3] < face[1] < y + h
+
+
+def streamer_place(job, label, places, faces):
+    """BAN-6: the place of a banner where the face of the streamer is in this scene, or None: then this layout is not in
+    the profile. Decided once for the whole scene, so the blur does not blink when the detector loses the face.
+
+    faces: of the samples of the scene. The drawing of a banner may pass for a face, so of two places the one with more
+    samples is taken. With a camera window only the faces in it count: the others are a part of the screen."""
+    if label.startswith("screen_cam"):
+        x, y, w, h = job["cameras"][int(label.removeprefix("screen_cam"))]
+        faces = [[f for f in found if on_place((*sc.centre(f), 0, 0), (x, y, w, h))] for found in faces]
+    width = job["width"]
+    seen = {p: sum(any(f[2] >= sc.SMALL * width and on_place(f, p) for f in found) for found in faces) for p in places}
+    place = max(seen, key=seen.get, default=None)
+    if not place or seen[place] < max(1, min(sc.AWAY, len(faces))):
+        return None
+    if label == "face":
+        # The streamer is the big face, and a small one on the place is a picture; but a face in a game is big as well.
+        big = sum(bool(sc.big_face(found, width)) for found in faces)
+        if big > 2 * seen[place]:
+            return None
+    return place
+
+
+def blurs(job, scenes, labels, faces):
+    """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip, but not in a scene
+    where the face of the streamer is on it (BAN-6)."""
+
+    def even(x, y, w, h):
+        # The colours of a video have half its points: an odd edge goes outwards.
+        left, top = x // 2 * 2, y // 2 * 2
+        return left, top, min(x + w + 1, job["width"]) // 2 * 2 - left, min(y + h + 1, job["height"]) // 2 * 2 - top
+
+    banners = {label: [even(*place) for place in places] for label, places in job["banners"].items()}
+    times = [scenes[0]["start"] + i * STEP + LATE for i in range(len(faces))]
+    spans, holes = {}, []  # place -> [(start, end)]; [(place, start, end)]
     for scene, label in zip(scenes, labels, strict=True):
+        places = banners.get(label, [])
+        part = [found for time, found in zip(times, faces, strict=True) if scene["start"] <= time < scene["end"]]
+        streamer = streamer_place(job, label, places, part)
+        if streamer:
+            holes.append((streamer, scene["start"], scene["end"]))
+            print(
+                f"BAN-6: no blur {scene['start']}-{scene['end']} s, the face is there: is this layout in the profile?",
+                file=sys.stderr,
+            )
         start = max(round(scene["start"] - FADE, 3), scenes[0]["start"])
         end = min(round(scene["end"] + FADE, 3), scenes[-1]["end"])
-        for x, y, w, h in job["banners"].get(label, []):
-            # The colours of a video have half its points: an odd edge goes outwards.
-            left, top = x // 2 * 2, y // 2 * 2
-            width, height = min(x + w + 1, job["width"]) // 2 * 2 - left, min(y + h + 1, job["height"]) // 2 * 2 - top
-            spans = times.setdefault((left, top, width, height), [])
-            if spans and start <= spans[-1][1]:
-                spans[-1][1] = end
+        for place in places:
+            if place == streamer:
+                continue  # no margin either: there is no banner to cover in this scene
+            before = spans.setdefault(place, [])
+            if before and start <= before[-1][1]:
+                before[-1] = (before[-1][0], end)
             else:
-                spans.append([start, end])
+                before.append((start, end))
+    for place, a, b in holes:
+        left = [part for x, y in spans.get(place, []) for part in ((x, min(y, a)), (max(x, b), y))]
+        spans[place] = [(x, y) for x, y in left if x < y]
     sigma = round(SIGMA * job["width"], 2)
     return [
         {"place": named(place), "start": start, "end": end, "sigma": sigma}
-        for place, spans in times.items()
-        for start, end in spans
+        for place, found in spans.items()
+        for start, end in found
     ]
 
 
@@ -186,5 +235,5 @@ def run(job: dict, progress) -> None:
     if job["zoom"]:
         sheet["zooms"] = zoom.zooms(sheet, followed(job, sheet["scenes"], faces))
     if job.get("banners"):
-        sheet["blurs"] = blurs(job, scenes, labels)
+        sheet["blurs"] = blurs(job, scenes, labels, faces)
     Path(job["out"]).write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")

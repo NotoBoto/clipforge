@@ -91,6 +91,26 @@ public class SubtitlesTests
         StringAssert.EndsWith(Events(Subtitles.ToAss([new(0, 1, heard)], Look, Font)).Single(), $@"{{\c&H00E5FF&}}{shown}{{\c&HFFFFFF&}}");
 
     [TestMethod]
+    public void Sub3_AWordCutAtItsHyphenIsOneWord()
+    {
+        var events = Events(Subtitles.ToAss([new(0, 0.4, "куда"), new(0.4, 0.6, "-то"), new(0.6, 0.7, "-"), new(0.7, 1, "там")], Look, Font));
+        CollectionAssert.AreEqual(new[]
+        {
+            @"Dialogue: 0,0:00:00.00,0:00:00.60,W,{\c&H00E5FF&}КУДА-ТО{\c&HFFFFFF&} - ТАМ",
+            @"Dialogue: 0,0:00:00.60,0:00:00.70,W,КУДА-ТО {\c&H00E5FF&}-{\c&HFFFFFF&} ТАМ",
+            @"Dialogue: 0,0:00:00.70,0:00:01.00,W,КУДА-ТО - {\c&H00E5FF&}ТАМ{\c&HFFFFFF&}",
+        }, events);
+        // no room for the whole chain in a line: it is not narrowed to a bar
+        Assert.IsFalse(Events(Subtitles.ToAss(Words("бам -бам -бам -бам -бам -бам -бам"), Look, Font)).Any(e => e.Contains("fscx", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    [DataRow(1.0, 1)]
+    [DataRow(1.01, 2)] // joined over a longer pause, the second part would not be shown when it is said
+    public void Sub3_AWordIsNotJoinedOverAPause(double second, int events) =>
+        Assert.HasCount(events, Events(Subtitles.ToAss([new(0, 0.3, "куда"), new(second, 1.3, "-то")], Look, Font)));
+
+    [TestMethod]
     public void Sub3_BothLinesAreThereFromTheFirstWord()
     {
         var events = Events(Subtitles.ToAss(Words("очень длинная фраза"), Look, Font));
