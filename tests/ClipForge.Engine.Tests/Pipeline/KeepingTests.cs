@@ -73,18 +73,53 @@ public sealed partial class KeepingTests : IDisposable
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
+    /// The screen of a recording (REC-6) is not in the list: only its lines in <see cref="OnTheScreen"/> may know the files. They look
+    /// whether the file is there and give its path to explorer.exe.
     /// VideoStep is here for recordings.video_path, a column of the same name.
     /// </summary>
     [TestMethod]
     public void Safe2_ClipsGoNowhere()
     {
         foreach (var code in new[] { "File.Copy(folder.Clip(clip), to)", "clips.Select(folder.Clip)", "clips.Select(x.Clip)",
-            "Func<Guid, string> path = data.Clip;", "Directory.GetFiles(x.Clips)", "var from = job.Folder.Clips;", "Path.Combine(root, \"clips\", name)", "root + @\"\\clips\\\"", "root + \"/clips/\"" })
+            "Func<Guid, string> path = data.Clip;", "Directory.GetFiles(x.Clips)", "var from = job.Folder.Clips;", "Path.Combine(root, \"clips\", name)", "root + @\"\\clips\\\"", "root + \"/clips/\"",
+            "File.Copy(row.ClipFile!, to)", "row is { ClipFile: { } file }", "http.PostAsync(url, new StringContent(row.ClipFile!))", "Send(page.Clips)" })
             Assert.MatchesRegex(KnowsClipFiles(), code);
-        CollectionAssert.IsSubsetOf(Sources().Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
+        var sources = Sources();
+        foreach (var (name, lines) in OnTheScreen)
+        {
+            var at = sources.FindIndex(s => s.Name == name);
+            var text = sources[at].Text;
+            foreach (var line in lines)
+            {
+                Assert.AreEqual(2, text.Split(line).Length, $"{name}: {line}");
+                text = text.Replace(line, "");
+            }
+
+            Assert.DoesNotMatchRegex(TouchesFilesOrNetwork(), text, name);
+            sources[at] = (name, text);
+        }
+
+        // The other start opens the folder of the secrets (SET-6).
+        CollectionAssert.AreEquivalent(new[] { "TwitchBlock.xaml.cs" }, sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal)
+            && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
+        CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
             new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
+
+    private static readonly Dictionary<string, string[]> OnTheScreen = new()
+    {
+        ["RecordingsState.cs"] = ["folder.Clip(r.GetGuid(1)) is var file && File.Exists(file) ? file : null"],
+        ["RecordingPage.cs"] = ["c.Clip.ClipFile))],"],
+        ["RecordingWords.cs"] = [],
+        ["RecordingScreen.xaml.cs"] = [ // to the end of the method: `file` lives till there
+            """
+                    if (((ClipRow)((FrameworkElement)sender).DataContext).ClipFile is { } file && File.Exists(file))
+                        explorer($"{how}\"{file}\"");
+                }
+            """],
+        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""", "new RecordingScreen(id, Explorer)"],
+    };
 
     private static List<(string Name, string Text)> Sources()
     {
@@ -92,7 +127,7 @@ public sealed partial class KeepingTests : IDisposable
         while (!File.Exists(Path.Combine(root.FullName, "ClipForge.slnx")))
             root = root.Parent!;
         var files = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\")).Select(f => (Path.GetFileName(f), File.ReadAllText(f))).ToList();
+            .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\")).Select(f => (Path.GetFileName(f), File.ReadAllText(f).ReplaceLineEndings("\n"))).ToList();
         Assert.IsGreaterThan(40, files.Count);
         return files;
     }
@@ -100,10 +135,13 @@ public sealed partial class KeepingTests : IDisposable
     [GeneratedRegex(@"\bsafety\s*=\s*['$]|INSERT INTO clips[^)]*\bsafety\b")]
     private static partial Regex SetsSafety();
 
-    // Whatever the variable is called, but for the lists of clips `profile.Clips` and `found.Clips` of SelectionStep.
+    // Whatever the variable is called, but for the lists of clips: `profile.Clips` and `found.Clips` of SelectionStep, `item.Clips` and `now.Clips` of the screen.
     // shortcut: `x.Clip` kept in a variable instead of being called or passed is not seen; the reviewer looks at that.
-    [GeneratedRegex(@"\.Clip\(|\([\w.]+\.Clip\)|([Ff]older|[Dd]ata)\.Clip\b|(?<!\b(profile|found))\.Clips\b(?!\()|\bvideo_path\b|[\\/]clips[\\/""]|Combine\([^;]*""clips""")]
+    [GeneratedRegex(@"\.Clip\(|\([\w.]+\.Clip\)|([Ff]older|[Dd]ata)\.Clip\b|(?<!\b(profile|found|item|now))\.Clips\b(?!\()|(?<!name=""|string\? )\bClipFile\b|\bvideo_path\b|[\\/]clips[\\/""]|Combine\([^;]*""clips""")]
     private static partial Regex KnowsClipFiles();
+
+    [GeneratedRegex(@"\bFile\.|\bFile(Stream|Info)\b(?!\(folder\.Video\()|\b(CopyTo|MoveTo|OpenRead|Clipboard|DataObject)\b|Stream(Reader|Writer)|System\.(IO\.|Net\b)|Http|Socket|WebClient|Process\.Start")]
+    private static partial Regex TouchesFilesOrNetwork();
 
     [GeneratedRegex("tiktok|zernio|upload|publish|recipient", RegexOptions.IgnoreCase)]
     private static partial Regex Recipient();

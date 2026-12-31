@@ -40,6 +40,8 @@
                 </ListBox.ItemsPanel>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
+                        <EventSetter Event="PreviewMouseLeftButtonUp" Handler="OnSectionAgain" />
+                        <EventSetter Event="KeyDown" Handler="OnSectionAgain" />
                         <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
                         <Setter Property="FocusVisualStyle" Value="{DynamicResource Focus}" />
                         <Setter Property="Foreground" Value="{DynamicResource Ink}" />

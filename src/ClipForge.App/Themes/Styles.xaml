@@ -5,6 +5,7 @@
     <Geometry x:Key="IconChannels">M2.5 4 H13.5 V11 H7.5 L5 13.5 V11 H2.5 Z</Geometry>
     <Geometry x:Key="IconSettings">M8 5.7 A2.3 2.3 0 1 0 8 10.3 A2.3 2.3 0 0 0 8 5.7 Z M8 1.8 V3.8 M8 12.2 V14.2 M1.8 8 H3.8 M12.2 8 H14.2 M3.6 3.6 L5 5 M11 11 L12.4 12.4 M12.4 3.6 L11 5 M5 11 L3.6 12.4</Geometry>
     <Geometry x:Key="IconWaits">M8 2 A6 6 0 1 0 8 14 A6 6 0 0 0 8 2 Z M8 5 V8.2 L10 9.5</Geometry>
+    <Geometry x:Key="IconHeld">M8 2 A6 6 0 1 0 8 14 A6 6 0 0 0 8 2 Z M8 5 V8.2 L10 9.5</Geometry>
     <Geometry x:Key="IconWorks">M8 2 A6 6 0 1 0 14 8 M8 5 V8 L10 9</Geometry>
     <Geometry x:Key="IconNeedsYou">M8 2.2 L14.5 13.5 H1.5 Z M8 6.5 V9.7 M8 11.6 V11.7</Geometry>
     <Geometry x:Key="IconError">M4 4 L12 12 M12 4 L4 12</Geometry>
@@ -134,6 +135,45 @@
                 <Setter Property="Background" Value="{DynamicResource Sunken}" />
                 <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- A button that looks like a link; the text is written inside with TextWrapping. -->
+    <Style x:Key="Link" TargetType="ButtonBase">
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ButtonBase">
+                    <Border Background="Transparent">
+                        <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" TextDecorations="Underline" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A row of a list that opens something. -->
+    <Style x:Key="Row" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,11" MinHeight="56">
+                        <ContentPresenter />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
             </Trigger>
         </Style.Triggers>
     </Style>

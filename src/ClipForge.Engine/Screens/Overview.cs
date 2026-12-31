@@ -4,10 +4,11 @@ using ClipForge.Engine.Screens.State;
 
 namespace ClipForge.Engine.Screens;
 
-/// <summary>UI-6: what the icon next to the words says.</summary>
-public enum Mark { Waits, Works, NeedsYou, Error, Done, Nothing }
+/// <summary>UI-6: what the icon next to the words says. Held: something is in the way, but it goes on by itself.</summary>
+public enum Mark { Waits, Held, Works, NeedsYou, Error, Done, Nothing }
 
-public sealed record OverviewRow(string Title, string Below, string State, Mark Mark);
+/// <param name="Id">Of the recording a click opens.</param>
+public sealed record OverviewRow(string Id, string Title, string Below, string State, Mark Mark);
 
 /// <summary>
 /// The overview until task 3.5: the recordings in the words of `status`. No reasons: they may hold inner words (UI-10).
@@ -52,7 +53,7 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
             words += $", клипов: {row.Steps.Count(s => s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })}";
         if (row.Chat == "none")
             words += "; без чата";
-        return new(item.Channel, $"запись {row.Id}", char.ToUpperInvariant(words[0]) + words[1..], mark);
+        return new(row.Id, item.Channel, $"запись {row.Id}", char.ToUpperInvariant(words[0]) + words[1..], mark);
 
         StepRow First(Func<StepState, bool> which) => row.Steps.First(s => which(s.State) && !s.ClipDeleted);
 

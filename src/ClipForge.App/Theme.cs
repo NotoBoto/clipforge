@@ -65,8 +65,8 @@ internal static class Theme
         var brushes = new ResourceDictionary();
         foreach (var (brush, names) in new (Brush, string)[]
         {
-            (SystemColors.WindowBrush, "Bg Rail Surface Sunken AccentSoft OkSoft WarnSoft BadSoft OnAccent OnBad"),
-            (SystemColors.WindowTextBrush, "Line Edge Ink Ink2 Accent Ok Warn Bad Tape TapeDone"),
+            (SystemColors.WindowBrush, "Bg Rail Surface Sunken AccentSoft OkSoft WarnSoft BadSoft OnAccent OnBad Tape"),
+            (SystemColors.WindowTextBrush, "Line Edge Ink Ink2 Accent Ok Warn Bad TapeDone"),
             (SystemColors.HighlightBrush, "Hover"),
             (SystemColors.HighlightTextBrush, "OnHover"),
         })

@@ -75,7 +75,8 @@ internal sealed class TestClock : TimeProvider
     public override DateTimeOffset GetUtcNow() => (Time += Tick) + Wrong;
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override long GetTimestamp() => Time.Ticks;
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+    public override TimeZoneInfo LocalTimeZone => Zone;
 }
 
 /// <summary>Stands for a crash: nothing in the engine expects it.</summary>

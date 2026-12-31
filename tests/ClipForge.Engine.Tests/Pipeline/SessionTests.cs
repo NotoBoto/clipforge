@@ -214,7 +214,7 @@ public class SessionTests
         using (var database = bench.Folder.Open())
             Backup.Make(database, Backup.Daily);
         File.Delete(bench.Folder.Data.Database);
-        Assert.AreEqual("Возврат к копии базы не закончен. Программа не работает, пока он не завершён. Повторите возврат.", Refusal(Data));
+        Assert.AreEqual("Возврат к копии базы не закончен. Программа не работает, пока он не завершён. Закройте это окно и повторите возврат командой: ClipForge.Cli restore <файл из папки backup>", Refusal(Data));
         Assert.IsFalse(File.Exists(bench.Folder.Data.Database));
         Assert.IsTrue(LoopTests.IsFree(Path.Combine(Data, "clipforge.lock")));
     }
