@@ -20,7 +20,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// </summary>
 [TestClass]
 [DoNotParallelize] // the focus and the resources of WPF are one for the process
-public class WindowTests
+public partial class WindowTests
 {
     private static ScreenState State(string channel = "primer_studio") => OverviewTests.State([.. Items(channel)]);
 

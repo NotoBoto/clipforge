@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ClipForge.App.Screens;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
@@ -202,12 +203,15 @@ internal partial class MainWindow : Window
             Hide();
     }
 
+    /// <summary>CAM-1. No button leads here before task 3.14: there is no "save" yet.</summary>
+    internal void OpenCamera(CameraDesk desk, string channel) => Put(new CameraScreen(desk, channel) { Leave = OpenSection });
+
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 
     /// <summary>The section of an opened recording is still chosen in the menu: choosing it again leads back.</summary>
     private void OnSectionAgain(object sender, InputEventArgs e)
     {
-        if (Place.Content is RecordingScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
+        if (Place.Content is RecordingScreen or CameraScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
             OpenSection();
     }
 
@@ -232,6 +236,7 @@ internal partial class MainWindow : Window
     private async void Put(UserControl screen, bool atClips = false)
     {
         Place.Content = screen;
+        Foot.Content = (screen as CameraScreen)?.Foot;
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();

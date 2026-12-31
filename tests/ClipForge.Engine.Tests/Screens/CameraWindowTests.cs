@@ -1,0 +1,307 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using ClipForge.App;
+using ClipForge.App.Screens;
+using ClipForge.Engine.Cameras;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Tests.Pipeline;
+using Place = ClipForge.Engine.Channels.Rect;
+
+namespace ClipForge.Engine.Tests.Screens;
+
+/// <summary>The screen of the camera (CAM-3…CAM-8, CAM-12) with the real base; instead of ffmpeg a command file that copies a drawn frame.</summary>
+public partial class WindowTests
+{
+    private const int CameraLength = 14400; // the scenes are at 900, 2700, 4500…
+    private static readonly Place DrawnWindow = new(40, 700, 480, 340);
+
+    private static async Task<Bench> CameraBenchAsync()
+    {
+        var bench = new Bench();
+        await bench.FillAsync("""{"name": "channel_one"}""");
+        await bench.DoAsync("run");
+        using var database = bench.Folder.Open();
+        database.Write(_ => { database.Connection.Execute("UPDATE recordings SET title = 'Готовим и болтаем', length_s = $length, stream_started_at = '2026-12-25T16:05:00.000Z'", ("$length", CameraLength)); });
+        var root = bench.Folder.Data.Root;
+        for (var i = 0; i < 8; i++)
+            File.WriteAllBytes(Path.Combine(root, $"{900 + 1800 * i}.bgr"), Drawing(i % 4 == 2, i % 4 != 3));
+        File.WriteAllBytes(Path.Combine(root, "5000.bgr"), Drawing(false, true));
+        File.WriteAllText(Path.Combine(root, "copy.cmd"), $"""
+            @set at=%6
+            :next
+            @if not "%~2"=="" (shift & goto next)
+            @copy /y "{root}\%at%.bgr" "%~1" >nul
+            """.ReplaceLineEndings("\r\n"));
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd") }));
+        return bench;
+    }
+
+    /// <summary>A made-up streamer in a window or on the whole frame, or only a made-up page.</summary>
+    private static byte[] Drawing(bool isFace, bool hasWindow)
+    {
+        var visual = new DrawingVisual();
+        using (var canvas = visual.RenderOpen())
+        {
+            canvas.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xDC, 0xE5, 0xEA)), null, new(0, 0, 1920, 1080));
+            for (var i = 0; i < 9; i++)
+                canvas.DrawRectangle(Brushes.SlateGray, null, new(620, 90 + i * 100, 1100 - i % 3 * 200, i == 0 ? 70 : 34));
+            if (isFace)
+                Streamer(new(0, 0, 1920, 1080));
+            else if (hasWindow)
+                Streamer(new(DrawnWindow.X, DrawnWindow.Y, DrawnWindow.Width, DrawnWindow.Height));
+
+            void Streamer(Rect at)
+            {
+                canvas.PushClip(new RectangleGeometry(at));
+                canvas.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x4B, 0x63, 0x77)), null, at);
+                Point On(double x, double y) => new(at.X + x * at.Width, at.Y + y * at.Height);
+                canvas.DrawEllipse(Brushes.DarkSlateGray, null, On(0.5, 1), at.Height * 0.5, at.Height * 0.35);
+                canvas.DrawEllipse(Brushes.BurlyWood, null, On(0.5, 0.45), at.Height * 0.24, at.Height * 0.3);
+                foreach (var x in new[] { 0.45, 0.55 })
+                    canvas.DrawEllipse(Brushes.Black, null, On(x, 0.4), at.Height * 0.03, at.Height * 0.03);
+                canvas.Pop();
+            }
+        }
+
+        var picture = new RenderTargetBitmap(1920, 1080, 96, 96, PixelFormats.Pbgra32);
+        picture.Render(visual);
+        var bytes = new byte[Picture.Stride * Picture.Height];
+        new FormatConvertedBitmap(picture, PixelFormats.Bgr24, null, 0).CopyPixels(bytes, Picture.Stride, 0);
+        return bytes;
+    }
+
+    private static CameraDesk Desk(Bench bench, Helpers helpers) => new(bench.Folder.Data, helpers, new ManualTime(), null);
+
+    private static async Task<CameraScreen> OpenCameraAsync(MainWindow window, CameraDesk desk)
+    {
+        window.OpenCamera(desk, "channel_one");
+        var screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
+        window.UpdateLayout();
+        return screen;
+    }
+
+    private static void Draw(CameraScreen screen, int x1, int y1, int x2, int y2)
+    {
+        var scale = screen.Frame.ActualWidth / Picture.Width;
+        screen.Frame.Down(new(x1 * scale, y1 * scale));
+        screen.Frame.Move(new(x2 * scale, y2 * scale));
+        screen.Frame.Up();
+    }
+
+    private static Button Foot(CameraScreen screen, string text)
+    {
+        screen.Foot.UpdateLayout();
+        return Below(screen.Foot).OfType<Button>().Single(b => b.Content is string words && words == text);
+    }
+
+    /// <param name="desk">Its clock is moved by hand: CAM-8.</param>
+    private static async Task AnswerAsync(CameraDesk desk, CameraScreen screen, string text)
+    {
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        await System.Windows.Threading.Dispatcher.Yield(); // the words of new buttons come with the next turn
+        Click(Foot(screen, text));
+        await System.Windows.Threading.Dispatcher.Yield();
+    }
+
+    /// <summary>UI-3 and CAM-8: every state at every size; "Сохранить" of task 3.14 has its room, and no answer is ever there.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Cam8_Ui3_TheCameraAtEverySize(int width, int height) => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+                desk.Save(desk.Read("channel_one")!.ChannelId, null);
+                var window = Make(() => State(), palette, textScale);
+                (window.Width, window.Height) = (width, height);
+                window.Show();
+                var screen = await OpenCameraAsync(window, desk);
+                var (saves, answers) = (new List<Rect>(), new List<Rect>());
+                Look("ask");
+                Draw(screen, 45, 705, 515, 1035);
+                Look("drawn");
+                Draw(screen, 280, 700, 280, 700);
+                Look("side");
+                Draw(screen, 520, 870, 600, 870);
+                Look("missing");
+                await AnswerAsync(desk, screen, "Верно");
+                await AnswerAsync(desk, screen, "Добавить рамку");
+                Look("added");
+                Click(Thumb(3));
+                Look("ask-face");
+                await AnswerAsync(desk, screen, "Лицо и так на весь кадр");
+                await AnswerAsync(desk, screen, "Здесь окошка нет");
+                Click(Thumb(3));
+                Look("face");
+                Click(Thumb(4));
+                Look("screen");
+                Click(Thumb(1));
+                Look("right");
+                screen.Seek.Value = 5000;
+                await Until(() => screen.Frame.Opacity == 1);
+                Look("slider");
+                await AnswerAsync(desk, screen, "Вернуться к сценам");
+                foreach (var n in new[] { 2, 5, 6, 7, 8 })
+                {
+                    Click(Thumb(n));
+                    await AnswerAsync(desk, screen, "Здесь окошка нет");
+                }
+
+                Look("all");
+                screen.Work.Visibility = Visibility.Collapsed; // the words instead of the frames
+                screen.Message.Visibility = Visibility.Visible;
+                (screen.MessageTitle.Text, screen.MessageText.Text) = (CameraMessage.Gone.Title, CameraMessage.Gone.Text);
+                screen.Foot.Show(null);
+                Look("gone", hasAnswers: false);
+                Assert.IsFalse(saves.Any(s => answers.Any(a => Rect.Intersect(s, a) is { IsEmpty: false, Width: > 0, Height: > 0 })), "an answer of one state is where the save of another one is");
+                window.MayClose = true;
+                window.Close();
+
+                Button Thumb(int n) => Below(screen.Thumbs).OfType<Button>().ElementAt(n - 1);
+
+                void Look(string name, bool hasAnswers = true)
+                {
+                    window.UpdateLayout();
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder && palette != Palette.Contrast)
+                    {
+                        screen.Foot.Bar.BeginAnimation(UIElement.OpacityProperty, null);
+                        Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"camera-{name}.png"));
+                        window.Scroll.ScrollToBottom();
+                        window.UpdateLayout();
+                        if (name is "drawn" or "face" or "slider")
+                            Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"camera-{name}-below.png"));
+                        window.Scroll.ScrollToTop();
+                        window.UpdateLayout();
+                    }
+
+                    NothingIsCut(window);
+                    var save = Of(screen.Foot.SavePlace);
+                    var real = new Button { Content = "Сохранить", Style = (Style)window.FindResource("Main"), FontSize = window.FontSize, FontFamily = window.FontFamily };
+                    real.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+                    Assert.IsGreaterThanOrEqualTo(real.DesiredSize.Width, save.Width, $"{name}: no room for the button");
+                    Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, save.Right, name);
+                    var buttons = Below(screen.Foot).OfType<Button>().Where(b => b.IsVisible).ToList();
+                    saves.Add(save);
+                    answers.AddRange(buttons.Select(Of));
+                    Assert.AreEqual(hasAnswers, buttons.Count > 1, name);
+                    foreach (var button in buttons)
+                    {
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualHeight, Of(button).Bottom, $"{name}: {button.Content}");
+                    }
+
+                    Assert.DoesNotContain("Сохранить", buttons.Select(b => b.Content)); // it does nothing before task 3.14
+                    if (hasAnswers)
+                        Assert.IsLessThanOrEqualTo(window.Scroll.ActualHeight, screen.Frame.ActualHeight, $"{name}: the frame does not fit");
+                }
+
+                Rect Of(FrameworkElement of) => of.TransformToAncestor(window.Shell).TransformBounds(new Rect(of.RenderSize));
+            }
+    });
+
+    /// <summary>The whole way: a frame by the mouse and by the keys, the answers, the slider, the draft after a new opening.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public void Cam12_TheCameraFromTheFirstFrameToTheDraft() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        var desk = Desk(bench, session.Helpers);
+        var window = Make(session.Read);
+        window.Show();
+        var pictures = bench.Folder.Data.Root;
+        Directory.CreateDirectory(Path.Combine(pictures, "away"));
+        foreach (var file in Directory.GetFiles(pictures, "*.bgr"))
+            File.Move(file, Path.Combine(pictures, "away", Path.GetFileName(file)));
+        window.OpenCamera(desk, "channel_one"); // ffmpeg can make none
+        await Until(() => ((CameraScreen)window.Place.Content).MessageTitle.Text == CameraMessage.Failed.Title);
+        Assert.IsFalse(((CameraScreen)window.Place.Content).Work.IsVisible);
+        foreach (var file in Directory.GetFiles(Path.Combine(pictures, "away")))
+            File.Move(file, Path.Combine(pictures, Path.GetFileName(file)));
+        var screen = await OpenCameraAsync(window, desk);
+        Assert.IsNull(desk.Read("channel_one")!.Draft); // only looked at
+        Assert.IsFalse(screen.GiveUp.IsVisible);
+        Assert.AreSame(screen.Question, FocusManager.GetFocusedElement(window)); // no main button here
+
+        Click(Foot(screen, "Здесь окошка нет")); // CAM-8: too early
+        Click(Foot(screen, "Не сейчас"));
+        Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", screen.Question.Text);
+        Assert.AreSame(screen, window.Place.Content);
+
+        Draw(screen, 45, 705, 515, 1035);
+        Assert.AreEqual("Рамка подтянута к краю окошка.", screen.Below.Text);
+        await Until(() => desk.Read("channel_one")!.Draft?.Scenes[0].Place == DrawnWindow);
+        Click(screen.ReturnMine);
+        await Until(() => desk.Read("channel_one")!.Draft?.Scenes[0].Place == new Place(45, 705, 470, 330) || desk.Read("channel_one")!.Draft?.Scenes[0].Place?.X is 44 or 46);
+        Assert.IsFalse(screen.ReturnMine.IsVisible);
+        Assert.AreSame(screen.Frame, FocusManager.GetFocusedElement(window));
+        var was = Placed();
+        Key(System.Windows.Input.Key.Left);
+        Assert.AreEqual(was with { X = was.X - 4 }, Placed());
+        Draw(screen, 1000, 100, 1200, 300);
+        Assert.AreEqual("Рамка уже есть. Потяните её за край или уберите", window.SaidWords.Text);
+        Key(System.Windows.Input.Key.Delete);
+        await Until(() => desk.Read("channel_one")!.Draft!.Scenes[0].Place is null);
+        Draw(screen, 45, 705, 515, 1035);
+
+        await AnswerAsync(desk, screen, "Поправить");
+        Assert.AreSame(screen.Frame, FocusManager.GetFocusedElement(window));
+        Assert.IsFalse(window.Said.IsVisible && window.SaidWords.Text.Contains("Тяните")); // section 11, 1
+        var held = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, System.Windows.Input.Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(held, [true]);
+        Foot(screen, "Верно").RaiseEvent(held);
+        Assert.IsTrue(held.Handled); // CAM-8: a key held down
+
+        await AnswerAsync(desk, screen, "Верно");
+        Assert.AreEqual(("Сцена 2 из 8. Есть ли здесь окошко с камерой?", "Отвечено: 1 из 8"), (screen.Question.Text, screen.Foot.Answered.Text));
+        screen.Seek.Value = 5000;
+        Assert.IsFalse(Foot(screen, "Добавить эту сцену").IsEnabled); // its picture is not here yet
+        await Until(() => screen.Frame.Opacity == 1);
+        await AnswerAsync(desk, screen, "Добавить эту сцену");
+        Assert.AreEqual("Сцена 9 из 9. Есть ли здесь окошко с камерой?", screen.Question.Text);
+        Click(Below(screen.Thumbs).OfType<Button>().ElementAt(1));
+        screen.Seek.Value = 5000;
+        await Until(() => screen.Frame.Opacity == 1);
+        await AnswerAsync(desk, screen, "Добавить эту сцену");
+        Assert.AreEqual("Такая сцена уже есть среди кадров", window.SaidWords.Text);
+        await AnswerAsync(desk, screen, "Лицо и так на весь кадр");
+
+        await AnswerAsync(desk, screen, "Не сейчас");
+        Assert.IsInstanceOfType<OverviewScreen>(window.Place.Content);
+        Assert.IsNull(window.Foot.Content);
+        Assert.AreEqual("Отметка не сохранена, но не потеряна: её можно продолжить", window.SaidWords.Text);
+        screen = await OpenCameraAsync(window, desk);
+        Assert.AreEqual(("Сцена 2 из 9. Есть ли здесь окошко с камерой?", "Отвечено: 2 из 9"), (screen.Question.Text, screen.Foot.Answered.Text));
+
+        Click(screen.GiveUp);
+        await Until(() => window.Undo.IsVisible && screen.Work.IsVisible && screen.Foot.Answered.Text == "Отвечено: 0 из 8");
+        Assert.IsNull(desk.Read("channel_one")!.Draft);
+        Click(window.Undo);
+        await Until(() => screen.Foot.Answered.Text == "Отвечено: 2 из 9");
+
+        // The video is deleted from another place: the frames go away, the draft can be given up.
+        using (var database = bench.Folder.Open())
+            database.Write(_ => { database.Connection.Execute("UPDATE recordings SET video_deleted_at = '2026-12-26T12:00:00.000Z'"); });
+        await window.RefreshAsync();
+        Assert.AreEqual("Кадров нет: видео этой записи удалено", screen.MessageTitle.Text);
+        Assert.IsFalse(screen.Work.IsVisible);
+        Click(screen.GiveUpGone);
+        await Until(() => desk.Read("channel_one")!.Draft is null && !screen.GiveUpGone.IsVisible);
+        window.MayClose = true;
+        window.Close();
+
+        Place Placed() => ((CameraPage)typeof(FrameView).GetField("page", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(screen.Frame)!).Now.Place!;
+
+        void Key(Key key) => screen.Frame.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+    });
+}

@@ -81,6 +81,11 @@
             </ListBox>
         </Border>
         <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ContentControl x:Name="Foot" Grid.Row="1" Focusable="False" />
             <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                 <ContentControl x:Name="Place" MaxWidth="1080" HorizontalAlignment="Stretch" Focusable="False" />
             </ScrollViewer>
