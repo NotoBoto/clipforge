@@ -107,6 +107,23 @@ public sealed class WatchingTests : IDisposable
         }
     }
 
+    /// <summary>The length is another one at every check: once an hour, and every minute of the last hour (a whole day by minutes takes too long on CI).</summary>
+    private async Task Grows(int minutes)
+    {
+        for (var i = 1; i <= minutes; i++)
+        {
+            if (i > 1 && minutes - i >= 60)
+            {
+                bench.Folder.Clock.Time += TimeSpan.FromMinutes(59);
+                i += 59;
+            }
+
+            Length(Hour + i);
+            await Check();
+            Assert.AreEqual(StreamState.WaitsForRecording, Row().State, $"{i}");
+        }
+    }
+
     private void Length(int seconds, int video = Video) => videos[videos.FindIndex(v => v.Id == video)] = videos.Single(v => v.Id == video) with { Seconds = seconds };
 
     private List<WatchedStream> Rows() => bench.Look(d => WatchedStream.Read(d.Connection));
@@ -455,12 +472,10 @@ public sealed class WatchingTests : IDisposable
             videos.Add((Video, 1, 70000, Hour));
         await Check(what == "another one" ? 2 : 1);
         bench.Folder.Clock.Time -= TimeSpan.FromDays(30);
-        for (var i = 1; i < (what == "never ready" ? 24 : 1) * 60; i++)
-        {
-            if (what == "never ready")
-                Length(Hour + i);
-            await Check();
-        }
+        if (what == "never ready")
+            await Grows((24 * 60) - 1);
+        else
+            await Check(59);
 
         States(what == "another one" ? StreamState.Queued : StreamState.WaitsForRecording);
         for (var i = 1; i <= 3; i++)
@@ -619,12 +634,7 @@ public sealed class WatchingTests : IDisposable
         await Check();
         live.Clear();
         await Check();
-        for (var i = 1; i < 24 * 60; i++)
-        {
-            Length(Hour + i);
-            await Check();
-            Assert.AreEqual(StreamState.WaitsForRecording, Row().State, $"{i}");
-        }
+        await Grows((24 * 60) - 1);
 
         Length(1);
         await Check();
