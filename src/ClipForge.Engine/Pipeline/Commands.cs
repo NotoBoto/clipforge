@@ -145,7 +145,7 @@ public static partial class Commands
         }
     }
 
-    private static string Number(string recording) => Address().Match(recording) is { Success: true } match
+    internal static string Number(string recording) => Address().Match(recording) is { Success: true } match
         ? match.Groups[1].Value
         : throw new RefusedException("нужен номер записи или ссылка вида https://www.twitch.tv/videos/<номер>");
 

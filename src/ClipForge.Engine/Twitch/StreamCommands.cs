@@ -8,6 +8,21 @@ namespace ClipForge.Engine.Twitch;
 /// <summary>What the buttons of a stream do (WATCH-2, WIN-5). Its recording may be in the queue already or not.</summary>
 public static class StreamCommands
 {
+    /// <summary>WATCH-3, WATCH-6: "Следить" and "Перестать следить". What ended before the button is not looked for.</summary>
+    /// <param name="channel">Our id.</param>
+    /// <returns>False: it is so already. The bound stays, or a second click would lose the streams before it.</returns>
+    public static bool Watch(Database database, string channel, bool on) => database.Write(transaction =>
+    {
+        if (WatchedChannel.Read(database.Connection).Single(c => c.Id == channel).Watched == on)
+            return false;
+        WatchedChannel.Change(transaction, database.Clock, channel, c => on
+            ? c with { Watched = true, SearchFrom = database.Clock.GetUtcNow(), AfterRestore = false }
+            : c with { Watched = false });
+        if (!on)
+            WatchedStream.Drop(transaction, channel);
+        return true;
+    });
+
     /// <param name="stream">The number of its row in the table of streams.</param>
     /// <returns>False: the stream is not in the state of this button any more, nothing changed.</returns>
     public static bool Do(Database database, long stream, ScreenAction what) => database.Write(transaction =>
