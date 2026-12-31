@@ -101,12 +101,12 @@ public class SessionTests
         await using var neighbour = Session.Open(other.Data.Root, Still); // a folder of its own is a window of its own
         Assert.IsNotNull(neighbour);
         var (shown, shownNextDoor) = (0, 0);
+        neighbour.Listen(() => Interlocked.Increment(ref shownNextDoor)); // the first to hear, if the signal were common
         session.Listen(() =>
         {
             Interlocked.Increment(ref shown);
             session.Shown();
         });
-        neighbour.Listen(() => Interlocked.Increment(ref shownNextDoor));
         foreach (var spelled in new[] { Data, Data.ToUpperInvariant(), Data + Path.DirectorySeparatorChar })
         {
             shown = 0;
