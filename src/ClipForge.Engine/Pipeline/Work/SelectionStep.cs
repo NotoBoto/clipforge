@@ -24,6 +24,9 @@ public sealed class SelectionStep : IStep
     /// <summary>DON-5: marks the words of donations. Session 2.13 of plan/STAGE_02.md puts its search here; until then nothing is marked.</summary>
     public Func<StepJob, List<Word>, List<Word>> MarkDonations { get; init; } = (_, words) => words;
 
+    /// <summary>The profile the questions are asked with; PROBE-4 takes the cards out of it, which CH-2 allows to no channel yet.</summary>
+    public Func<StepJob, Profile> ProfileOf { get; init; } = job => job.Profile;
+
     public IReadOnlyList<StepFile> Files(StepJob job) => [];
 
     public async Task<StepResult> RunAsync(StepJob job, CancellationToken cancel)
@@ -46,10 +49,10 @@ public sealed class SelectionStep : IStep
         }
     }
 
-    private static async Task<StepResult> SelectAsync(StepJob job, List<Word> words, SwearWords swearWords, Answers answers, string model,
+    private async Task<StepResult> SelectAsync(StepJob job, List<Word> words, SwearWords swearWords, Answers answers, string model,
         CancellationToken cancel)
     {
-        var profile = job.Profile;
+        var profile = ProfileOf(job);
         var chat = ReadChat(job);
         var selector = new MomentSelector(words, chat, profile.SelectionCardForModel, profile.MinLength);
 

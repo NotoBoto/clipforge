@@ -154,6 +154,23 @@ public sealed class SelectionStepTests : IDisposable
     /// confidence. Their neighbours, which are outside the borders, would change the answer.
     /// </summary>
     [TestMethod]
+    public async Task Probe4_WithoutTheCardsOnlyTheirTextIsGoneFromTheQuestions()
+    {
+        GiveClips();
+        await bench.FillAsync("""{"name": "channel_one", "selection_card": "Карточка", "caption_card": "Другая", "camera": [[0, 0, 400, 300]]}""");
+        var bare = new SelectionStep { ProfileOf = job => job.Profile with { SelectionCard = "", CaptionCard = null } };
+        await using var output = new StringWriter();
+        Assert.AreEqual(0, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, TestContext.CancellationToken,
+            around with { Steps = [.. around.Steps.Select(s => s.Name == StepName.Selection ? bare : s)] }), output.ToString());
+
+        foreach (var (kind, start) in new[] { ("clips", "["), ("same_topic", "==="), ("caption", "Расшифровка клипа:\n") })
+        {
+            Assert.IsNotEmpty(fake.Requests(kind));
+            Assert.IsTrue(fake.Requests(kind).All(r => FakeLlama.User(r).StartsWith(start, StringComparison.Ordinal)), kind);
+        }
+    }
+
+    [TestMethod]
     [DataRow(1, "1 400-449 - | 2 0-39 не вошёл в число лучших: 1")]
     [DataRow(2, "1 400-449 - | 2 0-39 -")]
     [DataRow(10, "1 400-449 - | 2 0-39 -")]
