@@ -790,6 +790,16 @@ public class WindowTests
         await Task.Delay(300);
         Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
 
+        // UI-12: "back" opens from the top, "forward" at the clips again.
+        Back(window);
+        await Task.Delay(300);
+        Assert.AreEqual((true, 0.0), (window.Place.Content is App.Screens.OverviewScreen, window.Scroll.VerticalOffset));
+        Forward(window);
+        await Task.Delay(300);
+        screen = (App.Screens.RecordingScreen)window.Place.Content;
+        Assert.IsGreaterThan(0, window.Scroll.VerticalOffset);
+        Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
+
         window.Sections.SelectedIndex = -1;
         window.Sections.SelectedIndex = 0;
         await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
@@ -1096,8 +1106,16 @@ public class WindowTests
         Send(0x0319, handle, 2 << 16);
         Assert.AreEqual(1, window.Sections.SelectedIndex);
 
-        ((UIElement)window.Place.Content).RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Back) { RoutedEvent = Keyboard.KeyDownEvent });
-        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        // Posted, so that the character follows as from a keyboard: the menu would search by it.
+        foreach (var focus in new[] { (UIElement)window.Sections.ItemContainerGenerator.ContainerFromIndex(1), window.Sections })
+        {
+            focus.Focus();
+            PostMessage(handle, 0x0100, 0x08, 0); // WM_KEYDOWN, VK_BACK
+            await Task.Delay(300);
+            Assert.AreEqual(1, window.Sections.SelectedIndex);
+        }
+
+        Assert.AreEqual((0, 0), (NavigationCommands.BrowseBack.InputGestures.Count, NavigationCommands.BrowseForward.InputGestures.Count)); // Shift+Backspace is "forward" in WPF
         window.MayClose = true;
         window.Close();
 
@@ -1106,6 +1124,9 @@ public class WindowTests
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint window, int message, nint w, nint l);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(nint window, int message, nint w, nint l);
 
     /// <summary>UI-12, UI-8: "back" from a field that is still being typed in.</summary>
     [TestMethod]

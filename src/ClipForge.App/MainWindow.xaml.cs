@@ -45,6 +45,13 @@ internal partial class MainWindow : Window
     private readonly Stack<Stop> back = [], forward = [];
     private Stop? here;
 
+    /// <summary>UI-12: WPF gives these commands Backspace and Alt with arrows too; one Backspace too many in a number would leave the screen.</summary>
+    static MainWindow()
+    {
+        NavigationCommands.BrowseBack.InputGestures.Clear();
+        NavigationCommands.BrowseForward.InputGestures.Clear();
+    }
+
     /// <param name="read">The state for the screens; called on another thread.</param>
     /// <param name="palette">For tests; as in Windows if not given.</param>
     public MainWindow(Func<ScreenState> read, Palette? palette = null, double textScale = 1)
