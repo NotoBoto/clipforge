@@ -22,10 +22,10 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
         if (told is null)
             return state;
         var now = Affairs.Of(state, null, out _).Where(a => a.Stops).SelectMany(a => a.Matters).ToHashSet();
+        var isNew = now.GroupBy(Affairs.Together).Any(one => !one.Any(told.Contains));
         now.UnionWith(told.Where(m => IsNotKnown(m, state)));
         if (now.SetEquals(told))
             return state;
-        var isNew = !now.IsSubsetOf(told);
         told = now; // even if it is not saved: one sound now, one more after a restart
         change(d => d.Write(t =>
         {
@@ -48,8 +48,8 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
         return new Saved(sound ? 1 : 0, null, "");
     });
 
-    /// <summary>After a start Twitch has not answered yet: a matter about it is not gone, and must not be new again in a minute.</summary>
+    /// <summary>After a start Twitch has not answered yet, and a step is on its way to the same check: such a matter is not gone, and must not be new again later.</summary>
     private static bool IsNotKnown(string matter, ScreenState state) =>
         matter == Affairs.Key ? state.Key is null or { File: KeyFile.NotChecked } or { Check: not CheckResult.Good }
-        : matter.StartsWith(Affairs.LostChannel, StringComparison.Ordinal) && state.Channels is null;
+        : matter.StartsWith(Affairs.LostChannel, StringComparison.Ordinal) ? state.Channels is null : Affairs.IsAskedAgain(matter, state.Recordings);
 }

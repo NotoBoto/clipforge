@@ -118,7 +118,7 @@ public class OverviewTests
         yield return ("Ждёт вас после возврата к копии", day + "Копия не помнит, что было потом, поэтому сама программа не продолжает. Видео на месте. Если вы потом удалили видео или отменили запись, она всё равно вернётся в работу.", Mark.NeedsYou, true, ScreenAction.Continue, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsAfterRestore), queued);
         yield return ("Нет словаря брани", day + "Файл words.tsv не найден, пуст или неполон. Без него подписи к клипам не проверить, поэтому моменты не выбираются. Верните файл в папку данных и нажмите «Проверить ещё раз».", Mark.NeedsYou, true,
-            ScreenAction.CheckAgain | ScreenAction.OpenData, AffairButton.Folder, "Подробнее", One(StepName.Selection, StepState.WaitsForSwearWords), queued);
+            ScreenAction.CheckAgain | ScreenAction.OpenData, AffairButton.Folder, "Подробнее", One(StepName.Selection, StepState.WaitsForSwearWords), One(StepName.Render, StepState.Done));
         yield return ("Отметьте камеру: primer_studio", "Запись разобрана и ждёт только этого. Без отметки клипы не делаются." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
             One(StepName.Selection, StepState.WaitsForCamera), queued);
         yield return ("Отметьте камеру: primer_studio", "Видео уже скачано. Без отметки обработка остановится перед выбором моментов." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
@@ -134,8 +134,10 @@ public class OverviewTests
         yield return ("Twitch не находит канал severny_veter", "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Mark.Error, true, none, AffairButton.None, "",
             fine with { Channels = new([new("severny_veter", true, false, true)]) }, fine with { Channels = new([new("severny_veter", false, false, true)]) });
         yield return ("Мало места: 1 запись ждёт", "Нужно 5 ГБ, свободно 3. Программа проверяет место сама и продолжит, как только его хватит.", Mark.NeedsYou, true, ScreenAction.FreeSpace, AffairButton.None, "Подробнее",
-            One(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), queued);
+            One(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), One(StepName.Render, StepState.Done));
         yield return ("Записи дошли до предела", "Записям разрешено занимать не больше 200 ГБ. Новые ждут.", Mark.NeedsYou, true, ScreenAction.OpenDisk, AffairButton.None, "", fine with { Disk = Full }, fine);
+        yield return ("Чат не скачался у трёх записей подряд", "Без чата программа хуже выбирает моменты. Клипы всё равно делаются. У следующих записей она снова попробует скачать чат.", Mark.NeedsYou, true, ScreenAction.Understood,
+            AffairButton.None, "", Chats("none", "none", "none"), Chats("none", "none"));
         yield return ("Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none, AffairButton.None, "", Key(Works with { Check = CheckResult.NoConnection }), fine);
         yield return ("Проверить каналы не получилось", "Twitch ответил ошибкой или непонятно, либо это сбой самой программы. Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none,
             AffairButton.None, "", fine with { Channels = fine.Channels! with { Check = CheckResult.Failed } }, fine);
@@ -162,6 +164,7 @@ public class OverviewTests
                 ScreenAction.CheckAgain or (ScreenAction.CheckAgain | ScreenAction.OpenData) or (ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Проверить ещё раз",
                 ScreenAction.FreeSpace => "Освободить место",
                 ScreenAction.OpenDisk => "Открыть место на диске",
+                ScreenAction.Understood => "Понятно",
                 _ => "",
             }, affair.DoWords, title);
             Assert.IsEmpty(Overview.From(without).Affairs, title);
@@ -173,6 +176,26 @@ public class OverviewTests
         var left = Overview.From(State(With(Item(StepName.Render, StepState.Done), r => r with { VideoDeleted = true })));
         Assert.IsEmpty(left.Affairs);
         Assert.AreEqual("Готово: 10 клипов. Видео удалено, но файл остался", left.Past.Single().State);
+    }
+
+    /// <summary>Done recordings, the oldest first; null: the chat is not decided yet.</summary>
+    internal static ScreenState Chats(params string?[] chats) => State([.. chats.Select((chat, n) => Numbered(n + 1, With(Item(StepName.Render, StepState.Done), r => r with { Chat = chat })))]);
+
+    /// <summary>NOTE-9: only a series that is not broken, and after "Понятно" only a new one.</summary>
+    [TestMethod]
+    [DataRow("none none yes none", null, false)]
+    [DataRow("none none empty none", null, false)]
+    [DataRow("yes none none none", null, true)]
+    [DataRow("none none none ?", null, true)]
+    [DataRow("none none ?", null, false)]
+    [DataRow("none none none yes", null, false)]
+    [DataRow("none none none none", 3, false)]
+    [DataRow("none none none yes none none none", 3, true)]
+    public void Note9_ThreeInARow(string chats, int? seen, bool isAffair)
+    {
+        var state = Chats([.. chats.Split(' ').Select(c => c == "?" ? null : c)]);
+        state = state with { Recordings = state.Recordings with { SeenChat = seen is { } n ? $"{1000000000 + n}" : null } };
+        Assert.AreEqual(isAffair, Overview.From(state).Affairs.Count == 1);
     }
 
     /// <summary>OVR-5: every row of its table; for the pictures too.</summary>

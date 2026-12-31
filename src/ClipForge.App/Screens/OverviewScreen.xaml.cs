@@ -93,7 +93,7 @@ internal partial class OverviewScreen : UserControl, IScreen
     private void OnAffairDo(object sender, RoutedEventArgs e)
     {
         var affair = (Affair)((FrameworkElement)sender).DataContext;
-        if ((affair.Do & ScreenActions.Room) != 0) // the same place for all of them
+        if (affair.About.Count == 0 || (affair.Do & ScreenActions.Room) != 0) // the same place for all of them
             press(affair.Do, "");
         else
             foreach (var row in affair.About)

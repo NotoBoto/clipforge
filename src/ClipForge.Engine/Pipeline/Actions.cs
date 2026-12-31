@@ -26,7 +26,7 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
 
     private readonly SemaphoreSlim one = new(1);
 
-    /// <param name="recording">The number, or <see cref="OverviewRow.Id"/> of a stream; not needed for the pause.</param>
+    /// <param name="recording">The number, or <see cref="OverviewRow.Id"/> of a stream; not needed for the pause and for "Понятно".</param>
     public Task<string?> DoAsync(ScreenAction action, string recording = "") => RunAsync(async database =>
     {
         if (OverviewRow.StreamOf(recording) is { } stream)
@@ -46,6 +46,9 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
                 database.Write(t => CommonSettings.Change(t, around.Clock, s => s with { Paused = pause }));
                 loop.Paused = pause;
                 return pause && !await loop.Helpers.StopStepAsync() ? NotPaused : null;
+            case ScreenAction.Understood: // NOTE-9
+                database.Write(Notices.SeeChat);
+                return null;
             case ScreenAction.DoNotProcess:
                 return await loop.Helpers.WithoutAsync(recording, () => Queue.Cancel(database, recording)) ? null : NotStopped;
             case ScreenAction.CheckAgain when WatchedStream.Read(database.Connection).Find(s => s.RecordingId == recording) is { State: StreamState.NotReady, Id: var id }: // WIN-5

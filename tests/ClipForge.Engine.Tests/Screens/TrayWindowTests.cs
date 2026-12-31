@@ -75,6 +75,101 @@ public partial class WindowTests
         window.Close();
     });
 
+    /// <summary>UI-5: "Выйти" while the state is being read: the icon is gone by the time the answer comes.</summary>
+    [TestMethod]
+    public void Ui5_TheExitDuringALook() => OnWindowThread(async () =>
+    {
+        using var answer = new ManualResetEventSlim(true);
+        Tray? tray = null;
+        var seen = 0;
+        var window = new MainWindow(() =>
+        {
+            answer.Wait();
+            return OverviewTests.State();
+        }, Palette.Light)
+        {
+            Seen = s =>
+            {
+                seen++;
+                tray?.Show(s);
+            },
+        };
+        tray = new Tray(window.Open, window.OpenOverview, () => { }, () => false, _ => { });
+        await Until(() => seen == 1); // the first look comes with the window itself
+        answer.Reset();
+        var look = window.RefreshAsync();
+        window.MayClose = true;
+        window.Close();
+        tray.Dispose();
+        answer.Set();
+        await look;
+    });
+
+    /// <summary>NOTE-1, NOTE-7: the window was closed with the cursor in a field (UI-7).</summary>
+    [TestMethod]
+    public void Note7_AFocusedFieldDoesNotStopTheIcon() => OnWindowThread(async () =>
+    {
+        var seen = 0;
+        var window = new MainWindow(() => OverviewTests.State(), Palette.Light) { Seen = _ => seen++ };
+        await Until(() => seen == 1);
+        System.Windows.Input.FocusManager.SetFocusedElement(window, new TextBox());
+        await window.RefreshAsync();
+        Assert.AreEqual(2, seen);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>NOTE-9 with a real session: the button takes the affair away until a new series, also after a restart.</summary>
+    [TestMethod]
+    public void Note9_TheButtonIsForThisSeries() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        string[] all = [.. Enumerable.Range(1, 8).Select(n => $"{1000000000 + n}")];
+        await bench.FillAsync(recordings: all);
+        await bench.DoAsync("run");
+        Set("chat = NULL", 1, 8);
+        Set("chat = 'none'", 1, 3);
+        var session = Open();
+        Assert.IsTrue(IsAffair());
+        var window = new MainWindow(session.Read, Palette.Light)
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Do = session.Actions.DoAsync,
+        };
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.Content is "Понятно"));
+        Click(Buttons(window).Single(b => b.Content is "Понятно"));
+        await Until(() => !Buttons(window).Any(b => b.Content is "Понятно"));
+        window.MayClose = true;
+        window.Close();
+        session.Change(d => d.Write(t =>
+        {
+            Notices.Write(t, new HashSet<string> { "a" }); // NOTE-1 keeps its own there
+            return "";
+        }));
+        await session.DisposeAsync();
+
+        session = Open();
+        Set("chat = 'none'", 4, 4);
+        Assert.IsFalse(IsAffair(), "the same series");
+        Set("chat = 'yes'", 5, 5);
+        Set("chat = 'none'", 6, 8);
+        Assert.IsTrue(IsAffair(), "a new one");
+        await session.DisposeAsync();
+
+        Session Open() => Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        bool IsAffair() => Overview.From(session.Read()).Affairs.Any(a => a.Key == "chat");
+
+        void Set(string what, int from, int to)
+        {
+            using var database = bench.Folder.Open();
+            database.Write(_ => { database.Connection.Execute($"UPDATE recordings SET {what} WHERE id BETWEEN '{all[from - 1]}' AND '{all[to - 1]}'"); });
+        }
+    });
+
     /// <summary>SET-4 with a real session: the switch is kept, "Прослушать" sounds also when it is off.</summary>
     [TestMethod]
     public void Set4_TheSwitchOfTheSound() => OnWindowThread(async () =>

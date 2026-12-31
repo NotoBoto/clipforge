@@ -54,7 +54,7 @@ internal static class Affairs
     /// <summary>The matters that only Twitch can take away.</summary>
     internal const string Key = "key", LostChannel = "lost ";
 
-    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", LimitTitle = "Записи дошли до предела", Restored = "restored", Full = "limit";
+    private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", LimitTitle = "Записи дошли до предела", Restored = "restored", Full = "limit", SwearWords = "Нет словаря брани";
     private const int SpacePlace = 7; // and after it the limit
 
     // shortcut: a command instead of the button, until the screen of the camera (3.14)
@@ -81,7 +81,7 @@ internal static class Affairs
         var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.Channel}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);
         // What does not stop the work is below everything that does.
-        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk)]).OrderBy(a => !a.Stops)];
+        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk), .. Chat(all)]).OrderBy(a => !a.Stops)];
 
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
@@ -121,7 +121,9 @@ internal static class Affairs
                 Matters = new(kind.Key switch
                 {
                     Camera => channels.Select(c => $"{Camera} {c}"),
-                    Space or Full => [kind.Key], // one answer for all of them
+                    Space or Full or SwearWords => all.Items.Where(i => group.Exists(f => f.Row.Id == i.Row.Id))
+                        .SelectMany(i => i.Row.Steps.Where(s => s.State is StepState.WaitsForSpace or StepState.WaitsForLimit or StepState.WaitsForSwearWords).Select(s => Check(kind.Key, i, s)))
+                        .Concat(kind.Key == Full && Overview.IsFull(state.Disk) ? [Full] : []),
                     _ => group.Select(f => $"{kind.Key} {f.Row.Id}"),
                 }),
             };
@@ -191,6 +193,23 @@ internal static class Affairs
             (Mark.NeedsYou, ScreenAction.OpenDisk) => new(SpacePlace + 1, Full, "", "", ""),
             _ => null,
         };
+    }
+
+    private static string Check(string kind, RecordingItem item, StepRow step) => $"{kind} {item.Row.Id} {step.Id}";
+
+    /// <summary>NOTE-1: a start of the program makes the step ask for this once more. Until it is done nobody knows whether the matter is gone.</summary>
+    internal static bool IsAskedAgain(string matter, RecordingsState state) => state.Items.Any(i => i.Row.Steps.Any(s => s.State is StepState.Queued or StepState.Running
+        && (matter == Check(Space, i, s) || matter == Check(Full, i, s) || matter == Check(SwearWords, i, s))));
+
+    /// <summary>NOTE-1: the place and the limit are one for all the steps that wait for them.</summary>
+    internal static string Together(string matter) => matter.Split(' ')[0] is (Space or Full) and var one ? one : matter;
+
+    /// <summary>NOTE-9: the recordings after the last one with a chat; those that are not asked for it yet do not count.</summary>
+    private static IEnumerable<Affair> Chat(RecordingsState all)
+    {
+        var without = all.Items.Where(i => i.Row.Chat is not null).Reverse().TakeWhile(i => i.Row.Chat == "none").Select(i => i.Row.Id).ToList();
+        return without.Count < 3 || without.Contains(all.SeenChat!) ? []
+            : [new("chat", "Чат не скачался у трёх записей подряд", "Без чата программа хуже выбирает моменты. Клипы всё равно делаются. У следующих записей она снова попробует скачать чат.", Mark.NeedsYou, Can: ScreenAction.Understood)];
     }
 
     private static IEnumerable<Affair> OfTwitch(ScreenState state)

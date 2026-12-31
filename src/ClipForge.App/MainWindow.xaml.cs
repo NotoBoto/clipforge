@@ -191,6 +191,8 @@ internal partial class MainWindow : Window
         {
             var busy = IsBusy;
             var state = await Task.Run(read);
+            if (MayClose) // the exit has begun meanwhile: there is no icon any more
+                return;
             Seen(state);
             if (busy)
                 return;

@@ -7,6 +7,6 @@ internal static class Sound
 {
     private static readonly SoundPlayer Player = new(typeof(Sound).Assembly.GetManifestResourceStream("notify.wav")!);
 
-    /// <summary>Not on the thread that asks. Without a device there is just no sound.</summary>
-    public static void Play() => Task.Run(Player.Play);
+    /// <summary>Not on the thread that asks. Without a device there is just no sound. PlaySync: it keeps the sound in its place in memory while Windows reads it.</summary>
+    public static void Play() => Task.Run(Player.PlaySync);
 }

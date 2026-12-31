@@ -3,6 +3,8 @@ using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
+using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Processes;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -71,6 +73,9 @@ public class AttentionTests
         Assert.AreEqual(1, Next(OverviewTests.State(Failed(1), Failed(2), Failed(3, StepName.Render), Failed(4))), "another recording with the same trouble");
         Assert.AreEqual(0, Next(OverviewTests.State(Failed(1), Failed(4), Failed(5)), seconds: 9), "soon after a sound");
         Assert.AreEqual(0, Next(state), "and it is not remembered for later");
+        Assert.AreEqual(1, Next(OverviewTests.State(Failed(1)) with { Key = OverviewTests.NoKey }));
+        Assert.AreEqual(0, Next(OverviewTests.State(Failed(1), NoCamera(2, "two")), seconds: 5));
+        Assert.AreEqual(new TrayIcon(TrayForm.NeedsYou, "ClipForge: Нужно ваше внимание: 2 дела"), TrayIcon.From(attention.Look()), "but the icon says both");
         Assert.AreEqual(1, Next(OverviewTests.State(Failed(1), Failed(6)), seconds: 10));
     }
 
@@ -111,6 +116,66 @@ public class AttentionTests
         Assert.AreEqual(1, Next(OverviewTests.State(Failed(1))));
         Assert.AreEqual(0, Next(new(new([]), Broken: true)));
         Assert.AreEqual(0, Next(OverviewTests.State(Failed(1))));
+    }
+
+    /// <summary>After a start these steps go once more to the check at which they stopped; what waits there is not new.</summary>
+    [TestMethod]
+    [DataRow(StepState.WaitsForSwearWords)]
+    [DataRow(StepState.WaitsForSpace)]
+    [DataRow(StepState.WaitsForLimit)]
+    public async Task Note1_ARealRestartIsSilent(StepState wait)
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        var step = wait == StepState.WaitsForSwearWords ? StepName.Selection : StepName.Video;
+        TaskCompletionSource going = new(), checks = new();
+        bench.Behaviors[step] = async (job, number, cancel) =>
+        {
+            if (number > 1)
+            {
+                going.TrySetResult();
+                await checks.Task.WaitAsync(cancel);
+            }
+
+            if (wait == StepState.WaitsForSwearWords)
+                return new StepResult.NoSwearWords("файла нет");
+            job.RequireSpaceFor((wait == StepState.WaitsForLimit ? 201 : 100) * Bench.GiB);
+            return null;
+        };
+        if (wait == StepState.WaitsForSpace)
+            bench.Free = () => 20 * Bench.GiB;
+
+        await using (var first = Open())
+        {
+            await Waits();
+            Assert.AreEqual(1, Next(Seen(first)));
+        }
+
+        Start();
+        await using var second = Open();
+        await going.Task;
+        Assert.AreEqual(0, Next(Seen(second)));
+        checks.SetResult();
+        await Waits();
+        Assert.AreEqual(0, Next(Seen(second)));
+        Assert.AreEqual(0, Next(OverviewTests.State()), "it is gone");
+        Assert.AreEqual(1, Next(Seen(second)), "and is here again");
+
+        Session Open() => Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        Task Waits() => FakeStep.Until(() => bench.Step(step).State == wait, "waits");
+        ScreenState Seen(Session session) => session.Read() with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) };
+    }
+
+    /// <summary>The place is one for all, but a step that has it already does not hide another one that has not.</summary>
+    [TestMethod]
+    public void Note1_TheGoingStepDoesNotHideAnotherOne()
+    {
+        static RecordingItem Space(int n) => OverviewTests.Numbered(n, RecordingPageTests.Item(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"));
+        var going = OverviewTests.Numbered(1, RecordingPageTests.Item(StepName.Speech, StepState.Running));
+        Assert.AreEqual(1, Next(OverviewTests.State(Space(1))));
+        Assert.AreEqual(0, Next(OverviewTests.State(going)));
+        Assert.AreEqual(1, Next(OverviewTests.State(going, Space(2))));
+        Assert.AreEqual(0, Next(OverviewTests.State(Space(1), Space(2))));
     }
 
     [TestMethod]
