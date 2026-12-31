@@ -1,8 +1,10 @@
-"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, LAY-10, ZOOM-1...ZOOM-6, BAN-2, BAN-6, EDL-1).
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-7, LAY-9, LAY-10, ZOOM-1...ZOOM-6, BAN-2, BAN-6, EDL-1).
 
 job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
-[[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; banners - places to
-blur in every kind of scene, {label of scene.py: [[x, y, width, height]]}, or nothing; out - the edit list. Times are seconds of the recording. Only the processor is used.
+[[x, y, width, height]], none on a channel without them (LAY-7); faces - whether to look for them, on a channel without a
+camera they are not the streamer's; sheet - the edit list without the scenes; zoom - whether to put zooms into it;
+banners - places to blur in every kind of scene, {label of scene.py: [[x, y, width, height]]}, or nothing; out - the edit
+list. Times are seconds of the recording. Only the processor is used.
 """
 
 import json
@@ -111,7 +113,7 @@ def look(job, progress):
     """Faces and the gray picture of every sample of the clip."""
     # shortcut: 2 MB of memory a sample, 0.75 GB for a clip of 3 minutes; keep only what crop_screen takes if clips grow
     start, length = job["sheet"]["start"], job["sheet"]["end"] - job["sheet"]["start"]
-    faces, grays, find = [], [], detector()
+    faces, grays, find = [], [], detector() if job["faces"] else lambda _: []
     for image in frames(job, start, length, 1 / STEP):
         faces.append(find(image))
         grays.append(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))

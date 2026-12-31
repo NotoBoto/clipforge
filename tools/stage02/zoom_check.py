@@ -37,7 +37,7 @@ def timed(program, **more):
 
 def layout(old, video, cameras, zoom, out):
     given = {k: v for k, v in old.items() if k != "scenes"}
-    job = {"video": str(video), "ffmpeg": "ffmpeg", "width": 1920, "height": 1080, "fps": 60, "cameras": cameras, "sheet": given, "zoom": zoom, "out": str(out)}
+    job = {"video": str(video), "ffmpeg": "ffmpeg", "width": 1920, "height": 1080, "fps": 60, "cameras": cameras, "faces": True, "sheet": given, "zoom": zoom, "out": str(out)}
     file = out.with_suffix(".job.json")
     file.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
     return timed([PYTHON, "-X", "utf8", "-m", "clipforge_worker", "layout", file], cwd=ROOT / "worker", stderr=subprocess.DEVNULL)
