@@ -562,6 +562,7 @@ public sealed partial class WatchingTests
         Assert.AreEqual(3, code, output);
         Assert.Contains("итог: ждёт вас — 1", output);
         Assert.Contains($"{Video}, не готова: откройте ClipForge и нажмите «Проверить ещё раз»", output);
+        Assert.Contains($"запись {Video}: ждёт вас, не готова; что сделать: откройте ClipForge и нажмите «Проверить ещё раз»", (await bench.DoAsync("status")).Output);
         Do(ScreenAction.DoNotProcess);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
     }

@@ -60,6 +60,10 @@ public sealed record WatchedStream(string ChannelId, string StreamId, DateTimeOf
             Cancelled = r.GetBoolean(14),
         });
 
+    /// <summary>The recordings that wait for a button of the window (STEP-11), in the queue or not yet.</summary>
+    internal static HashSet<string?> NotReady(SqliteConnection connection) =>
+        [.. Read(connection).Where(s => s is { State: StreamState.NotReady, Cancelled: false }).Select(s => s.RecordingId)];
+
     /// <returns>The number of the new row.</returns>
     public static long Add(SqliteTransaction transaction, WatchedStream stream) => transaction.Connection!.Scalar<long>(
         """

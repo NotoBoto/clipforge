@@ -117,8 +117,7 @@ public static partial class Commands
         using var log = TechLog.Daily(database.Folder.Logs, around.Clock);
         await new Loop(database, around, log, output.WriteLine).RunAsync(cancel);
 
-        // WATCH-2: they wait for a button of the window, in the queue or not yet.
-        var notReady = WatchedStream.Read(database.Connection).Where(s => s is { State: StreamState.NotReady, Cancelled: false }).Select(s => s.RecordingId).ToHashSet();
+        var notReady = WatchedStream.NotReady(database.Connection);
         var recordings = Queue.Read(database);
         output.WriteLine("итог: " + (recordings.Count == 0 ? "записей нет"
             : string.Join(", ", recordings.CountBy(r => notReady.Contains(r.Id) ? RecordingState.WaitsForUser : r.State).OrderBy(s => s.Key).Select(s => $"{Words.Of(s.Key)} — {s.Value}"))));
@@ -126,7 +125,7 @@ public static partial class Commands
             if (Words.WhatToDo(recording) is { } todo)
                 output.WriteLine($"  {recording.Id}, {Words.Of(recording.State)}: {todo}");
         foreach (var recording in notReady)
-            output.WriteLine($"  {recording}, не готова: откройте ClipForge и нажмите «Проверить ещё раз»");
+            output.WriteLine($"  {recording}, не готова: {Words.PressCheckAgain}");
         return recordings.Any(r => r.State == RecordingState.Failed) ? Error
             : notReady.Count > 0 || recordings.Any(r => r.State is RecordingState.WaitsForUser or RecordingState.Unavailable) ? WaitsForUser
             : Ok;
