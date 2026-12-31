@@ -46,9 +46,11 @@ public partial class App : Application
             Do = session.Actions.DoAsync,
             DeleteVideo = session.Actions.DeleteVideoAsync,
             Data = session.Folder.Root,
+            Autostart = Autostart.OfWindows(),
         };
         tray = new Tray(open: window.Open, exit: ExitAsync, isPaused: () => session.Paused, press: action => window.Press(action));
-        window.Open();
+        if (!e.Args.Contains(Autostart.Quiet)) // SET-3; a refusal above is shown all the same
+            window.Open();
         window.OpenFor(session);
     }
 

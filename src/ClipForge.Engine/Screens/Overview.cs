@@ -81,11 +81,12 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             Rows(queue.Take(open.Queue ? int.MaxValue : InQueue).Select(i => Row(state, i))), More(open.Queue, queue.Count - InQueue, "ещё"),
             Rows(past.Take(open.Past ? int.MaxValue : InPast).Select((row, n) => row(n == 0))), More(open.Past, past.Count - InPast, "остальные"),
             all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is null ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
-            state.Disk is not { Total: > 0 } disk ? null
-                : new(1 - (disk.Free / (double)disk.Total), $"Свободно {Gb(disk.Free)} ГБ из {Gb(disk.Total)}", $"Записи занимают {Gb(disk.Recordings)} ГБ"),
+            Room(state.Disk),
             state.Channels is not { } channels ? null : Watched(channels));
 
         string? Wait(RecordingItem item) => RecordingWords.Of(all, item, state.Paused).Boxes.Select(b => Waits.GetValueOrDefault(b.Title)).FirstOrDefault(h => h is not null);
+
+        bool AnyWaits(StepState why) => all.Items.Any(i => i.Row.Next().Any(s => s.State == why && !s.ClipDeleted));
 
         // The first that is true.
         (string, string) Say()
@@ -102,9 +103,9 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
                 return (Wait(now) is { } wait && !now.Row.Has(StepState.Running) ? wait : $"Обрабатывается стрим {now.Channel}", what);
             if (TwitchBlock.From(state.Key).Heading is { } noKey)
                 return (noKey, "Что делать — ниже.");
-            if (IsFull(state.Disk))
-                return ("Новые записи не скачиваются: достигнут предел", $"Записям разрешено занимать не больше {Russian.Gb(state.Disk!.Limit)}.");
-            if (all.Items.Any(i => i.Row.Next().Any(s => s is { State: StepState.WaitsForSpace, ClipDeleted: false })))
+            if (IsFull(state.Disk) || AnyWaits(StepState.WaitsForLimit))
+                return ("Новые записи не скачиваются: достигнут предел", LimitWords(state.Disk));
+            if (AnyWaits(StepState.WaitsForSpace))
                 return ("Записи ждут места на диске", "Программа продолжит, когда места хватит.");
             if (standing > 0)
                 return ("Работа ждёт вас", Russian.Count(standing, "запись стоит", "записи стоят", "записей стоят")
@@ -136,6 +137,11 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
 
     /// <summary>DISK-1.</summary>
     internal static bool IsFull(DiskState? disk) => disk is not null && disk.Recordings >= disk.Limit;
+
+    internal static string LimitWords(DiskState? disk) => disk is null ? "" : $"Записям разрешено занимать не больше {Russian.Gb(disk.Limit)}.";
+
+    internal static DiskWords? Room(DiskState? state) => state is not { Total: > 0 } disk ? null
+        : new(1 - (disk.Free / (double)disk.Total), $"Свободно {Gb(disk.Free)} ГБ из {Gb(disk.Total)}", $"Записи занимают {Gb(disk.Recordings)} ГБ");
 
     internal static OverviewRow Row(ScreenState state, RecordingItem item)
     {
@@ -170,7 +176,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
 
     /// <summary>In the queue, also when one clip has failed and others are still to be made, and not back to waiting for its recording (WATCH-2).</summary>
     internal static bool IsTaken(RecordingItem item) => item.Stream is null or { State: StreamState.Queued } && (item.Row.State == RecordingState.InQueue
-        || item.Row.Next().Any(s => s is { ClipDeleted: false, State: StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace }));
+        || item.Row.Next().Any(s => s is { ClipDeleted: false, State: StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit }));
 
     private static NowRow Going(ScreenState state, RecordingItem item)
     {
@@ -187,7 +193,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
         return new(all.Select(r => r with { Share = r.Share / longest }));
     }
 
-    private static string More(bool isOpen, int left, string what) => left <= 0 ? "" : isOpen ? "Свернуть" : $"Показать {what} {left}";
+    internal static string More(bool isOpen, int left, string what) => left <= 0 ? "" : isOpen ? "Свернуть" : $"Показать {what} {left}";
 
     private static long Gb(long bytes) => (long)Math.Round(bytes / (double)(1L << 30));
 }

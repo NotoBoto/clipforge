@@ -100,9 +100,14 @@ internal partial class OverviewScreen : UserControl, IScreen
     private void OnAffairDo(object sender, RoutedEventArgs e)
     {
         var affair = (Affair)((FrameworkElement)sender).DataContext;
-        foreach (var row in affair.About)
-            press(affair.Do, row.Recording!);
+        if ((affair.Do & ScreenActions.Room) != 0) // the same place for all of them
+            press(affair.Do, "");
+        else
+            foreach (var row in affair.About)
+                press(affair.Do, row.Recording!);
     }
+
+    private void OnRoom(object sender, RoutedEventArgs e) => press(ScreenAction.FreeSpace, "");
 
     private void OnAffairButton(object sender, RoutedEventArgs e)
     {

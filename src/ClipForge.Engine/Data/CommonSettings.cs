@@ -6,11 +6,13 @@ namespace ClipForge.Engine.Data;
 /// <summary>WIN-7: the settings of the window, one row for the whole program.</summary>
 /// <param name="Paused">WIN-2.</param>
 /// <param name="MaxLength">SET-5: the longest clip, seconds.</param>
-/// <param name="RecordingsLimitGb">DISK-1; null: the user has not changed the default.</param>
+/// <param name="RecordingsLimitGb">DISK-1; null: the user has not changed the default, <see cref="LimitGb"/> has it.</param>
 /// <param name="Sound">SET-4.</param>
 /// <param name="WithoutChat">NOTE-9: recordings in a row whose chat was not downloaded.</param>
 public sealed record CommonSettings(bool Paused, int MaxLength, int? RecordingsLimitGb, bool Sound, int WithoutChat)
 {
+    public int LimitGb => RecordingsLimitGb ?? 200;
+
     public static CommonSettings Read(SqliteConnection connection) => connection.Query(
         "SELECT paused, max_length_s, recordings_limit_gb, sound, without_chat FROM settings",
         r => new CommonSettings(r.GetBoolean(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetInt32(2), r.GetBoolean(3), r.GetInt32(4))).Single();

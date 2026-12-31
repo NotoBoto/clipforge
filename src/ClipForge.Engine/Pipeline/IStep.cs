@@ -150,12 +150,14 @@ public sealed class StepJob(Database database, StepRow row, TechLog? log = null,
     }
 
     /// <summary>
-    /// STEP-8, before the download of a video of this size. There is no room: the step ends here, the recording waits, and
+    /// DISK-1, STEP-8, before the download of a video of this size. There is no room: the step ends here, the recording waits, and
     /// this is not an attempt.
     /// </summary>
     public void RequireSpaceFor(long bytes)
     {
         var needed = 2 * bytes + DownloadReserve;
+        if (RecordingsLimit.Reached(database, bytes) is { } full)
+            throw new NoSpaceException(needed, full);
         if (FreeBytes() < needed)
             throw new NoSpaceException(needed);
     }
@@ -166,7 +168,9 @@ public sealed class StepJob(Database database, StepRow row, TechLog? log = null,
     internal Func<long> FreeBytes { get; init; } = () => long.MaxValue;
 }
 
-internal sealed class NoSpaceException(long needed) : Exception
+/// <param name="limit">DISK-1: the limit is in the way; null: only the disk is.</param>
+internal sealed class NoSpaceException(long needed, string? limit = null) : Exception
 {
     public long Needed => needed;
+    public string? Limit => limit;
 }

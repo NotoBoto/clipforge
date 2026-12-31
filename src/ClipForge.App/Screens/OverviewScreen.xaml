@@ -235,18 +235,10 @@
                         </Style>
                     </StackPanel.Style>
                     <TextBlock Style="{DynamicResource Heading2}" Text="Место на диске" Margin="0,0,0,10" />
-                    <ProgressBar Value="{Binding Disk.Used, Mode=OneWay}" Maximum="1" Height="8" Margin="0,0,0,6" Background="{DynamicResource Tape}" Foreground="{DynamicResource TapeDone}"
-                                 BorderBrush="{DynamicResource Edge}" AutomationProperties.Name="Диск занят">
-                        <ProgressBar.Template>
-                            <ControlTemplate TargetType="ProgressBar">
-                                <Border x:Name="PART_Track" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="3">
-                                    <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3" HorizontalAlignment="Left" />
-                                </Border>
-                            </ControlTemplate>
-                        </ProgressBar.Template>
-                    </ProgressBar>
+                    <ProgressBar Style="{DynamicResource DiskBar}" Value="{Binding Disk.Used, Mode=OneWay}" Margin="0,0,0,6" />
                     <TextBlock Text="{Binding Disk.Free}" />
                     <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Disk.Recordings}" Margin="0,6,0,0" />
+                    <Button Style="{DynamicResource Link}" Content="Что занимает место" Click="OnRoom" HorizontalAlignment="Left" Margin="0,6,0,0" />
                 </StackPanel>
                 <StackPanel Margin="0,0,0,24">
                     <StackPanel.Style>
@@ -290,8 +282,6 @@
                         </ContentControl.Style>
                     </ContentControl>
                 </StackPanel>
-                <TextBlock Style="{DynamicResource Heading2}" Text="Работа" Margin="0,0,0,10" />
-                <TextBlock Text="Крестик закрывает только окно, программа продолжает работать в трее. Выйти совсем можно через значок в трее." />
             </StackPanel>
         </app:Columns>
     </StackPanel>

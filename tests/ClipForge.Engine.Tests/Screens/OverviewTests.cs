@@ -124,7 +124,7 @@ public class OverviewTests
             fine with { Channels = new([new("severny_veter", true, false, true)], false) }, fine with { Channels = new([new("severny_veter", false, false, true)], false) });
         yield return ("Мало места: 1 запись ждёт", "Нужно 5 ГБ, свободно 3. Программа проверяет место сама и продолжит, как только его хватит.", Mark.NeedsYou, true, ScreenAction.FreeSpace, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), queued);
-        yield return ("Записи дошли до предела", "Записям разрешено занимать не больше 200 ГБ. Новые ждут.", Mark.NeedsYou, true, none, AffairButton.None, "", fine with { Disk = Full }, fine);
+        yield return ("Записи дошли до предела", "Записям разрешено занимать не больше 200 ГБ. Новые ждут.", Mark.NeedsYou, true, ScreenAction.OpenDisk, AffairButton.None, "", fine with { Disk = Full }, fine);
         yield return ("Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none, AffairButton.None, "", Key(Works with { NoConnection = true }), fine);
         yield return ("Удалите насовсем открытый файл с ключом Twitch", "Ключ Twitch зашифрован. Удалите открытый файл twitch.json насовсем (Shift+Delete): из корзины ключ можно достать.", Mark.NeedsYou, false,
             none, AffairButton.Folder, "", Key(Works with { File = KeyFile.Accepted }), fine);
@@ -141,11 +141,13 @@ public class OverviewTests
             var affair = Overview.From(state).Affairs.Single();
             Assert.AreEqual((title, text, mark, stops, can, button, more), (affair.Title, affair.Text, affair.Mark, affair.Stops, affair.Can, affair.Button, affair.More));
             Assert.AreEqual(can == ScreenAction.None && button == AffairButton.Folder ? @"D:\Primer\secrets" : null, affair.Folder);
-            Assert.AreEqual(title.StartsWith("Запись так и не готова") ? "" : can switch // 3.7, 3.9 and 3.14 bring the rest
+            Assert.AreEqual(title.StartsWith("Запись так и не готова") ? "" : can switch // 3.7 and 3.14 bring the rest
             {
                 ScreenAction.Retry => "Повторить",
                 ScreenAction.Continue => "Продолжить обработку",
                 ScreenAction.CheckAgain or (ScreenAction.CheckAgain | ScreenAction.OpenData) => "Проверить ещё раз",
+                ScreenAction.FreeSpace => "Освободить место",
+                ScreenAction.OpenDisk => "Открыть место на диске",
                 _ => "",
             }, affair.DoWords, title);
             Assert.IsEmpty(Overview.From(without).Affairs, title);
@@ -368,7 +370,6 @@ public class OverviewTests
         Assert.AreEqual((null, null, "Записей пока нет."), (unknown.Disk, unknown.Channels, unknown.Empty));
     }
 
-    /// <summary>Until task 3.9 there is no limit, so it is never reached.</summary>
     [TestMethod]
     public async Task Ovr5_TheDiskIsTheRealOne()
     {
@@ -378,6 +379,7 @@ public class OverviewTests
         await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
         var state = session.Read();
         Assert.AreEqual((1000 * Bench.GiB, new DriveInfo(bench.Folder.Data.Root).TotalSize, new FileInfo(bench.Folder.Data.Video(Bench.First)).Length), (state.Disk!.Free, state.Disk.Total, state.Disk.Recordings));
+        Assert.AreEqual(200 * Bench.GiB, state.Disk.Limit);
         Assert.DoesNotContain("предел", Overview.From(state).Heading);
     }
 

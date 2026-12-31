@@ -16,26 +16,29 @@ internal static class Demo
 
     public static async Task<Bench> FillAsync(string folder)
     {
-        const string going = "1000000001", queued = "1000000002", failed = "1000000003", done = "1000000004";
+        const string going = "1000000001", queued = "1000000002", failed = "1000000003", done = "1000000004", waiting = "1000000005";
         var bench = new Bench(folder);
         bench.Behaviors[StepName.Speech] = (job, _, _) => Task.FromResult<StepResult?>(job.Recording == failed ? new StepResult.Failed("программа закончилась с ошибкой") : null);
         await bench.FillAsync(recordings: [done, failed]);
         await bench.DoAsync("run");
-        foreach (var recording in new[] { going, queued })
+        foreach (var recording in new[] { going, queued, waiting })
             await bench.DoAsync($"add channel_one {recording}");
         using (var database = bench.Folder.Open())
             database.Write(_ =>
             {
-                foreach (var (recording, title) in new[] { (going, "Идёт распознавание"), (queued, "Ждёт очереди"), (failed, "Речь не распозналась"), (done, "Готовые клипы") })
+                foreach (var (recording, title) in new[] { (going, "Идёт распознавание"), (queued, "Ждёт очереди"), (failed, "Речь не распозналась"), (done, "Готовые клипы"), (waiting, "Не помещается в предел") })
                     database.Connection.Execute("UPDATE recordings SET title = $title, length_s = $length, stream_started_at = '2026-12-25T16:05:00.000Z' WHERE id = $id",
                         ("$title", title), ("$length", Length), ("$id", recording));
             });
         foreach (var recording in new[] { failed, done })
             Stretch(bench.Folder.Data.Video(recording));
 
+        bench.Free = () => 450 * Bench.GiB;
         foreach (var name in Enum.GetValues<StepName>())
             bench.Behaviors[name] = async (job, _, cancel) =>
             {
+                if (job.Recording == waiting && name == StepName.Video) // fits once a video is deleted or the limit is greater
+                    job.RequireSpaceFor((199L << 30) + 500_000_000);
                 var seconds = name == StepName.Speech ? 90 : 3;
                 for (var i = 0; i < seconds; i++)
                 {
@@ -73,6 +76,7 @@ internal static class Demo
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
+                Autostart = WindowTests.Invented([]), // the switch works, Windows knows nothing of it
             };
             using var tray = new Tray(window.Open, () =>
             {
