@@ -5,7 +5,7 @@ namespace ClipForge.Engine.Data;
 /// <summary>STEP-1. The names are stored in the base: a used one is never renamed.</summary>
 public enum StepName { Video, Chat, Speech, AlertWindows, AlertTexts, Selection, Layout, Render }
 
-/// <summary>STEP-2. The names are stored in the base: a used one is never renamed.</summary>
+/// <summary>STEP-2. The names are stored in the base: a used one is never renamed. WaitsForClipLook is taken too: older bases have it (LAY-7).</summary>
 public enum StepState
 {
     Queued,
@@ -13,7 +13,6 @@ public enum StepState
     WaitsForGpu,
     WaitsForSpace,
     WaitsForCamera,
-    WaitsForClipLook,
     WaitsForSwearWords,
     WaitsAfterRestore,
     Done,

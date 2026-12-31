@@ -27,7 +27,6 @@ internal static class Words
         StepState.WaitsForGpu => "ждёт видеопамяти",
         StepState.WaitsForSpace => "ждёт места",
         StepState.WaitsForCamera => "ждёт отметки камеры",
-        StepState.WaitsForClipLook => "ждёт решения о виде клипа",
         StepState.WaitsForSwearWords => "ждёт словаря брани",
         StepState.WaitsAfterRestore => "ждёт вас после возврата",
         StepState.Done => "сделан",
@@ -56,7 +55,6 @@ internal static class Words
         RecordingState.WaitsForUser => recording.Steps.First(s => s.State.WaitsForUser()).State switch
         {
             StepState.WaitsForCamera => "отметить камеру: channel set, потом run",
-            StepState.WaitsForClipLook => "решить, как выглядят клипы канала без окошка камеры",
             StepState.WaitsForSwearWords => "положить словарь брани, потом run",
             _ => $"retry {recording.Id} или cancel {recording.Id}",
         },

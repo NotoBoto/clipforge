@@ -28,7 +28,7 @@ def job_of(seg, cameras):
                           str(video)], capture_output=True, text=True, check=True).stdout
     s = json.loads(out)["streams"][0]
     n, d = map(int, s["r_frame_rate"].split("/"))
-    return {"video": str(video), "ffmpeg": "ffmpeg", "width": s["width"], "height": s["height"], "fps": n / d, "cameras": cameras,
+    return {"video": str(video), "ffmpeg": "ffmpeg", "width": s["width"], "height": s["height"], "fps": n / d, "cameras": cameras, "faces": True,
             "sheet": {"start": seg["start"], "end": seg["start"] + seg["dur"]}}
 
 
