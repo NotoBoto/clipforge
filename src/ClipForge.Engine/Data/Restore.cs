@@ -89,7 +89,7 @@ public static class Restore
                 """, ("$state", nameof(StepState.WaitsAfterRestore)));
             // WIN-8: nor what was deleted after it, so a recording found from the former bound must not download itself.
             connection.Execute("UPDATE channels SET after_restore = 1");
-            connection.Execute("UPDATE streams SET after_restore = 1 WHERE state IN ('Live', 'WaitsForRecording')");
+            connection.Execute("UPDATE streams SET after_restore = 1 WHERE state IN ('Live', 'WaitsForRecording', 'NoRecording')");
             Journal.Write(transaction, clock, new JournalEntry(Actor.User, JournalEvent.Restored, "возврат к копии базы")
             {
                 Details = JsonSerializer.Serialize(new { copy = Path.GetFileName(copy) }, Journal.Json),

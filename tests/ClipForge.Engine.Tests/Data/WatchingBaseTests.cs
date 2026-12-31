@@ -141,9 +141,10 @@ public class WatchingBaseTests
     public void Watch2_AStreamIsKeptWhole()
     {
         using var database = folder.OpenFilled();
-        var time = folder.Clock.Time;
+        var time = folder.Clock.Time.ToOffset(TimeSpan.FromHours(3)); // the base holds UTC, whatever the offset was
         var full = Stream(database, "7", "70") with
         {
+            StartedAt = time.AddHours(-2),
             State = StreamState.NotReady,
             Title = "Название",
             EndedAt = time,
@@ -202,7 +203,7 @@ public class WatchingBaseTests
         using var database = folder.OpenFilled();
         Channel.Set(database, Profile.Parse("""{"name": "channel_two", "selection_card": "x"}"""));
         var (one, two) = (WatchedChannel.Read(database.Connection)[0], WatchedChannel.Read(database.Connection)[1]);
-        var full = one with { Watched = false, TwitchId = "5", Gone = true, SearchFrom = folder.Clock.Time, AfterRestore = true, Scenes = "[1]", Draft = "[2]" };
+        var full = one with { Watched = false, TwitchId = "5", Gone = true, SearchFrom = folder.Clock.Time.ToOffset(TimeSpan.FromHours(3)), AfterRestore = true, Scenes = "[1]", Draft = "[2]" };
         Change(one.Id, _ => full);
         CollectionAssert.AreEqual(new[] { full, two }, WatchedChannel.Read(database.Connection));
         Assert.ThrowsExactly<SqliteException>(() => Change(two.Id, c => c with { TwitchId = "5" }));
@@ -312,8 +313,34 @@ public class WatchingBaseTests
         Restore.Run(folder.Data, copy, folder.Clock);
         using var after = folder.Open();
         Assert.IsTrue(WatchedChannel.Read(after.Connection).Single().AfterRestore);
-        CollectionAssert.AreEqual(new[] { StreamState.Live, StreamState.WaitsForRecording },
+        CollectionAssert.AreEqual(new[] { StreamState.Live, StreamState.WaitsForRecording, StreamState.NoRecording },
             WatchedStream.Read(after.Connection).Where(s => s.AfterRestore).Select(s => s.State).ToArray());
+    }
+
+    /// <summary>"No recording" in the copy; then found by "Check again", downloaded and deleted; then the restore.</summary>
+    [TestMethod]
+    public void Win8_ARecordingFoundAfterTheCopyAndDeletedStillWaitsForTheUser()
+    {
+        string copy;
+        using (var database = folder.OpenFilled())
+        {
+            var id = database.Write(t => WatchedStream.Add(t, Stream(database, "7") with { State = StreamState.NoRecording }));
+            copy = Backup.Make(database, Backup.Daily);
+            Found(database, id);
+            Channel.AddRecording(database, "channel_one", "70");
+            database.Connection.Execute("UPDATE recordings SET video_deleted_at = $at WHERE id = '70'", ("$at", database.Now()));
+        }
+
+        Restore.Run(folder.Data, copy, folder.Clock);
+        using var after = folder.Open();
+        Assert.AreEqual(0L, TestFolder.Count(after, "recordings WHERE id = '70'")); // the base does not remember the deletion
+        // WATCH-3: the search fills the same row, and the bound moves before the recording is ready.
+        Found(after, WatchedStream.Read(after.Connection).Single().Id);
+        after.Write(t => WatchedChannel.Change(t, folder.Clock, WatchedChannel.Read(after.Connection).Single().Id, c => c with { AfterRestore = false }));
+        Assert.IsTrue(WatchedStream.Read(after.Connection).Single().AfterRestore);
+
+        void Found(Database database, long id) => database.Write(t => WatchedStream.Change(t, folder.Clock, id,
+            s => s with { State = StreamState.WaitsForRecording, RecordingId = "70" }));
     }
 
     [TestMethod]
