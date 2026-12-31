@@ -4,6 +4,7 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
+using ClipForge.Engine.Screens;
 
 namespace ClipForge.App;
 
@@ -39,7 +40,7 @@ public partial class App : Application
             return;
         }
 
-        window = new MainWindow(session.Read)
+        window = new MainWindow(new Attention(session.Read, session.Change, Sound.Play, TimeProvider.System).Look)
         {
             CheckKey = session.Twitch.LookAsync,
             Change = session.Change,
@@ -47,8 +48,10 @@ public partial class App : Application
             DeleteVideo = session.Actions.DeleteVideoAsync,
             Data = session.Folder.Root,
             Autostart = Autostart.OfWindows(),
+            Seen = state => tray?.Show(state),
+            PlaySound = Sound.Play,
         };
-        tray = new Tray(open: window.Open, exit: ExitAsync, isPaused: () => session.Paused, press: action => window.Press(action));
+        tray = new Tray(open: window.Open, overview: window.OpenOverview, exit: ExitAsync, isPaused: () => session.Paused, press: action => window.Press(action));
         if (!e.Args.Contains(Autostart.Quiet)) // SET-3; a refusal above is shown all the same
             window.Open();
         window.OpenFor(session);

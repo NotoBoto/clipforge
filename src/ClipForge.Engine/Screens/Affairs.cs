@@ -10,7 +10,7 @@ public enum AffairButton { None, Settings, Folder }
 
 /// <summary>OVR-3: one thing that waits for the user.</summary>
 /// <param name="Key">The same while it is the same affair, whatever its words are.</param>
-/// <param name="Stops">OVR-4: it changes the icon in the tray and comes as a notification (3.16).</param>
+/// <param name="Stops">OVR-4: it changes the icon in the tray and sounds.</param>
 /// <param name="Can">REC-1: what can be done with its recordings.</param>
 public sealed record Affair(string Key, string Title, string Text, Mark Mark, bool Stops = true, ScreenAction Can = ScreenAction.None)
 {
@@ -39,6 +39,9 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
     /// <summary>The recordings and streams it is about.</summary>
     public Same<OverviewRow> About { get; init; } = new([]);
 
+    /// <summary>NOTE-1: what is one matter for the sound, however the block puts them together.</summary>
+    public Same<string> Matters { get; init; } = new([Key]);
+
     public bool IsOpen { get; init; }
 
     /// <summary>The second button; empty: there is nothing to look at.</summary>
@@ -48,6 +51,9 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 /// <summary>OVR-4: every affair, in the order they are shown.</summary>
 internal static class Affairs
 {
+    /// <summary>The matters that only Twitch can take away.</summary>
+    internal const string Key = "key", LostChannel = "lost ";
+
     private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", LimitTitle = "Записи дошли до предела", Restored = "restored", Full = "limit";
     private const int SpacePlace = 7; // and after it the limit
 
@@ -80,7 +86,7 @@ internal static class Affairs
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
             var made = RecordingWords.Of(all, item, paused).Boxes.Select(Own).Select(b => Make(b, item.Channel, item.StartedAt ?? item.AddedAt, () => Overview.Row(state, item))).OfType<Found>().ToList();
-            // NOTE-2: as soon as the video is here, not only when everything else is done.
+            // NOTE-1: as soon as the video is here, not only when everything else is done.
             if (WillAskForCamera(item))
                 made.Add(Make(new(Mark.NeedsYou, "", Can: ScreenAction.MarkCamera), item.Channel, default, () => Overview.Row(state, item))! with { Stands = false });
             return Overview.IsTaken(item) ? made.ConvertAll(f => f with { Stands = false }) : made;
@@ -107,7 +113,18 @@ internal static class Affairs
                 _ => (one ? kind.One.Replace("{канал}", group[0].Channel) : $"{kind.Title}: {records}",
                     (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + kind.Text),
             };
-            return new(key, title, text.TrimEnd(), said.Mark == Mark.Error ? Mark.Error : Mark.NeedsYou, Can: said.Can) { Button = said.Can.HasFlag(ScreenAction.OpenData) ? AffairButton.Folder : AffairButton.None, About = Overview.Rows(group.Select(f => f.Row)), IsOpen = open == key && !one };
+            return new(key, title, text.TrimEnd(), said.Mark == Mark.Error ? Mark.Error : Mark.NeedsYou, Can: said.Can)
+            {
+                Button = said.Can.HasFlag(ScreenAction.OpenData) ? AffairButton.Folder : AffairButton.None,
+                About = Overview.Rows(group.Select(f => f.Row)),
+                IsOpen = open == key && !one,
+                Matters = new(kind.Key switch
+                {
+                    Camera => channels.Select(c => $"{Camera} {c}"),
+                    Space or Full => [kind.Key], // one answer for all of them
+                    _ => group.Select(f => $"{kind.Key} {f.Row.Id}"),
+                }),
+            };
         }
 
         // The base of the copy cannot tell which of them were deleted or cancelled after it (DB-8).
@@ -150,7 +167,7 @@ internal static class Affairs
         _ => null,
     };
 
-    /// <summary>NOTE-2: as soon as the video is here.</summary>
+    /// <summary>NOTE-1: as soon as the video is here.</summary>
     private static bool WillAskForCamera(RecordingItem item) =>
         item is { NoCamera: true, Row.State: RecordingState.InQueue } && item.Row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done });
 
@@ -185,7 +202,7 @@ internal static class Affairs
         if (key.Affair is { } title)
         {
             var toDelete = state.Key is { File: KeyFile.Accepted, Copy: KeyCopy.Works };
-            yield return new("key", title, key.Stops ? "Программа не видит, когда заканчиваются стримы." : $"{key.Title} {key.Below}".TrimEnd(), key.Mark, key.Stops)
+            yield return new(Key, title, key.Stops ? "Программа не видит, когда заканчиваются стримы." : $"{key.Title} {key.Below}".TrimEnd(), key.Mark, key.Stops)
             {
                 Button = toDelete ? AffairButton.Folder : AffairButton.Settings,
                 Folder = toDelete ? key.Folder : null,
@@ -198,8 +215,8 @@ internal static class Affairs
         var lost = channels?.Items.Where(c => c is { Watched: true, Lost: true }).Select(c => c.Name).ToList() ?? [];
         return lost.Count > 2
             ? [new("lost", $"Twitch не находит {Russian.Count(lost.Count, "канал", "канала", "каналов")}",
-                $"{string.Join(", ", lost)}. Их могли переименовать или удалить. Новых стримов с них программа не увидит.", Mark.Error)]
-            : lost.Select(name => new Affair($"lost {name}", $"Twitch не находит канал {name}", Gone, Mark.Error));
+                $"{string.Join(", ", lost)}. Их могли переименовать или удалить. Новых стримов с них программа не увидит.", Mark.Error) { Matters = new(lost.Select(name => LostChannel + name)) }]
+            : lost.Select(name => new Affair(LostChannel + name, $"Twitch не находит канал {name}", Gone, Mark.Error));
     }
 
     private static IEnumerable<Affair> Limit(DiskState? disk) => !Overview.IsFull(disk) ? []

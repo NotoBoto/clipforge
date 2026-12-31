@@ -759,7 +759,7 @@ public partial class WindowTests
 
         // NOTE-8: the menu of the tray.
         var asked = new List<ScreenAction>();
-        using (var tray = new Tray(() => true, () => { }, () => session.Paused, asked.Add))
+        using (var tray = new Tray(() => true, () => { }, () => { }, () => session.Paused, asked.Add))
             foreach (var word in new[] { "Пауза", "Снять паузу" })
             {
                 tray.Menu.Show(-5000, -5000);

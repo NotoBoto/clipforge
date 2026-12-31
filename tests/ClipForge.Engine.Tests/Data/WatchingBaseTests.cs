@@ -79,7 +79,7 @@ public class WatchingBaseTests
         Assert.AreEqual("1:180,2:", database.Connection.Scalar<string>(
             "SELECT group_concat(id || ':' || ifnull(max_length_s, ''), ',' ORDER BY id) FROM recordings WHERE title IS NULL")); // CH-5
         Assert.AreEqual(180L, database.Connection.Scalar<long>("SELECT max_length_s FROM clips"));
-        Assert.AreEqual(new CommonSettings(false, 180, null, true, 0), CommonSettings.Read(database.Connection));
+        Assert.AreEqual(new CommonSettings(false, 180, null, true), CommonSettings.Read(database.Connection));
 
         // `channel set` of a former channel does not begin the watching; a new channel is watched at once.
         Channel.Set(database, Profile.Parse("""{"name": "channel_one", "selection_card": "другая"}"""));
@@ -240,7 +240,7 @@ public class WatchingBaseTests
     [TestMethod]
     public void Set5_SettingsAreKeptAndANewMaximumIsInTheJournal()
     {
-        var full = new CommonSettings(true, 60, 150, false, 2);
+        var full = new CommonSettings(true, 60, 150, false);
         using (var database = folder.Open())
         {
             database.Write(t => CommonSettings.Change(t, folder.Clock, s => full with { MaxLength = s.MaxLength }));

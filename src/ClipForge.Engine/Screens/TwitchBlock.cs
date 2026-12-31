@@ -5,7 +5,7 @@ namespace ClipForge.Engine.Screens;
 /// <summary>SET-6: every row of its table in words.</summary>
 /// <param name="Connection">Said besides the state of the key; empty: nothing to add.</param>
 /// <param name="Affair">OVR-4, for task 3.5; null: nothing is asked of the user.</param>
-/// <param name="Stops">OVR-4: the affair changes the icon in the tray and comes as a notification.</param>
+/// <param name="Stops">OVR-4: the affair changes the icon in the tray and sounds.</param>
 /// <param name="Heading">OVR-1, for task 3.5; null: the program has a key or does not know yet.</param>
 public sealed record TwitchBlock(string Title, string Below, Mark Mark, string? Affair = null, bool Stops = false, string? Heading = null,
     string Connection = "", string? Folder = null)
