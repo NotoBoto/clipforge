@@ -18,6 +18,14 @@
             </DrawingImage.Drawing>
         </DrawingImage>
     </Window.Icon>
+    <Window.CommandBindings>
+        <CommandBinding Command="BrowseBack" Executed="OnBack" />
+        <CommandBinding Command="BrowseForward" Executed="OnForward" />
+    </Window.CommandBindings>
+    <Window.InputBindings>
+        <!-- WPF gives BrowseBack this key too; one press too many while correcting a number would leave the screen. -->
+        <KeyBinding Key="Back" Command="NotACommand" />
+    </Window.InputBindings>
     <DockPanel x:Name="Shell">
         <Border x:Name="MenuPlace" Background="{DynamicResource Rail}">
             <ListBox x:Name="Sections" AutomationProperties.Name="Разделы" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Ink}"

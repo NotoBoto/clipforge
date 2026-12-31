@@ -18,9 +18,18 @@ namespace ClipForge.App;
 internal interface IScreen
 {
     void Show(ScreenState state);
+
+    /// <summary>UI-9: a question waits for an answer, "back" and "forward" do not take it away (UI-12).</summary>
+    bool IsAsking => false;
 }
 
 internal sealed record MenuItem(Section Section, string Name, Geometry Icon);
+
+/// <summary>UI-12: a place in the history.</summary>
+/// <param name="Section">What is chosen in the menu there.</param>
+/// <param name="Make">The screen, new every time; null: what it was about is gone.</param>
+/// <param name="AtClips">OVR-5: a recording is opened at the list of its clips.</param>
+internal sealed record Stop(Section Section, Func<UserControl?> Make, bool AtClips = false);
 
 /// <summary>The frame: the menu, the place for a screen, the refresh of what is shown.</summary>
 internal partial class MainWindow : Window
@@ -33,6 +42,8 @@ internal partial class MainWindow : Window
     private Action? undo;
     private object? acting; // the last press while it is at work
     private ScreenState? last;
+    private readonly Stack<Stop> back = [], forward = [];
+    private Stop? here;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
     /// <param name="palette">For tests; as in Windows if not given.</param>
@@ -214,28 +225,61 @@ internal partial class MainWindow : Window
     private void OpenSection()
     {
         if (Sections.SelectedItem is MenuItem item)
-            Put(item.Section switch
+            Go(new(item.Section, () => item.Section switch
             {
-                Section.Overview => new OverviewScreen((id, atClips) => Put(new RecordingScreen(id, Explorer)
+                Section.Overview => new OverviewScreen((id, atClips) => Go(new(Section.Overview, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, Explorer)
                 {
                     Press = action => Press(action, id),
                     DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
-                }, atClips), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
+                }, atClips)), stream => Go(new(Section.Overview, () => RecordingPage.Of(last!, stream) is null ? null : new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer))),
                     folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),
                 _ => throw new InvalidOperationException(),
-            });
+            }));
     }
 
-    /// <param name="atClips">OVR-5: a recording is opened at the list of its clips.</param>
-    private async void Put(UserControl screen, bool atClips = false)
+    /// <summary>Every way to another screen except "back" and "forward".</summary>
+    private void Go(Stop stop)
     {
+        if (stop.Make() is not { } screen)
+            return;
+        if (here is not null)
+            back.Push(here);
+        forward.Clear();
+        Put(stop, screen);
+    }
+
+    /// <summary>UI-12: Windows makes the same command of a side button of the mouse and of the keys "back" and "forward".</summary>
+    private void OnBack(object sender, ExecutedRoutedEventArgs e) => Step(back, forward);
+
+    private void OnForward(object sender, ExecutedRoutedEventArgs e) => Step(forward, back);
+
+    private void Step(Stack<Stop> from, Stack<Stop> to)
+    {
+        if (Mouse.Captured is not null || Place.Content is IScreen { IsAsking: true }) // captured: a menu is open or something is dragged
+            return;
+        while (from.TryPop(out var stop))
+            if (stop.Make() is { } screen)
+            {
+                to.Push(here!);
+                Sections.SelectionChanged -= OnSectionChanged;
+                Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == stop.Section);
+                Sections.SelectionChanged += OnSectionChanged;
+                (Sections.ItemContainerGenerator.ContainerFromItem(Sections.SelectedItem) as UIElement)?.Focus(); // as by the menu: a field is left while it is still in the window (UI-8)
+                Put(stop, screen);
+                return;
+            }
+    }
+
+    private async void Put(Stop stop, UserControl screen)
+    {
+        here = stop;
         Place.Content = screen;
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
-        if (atClips && screen is RecordingScreen { ClipsPlace: { Visibility: Visibility.Visible } clips })
+        if (stop.AtClips && screen is RecordingScreen { ClipsPlace: { Visibility: Visibility.Visible } clips })
             await Dispatcher.InvokeAsync(() => Scroll.ScrollToVerticalOffset(clips.TranslatePoint(default, screen).Y), DispatcherPriority.Background); // when it has its size
         await RefreshAsync();
     }
