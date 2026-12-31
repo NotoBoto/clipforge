@@ -29,7 +29,8 @@ internal sealed class FakeStep : IDisposable
     public async Task<Process[]> TreeAsync()
     {
         await Until(() => File.Exists(Out), "the imitation has not started its child");
-        return [.. (await File.ReadAllTextAsync(Out)).Split(' ').Select(id => Process.GetProcessById(int.Parse(id)))];
+        using var file = new StreamReader(new FileStream(Out, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); // the rename may still hold it
+        return [.. (await file.ReadToEndAsync()).Split(' ').Select(id => Process.GetProcessById(int.Parse(id)))];
     }
 
     public static async Task Until(Func<bool> done, string otherwise)

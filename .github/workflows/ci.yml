@@ -81,6 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Temporary files and packages on the fast disk
+        shell: bash
+        # The system disk of the image is slow at small writes, and the tests and the restore make thousands of them.
+        run: |
+          { echo "TEMP=$RUNNER_TEMP"; echo "TMP=$RUNNER_TEMP"; echo "NUGET_PACKAGES=$RUNNER_TEMP\\nuget"; } >>"$GITHUB_ENV"
       # Python and the .NET SDK are the ones in the image; global.json picks the SDK.
       # worker/ first: it takes seconds. stage01/ is not checked (docs/PIPELINE_SPEC.md, CI-1).
       - name: Take Python 3.12 of the image
@@ -118,13 +123,18 @@ jobs:
           grep -E '^(numpy|opencv-contrib-python)==' worker/requirements.txt >"$RUNNER_TEMP/requirements.txt"
           python -m pip install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
           python -c "import sys, cv2, numpy; print(sys.version, cv2.__version__, numpy.__version__)"
-      - name: Python tests
-        # Python 3.12 and newer: finding no tests is exit code 5.
-        run: python -m unittest discover -s worker/tests
       - name: Build
         run: dotnet build ClipForge.slnx
-      - name: Format
-        run: dotnet format ClipForge.slnx --verify-no-changes --no-restore --exclude third_party/
+      - name: Python tests and C# format
+        shell: bash
+        # At the same time: neither takes all the cores. Python 3.12 and newer: finding no tests is exit code 5.
+        run: |
+          python -m unittest discover -s worker/tests >"$RUNNER_TEMP/python-tests.txt" 2>&1 & python=$!
+          format=0; dotnet format ClipForge.slnx --verify-no-changes --no-restore --exclude third_party/ || format=$?
+          tests=0; wait "$python" || tests=$?
+          cat "$RUNNER_TEMP/python-tests.txt"
+          echo "Exit codes: Python tests $tests, C# format $format"
+          [ "$tests" = 0 ] && [ "$format" = 0 ]
       - name: Tests
         # Finding no tests at all is a failure, not a success.
         run: dotnet test ClipForge.slnx --no-build -- RunConfiguration.TreatNoTestsAsError=true
