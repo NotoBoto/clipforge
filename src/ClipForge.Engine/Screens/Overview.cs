@@ -47,7 +47,7 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
         };
         var words = mark == Mark.Works ? Words.Of(StepState.Running) : Words.Of(row.State);
         if (step is not null)
-            words += $": {Words.Of(step.Name)}{Number(step)}" + (mark is Mark.Waits or Mark.NeedsYou ? $", {Words.Of(step.State)}" : "");
+            words += $": {Words.Of(step.Name)}{Number(step)}" + (mark is Mark.Waits or Mark.NeedsYou && step.State != StepState.Queued ? $", {Words.Of(step.State)}" : "");
         if (row.State == RecordingState.Finished)
             words += $", клипов: {row.Steps.Count(s => s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })}";
         if (row.Chat == "none")

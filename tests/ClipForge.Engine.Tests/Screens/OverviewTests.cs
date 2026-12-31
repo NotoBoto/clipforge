@@ -26,7 +26,7 @@ public class OverviewTests
         await bench.FillAsync(Bench.Profile.Replace("[0, 0, 400, 300]", "[0, 0, 401, 300]"), Bench.First, Bench.Second);
         Assert.AreEqual("Обработка скоро продолжится", Now().Heading);
         CollectionAssert.AreEqual(new[] { $"запись {Bench.Second}", $"запись {Bench.First}" }, Now().Rows.Select(r => r.Below).ToList());
-        Assert.AreEqual(new OverviewRow("channel_one", $"запись {Bench.First}", "В очереди: видео, ждёт очереди", Mark.Waits), Now().Rows[1]);
+        Assert.AreEqual(new OverviewRow("channel_one", $"запись {Bench.First}", "В очереди: видео", Mark.Waits), Now().Rows[1]);
 
         Overview? going = null;
         bench.Behaviors[StepName.Render] = (job, start, _) =>
