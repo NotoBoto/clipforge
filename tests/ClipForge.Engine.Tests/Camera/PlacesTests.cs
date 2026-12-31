@@ -112,6 +112,19 @@ public class PlacesTests
     }
 
     [TestMethod]
+    [DataRow(60, 1320, 400)] // of a page behind the window, clearer than its edge
+    [DataRow(490, 720, 390)] // it ends at the corners: a double line of the window, the clearest is taken
+    [DataRow(600, 720, 390)] // it goes on beyond one corner only
+    public void Cam7_ALineThatGoesOnBeyondTheCornersIsNotOfTheWindow(int left, int width, int top)
+    {
+        var window = new Rect(600, 400, 500, 300);
+        var picture = Draw((new(left, 390, width, 310), 160), (window, 90), (new(700, 400, 100, 5), 160)); // the edge shows on 80 % of the side
+        Assert.AreEqual((window with { Y = top, Height = 700 - top }, Sides.None), Places.Snap(picture, new(603, 394, 494, 303), Sides.All));
+        // The only line is taken wherever it goes.
+        Assert.AreEqual((window with { Y = 390, Height = 310 }, Sides.None), Places.Snap(Draw((new(60, 390, 1320, 310), 90)), new(600, 394, 500, 306), Sides.Top | Sides.Bottom));
+    }
+
+    [TestMethod]
     [DataRow(51, 120, true)] // a step of 11
     [DataRow(50, 120, false)] // of 10
     [DataRow(90, 62, false)] // 32 rows of the inner 240: 13 %

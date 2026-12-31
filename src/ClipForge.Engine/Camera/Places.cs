@@ -58,6 +58,7 @@ public static class Places
     /// <summary>
     /// CAM-7: every side that was moved goes to the clearest line not further than 12 points, or to the edge of the picture;
     /// with neither it stays. A line is a step of brightness over 10 on 30 % of the side without its outer tenths, as in LAY-2.
+    /// One that goes on beyond the corners is of the page behind the window, it is taken only if there is no other.
     /// </summary>
     public static (Rect Place, Sides Missing) Snap(Picture picture, Rect mine, Sides moved)
     {
@@ -72,8 +73,9 @@ public static class Places
                 Sides.Top => (mine.Y, Picture.Height),
                 _ => (mine.Y + mine.Height, Picture.Height),
             };
+            var (start, length) = isAcross ? (mine.Y, mine.Height) : (mine.X, mine.Width);
             var lines = Enumerable.Range(from - Near, 2 * Near + 1).Where(at => at > 0 && at < size && Moved(at) is var now && (isAcross ? now.Width : now.Height) >= 80)
-                .Select(at => (At: at, Seen: Seen(at))).Where(l => l.Seen >= Part).OrderByDescending(l => l.Seen).ThenBy(l => Math.Abs(l.At - from)).ToList();
+                .Select(at => (At: at, Seen: Seen(at))).Where(l => l.Seen >= Part).OrderBy(l => GoesOn(l.At)).ThenByDescending(l => l.Seen).ThenBy(l => Math.Abs(l.At - from)).ToList();
             if (lines.Count > 0)
                 place = Moved(lines[0].At);
             else if (from <= Near || size - from <= Near)
@@ -83,13 +85,14 @@ public static class Places
 
             Rect Moved(int at) => isAcross ? Pull(place, side, at - from, 0, (1, 1)) : Pull(place, side, 0, at - from, (1, 1));
 
-            double Seen(int at)
-            {
-                var (start, length) = isAcross ? (mine.Y, mine.Height) : (mine.X, mine.Width);
-                var (first, count) = (start + length / 10, length - 2 * (length / 10));
-                return Enumerable.Range(first, count).Count(i => Math.Abs(isAcross ? picture.Light(at, i) - picture.Light(at - 1, i)
-                    : picture.Light(i, at) - picture.Light(i, at - 1)) > Step) / (double)count;
-            }
+            double Seen(int at) => Share(at, Enumerable.Range(start + length / 10, length - 2 * (length / 10)));
+
+            // Half the side beyond each corner; the corners may be as far off as the sides.
+            bool GoesOn(int at) => Share(at, Enumerable.Range(start - Near - length / 2, length / 2).Concat(Enumerable.Range(start + length + Near, length / 2))
+                .Where(i => i >= 0 && i < (isAcross ? Picture.Height : Picture.Width))) >= 0.8;
+
+            double Share(int at, IEnumerable<int> along) => along.Select(i => Math.Abs(isAcross ? picture.Light(at, i) - picture.Light(at - 1, i)
+                : picture.Light(i, at) - picture.Light(i, at - 1)) > Step ? 1.0 : 0).DefaultIfEmpty().Average();
         }
 
         return (place, missing);
