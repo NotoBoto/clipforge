@@ -85,9 +85,14 @@ public class ChatBurstTests
     [TestMethod]
     [DataRow("99999999999999999999")]
     [DataRow("999999")] // fits into an int, its seconds do not
+    [DataRow("1000")]
     public void SEL_2_LineWithATimeThatCannotBeIsSkipped(string hours)
     {
         Assert.IsNull(ChatBurst.Find($"[{hours}:00:01] ник: привет"));
         Assert.IsEmpty(ChatBurst.Find($"[{hours}:00:01] ник: привет\n[48:00:01] ник: привет")!);
     }
+
+    [TestMethod]
+    public void SEL_2_ThreeDigitsOfHoursAreATime() =>
+        Assert.IsNotNull(ChatBurst.Find("[999:59:59] ник: привет"));
 }

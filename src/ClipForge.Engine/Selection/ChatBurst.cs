@@ -64,7 +64,7 @@ public sealed partial record ChatBurst(int Start, double Times, int Laugh)
         return bursts;
     }
 
-    // Three digits of hours are over a month: a longer number is not a time, and it would not fit into an int.
+    // Three digits of hours are over a month: a longer number is not taken for a time (a very long one would not fit into an int).
     [GeneratedRegex(@"^\[([0-9]{1,3}):([0-9]{2}):([0-9]{2})\] [^:]*:(.*)", RegexOptions.CultureInvariant)]
     private static partial Regex Message();
 
