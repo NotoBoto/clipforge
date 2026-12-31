@@ -134,7 +134,8 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Put(item.Section switch
             {
-                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer))),
+                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer)), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
+                    folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings)),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),
                 _ => throw new InvalidOperationException(),

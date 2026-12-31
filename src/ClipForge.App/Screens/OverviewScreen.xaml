@@ -3,81 +3,266 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:app="clr-namespace:ClipForge.App"
              x:ClassModifier="internal" Focusable="False">
-    <StackPanel>
+    <UserControl.Resources>
+        <Style x:Key="List" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <DataTemplate x:Key="RowOfList">
+            <Button Style="{DynamicResource Row}" Click="OnRow" AutomationProperties.Name="{Binding Aloud}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.15*" />
+                        <ColumnDefinition Width="0.8*" />
+                        <ColumnDefinition Width="1.05*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                        <TextBlock Text="{Binding Below}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel x:Name="Strip" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
+                        <app:TapeLine Row="{Binding}" />
+                        <TextBlock Text="{Binding Length}" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
+                    </StackPanel>
+                    <DockPanel x:Name="State" Grid.Column="2" VerticalAlignment="Center">
+                        <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                        <TextBlock x:Name="Words" Text="{Binding State}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Grid>
+            </Button>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Length}" Value="">
+                    <Setter TargetName="Strip" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter TargetName="State" Property="Grid.Column" Value="1" />
+                    <Setter TargetName="State" Property="Grid.ColumnSpan" Value="2" />
+                    <Setter TargetName="Strip" Property="Grid.Column" Value="0" />
+                    <Setter TargetName="Strip" Property="Grid.ColumnSpan" Value="3" />
+                    <Setter TargetName="Strip" Property="Grid.Row" Value="1" />
+                    <Setter TargetName="Strip" Property="Margin" Value="0,6,0,0" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+    <StackPanel x:Name="Body" Visibility="Hidden">
         <TextBlock Style="{DynamicResource Heading1}" Text="{Binding Heading}" />
-        <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Below}" Margin="0,4,0,24" />
-        <app:Columns>
+        <TextBlock Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" Text="{Binding Below}" Margin="0,4,0,0" />
+
+        <StackPanel Margin="0,24,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Affairs.Count}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Style="{DynamicResource Heading2}" Text="Нужно ваше внимание" Margin="0,0,0,10" />
+            <ItemsControl x:Name="AffairList" Focusable="False" AutomationProperties.Name="Нужно ваше внимание">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="Box" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" VerticalAlignment="Center" Margin="0,0,16,0" Tag="{DynamicResource IconNeedsYou}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="Text" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="Buttons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                                        <Button Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnAffairButton" />
+                                        <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore"
+                                                AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding More}" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border x:Name="About" Style="{StaticResource List}" Margin="0,12,0,0" Visibility="Collapsed">
+                                    <ItemsControl ItemsSource="{Binding About}" ItemTemplate="{StaticResource RowOfList}" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="{Binding Title}" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Mark}" Value="Error">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource BadSoft}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Text}" Value="">
+                                <Setter TargetName="Text" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding More}" Value="">
+                                <Setter TargetName="More" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsOpen}" Value="True">
+                                <Setter TargetName="About" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Buttons" Property="Grid.Column" Value="1" />
+                                <Setter TargetName="Buttons" Property="Grid.Row" Value="1" />
+                                <Setter TargetName="Buttons" Property="Margin" Value="0,8,0,0" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button x:Name="MoreAffairs" Style="{DynamicResource IfWords}" Content="{Binding MoreAffairs}" Click="OnMoreAffairs" HorizontalAlignment="Left" Margin="0,6,0,0" />
+        </StackPanel>
+
+        <app:Columns Margin="0,24,0,0">
             <StackPanel>
-                <TextBlock Style="{DynamicResource Heading2}" Text="Последние записи" Margin="0,0,0,10" />
-                <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8">
-                    <StackPanel>
-                        <TextBlock Text="Записей нет" Margin="16,18">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Border Padding="20,18" Margin="0,0,0,24">
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource List}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Now}" Value="{x:Null}">
                                     <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Rows.Count}" Value="0">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <ItemsControl ItemsSource="{Binding Rows}" Focusable="False" AutomationProperties.Name="Последние записи">
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <DockPanel DataContext="{Binding Now.Row}">
+                            <ContentControl x:Name="NowSign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                            <WrapPanel>
+                                <TextBlock x:Name="NowState" Text="{Binding State}" Foreground="{Binding Foreground, ElementName=NowSign}" Margin="0,0,5,0" />
+                                <TextBlock Style="{DynamicResource Quiet}" Text="{Binding DataContext.Now.Step, ElementName=Body, StringFormat=· {0}}" />
+                            </WrapPanel>
+                        </DockPanel>
+                        <app:TapeLine Row="{Binding Now.Row}" Margin="0,14,0,0" />
+                        <ItemsControl x:Name="Segments" ItemsSource="{Binding Now.Steps}" Focusable="False" Margin="0,11,-4,0" AutomationProperties.Name="{Binding Now.Step}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Style="{DynamicResource Row}" Click="OnRow" AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding State}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition />
-                                                <ColumnDefinition Width="20" />
-                                                <ColumnDefinition />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Below}" />
-                                            </StackPanel>
-                                            <ContentControl x:Name="State" Grid.Column="2" VerticalAlignment="Center" Focusable="False" Foreground="{DynamicResource Ink}">
-                                                <DockPanel>
-                                                    <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,7,0" VerticalAlignment="Top">
-                                                        <Path x:Name="Picture" Style="{DynamicResource Icon}" />
-                                                    </Viewbox>
-                                                    <TextBlock Text="{Binding State}" TextWrapping="Wrap" />
-                                                </DockPanel>
-                                            </ContentControl>
-                                        </Grid>
-                                    </Button>
+                                    <Border x:Name="Part" Height="8" CornerRadius="4" BorderThickness="1" Margin="0,0,4,0" ToolTip="{Binding Name}"
+                                            Background="{DynamicResource Tape}" BorderBrush="{DynamicResource Edge}" />
                                     <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Mark}" Value="Waits">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconWaits}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Mark}" Value="Works">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconWorks}" />
-                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Accent}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Mark}" Value="NeedsYou">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconNeedsYou}" />
-                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Warn}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Mark}" Value="Error">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconError}" />
-                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Bad}" />
-                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding Mark}" Value="Done">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconDone}" />
-                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource Ok}" />
+                                            <Setter TargetName="Part" Property="Background" Value="{DynamicResource TapeDone}" />
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding Mark}" Value="Nothing">
-                                            <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconNothing}" />
+                                        <DataTrigger Binding="{Binding IsNow}" Value="True">
+                                            <Setter TargetName="Part" Property="Height" Value="14" />
+                                            <Setter TargetName="Part" Property="Background" Value="{DynamicResource Accent}" />
+                                            <Setter TargetName="Part" Property="BorderBrush" Value="{DynamicResource Accent}" />
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <Button Style="{DynamicResource Link}" Content="Все шаги этой записи" Click="OnNow" HorizontalAlignment="Left" Margin="0,8,0,0" />
                     </StackPanel>
                 </Border>
+
+                <StackPanel Margin="0,0,0,24">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Queue.Count}" Value="0">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Style="{DynamicResource Heading2}" Text="Дальше в очереди" Margin="0,0,0,10" />
+                    <Border Style="{StaticResource List}">
+                        <ItemsControl x:Name="QueueList" ItemTemplate="{StaticResource RowOfList}" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="Дальше в очереди" />
+                    </Border>
+                    <Button Style="{DynamicResource IfWords}" Content="{Binding MoreQueue}" Click="OnMoreQueue" HorizontalAlignment="Left" Margin="0,10,0,0" />
+                </StackPanel>
+
+                <TextBlock Style="{DynamicResource Heading2}" Text="Последние записи" Margin="0,0,0,10" />
+                <Border Style="{StaticResource List}">
+                    <StackPanel>
+                        <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Empty}" Margin="16,18" />
+                        <ItemsControl x:Name="PastList" ItemTemplate="{StaticResource RowOfList}" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="Последние записи" />
+                    </StackPanel>
+                </Border>
+                <Button Style="{DynamicResource IfWords}" Content="{Binding MorePast}" Click="OnMorePast" HorizontalAlignment="Left" Margin="0,10,0,0" />
             </StackPanel>
             <StackPanel>
+                <StackPanel Margin="0,0,0,24">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Disk}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Style="{DynamicResource Heading2}" Text="Место на диске" Margin="0,0,0,10" />
+                    <ProgressBar Value="{Binding Disk.Used, Mode=OneWay}" Maximum="1" Height="8" Margin="0,0,0,6" Background="{DynamicResource Tape}" Foreground="{DynamicResource TapeDone}"
+                                 BorderBrush="{DynamicResource Edge}" AutomationProperties.Name="Диск занят">
+                        <ProgressBar.Template>
+                            <ControlTemplate TargetType="ProgressBar">
+                                <Border x:Name="PART_Track" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="3">
+                                    <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3" HorizontalAlignment="Left" />
+                                </Border>
+                            </ControlTemplate>
+                        </ProgressBar.Template>
+                    </ProgressBar>
+                    <TextBlock Text="{Binding Disk.Free}" />
+                    <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Disk.Recordings}" Margin="0,6,0,0" />
+                </StackPanel>
+                <StackPanel Margin="0,0,0,24">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Channels}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Style="{DynamicResource Heading2}" Text="Каналы" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding Channels.Watched}" />
+                    <ContentControl Focusable="False" Margin="0,6,0,0" Content="{Binding Channels}">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
+                                <Setter Property="ContentTemplate">
+                                    <Setter.Value>
+                                        <DataTemplate>
+                                            <DockPanel>
+                                                <Viewbox x:Name="OnAir" Width="{DynamicResource IconSize}" Margin="0,2,7,0" VerticalAlignment="Top" Visibility="Collapsed">
+                                                    <Path Style="{DynamicResource Icon}" Data="{DynamicResource IconLive}" />
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding Live}" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsLive}" Value="True">
+                                                    <Setter TargetName="OnAir" Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Channels.IsLive}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ContentControl.Style>
+                    </ContentControl>
+                </StackPanel>
                 <TextBlock Style="{DynamicResource Heading2}" Text="Работа" Margin="0,0,0,10" />
                 <TextBlock Text="Крестик закрывает только окно, программа продолжает работать в трее. Выйти совсем можно через значок в трее." />
             </StackPanel>

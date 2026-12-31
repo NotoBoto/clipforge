@@ -86,7 +86,7 @@ public sealed class Session : IAsyncDisposable
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             isRead = true;
-            return new(seen, Twitch.State, Broken: broken);
+            return new(seen, Twitch.State, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken);
         }
         catch (Exception e)
         {
