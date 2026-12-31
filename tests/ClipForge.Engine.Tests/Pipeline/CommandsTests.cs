@@ -225,7 +225,7 @@ public sealed class CommandsTests : IDisposable
         using (var database = bench.Folder.Open())
             database.Write(_ => { database.Connection.Execute("UPDATE steps SET state = iif(name = 'Selection', 'Failed', 'Done')"); });
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
-        CollectionAssert.AreEqual(new[] { StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.Selection },
+        CollectionAssert.AreEqual(new[] { StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.AlertTexts, StepName.Selection },
             bench.Row().Steps.Where(s => s.State == StepState.Queued).Select(s => s.Name).ToArray());
     }
 

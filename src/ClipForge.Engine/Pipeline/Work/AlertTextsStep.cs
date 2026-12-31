@@ -30,9 +30,12 @@ public sealed class AlertTextsStep : IStep
         var asked = Questions(job);
         if (asked.Count == 0)
             return new StepResult.Done();
+        var model = job.Folder.Setting(ModelSetting);
+        using (var saved = new Answers(job, Name, model, (_, _, _, _) => throw new InvalidOperationException()))
+            if (asked.All(q => saved.IsAnswered(q.Question)))
+                return new StepResult.Done();
         if (SettingsPaths.Missing(job.Folder, SelectionStep.ServerSetting, ModelSetting, ProjectorSetting) is { } wrong)
             return wrong;
-        var model = job.Folder.Setting(ModelSetting);
         var pictures = asked.DistinctBy(q => q.Question).ToDictionary(q => q.Question, q => q.Picture);
         try
         {
@@ -62,10 +65,10 @@ public sealed class AlertTextsStep : IStep
         var asked = Questions(job);
         if (asked.Count == 0)
             return [];
-        // The first seed: the question was never asked, most likely the model in settings.json is another one now. That is not "no donations".
+        // The first seed: the question was never asked, or its answer is lost. That is not "no donations"; `retry` asks it (STEP-6).
         using var answers = new Answers(job, StepName.AlertTexts, job.Folder.Setting(ModelSetting), (_, _, seed, _) =>
             throw (seed == 1
-                ? new SettingsException($"нет ответов о тексте донатов; если {ModelSetting} или {ProjectorSetting} в settings.json менялись, верните прежние и выполните retry")
+                ? new SettingsException($"нет ответов о тексте донатов; выполните retry, и их прочитает модель; если {ModelSetting} или {ProjectorSetting} в settings.json менялись, то новая")
                 : new UnreadableException()));
         var shown = new List<ShownDonation>();
         foreach (var (window, question, _) in asked)

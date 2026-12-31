@@ -17,7 +17,7 @@ public interface IStep
     /// <summary>GPU-1: the video card must have not more than this in use before the start. Null: the step does not need it.</summary>
     int? CardStartMiB => null;
 
-    /// <summary>FILE-2: a whole file the base does not know is used as it is (the video and the chat).</summary>
+    /// <summary>FILE-2: a whole file under the ready name is used as it is: one the base does not know, or the step's own without its mark (the video and the chat).</summary>
     bool TakesWholeFiles => false;
 
     /// <summary>
@@ -30,7 +30,7 @@ public interface IStep
     /// <summary>
     /// The work; an exception is a failed attempt too, but for <see cref="SettingsException"/>: an error at once. Files are
     /// written under <see cref="ReadyFile.Part"/>. The base is only read here, but for
-    /// <see cref="SelectionResult.Save"/>, which itself marks the step as done.
+    /// <see cref="SelectionResult.Save"/>, which itself marks the step as done, and what the video step knows of its download.
     /// </summary>
     Task<StepResult> RunAsync(StepJob job, CancellationToken cancel);
 
@@ -44,7 +44,7 @@ public interface IStep
 /// <param name="Check">
 /// Null or what is wrong, without the contents (FILE-3); then the loop flushes and renames the .part. No check given: the
 /// step itself puts the ready file in its place. With <see cref="IStep.TakesWholeFiles"/> it is needed, and is also asked
-/// before <see cref="IStep.RunAsync"/>, about a file the base does not know. An exception is a failed attempt, but for
+/// before <see cref="IStep.RunAsync"/>, about a file that has the ready name already. An exception is a failed attempt, but for
 /// <see cref="RecordingGoneException"/>.
 /// </param>
 public sealed record StepFile(string Path, Func<string, CancellationToken, Task<string?>>? Check = null)
@@ -56,9 +56,9 @@ public sealed record StepFile(string Path, Func<string, CancellationToken, Task<
 
 /// <summary>
 /// Twitch clearly does not give the recording to everybody (SRC-3); the end is as with <see cref="StepResult.Unavailable"/>:
-/// no attempt is spent. From a check — only about a video the base does not know, and only when everything that can be seen
-/// in the file itself is in order: there is nothing to compare it with, so it stays where it is. What was just downloaded is
-/// compared with what Twitch said before the download (FILE-3).
+/// no attempt is spent. From a check — only about a video the base does not know or has no saved length of (FILE-2), and only
+/// when everything that can be seen in the file itself is in order: there is nothing to compare it with, so it stays where it
+/// is. What was just downloaded is compared with what Twitch said before the download (FILE-3).
 /// </summary>
 /// <param name="reason">Goes to `status` and to the log: our own words and numbers only (LOG-2).</param>
 /// <param name="sure">False: a failure of Twitch looks just the same (SRC-3).</param>
@@ -119,6 +119,9 @@ public sealed class StepJob(Database database, StepRow row, TechLog? log = null,
     /// <summary>For Layout and Render only.</summary>
     public Guid Clip => row.Clip ?? throw new InvalidOperationException($"{row.Name} is not a step of a clip");
     public long StepId => row.Id;
+
+    /// <summary>FILE-2: the step had begun before this start, so a file under its ready name is its own.</summary>
+    public bool Begun => row.Begun;
 
     /// <summary>For <see cref="RunningProgram"/>.</summary>
     public TechLog? Log => log;

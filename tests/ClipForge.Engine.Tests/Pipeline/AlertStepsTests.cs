@@ -4,6 +4,7 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Llm;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
+using ClipForge.Engine.Processes;
 using ClipForge.Engine.Selection;
 using ClipForge.Engine.Tests.Llm;
 using ClipForge.Engine.Tests.Montage;
@@ -131,9 +132,10 @@ public sealed class AlertStepsTests : IDisposable
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Step6_AnswersOfAnotherModelAreNotTakenForNoDonations(bool isModel)
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public async Task Step6_AnswersOfAnotherModelAreNotTakenForNoDonations(bool isModel, bool isReturned)
     {
         fake.Answer("header", Reply("ИМЯ - 250 RUB", $"вторая {Bait}"));
         await bench.FillAsync(Profile);
@@ -147,15 +149,70 @@ public sealed class AlertStepsTests : IDisposable
         await DoAsync("run", 1, new AlertTextsStep(), new SelectionStep { MarkDonations = AlertTextsStep.Mark });
         var failed = bench.Step(StepName.Selection);
         Assert.AreEqual((StepState.Failed, 1L), (failed.State, failed.Attempts)); // the same at every attempt
-        Assert.Contains("donation_model или donation_projector в settings.json менялись, верните прежние и выполните retry", failed.Reason!);
+        Assert.Contains("нет ответов о тексте донатов; выполните retry", failed.Reason!);
 
-        // What the reason tells to do helps.
+        // The former model has its answers, the new one is asked.
         bench.OnFiles = null;
-        Settings(fake.Model);
+        File.WriteAllText(other, "");
+        Settings(isReturned ? fake.Model : other);
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         await RunAsync(new AlertTextsStep());
         Assert.AreEqual("24 25", Marked);
-        Assert.HasCount(2, fake.Requests());
+        Assert.HasCount(isReturned ? 2 : 4, fake.Requests());
+    }
+
+    /// <summary>The texts are done, but what the selection needs is not in answers.jsonl: `retry` asks for it, and only for it.</summary>
+    [TestMethod]
+    [DataRow("answers.jsonl is lost", 2 + 2)]
+    [DataRow("a window is made anew", 2 + 1)]
+    [DataRow("an answer is not readable", 2 + 1)]
+    [DataRow("nothing is lost", 2)]
+    [DataRow("only the model is lost", 2)]
+    public async Task Step6_RetryBringsBackTheMissingTexts(string what, int questions)
+    {
+        fake.Answer("header", Reply("ИМЯ - 5 USD", $"первая {Bait}"), has: Picture("one")).Answer("header", Reply("ИМЯ - 250 RUB", $"вторая {Bait}"));
+        await bench.FillAsync(Profile);
+        var select = bench.Behaviors[StepName.Selection];
+        bench.Behaviors[StepName.Selection] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("нарочно"));
+        await RunAsync(new AlertTextsStep(), code: 1);
+        bench.Behaviors[StepName.Selection] = select;
+        if (what == "answers.jsonl is lost")
+            File.Delete(Data.Answers(Bench.First));
+        else if (what == "a window is made anew")
+            File.WriteAllText(Path.Combine(Data.AlertFrames(Bench.First), "20.jpg"), "three");
+        else if (what == "an answer is not readable")
+        {
+            var saved = File.ReadAllText(Data.Answers(Bench.First));
+            var at = saved.IndexOf("\"readable\":true", StringComparison.Ordinal);
+            File.WriteAllText(Data.Answers(Bench.First), saved[..at] + "\"readable\":false" + saved[(at + "\"readable\":true".Length)..]);
+        }
+        else if (what == "only the model is lost") // it has nothing to answer
+            foreach (var file in new[] { fake.Program, fake.Model, projector })
+                File.Delete(file);
+
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        await RunAsync(new AlertTextsStep());
+        Assert.AreEqual("12 13 24 25", Marked);
+        Assert.HasCount(questions, fake.Requests());
+        Assert.AreEqual(1, bench.Count(StepName.Speech)); // the rest of what is done stays done
+    }
+
+    [TestMethod]
+    public async Task Gpu2_TheTextsAreUnderTheGuardOfTheCard()
+    {
+        fake.Answer("header", Reply("ИМЯ - 5 USD", $"первая {Bait}"), has: Picture("one")).Answer("header", Reply("ИМЯ", ""), seconds: 3);
+        await bench.FillAsync(Profile);
+        var hot = 0;
+        bench.Card = () =>
+        {
+            if (hot > 0 || !File.Exists(Data.Answers(Bench.First)) || new FileInfo(Data.Answers(Bench.First)).Length == 0)
+                return new(900, 45);
+            hot++;
+            return new(CardGuard.StopMiB, 45);
+        };
+        var output = await RunAsync(new AlertTextsStep());
+        Assert.Contains("ждёт видеопамяти: остановлен: занято 11900 МиБ", output);
+        Assert.AreEqual((1, 1L), (hot, bench.Step(StepName.AlertTexts).Attempts));
     }
 
     [TestMethod]

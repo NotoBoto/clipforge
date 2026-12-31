@@ -54,6 +54,9 @@ public sealed class Answers : IDisposable
             job.BeginRound(rows.Select(r => r.Round).DefaultIfEmpty(0).Max() + 1);
     }
 
+    /// <summary>There is a readable answer: the model is not needed for this question.</summary>
+    public bool IsAnswered(Question question) => known.GetValueOrDefault(Key(question), []).Exists(r => r.Readable);
+
     /// <returns>Null: there is an answer, but it is not readable, and in this round it is not asked again.</returns>
     public async Task<string?> AskAsync(string kind, Question question, Func<string, bool> isReadable, CancellationToken cancel)
     {

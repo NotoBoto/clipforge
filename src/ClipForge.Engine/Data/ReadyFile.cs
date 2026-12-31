@@ -80,7 +80,7 @@ public static class ReadyFile
         file.Flush(flushToDisk: true);
     }
 
-    /// <summary>A file or folder the base does not know keeps its contents under another name (rule 11).</summary>
+    /// <summary>A file or folder the base does not know, or an own video that was rejected, keeps its contents under another name (rule 11).</summary>
     internal static void PutAside(string path, TimeProvider clock)
     {
         if (Path.Exists(path))

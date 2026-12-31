@@ -13,6 +13,8 @@ namespace ClipForge.Engine.Pipeline.Work;
 /// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6, BAN-2: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
 public sealed class LayoutStep : IStep
 {
+    internal HangLimit ProbeHang { get; init; } = HangLimit.Ffmpeg;
+
     public StepName Name => StepName.Layout;
 
     public IReadOnlyList<StepFile> Files(StepJob job) => [new(job.Folder.Sheet(job.Recording, job.Clip), Check)];
@@ -36,7 +38,7 @@ public sealed class LayoutStep : IStep
         var probe = await RunningProgram.RunAsync(new(folder.Setting("ffprobe"),
             ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", video])
         {
-            Hang = HangLimit.Ffmpeg,
+            Hang = ProbeHang,
             OnOutput = line => answer.AppendLine(line),
         }, job.Log, cancel);
         if (StepResult.Of(probe) is { } failed)

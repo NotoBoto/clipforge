@@ -264,6 +264,18 @@ public sealed class WorkStepsTests : IDisposable
     }
 
     [TestMethod]
+    [Timeout(60_000)]
+    public async Task Run3_FfprobeOfTheLayoutThatHangsIsClosed()
+    {
+        await FillAsync();
+        await bench.DoAsync("run"); // with imitations, for a clip
+        File.WriteAllText(Data.Transcript(Bench.First), "");
+        Set("ffprobe", Sources.FakeTwitchDownloader.Program); // hangs in the place of ffprobe
+        Assert.AreEqual(new StepResult.Failed("программа зависла и закрыта"),
+            await StepAsync(StepName.Layout, new LayoutStep { ProbeHang = new(TimeSpan.FromSeconds(2)) }));
+    }
+
+    [TestMethod]
     public async Task Step3_AWrongPathSpendsNoThreeAttempts()
     {
         await FillAsync();
@@ -284,11 +296,11 @@ public sealed class WorkStepsTests : IDisposable
     }
 
     /// <summary>One step without the loop.</summary>
-    private async Task<StepResult> StepAsync(StepName name)
+    private async Task<StepResult> StepAsync(StepName name, IStep? given = null)
     {
         using var database = Database.OpenToRead(Data, bench.Folder.Clock)!;
         var steps = Queue.Read(database, Bench.First).Single().Steps;
-        IStep step = name switch { StepName.Speech => new SpeechStep(), StepName.Layout => new LayoutStep(), _ => new RenderStep() };
+        var step = given ?? name switch { StepName.Speech => (IStep)new SpeechStep(), StepName.Layout => new LayoutStep(), _ => new RenderStep() };
         return await step.RunAsync(new StepJob(database, steps.FirstOrDefault(s => s.Name == name) ?? steps[0] with { Clip = Guid.NewGuid() }), default);
     }
 
