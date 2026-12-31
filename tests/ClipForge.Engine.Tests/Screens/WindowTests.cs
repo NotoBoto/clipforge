@@ -183,6 +183,10 @@ public class WindowTests
                 Leave(input); // nothing was typed
                 Assert.IsFalse(input.IsReadOnly);
 
+                input.Text = "60"; // "Insert" from the menu: not left yet
+                Leave(input, to: new ContextMenu());
+                Assert.IsFalse(input.IsReadOnly);
+
                 await Type("60", "60", "Сохранено", undo: true);
                 Look("saved");
                 await Type("90", "90", "Сохранено", undo: true); // two in a row: back to the last one
@@ -214,12 +218,12 @@ public class WindowTests
 
                 async Task Type(string text, string shown, string words, bool undo, bool enter = false)
                 {
-                    window.Say(null);
                     input.Text = text;
                     if (enter)
                         input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input), 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
                     else
                         Leave(input);
+                    Assert.IsFalse(window.Said.IsVisible); // while it is being saved there is nothing older to take back
                     await Until(() => window.Said.IsVisible);
                     Assert.AreEqual((shown, words, undo, false), (input.Text, window.SaidWords.Text, window.Undo.IsVisible, input.IsReadOnly));
                     Shown(shown);
@@ -252,8 +256,76 @@ public class WindowTests
                 }
             }
 
-        static void Leave(TextBox field) => field.RaiseEvent(
-            new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, field, null) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+    });
+
+    private static void Leave(TextBox field, IInputElement? to = null) => field.RaiseEvent(
+        new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, field, to) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+
+    /// <summary>UI-8: a save waits for the reading that has begun, and nothing is read while it is saved.</summary>
+    [TestMethod]
+    public void Ui8_ReadingAndSavingTakeTurns() => OnWindowThread(async () =>
+    {
+        using var mayRead = new ManualResetEventSlim(true);
+        using var maySave = new ManualResetEventSlim();
+        var (longest, reads, changes) = (180, 0, 0);
+        var window = new MainWindow(() =>
+        {
+            var state = State() with { ClipLength = new(longest, []) };
+            Interlocked.Increment(ref reads);
+            mayRead.Wait();
+            return state;
+        })
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Change = _ =>
+            {
+                Interlocked.Increment(ref changes);
+                maySave.Wait();
+                longest = 60;
+                return new(60, 180, "Сохранено");
+            },
+        };
+        window.Show();
+        window.Sections.SelectedIndex = 1;
+        var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
+        await Until(() => input.Text == "180");
+
+        mayRead.Reset();
+        var before = reads;
+        await Until(() => reads > before); // the timer of the window itself
+        input.Text = "60";
+        Leave(input);
+        await Task.Delay(300);
+        Assert.AreEqual(0, changes);
+
+        mayRead.Set();
+        await Until(() => changes == 1);
+        before = reads;
+        await Task.Delay(1500); // the timer has fired
+        Assert.AreEqual(before, reads);
+
+        maySave.Set();
+        await Until(() => window.Said.IsVisible);
+        Assert.AreEqual("60", input.Text);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    [TestMethod]
+    public void Ui8_TheMessageGoesAwayAfter8Seconds() => OnWindowThread(async () =>
+    {
+        var window = Make(() => State());
+        window.Show();
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        window.Say("Сохранено", () => { });
+        Assert.IsTrue(window.Said.IsVisible);
+        await Until(() => !window.Said.IsVisible);
+        Assert.IsGreaterThan(7.9, since.Elapsed.TotalSeconds);
+        window.MayClose = true;
+        window.Close();
     });
 
     [TestMethod]

@@ -21,8 +21,9 @@ public static class SelectionResult
     /// already done changes nothing, so a repeat makes no second set of clips.
     /// </summary>
     /// <param name="noClipsReason">Why there are no clips (SEL-14); needed when no candidate becomes one.</param>
+    /// <param name="cut">How many of the proposed were cut by the longest clip (SEL-6).</param>
     public static void Save(Database database, long step, IReadOnlyList<Candidate> candidates, SelectionSettings settings,
-        string? noClipsReason = null) => database.Write(transaction =>
+        string? noClipsReason = null, int cut = 0) => database.Write(transaction =>
     {
         var connection = database.Connection;
         var (recording, state) = connection.Query("SELECT recording_id, state FROM steps WHERE id = $id AND name = $name",
@@ -42,6 +43,12 @@ public static class SelectionResult
         }, Journal.Json);
         foreach (var candidate in candidates)
             Save(transaction, database, recording, candidate, settings, used);
+        if (cut > 0)
+            Journal.Write(transaction, database.Clock, new JournalEntry(Actor.Program, JournalEvent.CandidatesCut, $"обрезано до {settings.MaxLength} с: {cut}")
+            {
+                RecordingId = recording,
+                Settings = used,
+            });
         if (candidates.All(c => c.NotClipReason is not null))
             FinishWithoutClips(transaction, database.Clock, recording,
                 noClipsReason ?? throw new ArgumentNullException(nameof(noClipsReason)), used);

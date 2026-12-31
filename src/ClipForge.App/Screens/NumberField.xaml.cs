@@ -57,6 +57,7 @@ internal partial class NumberField : UserControl
     /// <param name="window">Remembered: "Отменить" also works from another screen, when this field is no longer in the window.</param>
     private async void SaveAsync(MainWindow window, string text, bool isUndo = false)
     {
+        window.Say(null); // its "Отменить" would take back this change too
         Input.IsReadOnly = true; // not disabled: the focus would be lost (UI-7)
         var saved = await window.SaveAsync(Input, database => Save!(database, text));
         Input.Text = shown = saved is null ? shown : $"{saved.Value}";

@@ -13,6 +13,9 @@ public sealed record Clip(double Start, double End, int Score, string Reason, in
 {
     /// <summary>The clips a joined one was made of, in the order of time; empty for an ordinary clip.</summary>
     public IReadOnlyList<Clip> Parts { get; init; } = [];
+
+    /// <summary>The model wanted it longer than the longest clip (SEL-6).</summary>
+    public bool IsCut { get; init; }
 }
 
 /// <param name="Clips">Without overlaps, the best first.</param>
@@ -197,7 +200,8 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
         var start = inside.MinBy(l => Math.Abs(l.Start - proposal.Start))?.Start ?? window.Start;
         var ends = inside.Select(l => l.End).Where(e => e > start).ToList();
         var end = ends.OrderBy(e => Math.Abs(e - proposal.End)).FirstOrDefault(start);
-        if (end - start > maxLength)
+        var isCut = end - start > maxLength;
+        if (isCut)
         {
             // A line is 15 s at most, but a single word may be longer than a clip.
             end = ends.Where(e => e - start <= maxLength).DefaultIfEmpty(start).Max();
@@ -205,7 +209,7 @@ public sealed class MomentSelector(IEnumerable<Word> words, IReadOnlyList<ChatBu
 
         // Nothing at all is left of some dropped ones; the list of candidates still wants a length.
         var (first, last) = (PythonNumbers.Round(start, 2), PythonNumbers.Round(end, 2));
-        return (new Clip(first, Math.Max(last, first + Rounded), proposal.Score, proposal.Reason, window.Index), end - start >= minLength);
+        return (new Clip(first, Math.Max(last, first + Rounded), proposal.Score, proposal.Reason, window.Index) { IsCut = isCut }, end - start >= minLength);
     }
 
     /// <summary>

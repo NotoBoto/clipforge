@@ -168,6 +168,10 @@ public class MomentSelectorTests
     {
         var clip = Found(Selector(maxLength: 60), (60, 200, 80)).Clips.Single();
         Assert.AreEqual((60, 119), (clip.Start, clip.End));
+
+        // The line that ends at exactly the longest clip stays.
+        var exact = Found(new MomentSelector([new(100, 110, "а."), new(150, 160, "б."), new(165, 175, "в.")], null, "", 20, 60), (100, 175, 80));
+        Assert.AreEqual(160, exact.Clips.Single().End);
     }
 
     [TestMethod]

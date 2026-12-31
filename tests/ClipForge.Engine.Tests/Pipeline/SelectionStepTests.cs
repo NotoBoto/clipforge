@@ -412,9 +412,9 @@ public sealed class SelectionStepTests : IDisposable
 
     /// <summary>SET-5, CH-5: the setting of the moment when the selection began, in the questions, the clips and the journal; a change on the way is for the next one.</summary>
     [TestMethod]
-    [DataRow(60, 180, "120-179", "до 60 секунд:")]
+    [DataRow(60, 180, "120-179", "до 60 секунд:", "обрезано до 60 с: 1")]
     [DataRow(180, 60, "120-189", "до 3 минут:")]
-    public async Task Ch5_TheLongestClipIsTheOneCopiedIntoTheRecording(int before, int during, string clip, string asked)
+    public async Task Ch5_TheLongestClipIsTheOneCopiedIntoTheRecording(int before, int during, string clip, string asked, params string[] cut)
     {
         fake.Answer("score", Score(50)).Answer("clips", Clips((120, 189, 90)), Window(120)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
         await bench.FillAsync();
@@ -430,12 +430,33 @@ public sealed class SelectionStepTests : IDisposable
             SELECT c.start_s || '-' || c.end_s, c.max_length_s, r.max_length_s, json_extract(j.settings, '$.max_length')
             FROM clips c JOIN recordings r ON r.id = c.recording_id JOIN journal j ON j.clip_id = c.id AND j.event = 'ClipCreated'
             """, r => (r.GetString(0).Replace(".0", ""), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3))).Single());
+        CollectionAssert.AreEqual(cut, Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)));
+    }
 
-        void SetLongest(int seconds)
-        {
-            using var database = bench.Folder.Open(); // as the window: a connection of its own
-            ClipLengthBlock.Save(database, $"{seconds}");
-        }
+    /// <summary>SEL-6, SEL-14: the model proposed enough, it was the longest clip that made it too short.</summary>
+    [TestMethod]
+    public async Task Sel6_TooShortBecauseOfTheLongestClipIsSaidSo()
+    {
+        const string reason = "после обрезки до 55 с короче минимума 50 с", none = "всё предложенное моделью отброшено по длине: от 50 до 55 с";
+        fake.Answer("score", Score(50)).Answer("clips", Clips((100, 189, 90)), Window(0)).Answer("clips", NoClips);
+        await bench.FillAsync("""{"name": "channel_one", "selection_card": "Карточка", "camera": [[0, 0, 400, 300]], "min_length": 50}""");
+        SetLongest(55);
+
+        await RunAsync();
+
+        Assert.AreEqual($"100-149 {reason}", Read("SELECT start_s, end_s, not_clip_reason FROM candidates", r => $"{r[0]}-{r[1]} {r[2]}").Single());
+        Assert.AreEqual(reason, Read(ReasonsOf("CandidateDropped"), r => r.GetString(0)).Single());
+        Assert.AreEqual("обрезано до 55 с: 1", Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)).Single());
+        Assert.AreEqual(none, Read(ReasonsOf("FinishedWithoutClips"), r => r.GetString(0)).Single());
+        Assert.Contains($"({none})", await RunAsync(command: "status"));
+    }
+
+    private static string ReasonsOf(string journalEvent) => $"SELECT reason FROM journal WHERE event = '{journalEvent}'";
+
+    private void SetLongest(int seconds)
+    {
+        using var database = bench.Folder.Open(); // as the window: a connection of its own
+        ClipLengthBlock.Save(database, $"{seconds}");
     }
 
     [TestMethod]

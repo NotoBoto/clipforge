@@ -97,14 +97,16 @@ public sealed class SelectionStep : IStep
             .. unsure.Select(c => Of(c, Unsure(selector.Confidence(c)!.Value))),
             .. clips.Concat(unsure).SelectMany(c => c.Parts).Select(c => Of(c, "соединён с соседним")),
             .. found.Overlapped.Select(c => Of(c, "пересёкся с лучшим")),
-            .. found.Short.Select(c => Of(c, $"короче минимума {profile.MinLength} с")),
+            .. found.Short.Select(c => Of(c, (c.IsCut ? $"после обрезки до {longest} с " : "") + $"короче минимума {profile.MinLength} с")),
         ];
         SelectionResult.Save(job.Database, job.StepId, candidates,
             new SelectionSettings(model, Prompts.Version, profile.MinLength, longest, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
             windows.Count == 0 ? "в записи нет речи"
                 : unsure.Count > 0 ? "во всех клипах, оставшихся после пересечений, распознавание не уверено в словах"
+                : found.Short.Any(c => c.IsCut) ? $"всё предложенное моделью отброшено по длине: от {profile.MinLength} до {longest} с"
                 : found.Short.Count > 0 ? $"всё предложенное моделью короче минимума {profile.MinLength} с"
-                : "модель не предложила ни одного клипа");
+                : "модель не предложила ни одного клипа",
+            found.Clips.Concat(found.Short).Concat(found.Overlapped).Count(c => c.IsCut));
         return new StepResult.Done();
 
         Candidate Of(Clip clip, string? notClip, int? place = null)
