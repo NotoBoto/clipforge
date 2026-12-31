@@ -175,7 +175,7 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Put(item.Section switch
             {
-                Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer)), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
+                Section.Overview => new OverviewScreen((id, atClips) => Put(new RecordingScreen(id, Explorer), atClips), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
                     folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings)),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),
@@ -183,12 +183,15 @@ internal partial class MainWindow : Window
             });
     }
 
-    private async void Put(UserControl screen)
+    /// <param name="atClips">OVR-5: a recording is opened at the list of its clips.</param>
+    private async void Put(UserControl screen, bool atClips = false)
     {
         Place.Content = screen;
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
+        if (atClips && screen is RecordingScreen { ClipsPlace: { Visibility: Visibility.Visible } clips })
+            await Dispatcher.InvokeAsync(() => Scroll.ScrollToVerticalOffset(clips.TranslatePoint(default, screen).Y), DispatcherPriority.Background); // when it has its size
         await RefreshAsync();
     }
 

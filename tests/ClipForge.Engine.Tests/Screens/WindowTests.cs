@@ -49,6 +49,8 @@ public class WindowTests
         yield return ("pause", Only(RecordingPageTests.Item(StepName.Speech, StepState.Queued)) with { Paused = true }, "Пауза: записи не обрабатываются");
         yield return ("quiet", Only([.. Enumerable.Range(1, 10).Select(n => RecordingPageTests.Item(StepName.Render, StepState.Done) with { LengthS = n * 2500 })]) with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } }, "Ждём новых стримов");
         yield return ("delete-key", Only() with { Key = OverviewTests.Works with { File = KeyFile.Accepted } }, "Ждём новых стримов");
+        foreach (var last in OverviewTests.LastOnes())
+            yield return ($"last-{last.Name}", last.State, Overview.From(last.State).Heading);
         yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Работы нет");
     }
 
@@ -82,11 +84,16 @@ public class WindowTests
                     foreach (var button in Buttons(window).Where(b => name == "affairs" && b.Content is "Показать ещё 3" or "Показать").ToList())
                         Click(button);
                     window.UpdateLayout();
+                    window.Scroll.ScrollToVerticalOffset(name.StartsWith("last-") ? Below(window.Place).OfType<Columns>().Single().TranslatePoint(default, (UIElement)window.Place.Content).Y : 0);
+                    window.UpdateLayout();
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder)
                         Shoot(window, Path.Combine(folder, $"overview-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
                     var side = Texts(window).Single(t => t.Text == "Работа");
-                    var main = Texts(window).Single(t => t.Text == "Последние записи");
-                    Assert.AreEqual(width < 58 * 14 * textScale, Place(side).Top > Place(main).Bottom && Place(side).Left == Place(main).Left, "the right column goes down");
+                    var main = (FrameworkElement)Below(window.Place).OfType<Columns>().Single().Children[0];
+                    Assert.AreEqual(width < 58 * 14 * textScale, Place(side).Top >= Place(main).Bottom && Place(side).Left == Place(main).Left, "the right column goes down");
+                    Assert.AreEqual(now.Recordings.Items.Count == 0 || Overview.From(now).Past.Count > 0, Texts(window).Any(t => t.Text == "Последние записи"), name);
+                    if (Overview.From(now).Now is { } going) // one text: the step goes on where the words end
+                        Assert.IsTrue(Below(window.Place).OfType<TextBlock>().Any(t => WordsOf(t) == $"{going.Row.State} · {going.Step}"), name);
                     NothingIsCut(window);
                     foreach (var button in Buttons(window))
                     {
@@ -408,7 +415,7 @@ public class WindowTests
         };
         window.Show();
         await Until(() => Buttons().Any());
-        Click(Buttons().Single());
+        Click(Buttons().First());
         await Until(() => Texts(window).Any(t => t.Text == "2 клипа"));
         CollectionAssert.AreEqual(new[] { "Смотреть", "Показать в папке", "Почему выбран", "Смотреть", "Показать в папке", "Почему выбран" }, Buttons().Select(b => b.Content).ToList());
         Assert.AreEqual(2, Texts(window).Count(t => t.Text == "не проверен")); // SAFE-1
@@ -455,8 +462,9 @@ public class WindowTests
         var window = new MainWindow(() => state, Palette.Light) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -5000, ShowActivated = false, ShowInTaskbar = false, Explorer = asked.Add };
         window.Show();
         await Until(() => Buttons(window).Any());
-        CollectionAssert.AreEqual(new[] { "Открыть папку", "Подробнее" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
-        Click(Buttons(window).First());
+        window.UpdateLayout();
+        CollectionAssert.AreEqual(new[] { "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
+        Click(Buttons(window).Single(b => b.Content is "Открыть папку"));
         CollectionAssert.AreEqual(new[] { "\"D:\\Primer\\secrets\"" }, asked);
         Click(Buttons(window).Single(b => b.Content is "Подробнее"));
         await Until(() => Texts(window).Any(t => t.Text == "Запись не готова")); // the screen of a stream
@@ -492,6 +500,7 @@ public class WindowTests
         window.Height = 480;
         window.Show();
         await Until(() => Buttons(window).Any());
+        window.UpdateLayout();
         window.Scroll.ScrollToVerticalOffset(200);
         var row = Buttons(window).Single(b => b.DataContext is OverviewRow { Title: "Обзор настольных игр" });
         FocusManager.SetFocusedElement(window, row);
@@ -506,11 +515,62 @@ public class WindowTests
         state = state with { Recordings = state.Recordings with { Items = items, Going = new(3, new(9600, 15120)) } };
         await window.RefreshAsync();
         window.UpdateLayout();
-        Assert.IsTrue(Texts(window).Any(t => t.Text == "Распознаётся речь: 2 ч 40 мин из 4 ч 12 мин"));
+        Assert.IsTrue(Texts(window).Any(t => WordsOf(t).StartsWith("Распознаётся речь: 2 ч 40 мин из 4 ч 12 мин")));
         Assert.AreSame(row, FocusManager.GetFocusedElement(window));
         Assert.AreEqual(("1000000001", "Готово: 10 клипов", true), row.DataContext is OverviewRow now ? (now.Id, now.State, row.IsVisible) : default);
         Assert.AreEqual(place, window.Scroll.VerticalOffset);
         Assert.IsFalse(own);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>OVR-5: "Смотреть клипы" opens the recording at the list of its clips; the row itself opens it at the top.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(560, 480)]
+    public void Ovr5_WatchLeadsToTheClips(int width, int height) => OnWindowThread(async () =>
+    {
+        var state = Overviews().Single(o => o.Name == "last-two-failed").State;
+        var window = Make(() => state);
+        (window.Width, window.Height) = (width, height);
+        window.Show();
+        await Until(() => Buttons(window).Any());
+        window.UpdateLayout();
+        Click(Buttons(window).Single(b => b.Content is "Смотреть клипы"));
+        var screen = (App.Screens.RecordingScreen)window.Place.Content;
+        await Until(() => window.Scroll.VerticalOffset > 0);
+        await Task.Delay(300);
+        Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
+
+        window.Sections.SelectedIndex = -1;
+        window.Sections.SelectedIndex = 0;
+        await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
+        Click(Buttons(window).First(b => b.DataContext is OverviewRow && b.Content is not string));
+        await Task.Delay(300);
+        Assert.AreEqual((true, 0.0), (window.Place.Content is App.Screens.RecordingScreen, window.Scroll.VerticalOffset));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>UI-7: the same for a row inside an open affair, when the affair and its other rows change.</summary>
+    [TestMethod]
+    public void Ui7_ARefreshLeavesTheFocusInAnOpenAffair() => OnWindowThread(async () =>
+    {
+        ScreenState Failed(params int[] numbers) => OverviewTests.State([.. numbers.Select(n => OverviewTests.Numbered(n, RecordingPageTests.Item(StepName.Speech, StepState.Failed, "x", 3)))]);
+        var state = Failed(1, 2);
+        var window = Make(() => state);
+        window.Show();
+        await Until(() => Buttons(window).Any());
+        Click(Buttons(window).Single(b => b.Content is "Показать"));
+        window.UpdateLayout();
+        var row = Buttons(window).First(b => b.DataContext is OverviewRow { Id: "1000000002" });
+        FocusManager.SetFocusedElement(window, row);
+        state = Failed(1, 2, 3);
+        await window.RefreshAsync();
+        window.UpdateLayout();
+        Assert.IsTrue(Texts(window).Any(t => t.Text == "Речь не распозналась: 3 записи"));
+        Assert.AreSame(row, FocusManager.GetFocusedElement(window));
+        Assert.AreEqual(("1000000002", true), row.DataContext is OverviewRow now ? (now.Id, row.IsVisible) : default);
         window.MayClose = true;
         window.Close();
     });
@@ -688,6 +748,9 @@ public class WindowTests
 
     private static IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons(MainWindow window) =>
         Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+
+    /// <summary>Also of a text of several parts.</summary>
+    private static string WordsOf(TextBlock text) => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
 
     private static void Click(UIElement button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 

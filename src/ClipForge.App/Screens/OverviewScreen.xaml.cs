@@ -8,21 +8,21 @@ namespace ClipForge.App.Screens;
 
 internal partial class OverviewScreen : UserControl, IScreen
 {
-    private readonly Action<string> openRecording, openFolder;
+    private readonly Action<string, bool> openRecording;
+    private readonly Action<string> openFolder;
     private readonly Action<long> openStream;
     private readonly Action openSettings;
     private readonly ObservableCollection<Affair> affairs = [];
-    private readonly ObservableCollection<OverviewRow> queue = [], past = [];
     private OverviewOpen open = new();
     private ScreenState? last;
 
-    /// <param name="openRecording">Opens the screen of the recording with this number.</param>
+    /// <param name="openRecording">Opens the screen of the recording with this number; true: at its clips.</param>
     /// <param name="openStream">The same for a stream without a recording.</param>
-    public OverviewScreen(Action<string> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings)
+    public OverviewScreen(Action<string, bool> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings)
     {
         (this.openRecording, this.openStream, this.openFolder, this.openSettings) = (openRecording, openStream, openFolder, openSettings);
         InitializeComponent();
-        (AffairList.ItemsSource, QueueList.ItemsSource, PastList.ItemsSource) = (affairs, queue, past);
+        AffairList.ItemsSource = affairs;
     }
 
     public void Show(ScreenState state)
@@ -32,31 +32,8 @@ internal partial class OverviewScreen : UserControl, IScreen
         if (now.Equals(DataContext)) // nothing new: nothing is redrawn
             return;
         DataContext = now;
-        Change(affairs, now.Affairs, a => a.Key);
-        Change(queue, now.Queue, r => r.Id);
-        Change(past, now.Past, r => r.Id);
+        RowList.Change(affairs, now.Affairs, a => a.Key);
         Body.Visibility = Visibility.Visible;
-    }
-
-    /// <summary>What is the same stays where it is, and what has changed changes in its place: the focus is not lost and does not go to another recording (UI-7).</summary>
-    private static void Change<T>(ObservableCollection<T> shown, List<T> now, Func<T, string> key)
-    {
-        for (var i = shown.Count - 1; i >= 0; i--)
-            if (!now.Exists(n => key(n) == key(shown[i])))
-                shown.RemoveAt(i);
-        for (var i = 0; i < now.Count; i++)
-        {
-            var at = shown.ToList().FindIndex(s => key(s) == key(now[i]));
-            if (at < 0)
-                shown.Insert(i, now[i]);
-            else
-            {
-                if (at != i)
-                    shown.Move(at, i);
-                if (!Equals(shown[i], now[i]))
-                    shown[i] = now[i];
-            }
-        }
     }
 
     private void Open(OverviewOpen what)
@@ -68,12 +45,14 @@ internal partial class OverviewScreen : UserControl, IScreen
     private void Open(OverviewRow row)
     {
         if (row.Recording is { } recording)
-            openRecording(recording);
+            openRecording(recording, false);
         else
             openStream(row.Stream);
     }
 
     private void OnRow(object sender, RoutedEventArgs e) => Open((OverviewRow)((FrameworkElement)sender).DataContext);
+
+    private void OnWatch(object sender, RoutedEventArgs e) => openRecording(((OverviewRow)((FrameworkElement)sender).DataContext).Recording!, true);
 
     private void OnNow(object sender, RoutedEventArgs e) => Open(((Overview)DataContext).Now!.Row);
 

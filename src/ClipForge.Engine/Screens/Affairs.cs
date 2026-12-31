@@ -37,6 +37,10 @@ internal static class Affairs
     private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera";
     private const int SpacePlace = 7;
 
+    // shortcut: commands instead of buttons, until the buttons (3.4) and the screen of the camera (3.14)
+    private const string MarkCamera = "Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.",
+        ReturnFile = "Верните файл в папку данных и перезапустите ClipForge.", Retry = "Кнопки пока нет: повторяет команда retry, когда ClipForge закрыт.";
+
     /// <param name="Title">Of several recordings, before their number.</param>
     /// <param name="One">Of one recording.</param>
     private sealed record Kind(int Place, string Key, string Title, string One, string Text);
@@ -45,7 +49,7 @@ internal static class Affairs
     private sealed record Found(Kind Kind, Said Said, string Channel, string Day, OverviewRow Row, bool Stands);
 
     /// <param name="open">The key of the affair whose recordings are shown.</param>
-    /// <param name="standing">How many recordings and streams wait for the user.</param>
+    /// <param name="standing">How many recordings and streams wait for the user; not those where other clips go on.</param>
     public static List<Affair> Of(ScreenState state, string? open, out int standing)
     {
         var all = state.Recordings;
@@ -56,15 +60,16 @@ internal static class Affairs
         var manyCameras = found.Where(f => f.Kind.Key == Camera).DistinctBy(f => f.Channel).Count() > 2;
         var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.Channel}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);
-        return [.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. Limit(state.Disk)];
+        // What does not stop the work is below everything that does.
+        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. Limit(state.Disk)]).OrderBy(a => !a.Stops)];
 
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
             var made = RecordingWords.Of(all, item, paused).Boxes.Select(b => Make(b, item.Channel, item.StartedAt ?? item.AddedAt, () => Overview.Row(state, item))).OfType<Found>().ToList();
             // NOTE-2: as soon as the video is here, not only when everything else is done.
-            if (item is { NoCamera: true, Row.State: RecordingState.InQueue } && item.Row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done }))
+            if (WillAskForCamera(item))
                 made.Add(Make(new(Mark.NeedsYou, "", Can: ScreenAction.MarkCamera), item.Channel, default, () => Overview.Row(state, item))! with { Stands = false });
-            return made;
+            return Overview.IsTaken(item) ? made.ConvertAll(f => f with { Stands = false }) : made;
         }
 
         Found? Make(Said said, string channel, DateTimeOffset day, Func<OverviewRow> row) =>
@@ -78,9 +83,10 @@ internal static class Affairs
             var records = Russian.Count(group.Count, "запись", "записи", "записей");
             var (title, text) = kind.Key switch
             {
-                Camera => ("Отметьте камеру: " + (channels.Count > 1 ? Russian.Count(channels.Count, "канал", "канала", "каналов") : channels[0]), group.Exists(f => f.Stands)
+                Camera => ("Отметьте камеру: " + (channels.Count > 1 ? Russian.Count(channels.Count, "канал", "канала", "каналов") : channels[0]), (group.Exists(f => f.Stands)
                     ? "Запись разобрана и ждёт только этого. Без отметки клипы не делаются."
-                    : "Видео уже скачано. Без отметки обработка остановится перед выбором моментов."),
+                    : "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.")
+                    + " " + MarkCamera),
                 Space => ("Мало места: " + Russian.Count(group.Count, "запись ждёт", "записи ждут", "записей ждут"), kind.Text),
                 _ => (one ? kind.One.Replace("{канал}", group[0].Channel) : $"{kind.Title}: {records}",
                     (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + kind.Text),
@@ -88,6 +94,30 @@ internal static class Affairs
             return new(key, title, text.TrimEnd(), said.Mark == Mark.Error ? Mark.Error : Mark.NeedsYou, Can: said.Can) { About = Overview.Rows(group.Select(f => f.Row)), IsOpen = open == key && !one };
         }
     }
+
+    /// <summary>OVR-5: what the user has to do about the recording.</summary>
+    public static string Needs(ScreenState state, RecordingItem item) => WillAskForCamera(item) ? MarkCamera : Needs(RecordingWords.Of(state.Recordings, item, state.Paused).Boxes);
+
+    public static string Needs(IReadOnlyList<Said> boxes) => boxes.OrderBy(b => b.Mark != Mark.Error).Select(Do).FirstOrDefault(d => d is not null)
+        ?? (boxes.Any(b => b.Can == ScreenAction.Resume) ? "Обработка продолжится, когда вы снимете паузу." : "От вас ничего не нужно");
+
+    private static string? Do(Said said) => (said.Mark, said.Can) switch
+    {
+        (Mark.Error, _) => $"{said.Text.Split('\n')[^1].Replace("«Повторить» соберёт только", "Можно повторить только")} {Retry}",
+        (_, ScreenAction.Retry) => "Можно повторить. " + Retry,
+        (_, ScreenAction.CheckAgain) when said.Text.StartsWith("Стрим ещё идёт", StringComparison.Ordinal) => "Когда стрим закончится, повторите. " + Retry,
+        (_, ScreenAction.Continue) => "Решите, продолжать ли. Кнопок пока нет: продолжает команда retry, снимает с обработки cancel, когда ClipForge закрыт.",
+        (_, ScreenAction.CheckAgain | ScreenAction.OpenData) => ReturnFile,
+        (_, ScreenAction.MarkCamera) => MarkCamera,
+        (_, ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Решите, проверить ли её ещё раз. Кнопок для этого пока нет.",
+        (_, ScreenAction.FreeSpace) => "Освободите место на диске: программа продолжит сама.",
+        (_, ScreenAction.DeleteAgain) => "Закройте программу, которая держит файл, и удалите его ещё раз. Кнопки пока нет: удаляет команда delete video, когда ClipForge закрыт.",
+        _ => null,
+    };
+
+    /// <summary>NOTE-2: as soon as the video is here.</summary>
+    private static bool WillAskForCamera(RecordingItem item) =>
+        item is { NoCamera: true, Row.State: RecordingState.InQueue } && item.Row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done });
 
     /// <summary>Null: nothing for the block. DEL-4 is only in the row of the recording (REC-5), and so is a recording that is deleted or not open to all.</summary>
     private static Kind? KindOf(Said said)
@@ -99,7 +129,8 @@ internal static class Affairs
         {
             (Mark.Error, _) => said.Title.StartsWith("Клип", StringComparison.Ordinal) ? new(0, "clips", "Клипы не собрались", said.Title, why) : new(0, said.Title, said.Title, said.Title, why),
             (Mark.NeedsYou, ScreenAction.Continue) => new(1, said.Title, said.Title, said.Title, "Копия не помнит, что было потом, поэтому сама программа не продолжает."),
-            (Mark.NeedsYou, ScreenAction.CheckAgain | ScreenAction.OpenData) => new(2, said.Title, said.Title, said.Title, why),
+            (Mark.NeedsYou, ScreenAction.CheckAgain | ScreenAction.OpenData) => new(2, said.Title, said.Title, said.Title,
+                $"{why} {ReturnFile}"),
             (Mark.NeedsYou, ScreenAction.MarkCamera) => new(3, Camera, "", "", ""),
             (Mark.Nothing, ScreenAction.CheckAgain) when said.Line == "Недоступна: стрим ещё идёт" => new(4, still, still, still, "Сама программа к ней не вернётся."),
             (Mark.NeedsYou, ScreenAction.Retry) => new(5, notGiven, notGiven, notGiven + ": {канал}", why),
@@ -112,6 +143,9 @@ internal static class Affairs
     private static IEnumerable<Affair> OfTwitch(ScreenState state)
     {
         var key = TwitchBlock.From(state.Key);
+        if (key.Heading is null && Overview.NoConnection(state)) // without a key there is nothing to connect with
+            yield return new("connection", "Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, Stops: false);
+
         if (key.Affair is { } title)
         {
             var toDelete = state.Key is { File: KeyFile.Accepted, Copy: KeyCopy.Works };
@@ -121,9 +155,6 @@ internal static class Affairs
                 Folder = toDelete ? key.Folder : null,
             };
         }
-
-        if (key.Heading is null && Overview.NoConnection(state)) // without a key there is nothing to connect with
-            yield return new("connection", "Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, Stops: false);
     }
 
     private static IEnumerable<Affair> Lost(ChannelsState? channels)

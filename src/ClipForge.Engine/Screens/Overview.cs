@@ -18,8 +18,14 @@ public sealed record OverviewRow(string? Recording, long Stream, string Title, s
 {
     public string Id => Recording ?? $"stream {Stream}";
 
+    /// <summary>OVR-5: whether anything is needed from the user; empty: a short row.</summary>
+    public string Needs { get; init; } = "";
+
+    /// <summary>The words on the button that opens the clips; empty: there is none.</summary>
+    public string Watch { get; init; } = "";
+
     /// <summary>For the screen reader.</summary>
-    public string Aloud => string.Join(", ", new[] { Title, Below, Length }.Where(s => s != "")) + $". {State}";
+    public string Aloud => string.Join(", ", new[] { Title, Below, Length }.Where(s => s != "")) + $". {State}" + (Needs == "" ? "" : $". {Needs}");
 }
 
 /// <summary>OVR-5: the recording that goes or waits to go on by itself.</summary>
@@ -37,7 +43,7 @@ public sealed record OverviewOpen(bool Affairs = false, string? Affair = null, b
 
 /// <summary>The main screen (OVR-1, OVR-3, OVR-4, OVR-5).</summary>
 /// <param name="MoreAffairs">The words on the button that opens the rest of the list; empty: everything is shown.</param>
-/// <param name="Empty">Said instead of the last recordings.</param>
+/// <param name="Empty">Said when there are no recordings and streams at all.</param>
 /// <param name="Disk">Null: not known yet.</param>
 /// <param name="Channels">Null: nobody watches them yet.</param>
 public sealed record Overview(string Heading, string Below, Same<Affair> Affairs, string MoreAffairs, NowRow? Now,
@@ -64,8 +70,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             ?? all.Items.FirstOrDefault(i => state.Paused && IsTaken(i) && i.Row.Next().Any(s => s is { State: StepState.Queued, Begun: true }))
             ?? all.Items.FirstOrDefault(i => Wait(i) is not null);
         var queue = all.Items.Where(i => i != now && IsTaken(i)).ToList();
-        var past = all.Items.Where(i => i != now && !IsTaken(i)).Select(i => (At: i.StartedAt ?? i.AddedAt, Row: (Func<OverviewRow>)(() => Row(state, i))))
-            .Concat(all.Streams.Where(s => all.Items.All(i => i.Row.Id != s.Row.RecordingId)).Select(s => (At: s.Row.StartedAt, Row: (Func<OverviewRow>)(() => Row(all, s)))))
+        var past = all.Items.Where(i => i != now && !IsTaken(i)).Select(i => (At: i.StartedAt ?? i.AddedAt, Row: (Func<bool, OverviewRow>)(last => last ? Last(state, i) : Row(state, i))))
+            .Concat(all.Streams.Where(s => all.Items.All(i => i.Row.Id != s.Row.RecordingId)).Select(s => (At: s.Row.StartedAt, Row: (Func<bool, OverviewRow>)(last => Row(all, s) with { Needs = last ? Screens.Affairs.Needs(RecordingWords.Of(all, s).Boxes) : "" }))))
             .OrderByDescending(p => p.At).Select(p => p.Row).ToList();
         var (heading, below) = Say();
         var few = affairs.Count > 4 ? 3 : 4;
@@ -73,8 +79,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             new(affairs.Take(open.Affairs ? int.MaxValue : few)), More(open.Affairs, affairs.Count - few, "ещё"),
             now is null ? null : Going(state, now),
             Rows(queue.Take(open.Queue ? int.MaxValue : InQueue).Select(i => Row(state, i))), More(open.Queue, queue.Count - InQueue, "ещё"),
-            Rows(past.Take(open.Past ? int.MaxValue : InPast).Select(row => row())), More(open.Past, past.Count - InPast, "остальные"),
-            past.Count > 0 ? "" : "Записей пока нет." + (state.Channels is null ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
+            Rows(past.Take(open.Past ? int.MaxValue : InPast).Select((row, n) => row(n == 0))), More(open.Past, past.Count - InPast, "остальные"),
+            all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is null ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
             state.Disk is not { Total: > 0 } disk ? null
                 : new(1 - (disk.Free / (double)disk.Total), $"Свободно {Gb(disk.Free)} ГБ из {Gb(disk.Total)}", $"Записи занимают {Gb(disk.Recordings)} ГБ"),
             state.Channels is not { } channels ? null : Watched(channels));
@@ -136,6 +142,20 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             tape.Length, item.LengthS ?? 0, tape.Done, new(tape.Marks), words.Line, words.Mark);
     }
 
+    /// <summary>OVR-5: the last recording also says whether anything is needed and how many clips there are in spite of an error.</summary>
+    private static OverviewRow Last(ScreenState state, RecordingItem item)
+    {
+        var (row, ready) = (Row(state, item), RecordingWords.Ready(item));
+        var failed = item.Row.Steps.Where(s => s is { Clip: not null, State: StepState.Failed, ClipDeleted: false }).DistinctBy(s => s.Clip).Count();
+        return row with
+        {
+            State = ready > 0 && failed > 0 ? $"Готово: {Russian.Clips(ready)}, {Russian.Count(failed, "не получился", "не получились", "не получились")}" + (item.VideoLeft ? ". Видео удалено, но файл остался" : "")
+                : row.State.Replace(". Делать ничего не нужно", ""), // said below
+            Needs = Screens.Affairs.Needs(state, item),
+            Watch = ready > 0 ? "Смотреть клипы" : "",
+        };
+    }
+
     internal static OverviewRow Row(RecordingsState all, StreamItem stream)
     {
         var words = RecordingWords.Of(all, stream);
@@ -143,16 +163,18 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             "", 0, 0, new([]), words.Line, words.Mark);
     }
 
-    private static string Sub(string channel, string day) => day == "" ? channel : $"{channel} · {day}";
+    /// <summary>The day is not broken between two lines.</summary>
+    private static string Sub(string channel, string day) => day == "" ? channel : $"{channel} · {day.Replace(' ', '\u00a0')}";
 
-    /// <summary>In the queue and not back to waiting for its recording (WATCH-2).</summary>
-    private static bool IsTaken(RecordingItem item) => item.Row.State == RecordingState.InQueue && item.Stream is null or { State: StreamState.Queued };
+    /// <summary>In the queue, also when one clip has failed and others are still to be made, and not back to waiting for its recording (WATCH-2).</summary>
+    internal static bool IsTaken(RecordingItem item) => item.Stream is null or { State: StreamState.Queued } && (item.Row.State == RecordingState.InQueue
+        || item.Row.Next().Any(s => s is { ClipDeleted: false, State: StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace }));
 
     private static NowRow Going(ScreenState state, RecordingItem item)
     {
         var steps = RecordingPage.Of(state, item.Row.Id)!.Steps;
         var at = steps.ToList().FindIndex(s => s.IsNow);
-        return new(Row(state, item) with { Share = 1 }, at < 0 ? "" : $"шаг {at + 1} из {steps.Count}",
+        return new(Row(state, item) with { Share = 1, Needs = Screens.Affairs.Needs(state, item) }, at < 0 ? "" : $"шаг {at + 1} из {steps.Count}",
             new(at >= 0 && item.Row.Steps.Any(s => s.State == StepState.Running || (state.Paused && s is { State: StepState.Queued, Begun: true })) ? steps : []));
     }
 

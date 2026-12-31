@@ -89,7 +89,8 @@ public class OverviewTests
     internal static IEnumerable<(string Title, string Text, Mark Mark, bool Stops, ScreenAction Can, AffairButton Button, string More, ScreenState State, ScreenState Without)> Cases()
     {
         const ScreenAction none = ScreenAction.None;
-        const string blind = "Программа не видит, когда заканчиваются стримы.", day = "primer_studio, 25 декабря, 19:05. ";
+        const string blind = "Программа не видит, когда заканчиваются стримы.", day = "primer_studio, 25 декабря, 19:05. ",
+            camera = " Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.";
         var (fine, queued) = (State(), State(Item(StepName.Speech, StepState.Queued)));
         ScreenState Key(KeyState key) => fine with { Key = key };
         ScreenState One(StepName step, StepState state, string? reason = null) => State(Item(step, state, reason, 3));
@@ -101,11 +102,11 @@ public class OverviewTests
             One(StepName.Render, StepState.Failed, Error), One(StepName.Render, StepState.Done));
         yield return ("Ждёт вас после возврата к копии", day + "Копия не помнит, что было потом, поэтому сама программа не продолжает.", Mark.NeedsYou, true, ScreenAction.Continue, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsAfterRestore), queued);
-        yield return ("Нет словаря брани", day + "Файл words.tsv не найден, пуст или неполон. Без него подписи к клипам не проверить, поэтому моменты не выбираются.", Mark.NeedsYou, true,
+        yield return ("Нет словаря брани", day + "Файл words.tsv не найден, пуст или неполон. Без него подписи к клипам не проверить, поэтому моменты не выбираются. Верните файл в папку данных и перезапустите ClipForge.", Mark.NeedsYou, true,
             ScreenAction.CheckAgain | ScreenAction.OpenData, AffairButton.None, "Подробнее", One(StepName.Selection, StepState.WaitsForSwearWords), queued);
-        yield return ("Отметьте камеру: primer_studio", "Запись разобрана и ждёт только этого. Без отметки клипы не делаются.", Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
+        yield return ("Отметьте камеру: primer_studio", "Запись разобрана и ждёт только этого. Без отметки клипы не делаются." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
             One(StepName.Selection, StepState.WaitsForCamera), queued);
-        yield return ("Отметьте камеру: primer_studio", "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.", Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
+        yield return ("Отметьте камеру: primer_studio", "Видео уже скачано. Без отметки обработка остановится перед выбором моментов." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
             State(Item(StepName.Speech, StepState.Running) with { NoCamera = true }), State(Item(StepName.Video, StepState.Running) with { NoCamera = true }));
         yield return ("Запись не скачана: стрим ещё идёт", day + "Сама программа к ней не вернётся.", Mark.NeedsYou, true, ScreenAction.CheckAgain, AffairButton.None, "Подробнее",
             One(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), One(StepName.Video, StepState.Unavailable, "запись только для подписчиков"));
@@ -145,6 +146,77 @@ public class OverviewTests
         var left = Overview.From(State(With(Item(StepName.Render, StepState.Done), r => r with { VideoDeleted = true })));
         Assert.IsEmpty(left.Affairs);
         Assert.AreEqual("Готово: 10 клипов. Видео удалено, но файл остался", left.Past.Single().State);
+    }
+
+    /// <summary>OVR-5: every row of its table; for the pictures too.</summary>
+    internal static IEnumerable<(string Name, ScreenState State, string Says, string Needs, bool Watch)> LastOnes()
+    {
+        const string none = "От вас ничего не нужно", retry = "Кнопки пока нет: повторяет команда retry, когда ClipForge закрыт.",
+            camera = "Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.";
+        ScreenState One(StepName step, StepState state, string? reason = null, Func<RecordingRow, RecordingRow>? with = null) => State(With(Item(step, state, reason, 3), with ?? (r => r)));
+        ScreenState Clips(int failed, int inWork = 0) => One(StepName.Render, StepState.Done, with: r => r with
+        {
+            Steps = [.. r.Steps.Select(s => s.Name != StepName.Render ? s : r.Steps.Count(o => o.Name == StepName.Render && o.Id <= s.Id) is var n && n <= failed ? s with { State = StepState.Failed, Reason = Error, Attempts = 3 }
+                : n <= failed + inWork ? s with { State = StepState.Queued } : s)],
+        });
+        yield return ("done", Clips(0), "Готово: 10 клипов", none, true);
+        yield return ("one-failed", Clips(1), "Готово: 9 клипов, 1 не получился", "Можно повторить только этот клип. " + retry, true);
+        yield return ("two-failed", Clips(2), "Готово: 8 клипов, 2 не получились", "Можно повторить только эти клипы. " + retry, true);
+        yield return ("five-failed", Clips(5), "Готово: 5 клипов, 5 не получились", "Можно повторить только эти клипы. " + retry, true);
+        yield return ("nine-failed", Clips(9), "Готово: 1 клип, 9 не получились", "Можно повторить только эти клипы. " + retry, true);
+        yield return ("all-failed", Clips(10), "Ошибка: клипы 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 не собрались", "Можно повторить только эти клипы. " + retry, false);
+        yield return ("no-chat", One(StepName.Render, StepState.Done, with: r => r with { Chat = "none" }), "Готово: 10 клипов. Чат не скачался, клипы сделаны без него", none, true);
+        yield return ("no-moments", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "нет подходящих моментов" }), "Готово, подходящих моментов нет", none, false);
+        yield return ("no-speech", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "в записи нет речи" }), "Готово, речи в записи нет", none, false);
+        yield return ("error", One(StepName.Video, StepState.Failed, "TwitchDownloader (info): нет сети"), "Ошибка: видео не скачалось", "Проверьте интернет и нажмите «Повторить». " + retry, false);
+        yield return ("camera", One(StepName.Selection, StepState.WaitsForCamera), "Ждёт отметки камеры", camera, false);
+        yield return ("swear-words", One(StepName.Selection, StepState.WaitsForSwearWords), "Ждёт словаря брани", "Верните файл в папку данных и перезапустите ClipForge.", false);
+        yield return ("restored", One(StepName.Speech, StepState.WaitsAfterRestore), "Ждёт вас после возврата к копии",
+            "Решите, продолжать ли. Кнопок пока нет: продолжает команда retry, снимает с обработки cancel, когда ClipForge закрыт.", false);
+        yield return ("cancelled", One(StepName.Speech, StepState.Cancelled, with: Cancel), "Вы отменили обработку", none, false);
+        yield return ("cancelled-clips", One(StepName.Render, StepState.Cancelled, with: Cancel), "Вы отменили обработку, 9 клипов готовы", none, true);
+        yield return ("cancelled-no-video", One(StepName.Speech, StepState.Cancelled, with: r => Cancel(r) with { VideoDeleted = true }) is var s
+            ? s with { Recordings = s.Recordings with { Items = [s.Recordings.Items[0] with { VideoBytes = null }] } } : null!, "Отменено: видео удалено", none, false);
+        yield return ("deleted", One(StepName.Video, StepState.Unavailable, "запись удалена"), "Недоступна: удалена на Twitch", none, false);
+        yield return ("not-for-all", One(StepName.Video, StepState.Unavailable, "запись только для подписчиков"), "Недоступна: открыта не всем", none, false);
+        yield return ("still-live", One(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), "Недоступна: стрим ещё идёт", "Когда стрим закончится, повторите. " + retry, false);
+        yield return ("not-given", One(StepName.Video, StepState.Unavailable, Gone), "Недоступна: Twitch не отдал запись. Она удалена, закрыта или у Twitch сбой; можно повторить", "Можно повторить. " + retry, false);
+        yield return ("file-left", One(StepName.Render, StepState.Done, with: r => r with { VideoDeleted = true }), "Готово: 10 клипов. Видео удалено, но файл остался",
+            "Закройте программу, которая держит файл, и удалите его ещё раз. Кнопки пока нет: удаляет команда delete video, когда ClipForge закрыт.", true);
+        yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Решите, проверить ли её ещё раз. Кнопок для этого пока нет.", false);
+        yield return ("live", Streams(Stream(StreamState.Live)), "Стрим идёт, запись появится после него", none, false);
+        yield return ("waits", Streams(Stream(StreamState.WaitsForRecording)), "Стрим закончился, ждём запись", none, false);
+        yield return ("skipped", Streams(Stream(StreamState.Skipped)), "Пропущена: короче 10 минут", none, false);
+        yield return ("no-recording", Streams(Stream(StreamState.NoRecording)), "Записи нет: Twitch не выложил её за час", none, false);
+
+        // The going one: the card, there is no button on it.
+        yield return ("going", One(StepName.Speech, StepState.Running), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", none, false);
+        yield return ("going-clips", State(Item(StepName.Render, StepState.Running, others: 3)), "Собираются клипы: 3 из 10", none, false);
+        yield return ("going-camera", State(Item(StepName.Speech, StepState.Running) with { NoCamera = true }), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", camera, false);
+        yield return ("going-paused", One(StepName.Speech, StepState.Queued) with { Paused = true }, "На паузе, шаг «Распознать речь»", "Обработка продолжится, когда вы снимете паузу.", false);
+
+        static RecordingRow Cancel(RecordingRow row) => row with { Steps = [.. row.Steps.Select(s => s.State == StepState.Done ? s : s with { State = StepState.Cancelled })] };
+    }
+
+    [TestMethod]
+    public void Ovr5_TheLastOneSaysWhetherAnythingIsNeeded()
+    {
+        foreach (var (name, state, says, needs, watch) in LastOnes())
+        {
+            var now = Overview.From(state);
+            var row = now.Now?.Row ?? now.Past[0];
+            Assert.AreEqual((says, needs, watch ? "Смотреть клипы" : "", name.StartsWith("going")), (row.State, row.Needs, row.Watch, now.Now is not null), name);
+            Assert.EndsWith($". {says}. {needs}", row.Aloud);
+            if (now.Affairs.Count > 0)
+                Assert.AreNotEqual("От вас ничего не нужно", row.Needs, name);
+        }
+
+        // The others are short, and so are those of an affair and of the queue.
+        var several = Overview.From(State([.. Enumerable.Range(1, 3).Select(n => Numbered(n, Item(StepName.Render, StepState.Failed, Error, 3))), Numbered(4, Item(StepName.Video, StepState.Queued))]));
+        Assert.AreEqual(("1000000003", "Готово: 9 клипов, 1 не получился"), (several.Past[0].Id, several.Past[0].State));
+        foreach (var row in several.Past.Skip(1).Concat(several.Queue).Concat(several.Affairs[0].About))
+            Assert.AreEqual(("", ""), (row.Needs, row.Watch));
+        Assert.AreEqual("Ошибка: клип 4 не собрался, остальные готовы", several.Past[1].State);
     }
 
     /// <summary>OVR-3.</summary>
@@ -187,6 +259,10 @@ public class OverviewTests
         now = Overview.From(state with { Key = NoKey });
         CollectionAssert.AreEqual(new[] { "Не найден ключ Twitch", "Речь не распозналась", "Ждёт вас после возврата к копии" }, now.Affairs.Select(a => a.Title).ToList());
         Assert.AreEqual("Показать ещё 2", now.MoreAffairs);
+        // What does not stop the work does not hide what does.
+        now = Overview.From(state with { Key = Works with { File = KeyFile.Accepted, NoConnection = true } }, new(Affairs: true));
+        CollectionAssert.AreEqual(new[] { "Речь не распозналась", "Ждёт вас после возврата к копии", "Отметьте камеру: primer_studio", "Записи дошли до предела", "Нет связи с Twitch", "Удалите насовсем открытый файл с ключом Twitch" },
+            now.Affairs.Select(a => a.Title).ToList());
         now = Overview.From(state with { Key = NoKey }, new(Affairs: true));
         Assert.AreEqual((5, "Свернуть"), (now.Affairs.Count, now.MoreAffairs));
     }
@@ -201,8 +277,8 @@ public class OverviewTests
         Assert.AreEqual(("Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", "шаг 3 из 7", 7, 9000 / 15120.0), (now.Now!.Row.State, now.Now.Step, now.Now.Steps.Count, now.Now.Row.Done));
         CollectionAssert.AreEqual(new[] { "1000000003", "1000000004", "1000000005", "1000000006" }, now.Queue.Select(r => r.Recording).ToList()); // in the order of the work
         Assert.AreEqual("Показать ещё 2", now.MoreQueue);
-        Assert.AreEqual(("stream 7", "kofe_i_kod · 26 декабря, 7:00", "Пропущена: короче 10 минут", ""), (now.Past[0].Id, now.Past[0].Below, now.Past[0].State, now.Past[0].Length)); // the newest on top
-        Assert.AreEqual(("1000000017", "Вечер разговоров и шахмат", "primer_studio · 25 декабря, 16:05", "4 ч 43 мин", 1.0, 10), now.Past[1] is var row ? (row.Id, row.Title, row.Below, row.Length, row.Share, row.Marks.Count) : default);
+        Assert.AreEqual(("stream 7", "kofe_i_kod · 26\u00a0декабря,\u00a07:00", "Пропущена: короче 10 минут", ""), (now.Past[0].Id, now.Past[0].Below, now.Past[0].State, now.Past[0].Length)); // the newest on top
+        Assert.AreEqual(("1000000017", "Вечер разговоров и шахмат", "primer_studio · 25\u00a0декабря,\u00a016:05", "4 ч 43 мин", 1.0, 10), now.Past[1] is var row ? (row.Id, row.Title, row.Below, row.Length, row.Share, row.Marks.Count) : default);
         Assert.AreEqual(16 / 17.0, now.Past[2].Share, 1e-9);
         Assert.AreEqual((8, "Показать остальные 3", ""), (now.Past.Count, now.MorePast, now.Empty));
         var all = Overview.From(state, new(Queue: true, Past: true));
@@ -215,6 +291,12 @@ public class OverviewTests
         Assert.AreEqual(("На паузе, шаг «Распознать речь»", 7, "В очереди, начнётся после паузы"), (paused.Now!.Row.State, paused.Now.Steps.Count, paused.Queue.Single().State));
         Assert.AreEqual(("Собираются клипы: 3 из 10", "шаг 7 из 7"), Overview.From(State(Item(StepName.Render, StepState.Running, others: 3))).Now is { } last ? (last.Row.State, last.Step) : default);
         Assert.IsEmpty(Overview.From(State(Item(StepName.Selection, StepState.WaitsForGpu, "видеокарта не отвечает"))).Now!.Steps);
+
+        // One clip has failed: between the steps of the others the recording is still in the work.
+        var between = Overview.From(State(Item(StepName.Render, StepState.Failed, Error, 3, others: 2)));
+        Assert.AreEqual(("Обработка скоро продолжится", 1, 0, 1), (between.Heading, between.Queue.Count, between.Past.Count, between.Affairs.Count));
+        var over = Overview.From(State(Item(StepName.Render, StepState.Failed, Error, 3)));
+        Assert.AreEqual(("Работа ждёт вас", 0, 1), (over.Heading, over.Queue.Count, over.Past.Count));
     }
 
     [TestMethod]
@@ -224,6 +306,8 @@ public class OverviewTests
         Assert.AreEqual(new DiskWords(1 - (212 / 931.0), "Свободно 212 ГБ из 931", "Записи занимают 60 ГБ"), now.Disk);
         Assert.AreEqual(new ChannelsWords("1 канал под наблюдением", "Сейчас никто не в эфире", false), now.Channels);
         Assert.AreEqual("Записей пока нет. Первая появится здесь, когда закончится стрим и Twitch выложит запись.", now.Empty);
+        foreach (var step in new[] { StepState.Running, StepState.Queued }) // there is one, it is above
+            Assert.AreEqual((0, ""), Overview.From(State(Item(StepName.Speech, step))) is var first ? (first.Past.Count, first.Empty) : default);
         ChannelsState channels = new([.. Enumerable.Range(1, 4).Select(n => new ChannelItem($"primer_{n}", true, true, false)), new("primer_5", false, true, false)], false);
         Assert.AreEqual(new ChannelsWords("4 канала под наблюдением", "Сейчас в эфире: primer_1, primer_2, primer_3 и ещё 1", true), Overview.From(State() with { Channels = channels }).Channels);
         Assert.AreEqual(new ChannelsWords("4 канала под наблюдением", "Кто в эфире, сейчас не узнать", false), Overview.From(State() with { Channels = channels with { NoConnection = true } }).Channels);
