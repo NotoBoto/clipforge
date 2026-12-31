@@ -38,6 +38,10 @@ public class DiskBlockTests
         foreach (var row in block.Rows)
             Assert.AreEqual(DeletionQuestion.Of(state.Recordings, state.Recordings.Items.Single(i => i.Row.Id == row.Row.Id)), row.Deletion);
 
+        // Its own video under the ready name without the mark "done": the step is just ending, or the program was stopped right there.
+        foreach (var own in new[] { StepState.Running, StepState.Queued })
+            Assert.AreEqual("", DiskBlock.From(OverviewTests.State(Item(StepName.Video, own) with { VideoBytes = 3 * Gb }), new())!.Others);
+
         var many = OverviewTests.State([.. Enumerable.Range(1, 7).Select(n => OverviewTests.Numbered(n, Item(StepName.Render, StepState.Done)))]);
         Assert.AreEqual((5, "Показать остальные 2"), DiskBlock.From(many, new()) is { } few ? (few.Rows.Count, few.More) : default);
         Assert.AreEqual((7, "Свернуть"), DiskBlock.From(many, new(All: true)) is { } all ? (all.Rows.Count, all.More) : default);
@@ -66,6 +70,20 @@ public class DiskBlockTests
         // An error for want of room: the button that goes on with the work is the main one.
         var error = Overview.From(OverviewTests.State(Item(StepName.Speech, StepState.Failed, "место кончилось посреди шага: свободно 1.5 ГиБ, нужно 5 ГиБ; 3 раза подряд", 1))).Affairs.Single();
         Assert.AreEqual("Повторить", error.DoWords);
+    }
+
+    /// <summary>WIN-2, DISK-1: there is room again while the pause is on. Nothing was being downloaded, so no step is "on pause"; the one that was interrupted is.</summary>
+    [TestMethod]
+    public void Disk1_TheWaitThatEndedOnPauseWasNotGoing()
+    {
+        var state = OverviewTests.State(OverviewTests.Numbered(1, Item(StepName.Video, StepState.WaitsForLimit, "занято 195.3 ГиБ, нужно ещё 10.7 ГиБ, предел 200 ГиБ")),
+            OverviewTests.Numbered(2, Item(StepName.Speech, StepState.Queued))) with
+        { Paused = true };
+        state = state with { Recordings = state.Recordings.With(state.Disk!) }; // 60 of 200 GB
+        var now = Overview.From(state);
+        Assert.AreEqual("1000000002", now.Now!.Row.Id);
+        Assert.DoesNotContain("На паузе, шаг", now.Queue.Single().State);
+        Assert.DoesNotContain("На паузе, шаг", RecordingWords.Of(state.Recordings, state.Recordings.Items[0], paused: true).Line);
     }
 
     /// <summary>SET-3 on an invented registry; the real one is not touched.</summary>

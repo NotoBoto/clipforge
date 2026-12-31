@@ -18,6 +18,7 @@ internal static class RecordingsLimit
     /// <summary>
     /// OVR-3: a step that waits for the limit, as it is with this place on the disk. The base keeps what the loop saw last, and it does not
     /// look while another step goes or the stream of the recording is live again.
+    /// The size was asked for, but no download has begun: on a pause it is not an interrupted step.
     /// </summary>
     public static StepRow Now(StepRow step, DiskState disk)
     {
@@ -25,7 +26,7 @@ internal static class RecordingsLimit
             return step;
         var more = (step.Reason ?? "").Split(' ') is [_, _, _, _, _, var size, ..] words && words.Length == 10
             ? (long)(decimal.Parse(size, CultureInfo.InvariantCulture) * (1L << 30)) : 0;
-        return Reached(disk.Recordings, disk.Limit, more) is { } reason ? step with { Reason = reason } : step with { State = StepState.Queued, Reason = null };
+        return Reached(disk.Recordings, disk.Limit, more) is { } reason ? step with { Reason = reason } : step with { State = StepState.Queued, Reason = null, Begun = false };
     }
 
     /// <summary>What is needed is rounded up: by the words alone it must not seem that there is room (<see cref="Now"/>).</summary>
