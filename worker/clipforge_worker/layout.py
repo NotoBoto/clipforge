@@ -141,6 +141,20 @@ def most(labels):
     return max(labels, key=labels.count)
 
 
+def longest(labels, label):
+    """Seconds of the longest part that is steadily `label`: misses shorter than MIN_SCENE do not break it."""
+    best, start, end, at = 0, 0, float("-inf"), 0
+    for kind, run in groupby(labels):
+        length = len(list(run))
+        if kind == label and length * STEP >= sc.MIN_SCENE:
+            if (at - end) * STEP >= sc.MIN_SCENE:
+                start = at
+            end = at + length
+            best = max(best, end - start)
+        at += length
+    return best * STEP
+
+
 def hold(job, labels, grays):
     """LAY-10: while the picture stays, so does the kind of the scene: a sample gets the most frequent label of its picture,
     or of its part of the picture, if that part lasts LONG."""
@@ -150,13 +164,13 @@ def hold(job, labels, grays):
         if i == len(labels) or another(job, small[i - 1], small[i], labels[i - 1 : i + 1]):
             picture, steady = labels[begin:i], []
             # Short misses go first: a long part full of them is still one part.
-            for a, b, _ in sc.scenes(picture, STEP):
+            for a, b, label in sc.scenes(picture, STEP):
                 part = picture[round(a / STEP) : round(b / STEP)]
-                steady += [most(part)] * len(part)
+                steady += [label if longest(part, label) >= LONG else most(part)] * len(part)
             for a, b, label in sc.scenes(steady, STEP, LONG):
                 part = slice(round(a / STEP), round(b / STEP))
                 # A long run never joins another one, so all the long runs of a part have its label. Without one they vote.
-                if max(len(list(run)) for _, run in groupby(steady[part])) * STEP < LONG:
+                if longest(steady[part], label) < LONG:
                     label = most(picture[part])
                 result += [label] * (part.stop - part.start)
             begin = i

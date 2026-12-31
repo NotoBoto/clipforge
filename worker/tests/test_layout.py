@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -176,6 +177,13 @@ class LayoutTest(unittest.TestCase):
             ("s" * 18 + "ffffs" * 3 + "ffff", "s" * 37),  # in a vote the misses count too
             # two long parts of different kinds, short ones around them
             ("f" * 24 + "s" * 18 + "0" * 24 + "s" * 18, "f" * 42 + "0" * 42),
+            # the detector flickers next to a long part: it does not outvote it
+            ("f" * 20 + "ss0" * 11, "f" * 53),
+            ("f" * 20 + "ssf" * 21, "f" * 83),
+            ("ss0" * 11 + "f" * 20, "s" * 33 + "f" * 20),
+            ("f" * 10 + "s" + "f" * 10 + "ss0" * 20, "f" * 81),  # the same with a miss in the long part
+            ("f" * 10 + "s0s" + "f" * 10 + "ss0" * 20, "s" * 83),  # 1.5 s of misses do break it
+            ("f" * 10 + "ssf" * 21, "s" * 73),  # 5 s is not long: a vote
             ("ffs" * 10, "f" * 30),  # nothing but misses: the kind of a long part is its most frequent one
         ):
             with self.subTest(labels=labels):
@@ -183,6 +191,26 @@ class LayoutTest(unittest.TestCase):
         # the picture before them does not shift the parts
         pictures = [np.zeros((180, 320), np.uint8)] * 5 + [np.full((180, 320), 90, np.uint8)] * 40
         self.assertEqual(self.held("0" * 5 + "f" * 20 + "s" * 20, pictures), "0" * 5 + "f" * 20 + "s" * 20)
+
+    def test_LAY_10_a_long_part_keeps_its_kind_whatever_is_around(self):
+        chance = random.Random(10)
+        for number in range(500):
+            labels, long = "", []
+            for _ in range(chance.randint(2, 5)):
+                kind, other = chance.sample("fs0", 2)
+                what = chance.choice(("long", "long", "short", "flicker"))
+                if what == "long":
+                    part = kind * chance.randint(3, 25) + other * chance.randint(0, 2) + kind * chance.randint(17, 25)
+                    long.append((len(labels), part, kind))
+                elif what == "short":
+                    part = kind * chance.randint(1, 19)
+                else:
+                    part = (kind * 2 + other) * chance.randint(2, 25)
+                labels += part
+            with mock.patch.object(layout, "another", return_value=False):
+                held = self.held(labels, [np.zeros((1, 1), np.uint8)] * len(labels))
+            for start, part, kind in long:
+                self.assertEqual(held[start : start + len(part)], kind * len(part), f"{number}: {labels}")
 
     def test_LAY_10_how_much_of_the_picture_changes(self):
         def changed(top, left, height, width, by=8):
