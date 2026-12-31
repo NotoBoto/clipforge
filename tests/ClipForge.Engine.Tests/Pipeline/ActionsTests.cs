@@ -325,6 +325,94 @@ public class ActionsTests
         Assert.AreEqual((StepState.Done, "yes"), (bench.Step(lost).State, bench.Row().Chat));
     }
 
+    /// <returns>The <see cref="OverviewRow.Id"/> of a new stream of the first channel.</returns>
+    private string Stream(StreamState state, string? recording = null, string? channel = null)
+    {
+        using var database = bench.Folder.Open();
+        var now = database.Clock.GetUtcNow();
+        channel ??= WatchedChannel.Read(database.Connection)[0].Id;
+        return $"stream {database.Write(t => WatchedStream.Add(t, new WatchedStream(channel, "7", now, state) { RecordingId = recording, SearchSince = now, WaitSince = now, Rejected = 1 }))}";
+    }
+
+    private WatchedStream Row(string stream) => bench.Look(d => WatchedStream.Read(d.Connection)).Single(s => $"stream {s.Id}" == stream);
+
+    /// <summary>WATCH-2, WIN-5: the buttons of a stream whose recording has not been in the queue; the second press changes nothing.</summary>
+    [TestMethod]
+    [DataRow(StreamState.Live, null, ScreenAction.DoNotProcess, StreamState.Live, RecordingState.NoClips)]
+    [DataRow(StreamState.WaitsForRecording, null, ScreenAction.DoNotProcess, StreamState.WaitsForRecording, RecordingState.NoClips)]
+    [DataRow(StreamState.NoRecording, null, ScreenAction.CheckAgain, StreamState.WaitsForRecording, RecordingState.NoClips)]
+    [DataRow(StreamState.NotReady, Bench.Second, ScreenAction.CheckAgain, StreamState.WaitsForRecording, RecordingState.NoClips)]
+    [DataRow(StreamState.NotReady, Bench.Second, ScreenAction.DoNotProcess, StreamState.Queued, RecordingState.Cancelled)]
+    [DataRow(StreamState.WaitsForRecording, Bench.Second, ScreenAction.DoNotProcess, StreamState.Queued, RecordingState.Cancelled)]
+    [DataRow(StreamState.Skipped, Bench.Second, ScreenAction.ProcessAnyway, StreamState.Queued, RecordingState.Finished)]
+    public async Task Watch2_TheButtonsOfAStream(StreamState state, string? recording, ScreenAction action, StreamState then, RecordingState then2)
+    {
+        await bench.FillAsync();
+        var stream = Stream(state, recording);
+        await using var session = Open();
+        for (var press = 0; press < 2; press++)
+        {
+            Assert.IsNull(await session.Actions.DoAsync(action, stream));
+            Assert.AreEqual((then, action == ScreenAction.DoNotProcess && recording is null), (Row(stream).State, Row(stream).Cancelled));
+        }
+
+        if (then2 == RecordingState.Finished)
+            await Finished(recording!);
+        else if (then2 == RecordingState.Cancelled)
+            Assert.AreEqual((then2, 0), (bench.Row(recording!).State, bench.Count(StepName.Video, recording!)));
+        else
+            Assert.HasCount(1, session.Read().Recordings.Items);
+        if (action != ScreenAction.DoNotProcess)
+            return;
+        Assert.IsNull(await session.Actions.DoAsync(ScreenAction.Requeue, stream));
+        if (recording is not null)
+            await Finished(recording); // `retry` of the recording
+        else
+            Assert.AreEqual((StreamState.WaitsForRecording, false, 0), (Row(stream).State, Row(stream).Cancelled, Row(stream).Rejected));
+    }
+
+    /// <summary>WIN-3: the screen was opened when it was only a stream, and now a step of its recording goes.</summary>
+    [TestMethod]
+    public async Task Win3_AStreamWhoseRecordingIsGoingIsStopped()
+    {
+        await bench.FillAsync();
+        var stream = Stream(StreamState.Queued, Bench.First);
+        Hang(StepName.Speech);
+        await using var session = Open();
+        await going.Task;
+        Assert.IsNull(await session.Actions.DoAsync(ScreenAction.DoNotProcess, stream));
+        Assert.IsTrue(closed);
+        Assert.AreEqual(RecordingState.Cancelled, bench.Row().State);
+    }
+
+    /// <summary>WATCH-2: "not ready" after the recording was in the queue is answered about the stream, not by `retry`.</summary>
+    [TestMethod]
+    public async Task Win5_CheckAgainOfARecordingThatIsNotReady()
+    {
+        await bench.FillAsync();
+        var stream = Stream(StreamState.NotReady, Bench.First);
+        await using var session = Open();
+        Assert.IsNull(await session.Actions.DoAsync(ScreenAction.CheckAgain, Bench.First));
+        Assert.AreEqual((StreamState.WaitsForRecording, 0), (Row(stream).State, Row(stream).Rejected));
+        Assert.AreEqual(0, Events("RecordingRequeued"));
+        session.Wake();
+        await Task.Delay(100);
+        Assert.IsEmpty(bench.Started); // it is held until the recording is ready
+    }
+
+    /// <summary>WATCH-2: the stream is live again between the choice of a step and its start.</summary>
+    [TestMethod]
+    public async Task Watch2_ALiveStreamInTheGapStartsNothing()
+    {
+        await bench.FillAsync();
+        var channel = bench.Look(d => WatchedChannel.Read(d.Connection))[0].Id;
+        string? stream = null;
+        await using var session = Open(Still with { OnTake = () => stream ??= Stream(StreamState.Live, Bench.First, channel) });
+        await FakeStep.Until(() => waits > 0, "the loop waits");
+        Assert.IsNotNull(stream);
+        Assert.IsEmpty(bench.Started);
+    }
+
     /// <summary>One button at a time, and the exit waits for the one that is at work.</summary>
     [TestMethod]
     [Timeout(60_000)] // when it fails, what it holds would never end
@@ -772,11 +860,15 @@ public class ActionsTests
         {
             var page = RecordingPage.Of(new ScreenState(Screens.RecordingPageTests.Going(item), Paused: paused), Screens.RecordingPageTests.Id)!;
             var shown = page.Boxes.SelectMany(b => b.Buttons).Select(b => b.Action).Concat(page.OffersCancel ? [ScreenAction.DoNotProcess] : []).ToList();
-            var wanted = can & ~(ScreenAction.MarkCamera | ScreenAction.FreeSpace | (name == "not-ready" ? ScreenAction.CheckAgain : ScreenAction.None));
+            var wanted = can & ~(ScreenAction.MarkCamera | ScreenAction.FreeSpace);
             CollectionAssert.AreEquivalent(wanted.Each().ToList(), shown, name);
         }
 
-        foreach (var (name, state, _, _, _) in Screens.RecordingPageTests.Streams())
-            Assert.IsTrue(RecordingPage.Of(new ScreenState(state), state.Streams[^1].Row.Id)!.Boxes.All(b => !b.Buttons.Any()), name);
+        foreach (var (name, state, _, _, can) in Screens.RecordingPageTests.Streams())
+            CollectionAssert.AreEquivalent(can.Each().ToList(), RecordingPage.Of(new ScreenState(state), $"stream {state.Streams[^1].Row.Id}")!.Boxes.SelectMany(b => b.Buttons).Select(b => b.Action).ToList(), name);
+
+        // Its recording is in the queue: the opened screen becomes that of the recording.
+        var known = Screens.RecordingPageTests.State(Screens.RecordingPageTests.Item(StepName.Speech, StepState.Queued), Screens.RecordingPageTests.Stream(StreamState.Queued, 7, Screens.RecordingPageTests.Id));
+        Assert.IsTrue(RecordingPage.Of(new ScreenState(known), "stream 7") is { Steps.Count: 7, OffersCancel: true });
     }
 }

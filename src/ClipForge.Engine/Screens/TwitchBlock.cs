@@ -13,7 +13,11 @@ public sealed record TwitchBlock(string Title, string Below, Mark Mark, string? 
     private const string Fields = "Файл twitch.json не читается: нужны поля client_id и client_secret.",
         NewIsBad = "Новый ключ Twitch не подошёл", Later = "Проверим снова через минуту.";
 
-    public static TwitchBlock From(KeyState? key)
+    /// <summary>OVR-1: what did not work out.</summary>
+    internal static string Of(CheckResult check) => check == CheckResult.NoConnection ? "Нет связи с Twitch" : "Проверить каналы не получилось";
+
+    /// <param name="polls">The watched channels are really being checked.</param>
+    public static TwitchBlock From(KeyState? key, bool polls = false)
     {
         if (key is null)
             return new("Проверяем связь с Twitch…", "", Mark.Waits);
@@ -25,7 +29,7 @@ public sealed record TwitchBlock(string Title, string Below, Mark Mark, string? 
             (_, KeyFile.Accepted, KeyCopy.NotSaved) => new("Ключ не удалось зашифровать, он лежит открытым.", "", Mark.NeedsYou, "Ключ Twitch лежит открытым"),
             (_, KeyFile.Accepted, KeyCopy.Works) => new("Ключ Twitch зашифрован.",
                 "Удалите открытый файл twitch.json насовсем (Shift+Delete): из корзины ключ можно достать.", Mark.NeedsYou, "Удалите насовсем открытый файл с ключом Twitch"),
-            (_, KeyFile.None, KeyCopy.Works) => key.NoConnection ? new("Нет связи с Twitch.", Later, Mark.Waits) : new("Связь есть.", "", Mark.Done),
+            (_, KeyFile.None, KeyCopy.Works) => key.Check != CheckResult.Good ? new($"{Of(key.Check)}.", Later, Mark.Waits) : new("Связь есть.", polls ? "Каналы проверяются раз в минуту." : "", Mark.Done),
             (_, KeyFile.Rejected, KeyCopy.Works) => new("Twitch не принял новый ключ.", "Работает прежний.", Mark.NeedsYou, NewIsBad),
             (_, KeyFile.Unreadable, KeyCopy.Works) => new(Fields, "Работает прежний ключ.", Mark.NeedsYou, NewIsBad),
             (_, KeyFile.Rejected, _) or (_, _, KeyCopy.Rejected) => new("Twitch не принял ключ",
@@ -37,7 +41,7 @@ public sealed record TwitchBlock(string Title, string Below, Mark Mark, string? 
         };
         return block with
         {
-            Connection = key.NoConnection && block.Below != Later ? $"Нет связи с Twitch. {Later}" : "",
+            Connection = key.Check != CheckResult.Good && block.Below != Later ? $"{Of(key.Check)}. {Later}" : "",
             Folder = key.Folder == SecretsFolder.There ? key.Path : null,
         };
 

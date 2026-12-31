@@ -30,6 +30,15 @@ public sealed record WatchedStream(string ChannelId, string StreamId, DateTimeOf
     /// <summary>Cancelled by the user before the number of its recording was known.</summary>
     public bool Cancelled { get; init; }
 
+    /// <summary>How long a recording is waited for until it is ready.</summary>
+    internal static readonly TimeSpan Patience = TimeSpan.FromDays(1);
+
+    /// <summary>The program still asks Twitch about it.</summary>
+    internal bool IsOpen => State is StreamState.Live or StreamState.WaitsForRecording && !Cancelled;
+
+    /// <summary>Waits for its recording from the beginning: the hour and the day anew.</summary>
+    internal WatchedStream Waiting(DateTimeOffset now) => this with { State = StreamState.WaitsForRecording, LastLength = null, SearchSince = now, WaitSince = now };
+
     public static List<WatchedStream> Read(SqliteConnection connection) => connection.Query(
         """
         SELECT id, channel_id, stream_id, started_at, state, title, ended_at, last_length_s, rejected, recording_id, search_since, wait_since,
@@ -84,6 +93,43 @@ public sealed record WatchedStream(string ChannelId, string StreamId, DateTimeOf
                 Details = JsonSerializer.Serialize(new { stream = before.StreamId }, Journal.Json),
             });
     }
+
+    /// <summary>SRC-3 said "not ready": the recording goes back to waiting, or the waiting is over.</summary>
+    /// <param name="downloaded">The file was downloaded and is not taken.</param>
+    /// <returns>False: the recording has no stream in the table.</returns>
+    internal static bool Return(SqliteTransaction transaction, TimeProvider clock, string recording, bool downloaded)
+    {
+        if (Read(transaction.Connection!).Find(s => s.RecordingId == recording) is not { } stream)
+            return false;
+        var now = clock.GetUtcNow();
+        Change(transaction, clock, stream.Id, s =>
+        {
+            var rejected = s.Rejected + (downloaded ? 1 : 0);
+            var isOver = rejected > 1 || now - (s.WaitSince ?? now) >= Patience;
+            return s.Waiting(now) with
+            {
+                State = isOver ? StreamState.NotReady : StreamState.WaitsForRecording,
+                WaitSince = s.WaitSince ?? now,
+                Rejected = rejected,
+                WasNotReady = s.WasNotReady || isOver,
+            };
+        });
+        return true;
+    }
+
+    private const string NeverQueued = "(recording_id IS NULL OR recording_id NOT IN (SELECT id FROM recordings))";
+
+    /// <summary>WATCH-7: the streams go to the channel that already has the new name.</summary>
+    internal static void Move(SqliteTransaction transaction, string from, WatchedChannel to)
+    {
+        transaction.Connection!.Execute($"UPDATE streams SET channel_id = $to WHERE channel_id = $from AND {NeverQueued}", ("$to", to.Id), ("$from", from));
+        if (!to.Watched)
+            Drop(transaction, to.Id);
+    }
+
+    /// <summary>WATCH-6: the channel is not watched any more. A cancelled row stays: without it the same stream would be taken after "Watch".</summary>
+    internal static void Drop(SqliteTransaction transaction, string channel) => transaction.Connection!.Execute(
+        $"DELETE FROM streams WHERE channel_id = $id AND state IN ('Live', 'WaitsForRecording', 'NotReady') AND cancelled = 0 AND {NeverQueued}", ("$id", channel));
 
     private static (string, object?)[] Values(WatchedStream stream) =>
     [

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using ClipForge.Engine.Screens.State;
 
 namespace ClipForge.Engine.Twitch;
 
@@ -12,6 +13,9 @@ public sealed class TwitchException(int? status, bool refused = false, Exception
 {
     public int? Status => status;
     public bool Refused => refused;
+
+    /// <summary>OVR-1. The inner error is that of the network.</summary>
+    public CheckResult Check { get; init; } = inner is null ? CheckResult.Failed : CheckResult.NoConnection;
 }
 
 /// <summary>

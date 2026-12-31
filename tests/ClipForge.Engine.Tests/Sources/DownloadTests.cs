@@ -1,3 +1,4 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
@@ -88,6 +89,55 @@ public sealed class DownloadTests : IDisposable
     {
         Assert.IsEmpty(Directory.GetFiles(Data.Recording(Bench.First)));
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
+    }
+
+    /// <summary>SRC-3 of stage 3: a recording with a stream in the table is asked about once more after the download, before its file gets the name.</summary>
+    [TestMethod]
+    [DataRow("longer by 5 s", true)]
+    [DataRow("longer by 6 s", false)]
+    [DataRow("grew before", false)]
+    [DataRow("live", false)]
+    [DataRow("live before", false)]
+    [DataRow("for subscribers", true)]
+    [DataRow("no answer", true)]
+    [DataRow("failure", true)]
+    [DataRow("without a stream", true)]
+    [DataRow("without a stream, live before", false)]
+    public async Task Src3_TheSecondQuestionAfterTheDownload(string what, bool taken)
+    {
+        var (hasStream, before) = (!what.StartsWith("without"), what.EndsWith("live before"));
+        await bench.FillAsync();
+        if (hasStream)
+            using (var database = bench.Folder.Open())
+                database.Write(t => WatchedStream.Add(t, new(WatchedChannel.Read(database.Connection)[0].Id, "7", bench.Folder.Clock.Time, StreamState.Queued)
+                {
+                    RecordingId = Bench.First,
+                    WaitSince = bench.Folder.Clock.Time,
+                }));
+        var second = what switch
+        {
+            "longer by 5 s" => new Act(Answer(25)),
+            "for subscribers" => new Act(Answer(playlist: "vod_manifest_restricted")),
+            "no answer" => new Act(NoAnswer),
+            "failure" => new Act(Code: 1),
+            "live" => new Act(Answer(status: "RECORDING")),
+            _ => new Act(Answer(26)),
+        };
+        Prepare(before ? [new Act(Answer(status: "RECORDING"))] : [new Act(Answer(what == "grew before" ? 10 : 20)), second, new Act(Answer())], [new Act(File: Whole)]);
+        var (_, output) = await RunAsync();
+        Assert.AreEqual(taken, File.Exists(Data.Video(Bench.First)), output);
+        Assert.AreEqual(before ? 0 : 1, Count("videodownload"));
+        Assert.AreEqual(before ? "info" : "info videodownload" + (hasStream ? " info" : ""), string.Join(' ', Starts().Split(' ').TakeWhile(c => c != "chatdownload").Take(before ? 1 : hasStream ? 3 : 2)));
+        if (taken)
+        {
+            Assert.AreEqual("20", Saved("length_s")); // what the file was compared with
+            return;
+        }
+
+        NothingIsLeft();
+        Assert.AreEqual(hasStream ? (StepState.Queued, 0L, null) : (StepState.Unavailable, 0L, "стрим ещё идёт, или запись не готова"), Step(StepName.Video));
+        if (hasStream)
+            Assert.AreEqual((StreamState.WaitsForRecording, before ? 0 : 1), bench.Look(d => WatchedStream.Read(d.Connection)).Single() is var row ? (row.State, row.Rejected) : default);
     }
 
     [TestMethod]

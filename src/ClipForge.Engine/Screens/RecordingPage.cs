@@ -50,10 +50,12 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         _ => throw new ArgumentOutOfRangeException(nameof(step)),
     };
 
-    /// <param name="recording">The number of the recording.</param>
+    /// <param name="recording">The number of the recording, or <see cref="OverviewRow.Id"/> of a stream.</param>
     /// <returns>Null: there is no such recording.</returns>
     public static RecordingPage? Of(ScreenState state, string recording)
     {
+        if (OverviewRow.StreamOf(recording) is { } stream)
+            return Of(state, stream);
         var all = state.Recordings;
         if (all.Items.FirstOrDefault(i => i.Row.Id == recording) is not { } item)
             return null;
@@ -62,9 +64,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var ready = item.Clips.Select((clip, n) => (Clip: clip, Number: n + 1))
             .Where(c => row.Steps.Any(s => s.Clip == c.Clip.Id && s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })).ToList();
         var speech = row.Steps.FirstOrDefault(s => s.Name == StepName.Speech);
-        // Task 3.7: the answer to "not ready" is about the stream.
-        var working = ScreenActions.Working & ~(item.Stream is { State: Channels.StreamState.NotReady } ? ScreenAction.CheckAgain : ScreenAction.None);
-        List<Said> boxes = [.. words.Boxes.Select(b => b with { Can = b.Can & working })];
+        List<Said> boxes = [.. words.Boxes.Select(b => b with { Can = b.Can & ScreenActions.Working })];
         var isTaken = row.State != RecordingState.Unavailable && item.Stream is null or { State: Channels.StreamState.Queued };
         return new(
             new(item.Channel, Title(all, item.Title, item.StartedAt, item.AddedAt), Below(all, item.StartedAt, item.LengthS), ready.Count == 0 ? "" : Russian.Clips(ready.Count),
@@ -84,14 +84,15 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         };
     }
 
-    /// <summary>The same for a stream that has no recording in the queue.</summary>
+    /// <summary>The same for a stream; once its recording is in the queue, it is the screen of the recording.</summary>
     /// <param name="stream">The number of its row in the table of streams.</param>
     public static RecordingPage? Of(ScreenState state, long stream)
     {
         var all = state.Recordings;
         return all.Streams.FirstOrDefault(s => s.Row.Id == stream) is not { } item ? null
+            : all.Items.Any(i => i.Row.Id == item.Row.RecordingId) ? Of(state, item.Row.RecordingId!)
             : new(new(item.Channel, Title(all, item.Row.Title, item.Row.StartedAt, all.At), Below(all, item.Row.StartedAt, item.Row.LastLength), "", ""),
-                new("", 0, []), [.. RecordingWords.Of(all, item).Boxes.Select(b => b with { Can = ScreenAction.None })], [], []); // the buttons: task 3.7
+                new("", 0, []), [.. RecordingWords.Of(all, item).Boxes.Select(b => b with { Can = b.Can & ScreenActions.Working })], [], []);
     }
 
     /// <summary>REC-1: never the number of the recording.</summary>

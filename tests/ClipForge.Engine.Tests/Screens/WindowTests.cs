@@ -20,7 +20,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// </summary>
 [TestClass]
 [DoNotParallelize] // the focus and the resources of WPF are one for the process
-public class WindowTests
+public partial class WindowTests
 {
     private static ScreenState State(string channel = "primer_studio") => OverviewTests.State([.. Items(channel)]);
 
@@ -40,7 +40,7 @@ public class WindowTests
         var state = State();
         ScreenState Only(params RecordingItem[] items) => state with { Recordings = state.Recordings with { Items = [.. items.Select((item, n) => OverviewTests.Numbered(n + 1, item))] } };
         RecordingItem Broken(StepName step, string reason = "программа закончилась с кодом 1") => RecordingPageTests.Item(step, StepState.Failed, reason, 3);
-        ChannelsState channels = new([new("primer_studio", true, false, true), new("kofe_i_kod", true, true, false), new("lampovo_live", true, false, false)], false);
+        ChannelsState channels = new([new("primer_studio", true, false, true), new("kofe_i_kod", true, true, false), new("lampovo_live", true, false, false)]);
         yield return ("work", state with { Channels = channels }, "Обрабатывается стрим primer_studio");
         yield return ("affairs", Only(Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Render),
             RecordingPageTests.Item(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), RecordingPageTests.Item(StepName.Selection, StepState.WaitsForSwearWords)) with
@@ -53,9 +53,15 @@ public class WindowTests
         yield return ("stopping", Only(RecordingPageTests.Item(StepName.Speech, StepState.Running)) with { Paused = true }, "Останавливаем: идущий шаг ещё не закрылся");
         yield return ("quiet", Only([.. Enumerable.Range(1, 10).Select(n => RecordingPageTests.Item(StepName.Render, StepState.Done) with { LengthS = n * 2500 })]) with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } }, "Ждём новых стримов");
         yield return ("delete-key", Only() with { Key = OverviewTests.Works with { File = KeyFile.Accepted } }, "Ждём новых стримов");
+        var late = Only() with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } };
+        StreamItem Late(int id) => new(RecordingPageTests.Stream(Engine.Channels.StreamState.NotReady, id), "kofe_i_kod");
+        yield return ("not-ready", late with { Recordings = late.Recordings with { Streams = [Late(7)] } }, "Работа ждёт вас");
+        yield return ("not-ready-several", late with { Recordings = late.Recordings with { Streams = [Late(7), Late(8)] } }, "Работа ждёт вас");
+        yield return ("no-connection", late with { Channels = late.Channels with { Check = CheckResult.NoConnection } }, "Нет связи с Twitch");
+        yield return ("check-failed", late with { Channels = late.Channels with { Check = CheckResult.Failed } }, "Проверить каналы не получилось");
         foreach (var last in OverviewTests.LastOnes())
             yield return ($"last-{last.Name}", last.State, Overview.From(last.State).Heading);
-        yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Работы нет");
+        yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Проверяем связь с Twitch…");
     }
 
     private static MainWindow Make(Func<ScreenState> read, Palette palette = Palette.Light, double textScale = 1) => new(read, palette, textScale)
@@ -148,9 +154,10 @@ public class WindowTests
                 {
                     ("asking", null),
                     ("works", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder)),
-                    ("offline", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, NoConnection: true)),
+                    ("offline", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, Check: CheckResult.NoConnection)),
+                    ("failed", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, Check: CheckResult.Failed)),
                     ("delete", new(KeyFile.Accepted, KeyCopy.Works, SecretsFolder.There, folder)),
-                    ("new-offline", new(KeyFile.NotChecked, KeyCopy.None, SecretsFolder.There, folder, NoConnection: true)),
+                    ("new-offline", new(KeyFile.NotChecked, KeyCopy.None, SecretsFolder.There, folder, Check: CheckResult.NoConnection)),
                     ("rejected", new(KeyFile.Rejected, KeyCopy.None, SecretsFolder.There, folder)),
                     ("none", new(KeyFile.None, KeyCopy.None, SecretsFolder.There, folder)),
                     ("no-folder", new(KeyFile.None, KeyCopy.None, SecretsFolder.Missing, folder)),
@@ -597,11 +604,18 @@ public class WindowTests
         window.Show();
         await Until(() => Buttons(window).Any());
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Пауза", "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
+        CollectionAssert.AreEqual(new[] { "Пауза", "Проверить ещё раз", "Не обрабатывать эту запись", "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
         Click(Buttons(window).Single(b => b.Content is "Открыть папку"));
         CollectionAssert.AreEqual(new[] { "\"D:\\Primer\\secrets\"" }, asked);
+        Click(Buttons(window).Single(b => b.Content is "Проверить ещё раз"));
+        Click(Buttons(window).Single(b => b.Content is "Не обрабатывать эту запись"));
         Click(Buttons(window).Single(b => b.Content is "Подробнее"));
         await Until(() => Texts(window).Any(t => t.Text == "Запись не готова")); // the screen of a stream
+        window.UpdateLayout();
+        foreach (var action in new[] { ScreenAction.CheckAgain, ScreenAction.DoNotProcess })
+            Click(Below(window.Place).OfType<Button>().Single(b => b.DataContext is ActionButton one && one.Action == action));
+        CollectionAssert.AreEqual(new[] { ScreenAction.CheckAgain, ScreenAction.DoNotProcess, ScreenAction.CheckAgain, ScreenAction.DoNotProcess }.Select(a => (a, "stream 7")).ToList(), done);
+        done.Clear();
 
         state = Overviews().Single(o => o.Name == "affairs").State;
         window.Sections.SelectedIndex = -1;
@@ -788,6 +802,16 @@ public class WindowTests
         var screen = (App.Screens.RecordingScreen)window.Place.Content;
         await Until(() => window.Scroll.VerticalOffset > 0);
         await Task.Delay(300);
+        Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
+
+        // UI-12: "back" opens from the top, "forward" at the clips again.
+        Back(window);
+        await Task.Delay(300);
+        Assert.AreEqual((true, 0.0), (window.Place.Content is App.Screens.OverviewScreen, window.Scroll.VerticalOffset));
+        Forward(window);
+        await Task.Delay(300);
+        screen = (App.Screens.RecordingScreen)window.Place.Content;
+        Assert.IsGreaterThan(0, window.Scroll.VerticalOffset);
         Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
 
         window.Sections.SelectedIndex = -1;
@@ -985,6 +1009,175 @@ public class WindowTests
         }
     });
 
+    /// <summary>UI-12: the history, a question, a recording that is gone.</summary>
+    [TestMethod]
+    public void Ui12_BackAndForward() => OnWindowThread(async () =>
+    {
+        var state = State();
+        var window = Make(() => state);
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
+        Back(window);
+        Forward(window);
+        Assert.AreEqual("Overview, 0", Now()); // nowhere to go
+
+        OpenRow();
+        Assert.AreEqual("Recording, 0", Now());
+        var title = Heading();
+        Back(window);
+        Assert.AreEqual("Overview, 0", Now());
+        Forward(window);
+        Assert.AreEqual(("Recording, 0", title), (Now(), Heading()));
+        Forward(window);
+        Assert.AreEqual("Recording, 0", Now());
+
+        window.Sections.SelectedIndex = 1;
+        Back(window);
+        Assert.AreEqual("Recording, 0", Now()); // the section in the menu too, and the choice made by "back" is not a new way
+        Back(window);
+        Forward(window);
+        Forward(window);
+        Assert.AreEqual("Settings, 1", Now());
+
+        Back(window); // a new way forgets "forward"
+        Back(window);
+        window.Sections.SelectedIndex = 1;
+        Forward(window);
+        Assert.AreEqual("Settings, 1", Now());
+        Back(window);
+        Assert.AreEqual("Overview, 0", Now());
+        Back(window);
+        Assert.AreEqual("Overview, 0", Now());
+
+        // UI-9: a question stays until it is answered.
+        OpenRow(r => r.Title == "Собираем бота с нуля");
+        var recording = (App.Screens.RecordingScreen)window.Place.Content;
+        Click(recording.Ask);
+        Back(window);
+        Assert.AreSame(recording, window.Place.Content);
+        Assert.IsTrue(recording.Question.IsVisible);
+        Click(recording.Keep);
+        Mouse.Capture(recording); // something is dragged
+        Back(window);
+        Assert.AreSame(recording, window.Place.Content);
+        Mouse.Capture(null);
+        Back(window);
+        Assert.AreEqual("Overview, 0", Now());
+
+        // The recording between the two screens is gone: it is passed by.
+        Forward(window);
+        window.Sections.SelectedIndex = 1;
+        Back(window);
+        Back(window);
+        state = state with { Recordings = state.Recordings with { Items = [] } };
+        await Until(() =>
+        {
+            window.UpdateLayout();
+            return !Buttons(window).Any(b => b.DataContext is OverviewRow);
+        });
+        Forward(window);
+        Assert.AreEqual("Settings, 1", Now());
+        Back(window);
+        Assert.AreEqual("Overview, 0", Now());
+        window.MayClose = true;
+        window.Close();
+
+        string Now() => $"{window.Place.Content.GetType().Name.Replace("Screen", "")}, {window.Sections.SelectedIndex}";
+        string Heading()
+        {
+            window.UpdateLayout(); // the text is bound
+            return ((App.Screens.RecordingScreen)window.Place.Content).Heading.Text;
+        }
+
+        void OpenRow(Func<OverviewRow, bool>? which = null)
+        {
+            window.UpdateLayout();
+            Click(Buttons(window).First(b => b.DataContext is OverviewRow row && (which is null || which(row))));
+            window.UpdateLayout();
+        }
+    });
+
+    /// <summary>UI-12: what Windows sends for a side button and for a key; one press is one step. Backspace is not "back".</summary>
+    [TestMethod]
+    public void Ui12_OnePressIsOneStep() => OnWindowThread(async () =>
+    {
+        var window = Make(() => State());
+        window.Show();
+        for (var i = 1; i < 6; i++) // in turns: two steps would lead to the same section
+            window.Sections.SelectedIndex = i % 2;
+        await window.RefreshAsync();
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        window.Sections.Focus();
+
+        Send(0x020B, 1 << 16, 0); // WM_XBUTTONDOWN, XBUTTON1
+        Send(0x020C, 1 << 16, 0); // WM_XBUTTONUP: Windows itself makes WM_APPCOMMAND of it
+        Assert.AreEqual(0, window.Sections.SelectedIndex);
+        Send(0x020B, 2 << 16, 0);
+        Send(0x020C, 2 << 16, 0);
+        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        Send(0x0319, handle, 1 << 16); // WM_APPCOMMAND, APPCOMMAND_BROWSER_BACKWARD: a key or the program of the mouse
+        Assert.AreEqual(0, window.Sections.SelectedIndex);
+        Send(0x0319, handle, 2 << 16);
+        Assert.AreEqual(1, window.Sections.SelectedIndex);
+
+        // Posted, so that the character follows as from a keyboard: the menu would search by it.
+        foreach (var focus in new[] { (UIElement)window.Sections.ItemContainerGenerator.ContainerFromIndex(1), window.Sections })
+        {
+            focus.Focus();
+            PostMessage(handle, 0x0100, 0x08, 0); // WM_KEYDOWN, VK_BACK
+            await Task.Delay(300);
+            Assert.AreEqual(1, window.Sections.SelectedIndex);
+        }
+
+        Assert.AreEqual((0, 0), (NavigationCommands.BrowseBack.InputGestures.Count, NavigationCommands.BrowseForward.InputGestures.Count)); // Shift+Backspace is "forward" in WPF
+        window.MayClose = true;
+        window.Close();
+
+        void Send(int message, nint w, nint l) => SendMessage(handle, message, w, l);
+    });
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint w, nint l);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(nint window, int message, nint w, nint l);
+
+    /// <summary>UI-12, UI-8: "back" from a field that is still being typed in.</summary>
+    [TestMethod]
+    public void Ui12_WhatWasTypedIsSaved() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        var window = new MainWindow(session.Read, Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Change = session.Change,
+        };
+        window.Show();
+        window.Sections.SelectedIndex = 1;
+        var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
+        await Until(() => input.Text == "180");
+        window.UpdateLayout();
+        input.Focus();
+        Assert.IsTrue(input.IsKeyboardFocused);
+        input.Text = "60";
+        Back(window);
+        Assert.IsInstanceOfType<App.Screens.OverviewScreen>(window.Place.Content);
+        await Until(() => window.Said.IsVisible);
+        Assert.AreEqual("Сохранено", window.SaidWords.Text);
+        Assert.AreEqual(60, bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength);
+        Assert.IsNotInstanceOfType<TextBox>(FocusManager.GetFocusedElement(window)); // or nothing would be refreshed any more
+        window.MayClose = true;
+        window.Close();
+    });
+
+    private static void Back(MainWindow window) => NavigationCommands.BrowseBack.Execute(null, (IInputElement)window.Place.Content);
+
+    private static void Forward(MainWindow window) => NavigationCommands.BrowseForward.Execute(null, (IInputElement)window.Place.Content);
+
     private static void NothingIsCut(MainWindow window)
     {
         foreach (var text in Texts(window).Where(t => t.Text != ""))
@@ -994,8 +1187,11 @@ public class WindowTests
         }
     }
 
-    private static IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons(MainWindow window) =>
-        Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+    private static IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons(MainWindow window)
+    {
+        window.UpdateLayout(); // the rows of a list appear only with the layout, later than the text around them
+        return Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+    }
 
     /// <summary>Also of a text of several parts.</summary>
     private static string WordsOf(TextBlock text) => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
