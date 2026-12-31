@@ -10,7 +10,7 @@ using Word = ClipForge.Engine.Montage.Word;
 
 namespace ClipForge.Engine.Pipeline.Work;
 
-/// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6, BAN-2: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
+/// <summary>LAY-1…LAY-6, LAY-9, ZOOM-1…ZOOM-6, BAN-2, BAN-6: the edit list. Scenes, crops, zooms and blurs come from Python, everything else is given to it ready.</summary>
 public sealed class LayoutStep : IStep
 {
     internal HangLimit ProbeHang { get; init; } = HangLimit.Ffmpeg;

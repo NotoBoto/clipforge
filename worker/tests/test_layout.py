@@ -164,6 +164,12 @@ class LayoutTest(unittest.TestCase):
         found = {"place": layout.named(place), "start": begin, "end": 6, "sigma": 30}
         self.assertEqual(sheet["blurs"], [found])
 
+    def test_BAN_6_a_window_that_is_not_marked(self):
+        self.draw(("color=c=0x303030:s=1920x1080:r=30,drawbox=1700:120:90:90:red:fill", 4))
+        on_face, other = [1530, 0, 390, 210], [1604, 868, 316, 212]
+        sheet = self.step(0, 4, banners={"screen": [on_face, other]})
+        self.assertEqual(sheet["blurs"], [{"place": layout.named(other), "start": 0, "end": 4, "sigma": 30}])
+
     def test_LAY_2_LAY_3_the_window_that_is_there_is_taken(self):
         self.draw((SCREEN, 3))
         for cameras in ([CAMERA, [1000, 700, 400, 300]], [[1000, 700, 400, 300], CAMERA]):
@@ -210,10 +216,16 @@ class PartsTest(unittest.TestCase):
         with mock.patch.object(layout, "frames", return_value=[still, moved, still]):
             self.assertEqual(layout.cut_time({"fps": FPS}, 5.0), 5.0)
 
-    def blurs(self, scenes, banners, width=1920, height=1080):
-        """{place: [(start, end)]} of scenes (start, end, label)."""
-        job = {"width": width, "height": height, "banners": banners}
-        found = layout.blurs(job, [{"start": a, "end": b} for a, b, _ in scenes], [label for _, _, label in scenes])
+    def blurs(self, scenes, banners, width=1920, height=1080, faces=()):
+        """{place: [(start, end)]} of scenes (start, end, label); faces: [(first second, last one, face)]."""
+        job = {"width": width, "height": height, "banners": banners, "cameras": [CAMERA]}
+        times = [scenes[0][0] + i / 2 for i in range(round(2 * (scenes[-1][1] - scenes[0][0])))]
+        seen = [[face for a, b, face in faces if a <= t < b] for t in times]
+        self.said = io.StringIO()
+        with contextlib.redirect_stderr(self.said):
+            found = layout.blurs(
+                job, [{"start": a, "end": b} for a, b, _ in scenes], [label for _, _, label in scenes], seen
+            )
         self.assertTrue(all(b["sigma"] == 30 * width / 1920 for b in found))
         result = {}
         for b in found:
@@ -235,6 +247,39 @@ class PartsTest(unittest.TestCase):
     def test_BAN_2_odd_edges_go_outwards_but_not_out_of_the_frame(self):
         found = self.blurs([(0, 9, "face")], {"face": [(1001, 601, 100, 101), (1181, 621, 99, 99)]}, 1280, 720)
         self.assertEqual(list(found), [(1000, 600, 102, 102), (1180, 620, 100, 100)])
+
+    def test_BAN_6_the_face_of_the_streamer_is_never_blurred(self):
+        a, b, streamer = (1500, 0, 400, 200), (1600, 900, 300, 100), (1700, 150, 90, 90)
+        places = {"face": [a], "screen": [a, b], "screen_cam0": [b]}
+        scene = [(10, 40, "screen")]
+        self.assertEqual(self.blurs(scene, places, faces=[(10, 40, streamer)]), {b: [(10, 40)]})
+        self.assertEqual(self.said.getvalue().count("BAN-6"), 1)  # a layout the profile does not know leaves a trace
+        # the layout comes in the middle of a scene; two seconds more on both sides, a hand may hide the face there
+        self.assertEqual(self.blurs(scene, places, faces=[(20, 30, streamer)])[a], [(10, 18.25), (31.75, 40)])
+        # the hand hides it in the middle
+        hidden = [(10, 20, streamer), (22, 40, streamer)]
+        self.assertEqual(self.blurs(scene, places, faces=hidden), {b: [(10, 40)]})
+        # the neighbours blur a too, near the change as well (BAN-2), but not over the face; a new scene is not touched
+        around = [(10, 20, "face"), (20, 30, "screen_cam0"), (30, 40, "face")]
+        self.assertEqual(self.blurs(around, places, faces=[(20, 30, streamer)])[a], [(10, 20), (30, 40)])
+
+    def test_BAN_6_other_faces_leave_the_blur(self):
+        a, b = (1500, 0, 400, 200), (1600, 900, 300, 100)
+        streamer, logo = (1700, 150, 90, 90), (1700, 850, 90, 90)
+        places = {"screen": [a, b], "screen_cam0": [a, (300, 200, 300, 100)]}
+        whole = {a: [(10, 40)], b: [(10, 40)]}
+        scene = [(10, 40, "screen")]
+        self.assertEqual(self.blurs(scene, places, faces=[(20, 21.5, streamer)]), whole)  # three samples
+        self.assertEqual(self.blurs(scene, places, faces=[(20, 30, (1700, 150, 60, 60))]), whole)  # an avatar
+        self.assertEqual(self.blurs(scene, places, faces=[(20, 30, (1700, 200, 90, 90))]), whole)  # beside the place
+        self.assertEqual(self.said.getvalue(), "")
+        # the drawing of the banner itself passes for a face while the streamer is on the other place
+        both = [(10, 40, streamer), (20, 34, logo)]
+        self.assertEqual(self.blurs(scene, places, faces=both), {b: [(10, 40)]})
+        # in the marked layout only the face in the window counts
+        scene, in_window = [(10, 40, "screen_cam0")], (320, 180, 100, 100)
+        self.assertEqual(self.blurs(scene, places, faces=[(10, 40, streamer)])[a], [(10, 40)])
+        self.assertEqual(list(self.blurs(scene, places, faces=[(10, 40, in_window)])), [a])
 
     def test_LAY_6_the_camera_window_is_not_the_screen(self):
         grays = [np.zeros((1080, 1920), np.uint8) for _ in range(4)]

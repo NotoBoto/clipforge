@@ -66,7 +66,16 @@ public static partial class Subtitles
     {
         double Width(string text) => font.Measure(text, style.FontSize);
 
-        var shown = words.Select(w => w with { Text = Clean(w.Text) }).Where(w => w.Text.Length > 0);
+        var shown = words.Select(w => w with { Text = Clean(w.Text) }).Where(w => w.Text.Length > 0)
+            .Aggregate(new List<Word>(), (all, w) =>
+            {
+                // SUB-3: the recognizer cuts a word at its hyphen; a long chain that has no room stays in parts
+                if (all.Count > 0 && Tail().IsMatch(w.Text) && Width(all[^1].Text + w.Text) <= style.LineWidth)
+                    all[^1] = all[^1] with { End = w.End, Text = all[^1].Text + w.Text };
+                else
+                    all.Add(w);
+                return all;
+            });
         var showings = Split(shown, Width, style.LineWidth, style.MaxLines);
         var ass = new StringBuilder();
         ass.Append(CultureInfo.InvariantCulture, $"""
@@ -128,6 +137,9 @@ public static partial class Subtitles
 
     [GeneratedRegex(@"(\p{L})\1{3,}")]
     private static partial Regex SameLetters();
+
+    [GeneratedRegex(@"^-[\p{L}\p{Nd}]")]
+    private static partial Regex Tail();
 
     private static string Time(double seconds)
     {
