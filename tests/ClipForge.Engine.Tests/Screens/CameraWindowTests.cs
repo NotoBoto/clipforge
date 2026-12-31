@@ -455,6 +455,10 @@ public partial class WindowTests
         screen = (CameraScreen)window.Place.Content;
         await Until(() => screen.Work.IsVisible);
         Assert.AreEqual(("Какие баннеры размыть", "Сцена 1 из 8. Есть ли здесь баннеры?", 8), (screen.Heading.Text, screen.Question.Text, screen.Thumbs.Items.Count));
+        Assert.IsFalse(screen.NoBlur.IsVisible);
+        File.WriteAllText(Path.Combine(root, "copy.cmd"), "@exit 1");
+        Draw(screen, 700, 100, 1500, 240);
+        await Until(() => screen.NoBlur.IsVisible); // CAM-9: the example without the blur is explained
         window.MayClose = true;
         window.Close();
 

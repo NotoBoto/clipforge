@@ -195,7 +195,7 @@ internal partial class CameraScreen : UserControl, IScreen
     {
         page = null;
         (MessageTitle.Text, MessageText.Text) = (message.Title, message.Text);
-        (Message.Visibility, Work.Visibility, Sum.Visibility) = (Visibility.Visible, Visibility.Collapsed, Visibility.Collapsed);
+        (Message.Visibility, Work.Visibility, Sum.Visibility, NoBlur.Visibility) = (Visibility.Visible, Visibility.Collapsed, Visibility.Collapsed, Visibility.Collapsed);
         GiveUpGone.Visibility = kept is null ? Visibility.Collapsed : Visibility.Visible;
         Foot.Show(null);
     }
