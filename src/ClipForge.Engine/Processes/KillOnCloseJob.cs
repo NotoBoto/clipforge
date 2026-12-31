@@ -12,6 +12,7 @@ namespace ClipForge.Engine.Processes;
 public static class KillOnCloseJob
 {
     private const int ExtendedLimitInformation = 9;
+    private const int BasicProcessIdList = 3;
     private const uint KillOnJobClose = 0x2000;
 
     private static readonly Lock Gate = new();
@@ -51,6 +52,35 @@ public static class KillOnCloseJob
         return created;
     }
 
+    /// <summary>
+    /// Asks every process of the job to close; false when none is left. A closing one counts until it is really gone.
+    /// Not TerminateJobObject: after it Windows stops counting processes that are still being taken down.
+    /// </summary>
+    internal static bool CloseRest(SafeFileHandle job)
+    {
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two 32-bit counts, then the ids. What does not fit comes in the next call.
+        var list = new long[256];
+        var known = QueryInformationJobObject(job, BasicProcessIdList, list, list.Length * sizeof(long), 0);
+        foreach (var id in list.Skip(1).Take((int)(list[0] >> 32)))
+        {
+            try
+            {
+                using var process = Process.GetProcessById((int)id);
+                // The number may already belong to a stranger.
+                if (IsProcessInJob(process.SafeHandle, job, out var ours) && ours)
+                {
+                    process.Kill();
+                }
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                // It has just ended or is ending; the next call tells.
+            }
+        }
+
+        return !known || (uint)list[0] > 0; // no answer is not "nobody"
+    }
+
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateJobObjectW(nint attributes, string? name);
 
@@ -61,6 +91,14 @@ public static class KillOnCloseJob
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, nint process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, [Out] long[] list, int size, nint returned);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits

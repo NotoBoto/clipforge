@@ -31,6 +31,7 @@ internal partial class MainWindow : Window
     private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
     private Action? undo;
+    private object? acting; // the last press while it is at work
     private ScreenState? last;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
@@ -59,7 +60,8 @@ internal partial class MainWindow : Window
         IsVisibleChanged += async (_, _) =>
         {
             timer.IsEnabled = IsVisible; // in the tray there is nobody to show to
-            await RefreshAsync();
+            if (IsVisible)
+                await RefreshAsync();
         };
     }
 
@@ -68,6 +70,15 @@ internal partial class MainWindow : Window
 
     /// <summary>SET-6: looks at the key of Twitch; true: the user asked for it.</summary>
     public Func<bool, Task> CheckKey { get; init; } = _ => Task.CompletedTask;
+
+    /// <summary>WIN-2…WIN-5: does what a button says with this recording. The answer: null or what did not work out.</summary>
+    public Func<ScreenAction, string, Task<string?>> Do { get; init; } = (_, _) => Task.FromResult<string?>(null);
+
+    /// <summary>WIN-4: the video of this question; the user has agreed.</summary>
+    public Func<DeletionQuestion, Task<string?>> DeleteVideo { get; init; } = _ => Task.FromResult<string?>(null);
+
+    /// <summary>The data folder, for the button that opens it.</summary>
+    public string Data { get; init; } = "";
 
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
@@ -97,6 +108,36 @@ internal partial class MainWindow : Window
         if (Open())
             session.Shown();
     }));
+
+    /// <summary>A button of any screen or of the tray.</summary>
+    public async void Press(ScreenAction action, string recording = "")
+    {
+        if (action == ScreenAction.OpenData)
+            Explorer($"\"{Data}\"");
+        else
+            await ActAsync((action, recording), () => Do(action, recording));
+    }
+
+    /// <param name="what">The same twice in a row is one press; another one waits for its turn in the engine.</param>
+    private async Task ActAsync(object what, Func<Task<string?>> act)
+    {
+        if (what.Equals(acting))
+            return;
+        acting = what;
+        Say(null); // now and not at the end: what another press has said by then stays
+        try
+        {
+            if (await act() is { } words)
+                Say(words);
+        }
+        finally
+        {
+            if (what.Equals(acting))
+                acting = null;
+        }
+
+        await RefreshAsync();
+    }
 
     public async Task RefreshAsync()
     {
@@ -175,8 +216,12 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Put(item.Section switch
             {
-                Section.Overview => new OverviewScreen((id, atClips) => Put(new RecordingScreen(id, Explorer), atClips), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
-                    folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings)),
+                Section.Overview => new OverviewScreen((id, atClips) => Put(new RecordingScreen(id, Explorer)
+                {
+                    Press = action => Press(action, id),
+                    DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
+                }, atClips), stream => Put(new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer)),
+                    folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),
                 _ => throw new InvalidOperationException(),

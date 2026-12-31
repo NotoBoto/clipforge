@@ -2,6 +2,8 @@ using System.Diagnostics;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Processes;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Processes;
@@ -481,6 +483,24 @@ public sealed class LoopTests : IDisposable
             StepName.Video, StepName.Chat, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.AlertTexts, StepName.Chat, StepName.Selection,
         }, bench.Started.ConvertAll(s => s.Step)[..8]);
         Assert.AreEqual(expected == "none", (await bench.DoAsync("status")).Output.Contains("БЕЗ ЧАТА"));
+    }
+
+    /// <summary>The attempt is counted at its start: the second one was shown as put off while it was going.</summary>
+    [TestMethod]
+    public async Task Src6_TheSecondAttemptIsShownAsGoing()
+    {
+        await bench.FillAsync();
+        var seen = new List<string>();
+        bench.Behaviors[StepName.Chat] = (_, start, _) =>
+        {
+            var state = bench.Look(d => RecordingsState.Read(d));
+            var page = RecordingPage.Of(new ScreenState(state), Bench.First)!;
+            var chat = page.Steps.Single(s => s.Name == "Скачать чат");
+            seen.Add($"{chat.Mark} {chat.Note}, {RecordingWords.Of(state, state.Items[0]).Mark}, {bench.Row().Next().Single().Name}");
+            return Task.FromResult<StepResult?>(start < 3 ? new StepResult.Failed("обрыв") : null);
+        };
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        CollectionAssert.AreEqual(Enumerable.Repeat("Works Идёт, Works, Chat", 3).ToList(), seen);
     }
 
     [TestMethod]

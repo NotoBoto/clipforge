@@ -66,6 +66,7 @@ public class RecordingPageTests
         yield return ("running", Item(StepName.Speech, StepState.Running), false, "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", Mark.Works, DoNotProcess);
         yield return ("running-clips", Item(StepName.Render, StepState.Running, others: 3), false, "Собираются клипы: 3 из 10", Mark.Works, DoNotProcess);
         yield return ("running-paused", Item(StepName.Speech, StepState.Queued), true, "На паузе, шаг «Распознать речь»", Mark.Held, DoNotProcess | Resume);
+        yield return ("stopping", Item(StepName.Speech, StepState.Running), true, "Останавливается, шаг «Распознать речь»", Mark.Held, DoNotProcess | Resume);
         yield return ("again-video", Item(StepName.Video, StepState.Queued, "нет сети", 2, 1), false, "Видео не скачалось, повторим через 9 минут", Mark.Held, DoNotProcess);
         yield return ("again-chat", Item(StepName.Chat, StepState.Queued, "нет сети", 1, 0.5), false, "Чат не скачался, повторим через минуту", Mark.Held, DoNotProcess);
         yield return ("card", Item(StepName.Selection, StepState.WaitsForGpu, Card.Replace("81", "60")), false, "Ждёт видеокарту: занято 6,1 ГБ, нужно не больше 3,9", Mark.Held, DoNotProcess);
@@ -175,9 +176,9 @@ public class RecordingPageTests
         CollectionAssert.AreEqual(new[]
         {
             "Проверить ещё раз", "Продолжить обработку", "Всё равно обработать", "Вернуть в очередь", "Отметить камеру", "Освободить место",
-            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись",
+            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза",
         }, ((ScreenAction)~0).Each().Select(ScreenActions.Of).ToList());
-        foreach (var said in Rows().Select(r => RecordingPage.Of(new ScreenState(Going(r.Item), Paused: r.Paused), Id)!.ToString() + string.Join('\n', RecordingWords.Of(Going(r.Item), r.Item).Boxes)))
+        foreach (var said in Rows().Select(r => RecordingPage.Of(new ScreenState(Going(r.Item), Paused: r.Paused), Id)! is var page ? (page with { Deletion = null }).ToString() + page.Deletion?.Title + page.Deletion?.Text + string.Join('\n', RecordingWords.Of(Going(r.Item), r.Item).Boxes) : ""))
         {
             Assert.DoesNotContain(Id, said);
             Assert.DoesNotContain("retry", said);
@@ -285,7 +286,7 @@ public class RecordingPageTests
         Assert.AreEqual("10 клипов", page.Head.Clips);
         Assert.AreEqual(new ClipRow("1. Спор о ладье, часть 1", "0:21:40 · 23 с", "Спор о ладье закончился смехом. Балл 81.", $@"D:\Primer\clips\{item.Clips[0].Id}.mp4"), page.Clips[0]);
         Assert.AreEqual("3. Без подписи", page.Clips[2].Title);
-        Assert.AreEqual(new TapeMark("1", 1300 / 15120.0, 23 / 15120.0), page.Tape.Marks[0]);
+        Assert.AreEqual(new TapeMark("1", 1300 / 15120.0, 23 / 15120.0, "Клип 1, 0:21:40"), page.Tape.Marks[0]);
 
         var late = item with { LengthS = 100_000, Clips = [item.Clips[0] with { Start = 94_205.9, End = 94_230 }, .. item.Clips.Skip(1)] }; // more than a day
         page = RecordingPage.Of(new ScreenState(State(late)), Id)!;

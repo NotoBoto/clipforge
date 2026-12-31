@@ -12,6 +12,8 @@ internal static class JobHost
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["show"])
+            return Screens.Demo.Run();
         if (args is ["loop", var folder, var step, var where, var marker])
             return await Pipeline.LoopTests.RunToBeKilledAsync(folder, Enum.Parse<StepName>(step), where, marker);
         if (args is ["restore", var data, var copy, var point, var reached])

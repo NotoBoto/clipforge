@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using ClipForge.Engine;
+using ClipForge.Engine.Screens;
 using Microsoft.Win32;
 
 namespace ClipForge.App;
@@ -11,11 +12,14 @@ internal sealed class Tray : IDisposable
     private readonly NotifyIcon icon;
     private bool? light;
 
-    public Tray(Func<bool> open, Action exit)
+    /// <param name="press">Pauses or takes the pause off (NOTE-8).</param>
+    public Tray(Func<bool> open, Action exit, Func<bool> isPaused, Action<ScreenAction> press)
     {
         var menu = new ContextMenuStrip { ShowImageMargin = false };
         var first = menu.Items.Add("Открыть ClipForge", null, (_, _) => open());
         first.Font = new Font(first.Font, System.Drawing.FontStyle.Bold);
+        var pause = menu.Items.Add("", null, (_, _) => press(OfPause()));
+        menu.Opening += (_, _) => pause.Text = ScreenActions.Of(OfPause());
         menu.Items.Add("Выйти: обработка остановится", null, (_, _) => exit());
         icon = new NotifyIcon { Text = Product.Name, ContextMenuStrip = menu };
         icon.MouseClick += (_, e) =>
@@ -26,7 +30,11 @@ internal sealed class Tray : IDisposable
         Draw();
         icon.Visible = true;
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+
+        ScreenAction OfPause() => isPaused() ? ScreenAction.Resume : ScreenAction.Pause;
     }
+
+    internal ContextMenuStrip Menu => icon.ContextMenuStrip!;
 
     public void Dispose()
     {

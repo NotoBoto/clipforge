@@ -30,9 +30,17 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     // DB-7, LOG-1: the last day when it was done, and when it failed after that.
     private DateOnly? tidied;
     private DateTimeOffset? failedToTidy;
+    private CancellationToken exit;
 
     /// <summary>WIN-1: nothing to do is not the end, the loop waits.</summary>
     public bool StaysOpen { get; init; }
+
+    public Helpers Helpers { get; } = new(around.CloseLimit);
+
+    private volatile bool paused;
+
+    /// <summary>WIN-2: no step begins. For the window only: `run` is asked for by hand and works.</summary>
+    public bool Paused { get => paused; set => paused = value; }
 
     /// <summary>The last progress a step reported; read from another thread. The step may have ended since.</summary>
     public GoingStep? Going => going;
@@ -44,7 +52,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
     public async Task RunAsync(CancellationToken cancel)
     {
-        (tidied, failedToTidy) = (null, null);
+        (tidied, failedToTidy, exit) = (null, null, cancel);
         TidyDaily();
         Recover();
         while (true)
@@ -53,14 +61,20 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             TidyDaily();
             RequeueMissing();
             RestartPauses();
+            if (Paused)
+            {
+                await WaitAsync(Minute, cancel);
+                continue;
+            }
+
             var now = Now; // one for all: between two looks at the clock a pause may end
             var waiting = Queue.Read(database).Where(r => !r.Held).SelectMany(r => r.Next())
-                .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace)
+                .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace && !Helpers.IsHeld(s.Recording))
                 .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
             if (waiting.Count == 0 && !StaysOpen)
                 return;
             if (waiting.FirstOrDefault(s => s.At <= now).Step is { } step)
-                await TakeAsync(step, cancel);
+                await TakeAsync(step);
             else // in short pieces: the PC may sleep, the clock may be moved
                 await WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), cancel);
         }
@@ -156,8 +170,28 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         return looks.TryGetValue(step.Id, out var look) && look > at && look <= now + Minute ? look : at;
     }
 
+    /// <summary>
+    /// WIN-2…WIN-4: until the turn is given back, a pause, a cancel and a deletion of this recording wait for this step to close. What they
+    /// or a repeat did after the row was read is seen here, and so is a stream that is live again (WATCH-2).
+    /// </summary>
+    private async Task TakeAsync(StepRow row)
+    {
+        around.OnTake();
+        using var turn = Helpers.Begin(row.Recording, exit, isStep: true);
+        if (turn is null || Paused || !IsAsRead(row) || Queue.Find(database, row.Recording).Held)
+            return;
+        try
+        {
+            await TryAsync(row, turn.Stop);
+        }
+        catch (OperationCanceledException) when (!exit.IsCancellationRequested)
+        {
+            log.Write($"{Words.Of(row)}: stopped by a button");
+        }
+    }
+
     /// <summary>Checks that the step may start and starts it.</summary>
-    private async Task TakeAsync(StepRow row, CancellationToken cancel)
+    private async Task TryAsync(StepRow row, CancellationToken cancel)
     {
         var step = around.Steps.Single(s => s.Name == row.Name);
         var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : Reserve);
@@ -282,7 +316,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
         if (cancel.IsCancellationRequested)
         {
-            Set(row, StepState.Queued, "остановлен, начнётся заново", row.Attempts, ended: true); // CMD-5: not an attempt
+            // CMD-5, WIN-2: not an attempt; after a button it goes on without the pause between attempts.
+            Set(row, StepState.Queued, "остановлен, начнётся заново", row.Attempts, ended: exit.IsCancellationRequested);
             cancel.ThrowIfCancellationRequested();
         }
 
@@ -411,7 +446,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         // WATCH-2: together with the row of the stream, or after a crash the count of the attempts or of the files would be wrong.
         bool GoBack(bool downloaded) => database.Write(transaction =>
         {
-            if (database.Connection.Scalar<long>("SELECT count(*) FROM steps WHERE id = $id AND state = 'Running'", ("$id", row.Id)) == 0)
+            if (!IsAsRead(row))
                 return true; // cancelled meanwhile: it stays so
             if (!WatchedStream.Return(transaction, around.Clock, row.Recording, downloaded))
                 return false;
@@ -424,7 +459,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         void Stopped(string count, StepState wait, string reason)
         {
             var stops = database.Write(_ => database.Connection.Scalar<long>(
-                $"UPDATE steps SET {count} = {count} + 1 WHERE id = $id RETURNING {count}", ("$id", row.Id)));
+                $"UPDATE steps SET {count} = {count} + 1 WHERE {AsRead} RETURNING {count}", Read(row)));
             Set(row, stops >= Stops ? StepState.Failed : wait, stops >= Stops ? $"{reason}; {Stops} раза подряд" : reason, row.Attempts, ended: true);
         }
     }
@@ -438,12 +473,15 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             return;
         }
 
-        database.Write(transaction =>
+        if (database.Write(transaction =>
         {
+            if (!IsAsRead(row))
+                return false;
             database.Connection.Execute("UPDATE recordings SET chat = 'none' WHERE id = $id", ("$id", row.Recording));
             Steps.Complete(transaction, around.Clock, row.Id);
-        });
-        Say(row, $"БЕЗ ЧАТА, чат не получен: {reason}");
+            return true;
+        }))
+            Say(row, $"БЕЗ ЧАТА, чат не получен: {reason}");
     }
 
     /// <summary>The numbers in the base are always the last ones, for `status`; said once for every wait and start of `run`.</summary>
@@ -455,21 +493,32 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             Set(row, state, reason, row.Attempts, silent: !isNew);
     }
 
+    // The buttons write from another thread: a step they changed after the row was read is left as they made it. Only the loop writes
+    // 'Running', so that one is its own. A deleted video is not downloaded again (DEL-4), and a lost file of a recording is not made
+    // again once it was cancelled and nothing reads it.
+    private const string AsRead = """
+        id = $id AND (state = 'Running' OR attempts = $was_attempts AND iif(state = 'WaitsForClipLook', 'Queued', state) = $was)
+        AND NOT EXISTS (SELECT 1 FROM recordings WHERE id = recording_id AND video_deleted_at IS NOT NULL)
+        AND (state <> 'Done' OR EXISTS (SELECT 1 FROM steps other WHERE other.recording_id = steps.recording_id
+            AND other.state NOT IN ('Done', 'Failed', 'Unavailable', 'Cancelled')))
+        """;
+
+    private bool IsAsRead(StepRow row) => database.Connection.Scalar<long>($"SELECT count(*) FROM steps WHERE {AsRead}", Read(row)) > 0;
+
+    private static (string, object?)[] Read(StepRow row) => [("$id", row.Id), ("$was", row.State.ToString()), ("$was_attempts", row.Attempts)];
+
     /// <param name="ended">The step was going: pauses are counted from this moment.</param>
     private void Set(StepRow row, StepState state, string? reason, long attempts, bool ended = false, bool newRound = false,
         bool silent = false)
     {
-        database.Write(_ =>
-        {
-            database.Connection.Execute(
-                """
-                UPDATE steps SET state = $state, reason = $reason, attempts = $attempts, finished_at = $at, round = iif($new, 0, round)
-                WHERE id = $id
-                """,
-                ("$state", state.ToString()), ("$reason", reason), ("$attempts", attempts), ("$at", ended ? database.Now() : null),
-                ("$new", newRound), ("$id", row.Id));
-        });
-        if (!silent)
+        var changed = database.Write(_ => database.Connection.Execute(
+            $"""
+            UPDATE steps SET state = $state, reason = $reason, attempts = $attempts, finished_at = $at, round = iif($new, 0, round)
+            WHERE {AsRead}
+            """,
+            [("$state", state.ToString()), ("$reason", reason), ("$attempts", attempts), ("$at", ended ? database.Now() : null),
+                ("$new", newRound), .. Read(row)]));
+        if (changed > 0 && !silent)
             Say(row, reason is null ? Words.Of(state) : $"{Words.Of(state)}: {reason}");
     }
 

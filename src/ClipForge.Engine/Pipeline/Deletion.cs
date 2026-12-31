@@ -124,9 +124,17 @@ internal static class Deletion
     {
         if (Directory.Exists(file))
             throw new RefusedException($"на месте файла {folder.Relative(file)} папка; ничего не удалено");
+        if (LinkTo(folder, file) is { } link)
+            throw new RefusedException($"{folder.Relative(link)} — ссылка, она может вести за пределы папки данных; ничего не удалено");
+    }
+
+    /// <summary>The link on the way to the file, or null.</summary>
+    internal static string? LinkTo(DataFolder folder, string file)
+    {
         for (var path = file; path.Length > folder.Root.Length; path = Path.GetDirectoryName(path)!)
             if (Path.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new RefusedException($"{folder.Relative(path)} — ссылка, она может вести за пределы папки данных; ничего не удалено");
+                return path;
+        return null;
     }
 
     private static string Size(long bytes) => bytes >= 1L << 30

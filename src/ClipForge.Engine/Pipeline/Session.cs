@@ -34,7 +34,8 @@ public sealed class Session : IAsyncDisposable
     {
         (Folder, this.around, this.only, this.signal, this.database) = (folder, around, only, signal, database);
         log = TechLog.Daily(folder.Logs, around.Clock);
-        loop = new Loop(database, around, log, _ => { }) { StaysOpen = true };
+        loop = new Loop(database, around, log, _ => { }) { StaysOpen = true, Paused = CommonSettings.Read(database.Connection).Paused };
+        Actions = new Actions(folder, around, loop, log);
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
         watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
@@ -44,6 +45,15 @@ public sealed class Session : IAsyncDisposable
 
     public DataFolder Folder { get; }
     public TwitchLink Twitch { get; }
+
+    /// <summary>What the buttons do.</summary>
+    public Actions Actions { get; }
+
+    /// <summary>For the helpers outside the queue of steps (tasks 3.13a, 3.13).</summary>
+    public Helpers Helpers => loop.Helpers;
+
+    /// <summary>WIN-2.</summary>
+    public bool Paused => loop.Paused;
 
     /// <summary>UI-5, UI-11: refuses with the words for the user, and then the base has not changed.</summary>
     /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
@@ -95,14 +105,14 @@ public sealed class Session : IAsyncDisposable
             if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
                 key = key with { NoConnection = channels.NoConnection };
             isRead = true;
-            return new(seen, key, channels, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
+            return new(seen, key, channels, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {
             if (isRead) // once, not every second
                 log.Write("the screen", e);
             isRead = false;
-            return new(seen, Twitch.State, Broken: true);
+            return new(seen, Twitch.State, Paused: Paused, Broken: true);
         }
     }
 
@@ -131,6 +141,7 @@ public sealed class Session : IAsyncDisposable
         await stop.CancelAsync();
         await work;
         await watch;
+        await Actions.FinishAsync();
         Twitch.Dispose();
         log.Dispose();
         database.Dispose();
