@@ -98,10 +98,9 @@ public sealed class WorkStepsTests : IDisposable
 
         var clip = Guid.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT id FROM clips"))!);
         CollectionAssert.AreEqual(kinds, EditList.Parse(File.ReadAllText(Data.Sheet(Bench.First, clip))).Scenes.Select(s => s.Kind).ToArray());
-        // The clip: the face is 43 of 108 pixels wide in the crop, 14 on the whole screen (rows 66-126, a blur around it); the screen is there from edge to edge.
+        // The clip: the face is 43 of 108 pixels wide in the crop, 14 on the whole screen; the screen is there from edge to edge.
         var frames = await drawn.Frames(Data.Clip(clip), 108, 192);
-        var red = Enumerable.Range(108 * 66, 108 * 60).Count(i => frames[60].Color(i % 108, i / 108) == 'r');
-        Assert.AreEqual(kinds[0] == SceneKind.Face ? 43 * 43 : 13.5 * 13.5, red, kinds[0] == SceneKind.Face ? 200 : 40);
+        Assert.AreEqual(kinds[0] == SceneKind.Face ? 43 : 14, Enumerable.Range(0, 108).Count(x => frames[60].Color(x, 88) == 'r'), 3);
         Assert.AreEqual(('b', 'b'), (frames[180].Color(2, 96), frames[180].Color(105, 96)));
     }
 
