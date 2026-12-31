@@ -65,10 +65,10 @@ public sealed class WorkStepsTests : IDisposable
         Assert.IsGreaterThan(1, sheet.Scenes[0].Path!.Count);
         Assert.IsEmpty(sheet.Zooms!); // ZOOM-6: on, but a phrase of half a second has none
         Assert.AreEqual(Style.Load(), sheet.Style);
-        // BAN-2: on this frame; the first place is in both scenes, the second comes 0.7 s before its own
+        // BAN-2: on this frame; the first place is in both scenes, the second comes 1.1 s before its own
         CollectionAssert.AreEqual(new Blur[]
         {
-            new(new(1000, 600, 202, 68), 1, 8, 20), new(new(400, 600, 60, 60), Math.Round(sheet.Scenes[1].Start - 0.7, 3), 8, 20),
+            new(new(1000, 600, 202, 68), 1, 8, 20), new(new(400, 600, 60, 60), Math.Round(sheet.Scenes[1].Start - 1.1, 3), 8, 20),
         }, sheet.Blurs!.ToArray());
         Assert.AreEqual(new Word(2, 2.5, "замена,"), sheet.Words.Single()); // SUB-7; the word at 30 s is not of this clip
         Assert.Contains("ЗАМЕНА", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
@@ -221,6 +221,22 @@ public sealed class WorkStepsTests : IDisposable
         File.WriteAllText(broken, "@exit /b 7");
         Set("ffmpeg", broken);
         Assert.AreEqual(new StepResult.Failed("программа закончилась с кодом 7"), await StepAsync(StepName.Render));
+    }
+
+    [TestMethod]
+    [Timeout(180_000)]
+    public async Task File3_ABrokenClipGetsNoReadyName()
+    {
+        await FillAsync("color=c=0x202060:s=1280x720:r=30,trim=duration=9");
+        // The file says nine seconds and has about six; ffmpeg makes a short clip of it without an error.
+        using (var file = File.OpenWrite(drawn.PathOf("source.mkv")))
+            file.SetLength(file.Length * 2 / 3);
+        var (code, output) = await RunAsync();
+        Assert.AreEqual(1, code, output);
+        Assert.AreEqual(StepState.Done, bench.Step(StepName.Layout).State);
+        Assert.AreEqual(StepState.Failed, bench.Step(StepName.Render).State);
+        Assert.Contains("InvalidDataException", bench.Step(StepName.Render).Reason!);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Clips));
     }
 
     [TestMethod]

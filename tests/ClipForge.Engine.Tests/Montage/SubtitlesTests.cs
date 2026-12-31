@@ -66,8 +66,29 @@ public class SubtitlesTests
         // the recognizer may start a word before the end of the one before it
         var events = Events(Subtitles.ToAss([new(0, 1.95, "раз"), new(1.9, 3700, "два")], Look, Font));
         StringAssert.StartsWith(events[0], "Dialogue: 0,0:00:00.00,0:00:01.90,");
-        StringAssert.StartsWith(events[1], "Dialogue: 0,0:00:01.90,1:01:40.00,");
+        StringAssert.StartsWith(events[1], "Dialogue: 0,0:00:01.90,0:00:03.90,");
     }
+
+    [TestMethod]
+    public void Sub1_AWordHeardForLongerThanTwoSecondsLeavesTheScreen()
+    {
+        var events = Events(Subtitles.ToAss([new(0, 10.5, "ну"), new(10.5, 10.7, "раз"), new(10.7, 12.6, "два")], Look, Font));
+        StringAssert.StartsWith(events[0], "Dialogue: 0,0:00:00.00,0:00:02.00,");
+        StringAssert.StartsWith(events[1], "Dialogue: 0,0:00:10.50,0:00:10.70,");
+        StringAssert.StartsWith(events[2], "Dialogue: 0,0:00:10.70,0:00:12.60,");
+    }
+
+    [TestMethod]
+    [DataRow("А-аааааааааааа!", "А-ААА!")]
+    [DataRow("Нееееет,", "НЕЕЕТ,")]
+    [DataRow("нееет", "НЕЕЕТ")]
+    [DataRow("даааа", "ДААА")]
+    [DataRow("длинношеее", "ДЛИННОШЕЕЕ")]
+    [DataRow("www", "WWW")]
+    [DataRow("10000000", "10000000")]
+    [DataRow("....", "....")]
+    public void Sub3_ALetterIsRepeatedThreeTimesAtMost(string heard, string shown) =>
+        StringAssert.EndsWith(Events(Subtitles.ToAss([new(0, 1, heard)], Look, Font)).Single(), $@"{{\c&H00E5FF&}}{shown}{{\c&HFFFFFF&}}");
 
     [TestMethod]
     public void Sub3_BothLinesAreThereFromTheFirstWord()
@@ -80,9 +101,9 @@ public class SubtitlesTests
     [TestMethod]
     public void Sub3_AWordWiderThanTheLineIsNarrowedAlone()
     {
-        var events = Events(Subtitles.ToAss(Words("да " + new string('ш', 30)), Look, Font));
+        var events = Events(Subtitles.ToAss(Words("да " + string.Concat(Enumerable.Repeat("шщ", 15))), Look, Font));
         Assert.HasCount(2, events);
-        StringAssert.Matches(events[0], new(@"ДА\{\\c&HFFFFFF&\}\\N\{\\fscx\d\d\\fscy\d\d\}Ш{30}\{\\fscx100\\fscy100\}$"));
+        StringAssert.Matches(events[0], new(@"ДА\{\\c&HFFFFFF&\}\\N\{\\fscx\d\d\\fscy\d\d\}(ШЩ){15}\{\\fscx100\\fscy100\}$"));
     }
 
     [TestMethod]

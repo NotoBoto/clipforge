@@ -246,7 +246,7 @@ public class ClipRendererTests
         string[] lines = ["ЩЁЙЦ ДЖУЩЖ ЦЩЁ", "ЮЩУЙ, ФЦЩЁ ДЩЖЮ"];
         Assert.IsTrue(lines.All(l => font.Measure(l, 100) is > 700 and < 828), "both nearly fill the line");
         List<Word> words = [];
-        foreach (var (text, from) in new[] { (lines[0], 0.0), (string.Join(' ', lines), 2.0), (new string('Щ', 30), 4.0) })
+        foreach (var (text, from) in new[] { (lines[0], 0.0), (string.Join(' ', lines), 2.0), (string.Concat(Enumerable.Repeat("ЩЦ", 15)), 4.0) })
         {
             var parts = text.Split(' ');
             words.AddRange(parts.Select((w, i) => new Word(10 + from + i * 0.2, 10 + from + (i + 1) * 0.2, w)));
@@ -292,6 +292,10 @@ public class ClipRendererTests
         Assert.AreEqual("60", streams[0].GetProperty("nb_frames").GetString());
         Assert.AreEqual("30/1", streams[0].GetProperty("r_frame_rate").GetString());
         Assert.AreEqual("yuv420p", streams[0].GetProperty("pix_fmt").GetString());
+        // the file does not tell these
+        Assert.AreEqual(20, Look.Crf);
+        Assert.Contains(" -c:v libx264 -preset veryfast -crf 20 -c:a aac -b:a 160k ",
+            string.Join(' ', FfmpegClipRenderer.Arguments(video, Sheet(0, 2, new Scene(0, 2, SceneKind.Screen)), "a.ass", "a.mp4")));
 
         static Task<string> Probe(string file) =>
             DrawnVideo.Run("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", file], default);
@@ -303,6 +307,19 @@ public class ClipRendererTests
         var video = await _video.Draw(Canvas("0x000000") + Box(new(0, 0, 1920, 1080), "0xFFFFFF", ":enable='between(t,1.2,1.3)+between(t,9.5,9.6)'"), Beeps(1.2, 9.5), 12);
         // two scenes: a joint must not move the picture
         await Together(video, Sheet(1.1, 9.7, new Scene(1.1, 4.017, SceneKind.Screen), new Scene(4.017, 9.7, SceneKind.Face, Left)), 0.1, 8.4);
+    }
+
+    [TestMethod]
+    [DataRow(3.9, 4.0)]
+    [DataRow(4.0, 3.9)]
+    public async Task Ren3_TheShorterOfPictureAndSoundIsContinued(double pictureEnd, double soundEnd)
+    {
+        // Matroska does not tell the length of the picture alone, so the end of the clip is not moved
+        var video = await _video.Draw(Canvas("0x808080", pictureEnd), string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{DrawnVideo.Silence}:d={soundEnd}"), 4);
+        var clip = await _video.Render(video, Sheet(1, 4, new Scene(1, 4, SceneKind.Screen)));
+        Assert.HasCount(90, await _video.Frames(clip, 8, 8));
+        var sound = await DrawnVideo.Run("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", clip], default);
+        Assert.AreEqual(3, double.Parse(sound, System.Globalization.CultureInfo.InvariantCulture), 0.034);
     }
 
     [TestMethod]
