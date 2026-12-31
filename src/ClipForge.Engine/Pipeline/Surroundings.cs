@@ -16,6 +16,14 @@ public sealed record Surroundings
     public Func<string, long> FreeBytes { get; init; } = folder => new DriveInfo(folder).AvailableFreeSpace;
     public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
 
+    /// <summary>This time, or until <paramref name="wake"/>.</summary>
+    internal async Task WaitAsync(TimeSpan time, SemaphoreSlim wake, CancellationToken cancel)
+    {
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        await await Task.WhenAny(Wait(time, either.Token), wake.WaitAsync(either.Token));
+        await either.CancelAsync();
+    }
+
     /// <summary>SET-6: the value of CLIPFORGE_SECRETS. Only the window gives it: nothing else asks Twitch with the key.</summary>
     public string? Secrets { get; init; }
 

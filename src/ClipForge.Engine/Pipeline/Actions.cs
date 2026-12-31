@@ -1,9 +1,11 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline.Work;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Selection;
+using ClipForge.Engine.Twitch;
 
 namespace ClipForge.Engine.Pipeline;
 
@@ -24,9 +26,19 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
 
     private readonly SemaphoreSlim one = new(1);
 
-    /// <param name="recording">The number; not needed for the pause.</param>
+    /// <param name="recording">The number, or <see cref="OverviewRow.Id"/> of a stream; not needed for the pause.</param>
     public Task<string?> DoAsync(ScreenAction action, string recording = "") => RunAsync(async database =>
     {
+        if (OverviewRow.StreamOf(recording) is { } stream)
+        {
+            // Its recording may get into the queue at any moment, and then it is the recording that has to be stopped (WIN-3).
+            if (InQueue() is null && StreamCommands.Do(database, stream, action) || InQueue() is not { } known)
+                return null;
+            recording = known;
+
+            string? InQueue() => database.Connection.Scalar<string>("SELECT r.id FROM streams s JOIN recordings r ON r.id = s.recording_id WHERE s.id = $id", ("$id", stream));
+        }
+
         switch (action)
         {
             case ScreenAction.Pause or ScreenAction.Resume:
@@ -36,11 +48,16 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
                 return pause && !await loop.Helpers.StopStepAsync() ? NotPaused : null;
             case ScreenAction.DoNotProcess:
                 return await loop.Helpers.WithoutAsync(recording, () => Queue.Cancel(database, recording)) ? null : NotStopped;
+            case ScreenAction.CheckAgain when WatchedStream.Read(database.Connection).Find(s => s.RecordingId == recording) is { State: StreamState.NotReady, Id: var id }: // WIN-5
+                StreamCommands.Do(database, id, action);
+                return null;
             case ScreenAction.CheckAgain when Queue.Find(database, recording).Has(StepState.WaitsForSwearWords):
                 return CheckSwearWords(database, recording);
             case ScreenAction.CheckAgain or ScreenAction.Retry or ScreenAction.Continue or ScreenAction.Requeue:
                 Queue.Retry(database, around.Steps, recording, onlyStopped: true);
                 return null;
+            case ScreenAction.ProcessAnyway:
+                return null; // pressed twice: it is in the queue already
             default:
                 throw new ArgumentOutOfRangeException(nameof(action));
         }

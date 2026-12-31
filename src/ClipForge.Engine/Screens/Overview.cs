@@ -1,3 +1,4 @@
+using System.Globalization;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -17,6 +18,9 @@ public enum Mark { Waits, Held, Works, NeedsYou, Error, Done, Nothing }
 public sealed record OverviewRow(string? Recording, long Stream, string Title, string Below, string Length, double Share, double Done, Same<TapeMark> Marks, string State, Mark Mark)
 {
     public string Id => Recording ?? $"stream {Stream}";
+
+    /// <returns>Null: it is the number of a recording.</returns>
+    internal static long? StreamOf(string id) => id.Split(' ') is ["stream", var number] ? long.Parse(number, CultureInfo.InvariantCulture) : null;
 
     /// <summary>OVR-5: whether anything is needed from the user; empty: a short row.</summary>
     public string Needs { get; init; } = "";
@@ -45,7 +49,7 @@ public sealed record OverviewOpen(bool Affairs = false, string? Affair = null, b
 /// <param name="MoreAffairs">The words on the button that opens the rest of the list; empty: everything is shown.</param>
 /// <param name="Empty">Said when there are no recordings and streams at all.</param>
 /// <param name="Disk">Null: not known yet.</param>
-/// <param name="Channels">Null: nobody watches them yet.</param>
+/// <param name="Channels">Null: the first check has not ended yet.</param>
 public sealed record Overview(string Heading, string Below, Same<Affair> Affairs, string MoreAffairs, NowRow? Now,
     Same<OverviewRow> Queue, string MoreQueue, Same<OverviewRow> Past, string MorePast, string Empty, DiskWords? Disk, ChannelsWords? Channels)
 {
@@ -80,7 +84,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             now is null ? null : Going(state, now),
             Rows(queue.Take(open.Queue ? int.MaxValue : InQueue).Select(i => Row(state, i))), More(open.Queue, queue.Count - InQueue, "ещё"),
             Rows(past.Take(open.Past ? int.MaxValue : InPast).Select((row, n) => row(n == 0))), More(open.Past, past.Count - InPast, "остальные"),
-            all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is null ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
+            all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is not { Polls: true } ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
             state.Disk is not { Total: > 0 } disk ? null
                 : new(1 - (disk.Free / (double)disk.Total), $"Свободно {Gb(disk.Free)} ГБ из {Gb(disk.Total)}", $"Записи занимают {Gb(disk.Recordings)} ГБ"),
             state.Channels is not { } channels ? null : Watched(channels));
@@ -90,7 +94,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
         // The first that is true.
         (string, string) Say()
         {
-            var watches = state.Channels is not null;
+            var watches = state.Channels is { Polls: true };
             var what = now is null ? "" : string.Join(" · ", new[] { Row(state, now).Title, RecordingPage.Below(all, now.StartedAt, null) }.Where(s => s != ""));
             if (state.Broken)
                 return ("Обработка остановилась: ошибка программы", "Программа попробует снова через минуту. Подробности — в техническом журнале, папка logs.");
@@ -109,15 +113,15 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             if (standing > 0)
                 return ("Работа ждёт вас", Russian.Count(standing, "запись стоит", "записи стоят", "записей стоят")
                     + $", пока вы не решите, что с {(standing == 1 ? "ней" : "ними")} делать." + (watches ? " Новые стримы программа продолжает замечать." : ""));
-            if (NoConnection(state))
-                return ("Нет связи с Twitch", "Новые стримы сейчас не видны. Проверим снова через минуту.");
+            if (Check(state) is not CheckResult.Good and var check)
+                return (TwitchBlock.Of(check), "Новые стримы сейчас не видны. Проверим снова через минуту.");
             if (state.Channels is { Items.Count: > 0 } && !state.Channels.Items.Any(c => c.Watched))
                 return ("Новые стримы не видны: ни за одним каналом не следим", "");
             if (queue.Count > 0) // between two steps
                 return ("Обработка скоро продолжится", "");
             return state.Channels switch
             {
-                null => ("Работы нет", "Новые стримы программа пока не замечает. Запись ставит в очередь команда add, когда ClipForge закрыт."),
+                null => (TwitchBlock.From(null).Title, ""), // the first seconds
                 { Items.Count: 0 } => ("Каналов пока нет", ""), // OVR-2: the field comes with 3.17
                 _ => ("Ждём новых стримов", "Каналы проверяются раз в минуту."),
             };
@@ -127,12 +131,12 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
         {
             var live = channels.Items.Where(c => c is { Watched: true, Live: true }).Select(c => c.Name).ToList();
             return new($"{Russian.Count(channels.Items.Count(c => c.Watched), "канал", "канала", "каналов")} под наблюдением",
-                NoConnection(state) ? "Кто в эфире, сейчас не узнать" : live.Count == 0 ? "Сейчас никто не в эфире"
-                    : $"Сейчас в эфире: {string.Join(", ", live.Take(3))}" + (live.Count > 3 ? $" и ещё {live.Count - 3}" : ""), live.Count > 0 && !NoConnection(state));
+                Check(state) != CheckResult.Good ? "Кто в эфире, сейчас не узнать" : live.Count == 0 ? "Сейчас никто не в эфире"
+                    : $"Сейчас в эфире: {string.Join(", ", live.Take(3))}" + (live.Count > 3 ? $" и ещё {live.Count - 3}" : ""), live.Count > 0 && Check(state) == CheckResult.Good);
         }
     }
 
-    internal static bool NoConnection(ScreenState state) => state.Key is { NoConnection: true } || state.Channels is { NoConnection: true };
+    internal static CheckResult Check(ScreenState state) => state.Key is { Check: not CheckResult.Good and var check } ? check : state.Channels?.Check ?? CheckResult.Good;
 
     /// <summary>DISK-1.</summary>
     internal static bool IsFull(DiskState? disk) => disk is not null && disk.Recordings >= disk.Limit;

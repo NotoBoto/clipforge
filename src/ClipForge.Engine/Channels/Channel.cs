@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClipForge.Engine.Data;
+using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Channels;
 
@@ -59,21 +60,43 @@ public static class Channel
             var connection = database.Connection;
             var id = connection.Scalar<string>("SELECT id FROM channels WHERE name = $name", ("$name", channel.ToLowerInvariant()))
                 ?? throw new RefusedException("такого канала нет; сначала channel set");
-            if (connection.Execute(
-                    "INSERT INTO recordings (id, channel_id, added_at, title) VALUES ($id, $channel, $at, $title) ON CONFLICT (id) DO NOTHING",
-                    ("$id", recording), ("$channel", id), ("$at", database.Now()), ("$title", title)) == 0)
-                return connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null
+            return AddRecording(transaction, database.Clock, id, recording, byHand, title)
+                || (connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null
                     ? false
-                    : throw new RefusedException(VideoDeleted);
-            Steps.Add(transaction, recording, null, StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows,
-                StepName.AlertTexts, StepName.Selection);
-            if (byHand is not null)
-                Journal.Write(transaction, database.Clock, new JournalEntry(Actor.User, JournalEvent.RecordingAdded, byHand)
-                {
-                    ChannelId = id,
-                    RecordingId = recording,
-                });
-            return true;
+                    : throw new RefusedException(VideoDeleted));
+        });
+    }
+
+    /// <summary>The same inside a transaction, by the id of the channel.</summary>
+    internal static bool AddRecording(SqliteTransaction transaction, TimeProvider clock, string channel, string recording, string? byHand = null, string? title = null)
+    {
+        if (transaction.Connection!.Execute(
+                "INSERT INTO recordings (id, channel_id, added_at, title) VALUES ($id, $channel, $at, $title) ON CONFLICT (id) DO NOTHING",
+                ("$id", recording), ("$channel", channel), ("$at", Database.Stamp(clock)), ("$title", title)) == 0)
+            return false;
+        Steps.Add(transaction, recording, null, StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows,
+            StepName.AlertTexts, StepName.Selection);
+        if (byHand is not null)
+            Journal.Write(transaction, clock, new JournalEntry(Actor.User, JournalEvent.RecordingAdded, byHand)
+            {
+                ChannelId = channel,
+                RecordingId = recording,
+            });
+        return true;
+    }
+
+    /// <summary>WATCH-7: the channel has a new name at Twitch; it is in the profile too. The copies of the profile in the recordings stay.</summary>
+    internal static void Rename(SqliteTransaction transaction, TimeProvider clock, string id, string name)
+    {
+        var before = JsonNode.Parse(transaction.Connection!.Scalar<string>("SELECT profile FROM channels WHERE id = $id", ("$id", id))!)!;
+        var after = before.DeepClone();
+        after["name"] = name;
+        transaction.Connection!.Execute("UPDATE channels SET name = $name, profile = $profile WHERE id = $id",
+            ("$name", name), ("$profile", after.ToJsonString(Journal.Json)), ("$id", id));
+        Journal.Write(transaction, clock, new JournalEntry(Actor.Program, JournalEvent.ProfileChanged, "профиль изменён")
+        {
+            ChannelId = id,
+            Details = JsonSerializer.Serialize(new { before, after }, Journal.Json),
         });
     }
 
