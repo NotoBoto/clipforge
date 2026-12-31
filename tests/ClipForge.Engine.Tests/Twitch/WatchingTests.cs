@@ -13,7 +13,7 @@ namespace ClipForge.Engine.Tests.Twitch;
 
 /// <summary>WATCH-1, WATCH-2, WATCH-6, WATCH-7: the clock is moved by hand, Twitch is a model that answers in the form of its documentation, without the network.</summary>
 [TestClass]
-public sealed class WatchingTests : IDisposable
+public sealed partial class WatchingTests : IDisposable
 {
     private const int Hour = 3600, Video = 9000001, Second = 9000002;
 
@@ -22,6 +22,8 @@ public sealed class WatchingTests : IDisposable
     private readonly Dictionary<int, string> users = []; // the number → the name, as Twitch has them now
     private readonly Dictionary<int, int> live = []; // the channel → the stream
     private readonly List<(int Id, int User, int Stream, int Seconds)> videos = [];
+    private readonly Dictionary<int, DateTimeOffset> began = []; // the recordings that did not begin at the usual time
+    private readonly HashSet<int> uploads = [];
     private readonly TechLog log;
     private Func<string, JsonElement?> twitch = _ => null; // null: the ordinary answer
     private Watching watching;
@@ -56,18 +58,19 @@ public sealed class WatchingTests : IDisposable
         {
             "users" => users.Where(u => values["id"].Contains($"{u.Key}") || values["login"].Contains(u.Value))
                 .Select(u => (object)new { id = $"{u.Key}", login = u.Value, display_name = u.Value.ToUpperInvariant(), type = "", broadcaster_type = "partner" }),
-            "streams" => live.Where(s => values["user_id"].Contains($"{s.Key}")).Take(int.Parse(values["first"].Single()))
+            "streams" => live.Where(s => values["user_id"].Contains($"{s.Key}")).Take(int.Parse(values["first"].SingleOrDefault() ?? "20"))
                 .Select(s => (object)new { id = $"{s.Value}", user_id = $"{s.Key}", user_login = "x", type = "live", title = "Название", viewer_count = 5, started_at = "2026-12-26T10:00:00Z" }),
-            "videos" => videos.Where(v => values["user_id"].Single() == $"{v.User}" && values["type"].Single() == "archive")
+            "videos" => videos.Where(v => values["id"].Contains($"{v.Id}") || values["user_id"].Contains($"{v.User}") && values["type"].Single() == "archive" && !uploads.Contains(v.Id))
                 .Select(v => (object)new
                 {
                     id = $"{v.Id}",
                     stream_id = $"{v.Stream}",
                     user_id = $"{v.User}",
+                    user_login = users.GetValueOrDefault(v.User),
                     title = "Название",
-                    created_at = $"2026-12-26T10:00:{v.Id % 10:00}Z",
+                    created_at = began.TryGetValue(v.Id, out var at) ? $"{at:yyyy-MM-dd'T'HH:mm:ss'Z'}" : $"2026-12-26T10:00:{v.Id % 10:00}Z",
                     viewable = "public",
-                    type = "archive",
+                    type = uploads.Contains(v.Id) ? "upload" : "archive",
                     duration = $"{v.Seconds / Hour}h{v.Seconds / 60 % 60}m{v.Seconds % 60}s",
                 }).Reverse(), // the newest first
             _ => throw new InvalidOperationException(path),
@@ -90,13 +93,7 @@ public sealed class WatchingTests : IDisposable
         return change(database);
     }
 
-    private void Switch(string name, bool on) => Change(d => d.Write(t =>
-    {
-        WatchedChannel.Change(t, d.Clock, Channel_(name).Id, c => c with { Watched = on });
-        if (!on)
-            WatchedStream.Drop(t, Channel_(name).Id);
-        return true;
-    }));
+    private void Switch(string name, bool on) => Assert.IsTrue(Change(d => StreamCommands.Watch(d, Channel_(name).Id, on)));
 
     private async Task Check(int minutes = 1)
     {
@@ -105,6 +102,18 @@ public sealed class WatchingTests : IDisposable
             bench.Folder.Clock.Time += TimeSpan.FromMinutes(1);
             await watching.LookAsync(default);
         }
+    }
+
+    /// <summary>WATCH-3: the hour of the search after a start, in steps shorter than a break.</summary>
+    private async Task SearchIsOver()
+    {
+        for (var i = 0; i < 16; i++)
+        {
+            bench.Folder.Clock.Time += TimeSpan.FromMinutes(3);
+            await Check();
+        }
+
+        asked.Clear();
     }
 
     /// <summary>The length is another one at every check: once an hour, and every minute of the last hour (a whole day by minutes takes too long on CI).</summary>
@@ -228,8 +237,7 @@ public sealed class WatchingTests : IDisposable
         watching = Start();
         await Check(58);
         Assert.IsTrue(asked.Exists(a => a.StartsWith("videos"))); // for an hour after the end: perhaps there is another one
-        await Check();
-        asked.Clear();
+        await SearchIsOver();
         await Check(3);
         Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
         CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());
@@ -614,10 +622,12 @@ public sealed class WatchingTests : IDisposable
     private async Task NobodyAsks()
     {
         var (rows, started) = (Rows(), bench.Started.Count);
-        asked.Clear();
+        await SearchIsOver();
         await Check(3);
+        Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
         watching = Start();
         bench.Folder.Clock.Time += TimeSpan.FromDays(2);
+        await SearchIsOver();
         await Check(3);
         await Run();
         Assert.IsFalse(asked.Exists(a => a.StartsWith("videos")));
@@ -1084,10 +1094,8 @@ public sealed class WatchingTests : IDisposable
     public async Task Watch7_GoneAfterSixtyAnswersInARow()
     {
         Watch();
-        var bound = bench.Folder.Clock.Time;
-        await Check();
-        Change(d => d.Write(t => { WatchedChannel.Change(t, d.Clock, Channel_("channel_one").Id, c => c with { SearchFrom = bound }); return true; }));
-        await Check(100); // not live, but known: not gone
+        await Check(101); // not live, but known: not gone
+        var bound = Channel_("channel_one").SearchFrom!.Value;
         Assert.AreEqual((false, "1"), (Channel_("channel_one").Gone, Channel_("channel_one").TwitchId));
         users.Clear();
         await Check(30);
@@ -1282,5 +1290,5 @@ public sealed class WatchingTests : IDisposable
     [DataRow("99999999999s")]
     public void Watch2_AnUnclearLength(string duration) => Assert.ThrowsExactly<TwitchException>(() => TwitchAnswer.Videos(Of(duration)));
 
-    private static JsonElement Of(string duration) => Json([new { id = "1", stream_id = (string?)null, title = "", created_at = "2026-12-26T10:00:00Z", duration }]);
+    private static JsonElement Of(string duration) => Json([new { id = "1", stream_id = (string?)null, title = "", created_at = "2026-12-26T10:00:00Z", duration, user_id = "1", user_login = "x", type = "archive" }]);
 }
