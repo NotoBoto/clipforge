@@ -195,13 +195,7 @@ public sealed class RunningProgram : IAsyncDisposable
             }
 
             // Closing is only a request: Windows takes the processes down after it, and a child may take longer than its parent.
-            var limit = Task.Delay(Tail);
-            while (job is not null && KillOnCloseJob.CloseRest(job) && !limit.IsCompleted)
-            {
-                await Task.Delay(10);
-            }
-
-            if (await Task.WhenAny(exit, limit) != exit || limit.IsCompleted)
+            if (!await GoneAsync(() => job is not null && KillOnCloseJob.CloseRest(job), exit, Task.Delay(Tail)))
             {
                 log?.Write($"process {Id} was closed but does not go away, or something it started does not");
             }
@@ -225,6 +219,18 @@ public sealed class RunningProgram : IAsyncDisposable
         var result = closed ?? new ProgramResult(ProgramEnd.Exited, process.ExitCode, $"exit code {process.ExitCode}");
         log?.Write($"ended {Path.GetFileName(start.File)}, process {Id}: {result.Reason}");
         return result;
+    }
+
+    /// <summary>False when something is still there at the limit; what went away at the very limit is gone.</summary>
+    internal static async Task<bool> GoneAsync(Func<bool> closeRest, Task exit, Task limit)
+    {
+        bool left;
+        while ((left = closeRest()) && !limit.IsCompleted)
+        {
+            await Task.Delay(10);
+        }
+
+        return await Task.WhenAny(exit, limit) == exit && !left;
     }
 
     private async Task ReadAsync(StreamReader reader, Action<string> take)
