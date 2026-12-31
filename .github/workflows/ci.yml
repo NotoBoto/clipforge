@@ -81,6 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Temporary files and packages on the fast disk
+        shell: bash
+        # The system disk of the image is slow at small writes, and the tests and the restore make thousands of them.
+        run: |
+          { echo "TEMP=$RUNNER_TEMP"; echo "TMP=$RUNNER_TEMP"; echo "NUGET_PACKAGES=$RUNNER_TEMP\\nuget"; } >>"$GITHUB_ENV"
       # Python and the .NET SDK are the ones in the image; global.json picks the SDK.
       # worker/ first: it takes seconds. stage01/ is not checked (docs/PIPELINE_SPEC.md, CI-1).
       - name: Take Python 3.12 of the image
