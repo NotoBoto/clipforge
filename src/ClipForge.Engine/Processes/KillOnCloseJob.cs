@@ -12,7 +12,7 @@ namespace ClipForge.Engine.Processes;
 public static class KillOnCloseJob
 {
     private const int ExtendedLimitInformation = 9;
-    private const int BasicAccounting = 1;
+    private const int BasicProcessIdList = 3;
     private const uint KillOnJobClose = 0x2000;
 
     private static readonly Lock Gate = new();
@@ -52,19 +52,34 @@ public static class KillOnCloseJob
         return created;
     }
 
-    /// <summary>Closes everything in the job, but does not wait; the job stays open to be asked with <see cref="HasProcesses"/>.</summary>
-    internal static void Terminate(SafeFileHandle? job)
+    /// <summary>
+    /// Asks every process of the job to close; false when none is left. A closing one counts until it is really gone.
+    /// Not TerminateJobObject: after it Windows stops counting processes that are still being taken down.
+    /// </summary>
+    internal static bool CloseRest(SafeFileHandle job)
     {
-        if (job is not null)
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two 32-bit counts, then the ids. What does not fit comes in the next call.
+        var list = new long[256];
+        var known = QueryInformationJobObject(job, BasicProcessIdList, list, list.Length * sizeof(long), 0);
+        foreach (var id in list.Skip(1).Take((int)(list[0] >> 32)))
         {
-            _ = TerminateJobObject(job, 1); // refused: closing the job does the same
+            try
+            {
+                using var process = Process.GetProcessById((int)id);
+                // The number may already belong to a stranger.
+                if (IsProcessInJob(process.SafeHandle, job, out var ours) && ours)
+                {
+                    process.Kill();
+                }
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                // It has just ended or is ending; the next call tells.
+            }
         }
-    }
 
-    /// <summary>A process counts until Windows has taken it down completely. No answer is not "nobody".</summary>
-    internal static bool HasProcesses(SafeFileHandle? job) =>
-        job is not null
-        && (!QueryInformationJobObject(job, BasicAccounting, out var now, Marshal.SizeOf<Accounting>(), 0) || now.ActiveProcesses > 0);
+        return !known || (uint)list[0] > 0; // no answer is not "nobody"
+    }
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateJobObjectW(nint attributes, string? name);
@@ -79,24 +94,11 @@ public static class KillOnCloseJob
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, [Out] long[] list, int size, nint returned);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting now, int size, nint returned);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Accounting
-    {
-        public long TotalUserTime;
-        public long TotalKernelTime;
-        public long ThisPeriodTotalUserTime;
-        public long ThisPeriodTotalKernelTime;
-        public uint TotalPageFaultCount;
-        public uint TotalProcesses;
-        public uint ActiveProcesses;
-        public uint TotalTerminatedProcesses;
-    }
+    private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits

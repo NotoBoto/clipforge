@@ -196,14 +196,12 @@ public sealed class RunningProgram : IAsyncDisposable
 
             // Closing is only a request: Windows takes the processes down after it, and a child may take longer than its parent.
             var limit = Task.Delay(Tail);
-            KillOnCloseJob.Terminate(job);
-            await Task.WhenAny(exit, limit);
-            while (KillOnCloseJob.HasProcesses(job) && !limit.IsCompleted)
+            while (job is not null && KillOnCloseJob.CloseRest(job) && !limit.IsCompleted)
             {
                 await Task.Delay(10);
             }
 
-            if (limit.IsCompleted)
+            if (await Task.WhenAny(exit, limit) != exit || limit.IsCompleted)
             {
                 log?.Write($"process {Id} was closed but does not go away, or something it started does not");
             }

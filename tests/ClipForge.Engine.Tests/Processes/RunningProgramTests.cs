@@ -87,7 +87,7 @@ public sealed class RunningProgramTests : IDisposable
         var end = await RunningProgram.RunAsync(step.Start("grandchild"), log: null);
         Assert.IsTrue(end.Succeeded, end.Reason);
         var id = int.Parse(File.ReadAllText(step.Out));
-        await FakeStep.Until(() => Process.GetProcesses().All(process => process.Id != id), "the grandchild is still running");
+        Assert.DoesNotContain(id, Process.GetProcesses().Select(process => process.Id));
     }
 
     [TestMethod]
