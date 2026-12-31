@@ -30,7 +30,7 @@ internal partial class CameraFoot : UserControl
         SavePlace.MinWidth = 8.5 * (double)FindResource("F14");
         SavePlace.MaxWidth = SavePlace.MinWidth + 10;
         Answered.Text = page?.Answered;
-        Keep.Visibility = page is { Stage: CameraStage.Sum, Look: null } ? Visibility.Visible : Visibility.Collapsed;
+        Keep.Visibility = page is { Stage: CameraStage.Sum, Look: null } ? Visibility.Visible : Visibility.Hidden;
         if (page?.Buttons is var now && !Equals(Buttons.ItemsSource, now))
             Buttons.ItemsSource = now;
         Buttons.IsEnabled = page?.IsWaiting != true;

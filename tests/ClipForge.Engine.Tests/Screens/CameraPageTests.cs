@@ -36,6 +36,12 @@ public class CameraPageTests
         page.Up();
     }
 
+    /// <summary>CHN-4: the recording is another one, the former window is here.</summary>
+    private void Again(Rect former) => page = Make(CameraDraft.New("1", Length) with { Windows = [new(1, former, IsFormer: true)], LastWindow = 1 });
+
+    /// <summary>The program has seen the former window on this frame.</summary>
+    private void Seen(double at) => page.Told(new(at, page.Draft.Camera, [1]), "screen_cam0");
+
     private string Buttons => string.Join(", ", page.Buttons.Select(b => b.IsMain ? $"[{b.Text}]" : b.Text));
 
     [TestMethod]
@@ -52,6 +58,8 @@ public class CameraPageTests
         }
 
         Assert.IsTrue(page.IsComplete);
+        Assert.AreEqual(CameraStage.Sum, page.Stage);
+        page.Open(100);
         Assert.AreEqual("Отвечено: 7 из 7", page.Answered);
         Assert.HasCount(8, page.Draft.Scenes); // it is not lost, only not asked about
     }
@@ -62,7 +70,7 @@ public class CameraPageTests
         Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", page.Title);
         Assert.AreEqual("Здесь окошка нет, Лицо и так на весь кадр, Добавить рамку", Buttons);
         Assert.DoesNotContain("лиц", (page.Title + page.Below).ToLowerInvariant()); // CAM-1: the program does not hint
-        Assert.IsEmpty(page.Clip);
+        Assert.IsEmpty(page.ClipOf(page.Now));
         Assert.AreEqual("ответьте", page.Thumbs[0].Word);
         Assert.IsFalse(page.CanRemove || page.CanReturnMine || page.CanReturnFormer);
     }
@@ -109,7 +117,7 @@ public class CameraPageTests
         page.Open(100);
         page.Remove();
         Assert.AreEqual(new CameraScene(100), page.Now);
-        Press(CameraButton.AddFrame);
+        Pull(100, 100, 400, 300);
         Press(CameraButton.Right);
         Assert.AreEqual(2, page.Draft.Scenes[0].Window); // CAM-10: numbers are not used again
     }
@@ -128,12 +136,13 @@ public class CameraPageTests
         Assert.AreEqual("Эту рамку поставили вы.", page.Below);
     }
 
-    /// <summary>CHN-4, task 3.14 brings the real ones: the rectangle of the former recording.</summary>
+    /// <summary>CHN-4: the rectangle of the former recording.</summary>
     [TestMethod]
     public void Cam4_TheFormerRectangle()
     {
         var former = new Rect(100, 100, 300, 200);
-        page.SetFormer(100, former);
+        Again(former);
+        Seen(100);
         Assert.AreEqual("Сцена 1 из 8. Рамка стоит по краю окошка, лицо целиком?", page.Title);
         Assert.AreEqual("Окошко стояло здесь на прежней записи. Проверьте рамку.", page.Below);
         Assert.AreEqual("[Верно], Поправить, Здесь окошка нет, Лицо и так на весь кадр", Buttons);
@@ -147,11 +156,11 @@ public class CameraPageTests
         Assert.AreEqual(new CameraScene(100, Former: former, Answer: CameraAnswer.Face), page.Draft.Scenes[0]);
         Assert.AreEqual("face", page.Draft.Banners(page.Draft.Scenes[0]));
 
-        page.SetFormer(100, former); // late: the answer is given
+        Seen(100); // late: the answer is given
         Assert.AreEqual(CameraAnswer.Face, page.Draft.Scenes[0].Answer);
         Assert.IsNull(page.Draft.Scenes[0].Place);
         page.Down(610, 405, 36); // late: the hand is drawing
-        page.SetFormer(300, former);
+        Seen(300);
         Assert.IsNull(page.Now.Place);
         page.Move(1095, 705);
         page.Up();
@@ -269,6 +278,7 @@ public class CameraPageTests
     [TestMethod]
     public void Cam8_ThePressesOfTheFirstMomentDoNotCount()
     {
+        Again(Window);
         clock.Add(TimeSpan.FromSeconds(0.89));
         page.Press(CameraButton.NoWindow);
         Assert.IsTrue(page.IsHeld);
@@ -280,9 +290,9 @@ public class CameraPageTests
 
         clock.Add(TimeSpan.FromSeconds(5));
         Assert.IsFalse(page.IsHeld);
-        page.SetFormer(500, Window);
+        Seen(500);
         Assert.IsFalse(page.IsHeld); // not this scene
-        page.SetFormer(300, Window); // other buttons
+        Seen(300); // other buttons
         page.Press(CameraButton.Right);
         Assert.AreEqual(300, page.Now.At);
         foreach (var change in new Action[] { () => page.LookAt(50), () => Press(CameraButton.Back), () => page.Open(700), () => Press(CameraButton.AddFrame) })
@@ -296,7 +306,8 @@ public class CameraPageTests
     [TestMethod]
     public void Cam12_TheDraftKeepsEverything()
     {
-        page.SetFormer(700, Window);
+        Again(Window);
+        Seen(700);
         Pull(610, 405, 1095, 705);
         Press(CameraButton.Right);
         Press(CameraButton.Face);
@@ -315,14 +326,14 @@ public class CameraPageTests
     public void Lay3_WhatTheClipTakes()
     {
         Pull(610, 405, 1095, 705);
-        CollectionAssert.AreEqual(new[] { (new Rect(639, 400, 421, 300), new Rect(0, 0, 1080, 768)), (new Rect(454, 0, 1012, 1080), new Rect(0, 768, 1080, 1152)) }, page.Clip.ToArray());
+        CollectionAssert.AreEqual(new[] { (new Rect(639, 400, 421, 300), new Rect(0, 0, 1080, 768)), (new Rect(454, 0, 1012, 1080), new Rect(0, 768, 1080, 1152)) }, page.ClipOf(page.Now).ToArray());
         Press(CameraButton.Face);
         page.Open(100);
-        CollectionAssert.AreEqual(new[] { (new Rect(656, 0, 607, 1080), new Rect(0, 0, 1080, 1920)) }, page.Clip.ToArray());
+        CollectionAssert.AreEqual(new[] { (new Rect(656, 0, 607, 1080), new Rect(0, 0, 1080, 1920)) }, page.ClipOf(page.Now).ToArray());
         Press(CameraButton.NoWindow);
         page.Open(100);
-        CollectionAssert.AreEqual(new[] { (new Rect(0, 0, 1920, 1080), new Rect(0, 656, 1080, 608)) }, page.Clip.ToArray());
+        CollectionAssert.AreEqual(new[] { (new Rect(0, 0, 1920, 1080), new Rect(0, 656, 1080, 608)) }, page.ClipOf(page.Now).ToArray());
         page.LookAt(5);
-        Assert.IsEmpty(page.Clip);
+        Assert.IsEmpty(page.Clips);
     }
 }

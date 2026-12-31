@@ -93,9 +93,14 @@ internal partial class OverviewScreen : UserControl, IScreen
     private void OnAffairDo(object sender, RoutedEventArgs e)
     {
         var affair = (Affair)((FrameworkElement)sender).DataContext;
-        foreach (var row in affair.Do == ScreenAction.MarkCamera ? affair.About.Take(1) : affair.About) // one screen, of the channel it names
-            press(affair.Do, row.Id);
+        if ((affair.Do & ScreenActions.Room) != 0) // the same place for all of them
+            press(affair.Do, "");
+        else
+            foreach (var row in affair.Do == ScreenAction.MarkCamera ? affair.About.Take(1) : affair.About) // one screen, of the channel it names
+                press(affair.Do, row.Id);
     }
+
+    private void OnRoom(object sender, RoutedEventArgs e) => press(ScreenAction.FreeSpace, "");
 
     private void OnAffairCancel(object sender, RoutedEventArgs e) => press(ScreenAction.DoNotProcess, ((Affair)((FrameworkElement)sender).DataContext).About[0].Id);
 

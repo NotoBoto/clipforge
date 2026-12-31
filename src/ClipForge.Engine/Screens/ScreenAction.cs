@@ -17,6 +17,7 @@ public enum ScreenAction
     Resume = 1 << 9,
     DoNotProcess = 1 << 10,
     Pause = 1 << 11,
+    OpenDisk = 1 << 12,
 }
 
 /// <param name="IsMain">The one that helps, among several.</param>
@@ -24,9 +25,12 @@ public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain)
 
 public static class ScreenActions
 {
-    /// <summary>A button is shown once its action works. A later task adds its own here: FreeSpace — 3.9.</summary>
+    /// <summary>A button is shown once its action works.</summary>
     public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.ProcessAnyway | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
-        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | ScreenAction.MarkCamera;
+        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | ScreenAction.MarkCamera | Room;
+
+    /// <summary>These two only lead to the place on the disk in the settings: the user deletes there.</summary>
+    public const ScreenAction Room = ScreenAction.FreeSpace | ScreenAction.OpenDisk;
 
     /// <summary>The words on the button of one action.</summary>
     public static string Of(ScreenAction one) => one switch
@@ -43,6 +47,7 @@ public static class ScreenActions
         ScreenAction.Resume => "Снять паузу",
         ScreenAction.DoNotProcess => "Не обрабатывать эту запись",
         ScreenAction.Pause => "Пауза",
+        ScreenAction.OpenDisk => "Открыть место на диске",
         _ => throw new ArgumentOutOfRangeException(nameof(one)),
     };
 

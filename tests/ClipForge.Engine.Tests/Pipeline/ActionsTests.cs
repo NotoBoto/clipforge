@@ -860,8 +860,7 @@ public class ActionsTests
         {
             var page = RecordingPage.Of(new ScreenState(Screens.RecordingPageTests.Going(item), Paused: paused), Screens.RecordingPageTests.Id)!;
             var shown = page.Boxes.SelectMany(b => b.Buttons).Select(b => b.Action).Concat(page.OffersCancel ? [ScreenAction.DoNotProcess] : []).ToList();
-            var wanted = can & ~(ScreenAction.MarkCamera | ScreenAction.FreeSpace);
-            CollectionAssert.AreEquivalent(wanted.Each().ToList(), shown, name);
+            CollectionAssert.AreEquivalent(can.Each().ToList(), shown, name);
         }
 
         foreach (var (name, state, _, _, can) in Screens.RecordingPageTests.Streams())

@@ -39,8 +39,8 @@ public static class Channel
         var connection = database.Connection;
         var profile = Read(connection, id);
         var former = profile.Camera is null ? null : CameraDraft.Saved(profile, connection.Scalar<string>("SELECT scenes FROM channels WHERE id = $id", ("$id", id)));
-        if (draft.OnlyBanners && former?.Camera.Places.SequenceEqual(draft.Camera.Places) != true)
-            throw new RefusedException("камера изменилась, пока отмечали баннеры");
+        if (draft.OnlyBanners && !(profile.Camera is { } camera && camera.Kind == draft.Camera.Kind && camera.Places.SequenceEqual(draft.Camera.Places)))
+            throw new InvalidOperationException("the camera has changed since the banners were begun");
         var (before, after) = (profile.ToJson(), Profile.Parse((profile with { Camera = draft.OnlyBanners ? profile.Camera : draft.Camera, Banners = draft.Blurred }).ToJson()).ToJson());
         if (before != after)
             Store(transaction, database.Clock, id, before, after);

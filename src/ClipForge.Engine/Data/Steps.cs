@@ -12,6 +12,7 @@ public enum StepState
     Running,
     WaitsForGpu,
     WaitsForSpace,
+    WaitsForLimit,
     WaitsForCamera,
     WaitsForSwearWords,
     WaitsAfterRestore,

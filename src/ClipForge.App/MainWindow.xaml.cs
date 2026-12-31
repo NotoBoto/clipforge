@@ -102,6 +102,9 @@ internal partial class MainWindow : Window
     /// <summary>For the screen of the camera: one for the whole session, or an answer that is still being saved could be lost.</summary>
     public CameraDesk? Cameras { get; init; }
 
+    /// <summary>SET-3; if not given, nothing outside the window is read or changed.</summary>
+    public Autostart Autostart { get; init; } = new(_ => null, (_, _) => { }, "");
+
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
@@ -138,6 +141,8 @@ internal partial class MainWindow : Window
             Explorer($"\"{Data}\"");
         else if (action == ScreenAction.MarkCamera)
             OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).Channel);
+        else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
+            Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings);
         else
             await ActAsync((action, recording), () => Do(action, recording));
     }
@@ -252,7 +257,7 @@ internal partial class MainWindow : Window
                 }, atClips)), stream => Go(new(Section.Overview, () => RecordingPage.Of(last!, stream) is null ? null : new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer))),
                     folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
-                Section.Settings => new SettingsScreen(CheckKey),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question))),
                 _ => throw new InvalidOperationException(),
             }));
     }

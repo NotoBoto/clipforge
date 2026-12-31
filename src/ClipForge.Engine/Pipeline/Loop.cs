@@ -69,7 +69,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
             var now = Now; // one for all: between two looks at the clock a pause may end
             var waiting = Queue.Read(database).Where(r => !r.Held).SelectMany(r => r.Next())
-                .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace && !Helpers.IsHeld(s.Recording))
+                .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit && !Helpers.IsHeld(s.Recording))
                 .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
             if (waiting.Count == 0 && !StaysOpen)
                 return;
@@ -188,6 +188,14 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     {
         var step = around.Steps.Single(s => s.Name == row.Name);
         var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : Reserve);
+        // DISK-1. A size that is not known yet counts as nothing; a file that may be there already is looked at by the step first (FILE-2).
+        if (row.Name == StepName.Video && (needs.ContainsKey(row.Id) || !File.Exists(Folder.Video(row.Recording)))
+            && RecordingsLimit.Reached(database, (needed - StepJob.DownloadReserve) / 2) is { } full)
+        {
+            Wait(row, StepState.WaitsForLimit, full, Minute);
+            return;
+        }
+
         if (around.FreeBytes(Folder.Root) < needed)
             CleanUp(row); // what another program held after the last attempt
         if (around.FreeBytes(Folder.Root) is var free && free < needed)
@@ -283,7 +291,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             looks[row.Id] = Now + Minute;
             var left = NoSpace(around.FreeBytes(Folder.Root), e.Needed);
             CleanUp(row);
-            Set(row, StepState.WaitsForSpace, left, row.Attempts);
+            Set(row, e.Limit is null ? StepState.WaitsForSpace : StepState.WaitsForLimit, e.Limit ?? left, row.Attempts);
             return;
         }
         catch (RecordingGoneException e)

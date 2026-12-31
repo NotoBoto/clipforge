@@ -63,7 +63,11 @@ public sealed class CameraDeskTests : IDisposable
         Assert.IsNull(await Desk().TakeAsync(Bench.First, 25, TestContext.CancellationToken)); // after the end
         Set(@"C:\no\such.exe");
         Assert.IsNull(await Desk().TakeAsync(Bench.First, 1, TestContext.CancellationToken));
-        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Temp));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
+
+        File.WriteAllText(Path.Combine(Data.Frames, "left.kind"), ""); // of a program that was killed
+        await using var session = Open();
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
     }
 
     [TestMethod]
@@ -86,7 +90,7 @@ public sealed class CameraDeskTests : IDisposable
     {
         await FillAsync();
         var (video, program, begun) = (Data.Video(Bench.First), Path.Combine(Data.Root, "slow.cmd"), Path.Combine(Data.Root, "begun"));
-        File.WriteAllText(program, $"@echo 1>\"{begun}\"\r\n@ffmpeg -v error -nostdin -re -stream_loop -1 -i \"{video}\" -f null -\r\n");
+        File.WriteAllText(program, $"@echo 1>\"{begun}\"\r\n:again\r\n@ffmpeg -v error -nostdin -re -stream_loop -1 -i \"{video}\" -f null -\r\n@goto again\r\n");
         Set(program);
         await using var session = Open();
         using var left = new CancellationTokenSource();
@@ -141,6 +145,189 @@ public sealed class CameraDeskTests : IDisposable
         Assert.AreEqual(draft.ToJson(), Desk().Read("channel_one")!.Draft!.ToJson());
 
         string Profile() => bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!;
+    }
+
+    private static CameraDraft Marked(string recording, Rect? window = null)
+    {
+        Rect ad = new(10, 20, 100, 50), place = window ?? new(100, 100, 400, 300);
+        var draft = CameraDraft.New(recording, 20);
+        return draft with
+        {
+            LastWindow = 1,
+            LastPlace = place,
+            Windows = [new(1, place)],
+            Scenes = [.. draft.Scenes.Select((s, i) => i == 0 ? s with { Answer = CameraAnswer.Right, Window = 1, Place = place } : s with { Answer = CameraAnswer.NoWindow })],
+            Lists = new Dictionary<string, BannerList> { ["w1"] = new([new(ad), new(ad with { X = 500 }, IsOn: false)], [new(ad), new(ad with { X = 500 }, IsOn: false)]) },
+        };
+    }
+
+    private string? Channels(string column, string name = "channel_one") => bench.Look(d => d.Connection.Scalar<string>($"SELECT {column} FROM channels WHERE name = $name", ("$name", name)));
+
+    /// <summary>CH-4, CH-5: the loop is at work all the time; the recording of another channel waits on.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task Win6_Ch4_AfterSaveTheSelectionBeginsWithoutARestart()
+    {
+        await bench.FillAsync("""{"name": "channel_one"}""");
+        await bench.SetProfileAsync("""{"name": "channel_two"}""");
+        await bench.DoAsync($"add channel_two {Bench.Second}");
+        await using var session = Open();
+        await FakeStep.Until(() => new[] { Bench.First, Bench.Second }.All(r => bench.Step(StepName.Selection, r).State == StepState.WaitsForCamera), "the recordings do not wait for the camera");
+        var draft = Marked(Bench.First);
+        var id = Channels("id")!;
+        Assert.IsTrue(session.Cameras.Save(id, draft));
+        Assert.IsTrue(session.Cameras.Finish(id, draft));
+        await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the work does not go on");
+        Assert.AreEqual(StepState.WaitsForCamera, bench.Step(StepName.Selection, Bench.Second).State);
+        var copy = Profile.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT profile_selection FROM recordings WHERE id = $id", ("$id", Bench.First)))!);
+        CollectionAssert.AreEqual(draft.Camera.Places.ToArray(), copy.Camera!.Places.ToArray());
+        CollectionAssert.AreEqual(new[] { new Rect(10, 20, 100, 50) }, copy.Banners!["screen_cam0"].ToArray()); // the one that is off is only in the marking
+        Assert.IsNull(Channels("draft"));
+        var kept = CameraDraft.Parse(Channels("scenes")!);
+        Assert.AreEqual((Bench.First, 2, 1), (kept.Recording, kept.Lists["w1"].Places.Count, kept.Scenes[0].Window));
+        Assert.AreEqual(1, bench.Look(TestFolder.Events).Count(e => e == "CameraChanged"));
+    }
+
+    /// <summary>WIN-6: the last thing of the transaction fails, and nothing of it is left.</summary>
+    [TestMethod]
+    public async Task Win6_AFailureInTheMiddleLeavesTheFormerProfile()
+    {
+        await bench.FillAsync("""{"name": "channel_one"}""");
+        await bench.DoAsync("run");
+        var id = Channels("id")!;
+        var desk = Desk();
+        desk.Save(id, Marked(Bench.First));
+        var before = (Channels("profile"), Channels("scenes"), Channels("draft"), bench.Look(d => TestFolder.Events(d).Count));
+        Change("CREATE TRIGGER broken BEFORE UPDATE ON steps BEGIN SELECT RAISE(ABORT, 'broken'); END");
+        Assert.IsFalse(desk.Finish(id, Marked(Bench.First)));
+        Assert.AreEqual(before, (Channels("profile"), Channels("scenes"), Channels("draft"), bench.Look(d => TestFolder.Events(d).Count)));
+        Change("DROP TRIGGER broken");
+        Assert.IsTrue(desk.Finish(id, Marked(Bench.First)));
+        Assert.AreEqual(StepState.Queued, bench.Step(StepName.Selection).State);
+    }
+
+    /// <summary>WIN-6: "save" holds the base at the moment when the loop looks for the camera; whoever is first, the recording does not stay waiting.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task Win6_SavingAtTheMomentOfTheCheckIsNotLost()
+    {
+        await bench.FillAsync("""{"name": "channel_one"}""");
+        var id = Channels("id")!;
+        var saved = false;
+        bench.Behaviors[StepName.AlertTexts] = async (_, _, _) =>
+        {
+            var held = new TaskCompletionSource();
+            _ = Task.Run(async () =>
+            {
+                using var database = bench.Folder.Open();
+                database.Write(transaction =>
+                {
+                    held.SetResult();
+                    Thread.Sleep(300); // the loop comes to its check meanwhile
+                    database.Connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", Bench.Profile), ("$id", id));
+                    Queue.CameraMarked(transaction, id);
+                });
+                saved = true;
+                await Task.CompletedTask;
+            });
+            await held.Task;
+            return new StepResult.Done();
+        };
+        await bench.DoAsync("run");
+        Assert.IsTrue(saved);
+        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+    }
+
+    [TestMethod]
+    public async Task Chn4_OnlyTheBannersAreSaved()
+    {
+        await bench.FillAsync(Bench.Profile);
+        await bench.DoAsync("run");
+        await ShowVideoAsync();
+        var desk = Desk();
+        var start = desk.Read("channel_one", onlyBanners: true)!;
+        Assert.IsTrue(start.New is { OnlyBanners: true, Windows.Count: 1, Scenes.Count: 8 });
+        var ad = new Banner(new(500, 500, 100, 50));
+        var draft = start.New!.With("screen", new([ad], [ad]));
+        Assert.IsTrue(desk.Finish(start.ChannelId, draft));
+        var profile = Profile.Parse(Channels("profile")!);
+        Assert.AreEqual((new Rect(0, 0, 400, 300), ad.Place), (profile.Camera!.Places.Single(), profile.Banners!["screen"].Single()));
+
+        await bench.SetProfileAsync(Bench.Profile.Replace("400", "500")); // the camera was changed meanwhile
+        var before = Channels("profile");
+        Assert.IsNull(Channels("scenes"));
+        Assert.IsFalse(desk.Finish(start.ChannelId, draft));
+        Assert.AreEqual(before, Channels("profile"));
+    }
+
+    private async Task ShowVideoAsync()
+    {
+        Change("UPDATE recordings SET length_s = 20");
+        await File.WriteAllTextAsync(Data.Video(Bench.First), "", TestContext.CancellationToken);
+    }
+
+    /// <summary>CHN-4: Python is a command file here; the real program is in FrameKindTests.</summary>
+    private void SetPython(string lines)
+    {
+        var program = Path.Combine(Data.Root, "python.cmd");
+        File.WriteAllText(program, lines.ReplaceLineEndings("\r\n"));
+        File.WriteAllText(Path.Combine(Data.Root, "settings.json"), JsonSerializer.Serialize(new { ffmpeg = "ffmpeg", python = program }));
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task Chn4_TheKindOfAFrameOneAtATime()
+    {
+        await FillAsync();
+        var (camera, desk, going) = (new Camera(CameraKind.Places, [new(0, 0, 400, 300)]), Desk(), Path.Combine(Data.Root, "going"));
+        SetPython($"""
+            @if exist "{going}" exit 1
+            @echo 1>"{going}"
+            @ping -n 2 127.0.0.1 >nul
+            @del "{going}"
+            @<nul set /p=screen>"%~dpn4.kind"
+            @exit 0
+            """);
+        var kinds = await Task.WhenAll(desk.KindAsync(Bench.First, 1, camera, TestContext.CancellationToken), desk.KindAsync(Bench.First, 2, camera, TestContext.CancellationToken));
+        CollectionAssert.AreEqual(new[] { "screen", "screen" }, kinds);
+        SetPython("@exit 1");
+        Assert.IsNull(await desk.KindAsync(Bench.First, 1, camera, TestContext.CancellationToken));
+        Assert.IsNull(await desk.KindAsync(Bench.First, 25, camera, TestContext.CancellationToken)); // no such frame
+        Assert.AreEqual("screen", await desk.KindAsync(Bench.First, 1, new(CameraKind.None, []), TestContext.CancellationToken)); // LAY-7
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
+    }
+
+    /// <summary>WIN-3, WIN-4 while the kind is being told: the program is closed, the button does not wait for it.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Win3_Win4_TheButtonsStopTheKindOfAFrame(bool isDeleted)
+    {
+        await FillAsync();
+        var pid = Path.Combine(Data.Root, "pid");
+        SetPython($"""@python -c "import os, time; open(r'{pid}', 'w').write(str(os.getpid())); time.sleep(600)" """);
+        await using var session = Open();
+        var kind = session.Cameras.KindAsync(Bench.First, 1, new(CameraKind.Places, [new(0, 0, 400, 300)]), TestContext.CancellationToken);
+        await FakeStep.Until(() => File.Exists(pid) && new FileInfo(pid).Length > 0, "the program has not begun");
+        Assert.IsNull(isDeleted ? await session.Actions.DeleteVideoAsync(DeletionQuestion.Of(session.Read().Recordings, session.Read().Recordings.Items[0])!)
+            : await session.Actions.DoAsync(ScreenAction.DoNotProcess, Bench.First));
+        Assert.IsNull(await kind);
+        Assert.DoesNotContain(int.Parse(File.ReadAllText(pid)), System.Diagnostics.Process.GetProcesses().Select(p => p.Id));
+        Assert.AreEqual(!isDeleted, File.Exists(Data.Video(Bench.First)));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
+    }
+
+    /// <summary>CAM-9, BAN-3: only the place is blurred, in the picture itself.</summary>
+    [TestMethod]
+    public async Task Cam9_TheExampleIsBlurredAsTheClip()
+    {
+        await FillAsync();
+        var picture = PlacesTests.Draw((new(600, 400, 20, 300), 200), (new(1200, 400, 20, 300), 200));
+        var blurred = (await Desk().BlurAsync(Bench.First, picture, [new(501, 401, 219, 299)], TestContext.CancellationToken))!;
+        Assert.IsLessThan(picture.Light(610, 550) - 50, blurred.Light(610, 550));
+        Assert.AreEqual(picture.Light(1210, 550), blurred.Light(1210, 550), 3);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
     }
 
     [TestMethod]
