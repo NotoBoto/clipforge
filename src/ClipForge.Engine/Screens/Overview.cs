@@ -174,7 +174,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
     {
         var steps = RecordingPage.Of(state, item.Row.Id)!.Steps;
         var at = steps.ToList().FindIndex(s => s.IsNow);
-        return new(Row(state, item) with { Share = 1, Needs = Screens.Affairs.Needs(state, item) }, at < 0 ? "" : $"шаг {at + 1} из {steps.Count}",
+        return new(Row(state, item) with { Share = 1, Needs = Screens.Affairs.Needs(state, item, going: true) }, at < 0 ? "" : $"шаг {at + 1} из {steps.Count}",
             new(at >= 0 && item.Row.Steps.Any(s => s.State == StepState.Running || (state.Paused && s is { State: StepState.Queued, Begun: true })) ? steps : []));
     }
 

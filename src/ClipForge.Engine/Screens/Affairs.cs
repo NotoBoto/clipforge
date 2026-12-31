@@ -96,7 +96,9 @@ internal static class Affairs
     }
 
     /// <summary>OVR-5: what the user has to do about the recording.</summary>
-    public static string Needs(ScreenState state, RecordingItem item) => WillAskForCamera(item) ? MarkCamera : Needs(RecordingWords.Of(state.Recordings, item, state.Paused).Boxes);
+    /// <param name="going">Only the going one goes on after a pause: one deleted on Twitch does not.</param>
+    public static string Needs(ScreenState state, RecordingItem item, bool going = false) =>
+        WillAskForCamera(item) ? MarkCamera : Needs(RecordingWords.Of(state.Recordings, item, going && state.Paused).Boxes);
 
     public static string Needs(IReadOnlyList<Said> boxes) => boxes.OrderBy(b => b.Mark != Mark.Error).Select(Do).FirstOrDefault(d => d is not null)
         ?? (boxes.Any(b => b.Can == ScreenAction.Resume) ? "Обработка продолжится, когда вы снимете паузу." : "От вас ничего не нужно");

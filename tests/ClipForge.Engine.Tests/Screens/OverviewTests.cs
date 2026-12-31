@@ -186,6 +186,7 @@ public class OverviewTests
         yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Решите, проверить ли её ещё раз. Кнопок для этого пока нет.", false);
         yield return ("live", Streams(Stream(StreamState.Live)), "Стрим идёт, запись появится после него", none, false);
         yield return ("waits", Streams(Stream(StreamState.WaitsForRecording)), "Стрим закончился, ждём запись", none, false);
+        yield return ("back-to-waiting", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.WaitsForRecording, recording: Id) }), "Стрим закончился, ждём запись", none, false);
         yield return ("skipped", Streams(Stream(StreamState.Skipped)), "Пропущена: короче 10 минут", none, false);
         yield return ("no-recording", Streams(Stream(StreamState.NoRecording)), "Записи нет: Twitch не выложил её за час", none, false);
 
@@ -209,6 +210,8 @@ public class OverviewTests
             Assert.EndsWith($". {says}. {needs}", row.Aloud);
             if (now.Affairs.Count > 0)
                 Assert.AreNotEqual("От вас ничего не нужно", row.Needs, name);
+            if (now.Now is null) // a pause promises nothing to what does not go on by itself
+                Assert.AreEqual(needs, Overview.From(state with { Paused = true }).Past[0].Needs, name);
         }
 
         // The others are short, and so are those of an affair and of the queue.
