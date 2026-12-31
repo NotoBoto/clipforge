@@ -222,7 +222,8 @@ internal partial class MainWindow : Window
     }
 
     /// <summary>CAM-1. No button leads here before task 3.14: there is no "save" yet.</summary>
-    internal void OpenCamera(CameraDesk desk, string channel) => Put(new CameraScreen(desk, channel) { Leave = OpenSection });
+    internal void OpenCamera(CameraDesk desk, string channel) =>
+        Go(new(Section.Overview, () => new CameraScreen(desk, channel) { Leave = OpenSection }));
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 

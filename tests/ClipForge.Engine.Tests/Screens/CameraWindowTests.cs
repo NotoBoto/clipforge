@@ -313,7 +313,9 @@ public partial class WindowTests
         Assert.IsInstanceOfType<OverviewScreen>(window.Place.Content);
         Assert.IsNull(window.Foot.Content);
         Assert.AreEqual("Отметка не сохранена, но не потеряна: её можно продолжить", window.SaidWords.Text);
-        screen = await OpenCameraAsync(window, desk);
+        NavigationCommands.BrowseBack.Execute(null, window); // UI-12
+        screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
         Assert.AreEqual(("Сцена 2 из 9. Есть ли здесь окошко с камерой?", "Отвечено: 2 из 9"), (screen.Question.Text, screen.Foot.Answered.Text));
 
         Click(screen.GiveUp);
