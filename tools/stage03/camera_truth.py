@@ -3,10 +3,10 @@
   C:\\dev\\clipforge-data\\tools\\worker-venv\\Scripts\\python.exe -X utf8 tools/stage03/camera_truth.py COMMAND [PART]
 
   make      truth.json -> cards.json and clips
-  serve     the swipe page on http://127.0.0.1:8737, this PC only; Ctrl+C to stop
+  serve     the swipe page on http://127.0.0.1:8737, for check2 on 8738, this PC only; Ctrl+C to stop
   compare   PART/proposals.json of camera_probe.py against the truth, only when the user said "right" to every card
 
-PART is "check" or "check2". Everything lies in app-dev/probe_camera/truth, for check2 in check2/truth.
+PART is "check" or "check2". Everything lies in app-dev/probe_camera/truth, for check2 in truth2.
 truth.json is written by the session before the search is run:
   cards    [{"id", "box": [x, y, width, height] or null, "text", "frames": [[recording, second], ...]}]
            one card for one place; the frames are shown one after another
@@ -21,6 +21,7 @@ from pathlib import Path
 
 import camera_probe as probe
 
+PLACES = {"check": (probe.OUT / "truth", probe.PORT), "check2": (probe.OUT / "truth2", probe.PORT + 1)}
 SHOWN = 3  # seconds for every frame of a card
 FORM = {"title": "Где окошко камеры", "group": "", "tap": True, "sides": True,
         "groups": [{"key": "answer", "title": "Всё так? (если нет, можно сначала написать, что не так, в «Другое»)", "need": True,
@@ -104,7 +105,7 @@ def main():
     ap.add_argument("part", choices=["check", "check2"], nargs="?", default="check")
     a = ap.parse_args()
     cmd = a.cmd
-    folder = probe.OUT / "truth" if a.part == "check" else probe.OUT / a.part / "truth"
+    folder, port = PLACES[a.part]
     ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)  # below normal; the programs started from here too
     if cmd == "make":
         make(folder, {r["id"]: r["video"] for r in probe.recordings(a.part)})
@@ -115,7 +116,7 @@ def main():
         print("\n".join(compare(truth, probe.read(probe.OUT / a.part / "proposals.json"))))
         return
     cards = probe.read(folder / "cards.json")
-    probe.swipe.serve(probe.PORT, FORM, lambda: cards, lambda: probe.read(folder / "answers.json", {}), lambda cid, answer: probe.save(folder, cid, answer),
+    probe.swipe.serve(port, FORM, lambda: cards, lambda: probe.read(folder / "answers.json", {}), lambda cid, answer: probe.save(folder, cid, answer),
                       lambda cid: folder / "clips" / f"{cid}.mp4")
 
 

@@ -85,6 +85,18 @@ class CameraTruthTest(unittest.TestCase):
                 truth.confirmed(cards, answers)
         truth.confirmed(cards, {"a": {"answer": "right"}, "b": {"answer": "right"}})
 
+    def test_PROBE_1_the_second_check_has_its_own_folder_and_port(self):
+        for part, name, port in (("check", "truth", 8737), ("check2", "truth2", 8738)):
+            with (
+                mock.patch.object(sys, "argv", ["camera_truth.py", "serve", part]),
+                mock.patch.object(truth.ctypes, "windll", create=True),
+                mock.patch.object(truth.probe, "read", return_value=[]) as read,
+                mock.patch.object(truth.probe.swipe, "serve") as serve,
+            ):
+                truth.main()
+            read.assert_called_once_with(truth.probe.OUT / name / "cards.json")
+            self.assertEqual(serve.call_args.args[0], port)
+
     def test_PROBE_1_other_recordings_are_refused(self):
         with self.assertRaises(SystemExit):
             truth.compare({"cards": [], "layouts": []}, [{"id": "p1", "kinds": []}])
