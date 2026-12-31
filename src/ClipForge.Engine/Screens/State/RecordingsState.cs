@@ -22,6 +22,9 @@ public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOff
     /// <summary>DON-1: nothing to look for, the place is not marked.</summary>
     public bool NoDonationPlace { get; init; }
 
+    /// <summary>CH-4: nobody has said yet where the camera is.</summary>
+    public bool NoCamera { get; init; }
+
     /// <summary>In the order of their numbers, the deleted ones too.</summary>
     public IReadOnlyList<ClipItem> Clips { get; init; } = [];
 
@@ -61,7 +64,8 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
         return new(connection.Query(
             """
             SELECT r.id, c.name, r.added_at, r.stream_started_at, r.length_s, r.title,
-                json_extract(coalesce(r.profile_speech, c.profile), '$.donation_area') IS NULL
+                json_extract(coalesce(r.profile_speech, c.profile), '$.donation_area') IS NULL,
+                json_extract(coalesce(r.profile_selection, c.profile), '$.camera') IS NULL
             FROM recordings r JOIN channels c ON c.id = r.channel_id ORDER BY r.added_at, r.rowid
             """,
             r =>
@@ -74,6 +78,7 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
                     Title = r.Text(5),
                     VideoBytes = row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists ? video.Length : null, // FILE-4
                     NoDonationPlace = r.GetBoolean(6),
+                    NoCamera = r.GetBoolean(7),
                     Clips = [.. clips[row.Id]],
                     Stream = streams.Find(s => s.Row.RecordingId == row.Id)?.Row,
                 };

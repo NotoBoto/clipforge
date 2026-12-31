@@ -84,7 +84,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         : started is { } at ? $"Стрим {Russian.Day(at, state.At)}"
         : $"Запись, добавлена {Russian.Day(added, state.At)}";
 
-    private static string Below(RecordingsState state, DateTimeOffset? started, double? length) => string.Join(" · ", new[]
+    internal static string Below(RecordingsState state, DateTimeOffset? started, double? length) => string.Join(" · ", new[]
     {
         started is { } at ? $"{Russian.Day(at, state.At)}, {Russian.Time(at)}" : "",
         length is { } seconds ? Russian.Length(seconds) : "",
