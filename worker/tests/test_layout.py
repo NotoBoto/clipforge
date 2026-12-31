@@ -118,6 +118,83 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual([s["kind"] for s in scenes], ["face", "screen_cam"])
         self.assertAlmostEqual(scenes[1]["start"], 3, delta=1.01 / FPS)
 
+    def test_LAY_10_the_same_picture_is_the_same_scene(self):
+        # The face is not found from 0 to 1.9 s, then from 5 to 7 s: the scene is about it from the beginning to the end.
+        self.draw((face("if(lt(t,1.9)+between(t,5,7),-300,800)"), 9))
+        self.assertEqual([s["kind"] for s in self.step(0, 9)["scenes"]], ["face"])
+
+    def test_LAY_10_a_window_over_the_same_picture_is_a_new_scene(self):
+        still = "color=c=0x101010:s=1920x1080:r=30,drawbox=0:0:446:312:0x808080:fill:enable='gte(t,5)'"
+        self.draw((still, 8))
+        first, second = self.step(0, 8)["scenes"]
+        self.assertEqual([first["kind"], second["kind"]], ["screen", "screen_cam"])
+        self.assertAlmostEqual(second["start"], 5, delta=1.01 / FPS)
+
+    def held(self, labels, pictures, cameras=(CAMERA,)):
+        """The letters of the samples after LAY-10: face, screen, a digit is the number of a window."""
+        kinds = {"f": "face", "s": "screen", "0": "screen_cam0", "1": "screen_cam1"}
+        job = {"width": 1920, "height": 1080, "cameras": cameras}
+        grays = [np.kron(picture, np.ones((6, 6), np.uint8)) for picture in pictures]
+        found = layout.hold(job, [kinds[letter] for letter in labels], grays)
+        return "".join(letter for kind in found for letter in kinds if kinds[letter] == kind)
+
+    def test_LAY_10_every_sample_of_a_picture_has_a_vote(self):
+        a, b = np.zeros((180, 320), np.uint8), np.full((180, 320), 90, np.uint8)
+        for labels, pictures, held in (
+            ("ffsffsssff", [a] * 10, "f" * 10),
+            ("ssssffffff", [a] * 10, "f" * 10),  # an error at the beginning does not stay to the end
+            ("ffff0000", [a] * 4 + [b] * 4, "ffff0000"),
+            ("fffff000000", [a] * 3 + [b] * 8, "fff00000000"),  # told too late
+            ("ffffsfsfss", [a] * 4 + [b] * 6, "ffffssssss"),  # the samples of another picture do not count
+            ("ffssssffff", [a] * 2 + [b] * 4 + [a] * 4, "ffssssffff"),
+            # a slow fade from one to the other
+            (
+                "fffff00000",
+                [np.full((180, 320), v, np.uint8) for v in (0, 0, 0, 18, 36, 54, 72, 90, 90, 90)],
+                "fffff00000",
+            ),
+            # it gets lighter little by little: every sample is like the one before
+            ("fffffsssss", [np.full((180, 320), 7 * i, np.uint8) for i in range(10)], "f" * 10),
+        ):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.held(labels, pictures), held)
+
+    def test_LAY_10_the_streamer_leaves_for_long(self):
+        for labels, held in (
+            ("f" * 20 + "s" * 20, "f" * 20 + "s" * 20),
+            ("f" * 20 + "s" * 19, "f" * 39),
+            ("s" * 19 + "f" * 20, "f" * 39),
+            ("f" * 24 + "s" * 6 + "f" * 24 + "s" * 30, "f" * 54 + "s" * 30),
+            ("sssf" * 6 + "f" * 24, "s" * 23 + "f" * 25),  # the first part is long, with misses in it
+            ("sfffff" * 5, "f" * 30),  # no part is long: all of them have a vote
+        ):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.held(labels, [np.zeros((180, 320), np.uint8)] * len(labels)), held)
+        # the picture before them does not shift the parts
+        pictures = [np.zeros((180, 320), np.uint8)] * 5 + [np.full((180, 320), 90, np.uint8)] * 40
+        self.assertEqual(self.held("0" * 5 + "f" * 20 + "s" * 20, pictures), "0" * 5 + "f" * 20 + "s" * 20)
+
+    def test_LAY_10_how_much_of_the_picture_changes(self):
+        def changed(top, left, height, width, by=8):
+            picture = np.zeros((180, 320), np.uint8)
+            picture[top : top + height, left : left + width] = by
+            return [np.zeros((180, 320), np.uint8)] * 4 + [picture] * 5
+
+        # The second window is 100x50 points of the small picture.
+        windows = [CAMERA, [1200, 600, 600, 300]]
+        for name, pictures, labels, is_new in (
+            ("three tenths stay", changed(0, 0, 126, 320), "ffffsssss", False),
+            ("less than three tenths", changed(0, 0, 127, 320), "ffffsssss", True),
+            ("too little in every point", changed(0, 0, 180, 320, 7), "ffffsssss", False),
+            ("three tenths of the window stay", changed(100, 200, 35, 100), "ssss11111", False),
+            ("less than that", changed(100, 200, 36, 100), "ssss11111", True),
+            ("the window goes away", changed(100, 200, 36, 100), "1111sssss", True),
+            ("something else in its place", changed(100, 200, 50, 100), "ffffsssss", False),
+            ("in the other window", changed(100, 200, 50, 100), "ssss00000", False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.held(labels, pictures, windows), labels if is_new else labels[-1] * 9)
+
     def test_LAY_9_the_crop_goes_with_the_face(self):
         self.draw((face("100+120*t"), 12))
         (scene,) = self.step(0, 12)["scenes"]

@@ -1,4 +1,4 @@
-"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, ZOOM-1...ZOOM-6, BAN-2, BAN-6, EDL-1).
+"""The step "layout": scenes and crops of one clip, written as its edit list (LAY-1...LAY-6, LAY-9, LAY-10, ZOOM-1...ZOOM-6, BAN-2, BAN-6, EDL-1).
 
 job: video; ffmpeg - the program; width, height, fps - of the video; cameras - the marked camera windows in its pixels,
 [[x, y, width, height]]; sheet - the edit list without the scenes; zoom - whether to put zooms into it; banners - places to
@@ -23,6 +23,10 @@ LATE = STEP / 2
 # BAN-2. Scenes change by a fade of 0.2 s around the found cut; where the kind of the scene was told too late or too early,
 # the fade began up to 0.97 s before it and ended up to 0.87 s after it.
 FADE = 1.1
+# LAY-10. A point is another one from CHANGED of 255 on; the picture is another one when less than SAME of its points stay.
+CHANGED = 8
+SAME = 0.3
+LONG = 10  # seconds; the streamer got up or came back: another kind of scene in the same picture
 SIGMA = 30 / 1920  # of the width of the frame, as on the page where the places were confirmed
 
 
@@ -115,6 +119,39 @@ def look(job, progress):
     return faces, grays
 
 
+def another(job, before, after, labels):
+    """LAY-10: whether the picture is another one. A window that comes up over the same game is a small part of the frame,
+    so the windows of the two labels are looked at by themselves too."""
+    stays = cv2.absdiff(before, after) < CHANGED
+    height, width = stays.shape
+    parts = [(0, 0, job["width"], job["height"])]
+    parts += [job["cameras"][int(label.removeprefix("screen_cam"))] for label in labels if "_cam" in label]
+    return any(
+        stays[
+            y * height // job["height"] : (y + h) * height // job["height"],
+            x * width // job["width"] : (x + w) * width // job["width"],
+        ].mean()
+        < SAME
+        for x, y, w, h in parts
+    )
+
+
+def hold(job, labels, grays):
+    """LAY-10: while the picture stays, so does the kind of the scene: a sample gets the most frequent label of its picture,
+    or of its part of the picture, if that part lasts LONG."""
+    small = [cv2.resize(gray, (320, 180), interpolation=cv2.INTER_AREA) for gray in grays]
+    result, begin = [], 0
+    for i in range(1, len(labels) + 1):
+        if i == len(labels) or another(job, small[i - 1], small[i], labels[i - 1 : i + 1]):
+            # Short misses go first: a long part full of them is still one part.
+            steady = [label for a, b, label in sc.scenes(labels[begin:i], STEP) for _ in range(round((b - a) / STEP))]
+            for a, b, _ in sc.scenes(steady, STEP, LONG):
+                part = labels[begin + round(a / STEP) : begin + round(b / STEP)]
+                result += [max(part, key=part.count)] * len(part)
+            begin = i
+    return result
+
+
 def lay_out(job, faces, grays):
     """The scenes of the edit list, each with its label."""
     start, end = job["sheet"]["start"], job["sheet"]["end"]
@@ -125,7 +162,7 @@ def lay_out(job, faces, grays):
     ]
     times = [start + i * STEP + LATE for i in range(len(faces))]
     result = []
-    for a, b, label in sc.scenes(labels, STEP):
+    for a, b, label in sc.scenes(hold(job, labels, grays), STEP):
         part = slice(round(a / STEP), round(b / STEP))
         # The scene changed between the last sample of the old one and the first of the new one.
         begin = round(cut_time(job, times[part.start - 1] - 1 / job["fps"]), 3) if result else start
