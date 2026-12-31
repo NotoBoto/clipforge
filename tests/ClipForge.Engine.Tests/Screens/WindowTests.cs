@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using ClipForge.App;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Pipeline;
@@ -68,11 +69,7 @@ public class WindowTests
                 var side = Texts(window).Single(t => t.Text == "Работа");
                 var main = Texts(window).Single(t => t.Text == "Последние записи");
                 Assert.AreEqual(narrow, Place(side).Top > Place(main).Bottom, "the right column goes down");
-                foreach (var text in Texts(window).Where(t => t.Text != ""))
-                {
-                    Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, Place(text).Right, text.Text);
-                    Assert.IsNull(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(text), $"cut: {text.Text}");
-                }
+                NothingIsCut(window);
 
                 window.MayClose = true;
                 window.Close();
@@ -129,11 +126,7 @@ public class WindowTests
                     window.UpdateLayout();
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
                         Shoot(window, Path.Combine(shots, $"twitch-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
-                    foreach (var text in Texts(window).Where(t => t.Text != ""))
-                    {
-                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, text.TransformToAncestor(window.Shell).TransformBounds(new Rect(text.RenderSize)).Right, text.Text);
-                        Assert.IsNull(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(text), $"cut: {text.Text}");
-                    }
+                    NothingIsCut(window);
 
                     var block = ((App.Screens.SettingsScreen)window.Place.Content).Twitch;
                     Assert.AreEqual(now is { Folder: SecretsFolder.There }, block.OpenFolder.IsEnabled);
@@ -146,6 +139,106 @@ public class WindowTests
                 window.MayClose = true;
                 window.Close();
             }
+    });
+
+    /// <summary>REC-1 in the window: every state at every size.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Rec1_EveryStateInTheWindow(int width, int height) => OnWindowThread(() =>
+    {
+        var pages = RecordingPageTests.Rows().Select(r => (r.Name, State: new ScreenState(RecordingPageTests.Going(r.Item), Paused: r.Paused),
+                Look: (Func<ScreenState, RecordingPage?>)(s => RecordingPage.Of(s, RecordingPageTests.Id))))
+            .Concat(RecordingPageTests.Streams().Select(r => (r.Name, new ScreenState(r.State), (Func<ScreenState, RecordingPage?>)(s => RecordingPage.Of(s, r.State.Streams[^1].Row.Id))))).ToList();
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                var window = Make(() => State(), palette, textScale);
+                (window.Width, window.Height) = (width, height);
+                window.Show();
+                foreach (var (name, state, look) in pages)
+                {
+                    var screen = new App.Screens.RecordingScreen(look, _ => { });
+                    screen.Show(state);
+                    window.Place.Content = screen;
+                    window.UpdateLayout();
+                    NothingIsCut(window);
+                    foreach (var box in look(state)!.Boxes)
+                        Assert.IsTrue(Texts(screen).Any(t => t.Text == box.Text), name);
+                    Assert.IsFalse(Texts(screen).Any(t => t.Text.Contains("ClipForge.Cli")), $"{name}: status has no command for some of them");
+                    var numbers = Texts(screen.TapeMarks).Where(t => t.Text != "").OrderBy(Left).ToList();
+                    Assert.AreEqual(look(state)!.Tape.Marks.Count > 0, numbers.Exists(t => t.Text == "1"), name);
+                    if (name == "done")
+                        Assert.HasCount(10, numbers);
+                    foreach (var (one, next) in numbers.Zip(numbers.Skip(1)))
+                        Assert.IsLessThanOrEqualTo(Left(next), Left(one) + one.ActualWidth, $"{name}: the numbers {one.Text} and {next.Text}");
+                    double Left(TextBlock text) => text.TranslatePoint(default, screen.TapeMarks).X;
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots && palette != Palette.Contrast)
+                        Shoot(window, Path.Combine(shots, $"{width}x{height}-{textScale * 100:0}-{palette}", $"recording-{name}.png"));
+                }
+
+                window.MayClose = true;
+                window.Close();
+            }
+
+        return Task.CompletedTask;
+    });
+
+    /// <summary>The way there and back, REC-6 and no button that does nothing.</summary>
+    [TestMethod]
+    public void Rec6_ARecordingIsOpenedAndItsClipsToo() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        await bench.DoAsync("run");
+        List<string> asked = [];
+        var window = new MainWindow(() => new(bench.Look(RecordingsState.Read)), Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Explorer = asked.Add,
+        };
+        window.Show();
+        await Until(() => Buttons().Any());
+        Click(Buttons().Single());
+        await Until(() => Texts(window).Any(t => t.Text == "2 клипа"));
+        CollectionAssert.AreEqual(new[] { "Смотреть", "Показать в папке", "Почему выбран", "Смотреть", "Показать в папке", "Почему выбран" }, Buttons().Select(b => b.Content).ToList());
+        Assert.AreEqual(2, Texts(window).Count(t => t.Text == "не проверен")); // SAFE-1
+        Assert.AreEqual(1, Texts(window).Count(t => t.Text == "Проверку безопасности клипы не проходили: посмотрите сами, прежде чем выкладывать."));
+
+        var file = RecordingPage.Of(new(bench.Look(RecordingsState.Read)), Bench.First)!.Clips[0].ClipFile!;
+        Click(Buttons().First());
+        Click(Buttons().Skip(1).First());
+        CollectionAssert.AreEqual(new[] { $"\"{file}\"", $"/select,\"{file}\"" }, asked);
+
+        var why = (System.Windows.Controls.Primitives.ToggleButton)Buttons().Skip(2).First();
+        why.IsChecked = true;
+        await window.RefreshAsync();
+        window.UpdateLayout();
+        Assert.IsTrue(why.IsVisible && Texts(window).Any(t => t.Text == $"{Imitation.Bait}. Балл 90."), "a refresh does not close it");
+
+        var other = (System.Windows.Controls.Primitives.ToggleButton)Buttons().Last();
+        other.IsChecked = true;
+        File.Delete(file); // the list does not know it yet: nothing is opened instead
+        Click(Buttons().First());
+        Assert.HasCount(2, asked);
+        await window.RefreshAsync();
+        window.UpdateLayout();
+        Assert.IsTrue(Texts(window).Any(t => t.Text == "Файла нет на диске"));
+        Assert.AreEqual(4, Buttons().Count());
+        Assert.IsTrue(other.IsVisible && Buttons().Contains(other) && other.IsChecked == true, "the row that did not change is the same");
+
+        var item = (ListBoxItem)window.Sections.ItemContainerGenerator.ContainerFromIndex(0);
+        item.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+        Assert.IsInstanceOfType<App.Screens.OverviewScreen>(window.Place.Content);
+        window.MayClose = true;
+        window.Close();
+
+        IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons() => Below(window.Place).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsVisible);
+        static void Click(UIElement button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     });
 
     [TestMethod]
@@ -310,14 +403,24 @@ public class WindowTests
         }
     });
 
-    private static IEnumerable<TextBlock> Texts(DependencyObject of)
+    private static void NothingIsCut(MainWindow window)
+    {
+        foreach (var text in Texts(window).Where(t => t.Text != ""))
+        {
+            Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, text.TransformToAncestor(window.Shell).TransformBounds(new Rect(text.RenderSize)).Right, text.Text);
+            Assert.IsNull(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(text), $"cut: {text.Text}");
+        }
+    }
+
+    private static IEnumerable<TextBlock> Texts(DependencyObject of) => Below(of).OfType<TextBlock>().Where(t => t.IsVisible);
+
+    private static IEnumerable<DependencyObject> Below(DependencyObject of)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(of); i++)
         {
             var child = VisualTreeHelper.GetChild(of, i);
-            if (child is TextBlock { IsVisible: true } text)
-                yield return text;
-            foreach (var below in Texts(child))
+            yield return child;
+            foreach (var below in Below(child))
                 yield return below;
         }
     }

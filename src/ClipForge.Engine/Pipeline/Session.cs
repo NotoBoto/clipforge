@@ -11,7 +11,7 @@ public sealed class Session : IAsyncDisposable
 {
     public const string AlreadyOpen = "ClipForge уже запущен, значок в трее";
     public const string NoFolder = "Не задана папка данных. Программа не знает, куда складывать записи. Нужна переменная Windows CLIPFORGE_DATA.";
-    public const string UnfinishedRestore = "Возврат к копии базы не закончен. Программа не работает, пока он не завершён. Повторите возврат.";
+    public const string UnfinishedRestore = "Возврат к копии базы не закончен. Программа не работает, пока он не завершён. Закройте это окно и повторите возврат командой: ClipForge.Cli restore <файл из папки backup>";
     public const string CommandWorks = "Записи обрабатывает команда run в другом окне. Остановите её (Ctrl+C) и откройте ClipForge снова.";
 
     private static readonly TimeSpan BeforeRestart = TimeSpan.FromMinutes(1), Patience = TimeSpan.FromSeconds(5), Look = TimeSpan.FromMilliseconds(100);
@@ -84,7 +84,7 @@ public sealed class Session : IAsyncDisposable
         try
         {
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
-            seen = RecordingsState.Read(read);
+            seen = RecordingsState.Read(read) with { Going = loop.Going };
             isRead = true;
             return new(seen, Twitch.State, Broken: broken);
         }

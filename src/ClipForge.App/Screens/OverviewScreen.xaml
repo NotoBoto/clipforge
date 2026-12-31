@@ -26,7 +26,7 @@
                         <ItemsControl ItemsSource="{Binding Rows}" Focusable="False" AutomationProperties.Name="Последние записи">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,11" MinHeight="56">
+                                    <Button Style="{DynamicResource Row}" Click="OnRow" AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding State}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition />
@@ -46,7 +46,7 @@
                                                 </DockPanel>
                                             </ContentControl>
                                         </Grid>
-                                    </Border>
+                                    </Button>
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding Mark}" Value="Waits">
                                             <Setter TargetName="Picture" Property="Data" Value="{DynamicResource IconWaits}" />

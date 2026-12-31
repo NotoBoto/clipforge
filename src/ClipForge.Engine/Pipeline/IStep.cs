@@ -160,6 +160,9 @@ public sealed class StepJob(Database database, StepRow row, TechLog? log = null,
             throw new NoSpaceException(needed);
     }
 
+    /// <summary>For the screens: how far the step is.</summary>
+    public Action<StepProgress>? OnProgress { get; init; }
+
     internal Func<long> FreeBytes { get; init; } = () => long.MaxValue;
 }
 

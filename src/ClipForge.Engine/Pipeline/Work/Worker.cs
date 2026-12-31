@@ -21,6 +21,7 @@ internal static class Worker
             var start = ProgramStart.Python(job.Folder.Setting("python"), Folder, step, file) with
             {
                 Card = job.Card,
+                OnProgress = job.OnProgress,
                 HalfOfCores = job.Card is null, // RUN-5: a step without the video card works on the processor
             };
             return StepResult.Of(await RunningProgram.RunAsync(start, job.Log, cancel));
