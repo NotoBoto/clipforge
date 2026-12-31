@@ -1,4 +1,6 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Screens.State;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Tests.Data;
@@ -120,5 +122,43 @@ public class DatabaseTests
             data.Alerts("7"), data.AlertFrames("7"), data.Answers("7"), data.Sheet("7", clip), data.Subtitles("7", clip),
         ];
         CollectionAssert.AreEqual(expected, real.Select(data.Relative).ToArray());
+    }
+
+    /// <summary>Stage 3: the loop, the screen and the watching of Twitch each have a connection of their own.</summary>
+    [TestMethod]
+    public async Task Db1_ThreadsWithTheirOwnConnectionsLoseNothing()
+    {
+        folder.OpenFilled().Dispose();
+        using var ended = new CancellationTokenSource();
+        using var together = new Barrier(3);
+        var writers = Enumerable.Range(0, 2).Select(n => Task.Run(() =>
+        {
+            using var database = folder.Open();
+            together.SignalAndWait();
+            for (var i = 0; i < 100; i++)
+            {
+                Channel.AddRecording(database, "channel_one", $"2{n}{i:000}");
+                database.Write(_ =>
+                {
+                    // Read, then write: with a late lock the other thread's change would be lost or refused.
+                    var was = database.Connection.Scalar<long>("SELECT max(attempts) FROM steps");
+                    database.Connection.Execute("UPDATE steps SET attempts = $n", ("$n", was + 1));
+                });
+            }
+        })).ToArray();
+        var reader = Task.Run(() =>
+        {
+            together.SignalAndWait();
+            while (!ended.IsCancellationRequested)
+            {
+                using var database = Database.OpenToRead(folder.Data, folder.Clock)!;
+                RecordingsState.Read(database); // it reads twice: a recording added in between would break it
+            }
+        });
+        await Task.WhenAll(writers);
+        await ended.CancelAsync();
+        await reader;
+        using var after = folder.Open();
+        Assert.AreEqual(200L, after.Connection.Scalar<long>("SELECT max(attempts) FROM steps"));
     }
 }

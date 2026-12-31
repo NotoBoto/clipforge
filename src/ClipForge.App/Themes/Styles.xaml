@@ -1,0 +1,101 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The icons of the design, on a field of 16 x 16. -->
+    <Geometry x:Key="IconOverview">M2.5 7.5 L8 3 L13.5 7.5 V13 H2.5 Z</Geometry>
+    <Geometry x:Key="IconChannels">M2.5 4 H13.5 V11 H7.5 L5 13.5 V11 H2.5 Z</Geometry>
+    <Geometry x:Key="IconSettings">M8 5.7 A2.3 2.3 0 1 0 8 10.3 A2.3 2.3 0 0 0 8 5.7 Z M8 1.8 V3.8 M8 12.2 V14.2 M1.8 8 H3.8 M12.2 8 H14.2 M3.6 3.6 L5 5 M11 11 L12.4 12.4 M12.4 3.6 L11 5 M5 11 L3.6 12.4</Geometry>
+    <Geometry x:Key="IconWaits">M8 2 A6 6 0 1 0 8 14 A6 6 0 0 0 8 2 Z M8 5 V8.2 L10 9.5</Geometry>
+    <Geometry x:Key="IconWorks">M8 2 A6 6 0 1 0 14 8 M8 5 V8 L10 9</Geometry>
+    <Geometry x:Key="IconNeedsYou">M8 2.2 L14.5 13.5 H1.5 Z M8 6.5 V9.7 M8 11.6 V11.7</Geometry>
+    <Geometry x:Key="IconError">M4 4 L12 12 M12 4 L4 12</Geometry>
+    <Geometry x:Key="IconDone">M3 8.5 L6.2 11.7 L13 4.8</Geometry>
+    <Geometry x:Key="IconNothing">M4 8 H12</Geometry>
+
+    <Style x:Key="Focus">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Margin="-4" RadiusX="8" RadiusY="8" StrokeThickness="2" Stroke="{DynamicResource Accent}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Inside templates WPF does not apply it: there TextWrapping is written by hand (Ui3_NothingIsCutAtAnySize sees a miss). -->
+    <Style TargetType="TextBlock">
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="Heading1" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontSize" Value="{DynamicResource F26}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style x:Key="Heading2" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontSize" Value="{DynamicResource F16}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style x:Key="Quiet" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
+    </Style>
+
+    <Style x:Key="Icon" TargetType="Path">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="16" />
+        <Setter Property="StrokeThickness" Value="1.7" />
+        <Setter Property="StrokeStartLineCap" Value="Round" />
+        <Setter Property="StrokeEndLineCap" Value="Round" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ContentControl}}" />
+    </Style>
+
+    <!-- The one of Windows is light in the dark theme. -->
+    <Style TargetType="ScrollBar">
+        <Setter Property="Width" Value="12" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Track x:Name="PART_Track" IsDirectionReversed="True">
+                        <Track.DecreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
+                        </Track.DecreaseRepeatButton>
+                        <Track.Thumb>
+                            <Thumb MinHeight="24">
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border Background="{DynamicResource Edge}" CornerRadius="4" Margin="2" />
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Track.Thumb>
+                        <Track.IncreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
+                        </Track.IncreaseRepeatButton>
+                    </Track>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="Button">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="14,6" />
+        <Setter Property="Background" Value="{DynamicResource Surface}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Edge}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border CornerRadius="6" BorderThickness="1" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

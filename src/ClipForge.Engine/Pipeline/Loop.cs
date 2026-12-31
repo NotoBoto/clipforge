@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Pipeline;
 
-/// <summary>`run`: one step at a time, while anything can go on without the user (STEP-1…STEP-11).</summary>
+/// <summary>`run`: one step at a time, while anything can go on without the user (STEP-1…STEP-11); in the window — until the exit (WIN-1).</summary>
 public sealed class Loop(Database database, Surroundings around, TechLog log, Action<string> say)
 {
     private const long GiB = 1L << 30;
@@ -22,29 +22,71 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private readonly Dictionary<long, DateTimeOffset> looks = [];
     private readonly Dictionary<long, long> needs = [];
 
+    private readonly SemaphoreSlim wake = new(0);
+
+    // DB-7, LOG-1: the last day when it was done, and when it failed after that.
+    private DateOnly? tidied;
+    private DateTimeOffset? failedToTidy;
+
+    /// <summary>WIN-1: nothing to do is not the end, the loop waits.</summary>
+    public bool StaysOpen { get; init; }
+
     private DataFolder Folder => database.Folder;
     private DateTimeOffset Now => around.Clock.GetUtcNow();
 
     public async Task RunAsync(CancellationToken cancel)
     {
-        TechLog.DeleteOld(Folder.Logs, around.Clock);
-        Backup.MakeDaily(database);
+        (tidied, failedToTidy) = (null, null);
+        TidyDaily();
         Recover();
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
+            TidyDaily();
             RequeueMissing();
             RestartPauses();
             var now = Now; // one for all: between two looks at the clock a pause may end
             var waiting = Queue.Read(database).SelectMany(r => r.Next())
                 .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace)
                 .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
-            if (waiting.Count == 0)
+            if (waiting.Count == 0 && !StaysOpen)
                 return;
             if (waiting.FirstOrDefault(s => s.At <= now).Step is { } step)
                 await TakeAsync(step, cancel);
-            else if (waiting.Min(s => s.At) - now is var left)
-                await around.Wait(left < Minute ? left : Minute, cancel); // in short pieces: the PC may sleep, the clock may be moved
+            else // in short pieces: the PC may sleep, the clock may be moved
+                await WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), cancel);
+        }
+    }
+
+    /// <summary>The queue was changed from another thread: look at it now.</summary>
+    public void Wake() => wake.Release();
+
+    private async Task WaitAsync(TimeSpan time, CancellationToken cancel)
+    {
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        await await Task.WhenAny(around.Wait(time, either.Token), wake.WaitAsync(either.Token));
+        await either.CancelAsync();
+    }
+
+    /// <summary>
+    /// The copy of the base (DB-7) and the old logs (LOG-1): at the start and once a day, for the window works for weeks. A failure
+    /// at the start stops the loop, as ever; later it is only written down and repeated in an hour.
+    /// </summary>
+    private void TidyDaily()
+    {
+        var today = DateOnly.FromDateTime(around.Clock.GetLocalNow().DateTime);
+        if (tidied == today || (failedToTidy is { } at && (Now - at).Duration() < TimeSpan.FromHours(1)))
+            return;
+        try
+        {
+            TechLog.DeleteOld(Folder.Logs, around.Clock);
+            Backup.MakeDaily(database);
+            (tidied, failedToTidy) = (today, null);
+        }
+        catch (Exception e) when (tidied is not null)
+        {
+            failedToTidy = Now;
+            log.Write("the daily copy", e);
         }
     }
 

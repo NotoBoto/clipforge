@@ -5,7 +5,10 @@ using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Data;
 
-/// <summary>DB-1, DB-2: the one connection to clipforge.db. Not for use from several threads at once.</summary>
+/// <summary>
+/// DB-1, DB-2: a connection to clipforge.db. Not for use from several threads at once: every thread that works on its own opens
+/// its own. Writing — only with <see cref="Write{T}"/> and never on the thread of the window: it waits for the writing of the others.
+/// </summary>
 public sealed class Database : IDisposable
 {
     // PRAGMA application_id tells our base, and a copy of it, from any other SQLite file.
