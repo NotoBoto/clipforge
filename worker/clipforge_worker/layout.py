@@ -19,8 +19,9 @@ from clipforge_worker import zoom
 STEP = 0.5  # seconds between the frames the detector looks at
 # The filter "fps" gives as the frame number i the last one before (i + 0.5) * STEP, not the one at i * STEP.
 LATE = STEP / 2
-# BAN-2. Scenes change by a fade of 0.2 s; it began up to 0.6 s before the found cut and ended up to 0.4 s after it.
-FADE = 0.7
+# BAN-2. Scenes change by a fade of 0.2 s around the found cut; where the kind of the scene was told too late or too early,
+# the fade began up to 0.97 s before it and ended up to 0.87 s after it.
+FADE = 1.1
 SIGMA = 30 / 1920  # of the width of the frame, as on the page where the places were confirmed
 
 
@@ -60,12 +61,14 @@ def detector():
 
 
 def cut_time(job, start):
-    """The moment of the biggest change between two neighbouring frames in the STEP seconds after `start`."""
+    """The first frame of the STEP seconds after `start` that is more like the last of them than like the first: the cut
+    itself or the middle of a fade. The biggest jump between two frames may be a movement before the fade."""
     small = [f.astype(np.int16) for f in frames(job, start, STEP + 2 / job["fps"], job["fps"], (320, 180))]
     if len(small) < 2:
         return start + STEP / 2
-    changes = [np.abs(b - a).mean() for a, b in pairwise(small)]
-    return start + (int(np.argmax(changes)) + 1) / job["fps"]
+    first, last = small[0], small[-1]
+    number = next(i for i, f in enumerate(small) if np.abs(f - last).mean() <= np.abs(f - first).mean())
+    return start + number / job["fps"]
 
 
 def middle(faces):

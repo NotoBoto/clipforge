@@ -110,6 +110,14 @@ class LayoutTest(unittest.TestCase):
                 self.assertAlmostEqual(scenes[1]["start"], frames / FPS, delta=1.01 / FPS)
                 self.assertEqual(scenes[0]["end"], scenes[1]["start"])
 
+    def test_LAY_4_a_fade_after_a_jump_is_cut_in_its_middle(self):
+        # At 2.8 s a white box comes up: a bigger jump than any two frames of the fade at 2.9...3.1 s.
+        before = face("1000") + ",drawbox=0:600:640:480:white:fill:enable='gte(t,2.8)'[a]"
+        self.draw((f"{before};{SCREEN}[c];[a][c]xfade=transition=fade:duration=0.2:offset=2.9", 6))
+        scenes = self.step(0, 6)["scenes"]
+        self.assertEqual([s["kind"] for s in scenes], ["face", "screen_cam"])
+        self.assertAlmostEqual(scenes[1]["start"], 3, delta=1.01 / FPS)
+
     def test_LAY_9_the_crop_goes_with_the_face(self):
         self.draw((face("100+120*t"), 12))
         (scene,) = self.step(0, 12)["scenes"]
@@ -152,7 +160,7 @@ class LayoutTest(unittest.TestCase):
         sheet = self.step(
             0, 6, [[1000, 700, 400, 300], CAMERA], banners={"screen_cam0": [other], "screen_cam1": [place]}
         )
-        begin = round(sheet["scenes"][1]["start"] - 0.7, 3)
+        begin = round(sheet["scenes"][1]["start"] - 1.1, 3)
         found = {"place": layout.named(place), "start": begin, "end": 6, "sigma": 30}
         self.assertEqual(sheet["blurs"], [found])
 
@@ -196,6 +204,12 @@ class PartsTest(unittest.TestCase):
         found = layout.detector()(image)  # the imitation takes everything red in a picture for one face
         self.assertEqual(found, [(150, 100, 1350, 800), (150, 100, 100, 100), (1300, 700, 200, 200)])
 
+    def test_LAY_4_no_change_between_the_first_and_the_last_frame(self):
+        # the kind of the scene is told wrongly, the picture is the same at both ends of the window
+        still, moved = np.zeros((180, 320, 3), np.uint8), np.full((180, 320, 3), 9, np.uint8)
+        with mock.patch.object(layout, "frames", return_value=[still, moved, still]):
+            self.assertEqual(layout.cut_time({"fps": FPS}, 5.0), 5.0)
+
     def blurs(self, scenes, banners, width=1920, height=1080):
         """{place: [(start, end)]} of scenes (start, end, label)."""
         job = {"width": width, "height": height, "banners": banners}
@@ -208,12 +222,12 @@ class PartsTest(unittest.TestCase):
 
     def test_BAN_2_near_a_change_the_places_of_both_scenes(self):
         a, b, c = (0, 0, 40, 40), (100, 0, 40, 40), (200, 0, 40, 40)
-        scenes = [(10, 20, "face"), (20, 22, "screen_cam0"), (22, 30, "face"), (30, 40, "screen")]
+        scenes = [(10, 20, "face"), (20, 23, "screen_cam0"), (23, 30, "face"), (30, 40, "screen")]
         self.assertEqual(
             self.blurs(scenes, {"face": [a, b], "screen_cam0": [b, c]}),
-            {a: [(10, 20.7), (21.3, 30.7)], b: [(10, 30.7)], c: [(19.3, 22.7)]},
+            {a: [(10, 21.1), (21.9, 31.1)], b: [(10, 31.1)], c: [(18.9, 24.1)]},
         )
-        self.assertEqual(self.blurs(scenes, {"screen": [a]}), {a: [(29.3, 40)]})
+        self.assertEqual(self.blurs(scenes, {"screen": [a]}), {a: [(28.9, 40)]})
         # shorter than the fades around it: one time, not two over each other
         short = [(10, 20, "face"), (20, 20.8, "screen"), (20.8, 30, "face")]
         self.assertEqual(self.blurs(short, {"face": [a]}), {a: [(10, 30)]})

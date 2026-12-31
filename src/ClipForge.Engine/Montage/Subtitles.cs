@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ClipForge.Engine.Montage;
 
@@ -7,7 +8,7 @@ namespace ClipForge.Engine.Montage;
 public sealed record Word(double Start, double End, string Text);
 
 /// <summary>Subtitles by words: the whole line, the spoken word in another color (SUB-1…SUB-7).</summary>
-public static class Subtitles
+public static partial class Subtitles
 {
     private const double Pause = 0.7; // a longer pause ends the showing
     private const double Hold = 2.0; // a showing takes no longer
@@ -92,7 +93,7 @@ public static class Subtitles
             for (var i = 0; i < said.Count; i++)
             {
                 var start = said[i].Start;
-                var end = i + 1 < said.Count ? said[i + 1].Start : Math.Min(Math.Max(said[i].End, start + Shortest), limit);
+                var end = i + 1 < said.Count ? said[i + 1].Start : Math.Min(Math.Max(Math.Min(said[i].End, said[0].Start + Hold), start + Shortest), limit);
                 if (end > start)
                 {
                     var text = string.Join("\\N", showings[n].Select(line => Line(line, said[i], style, Width)));
@@ -119,10 +120,14 @@ public static class Subtitles
 
     private static string Join(IEnumerable<Word> words) => string.Join(' ', words.Select(w => w.Text));
 
-    // SUB-6: braces open a tag, a backslash starts a line break
+    // SUB-6: braces open a tag, a backslash starts a line break. SUB-3: the recognizer writes a scream as hundreds of
+    // the same letter; narrowed to the line, such a word is a thin bar.
     private static string Clean(string text) =>
-        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            .ToUpperInvariant().Replace('{', '(').Replace('}', ')').Replace('\\', '/');
+        SameLetters().Replace(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant(), "$1$1$1")
+            .Replace('{', '(').Replace('}', ')').Replace('\\', '/');
+
+    [GeneratedRegex(@"(\p{L})\1{3,}")]
+    private static partial Regex SameLetters();
 
     private static string Time(double seconds)
     {
