@@ -70,7 +70,7 @@ public sealed class RunningProgramTests : IDisposable
         Process child;
         using (var log = TechLog.ForStep(step.Folder, "fake"))
         {
-            var running = RunningProgram.RunAsync(step.Start("tree"), log, cancel.Token);
+            await using var program = RunningProgram.Start(step.Start("tree"), log, cancel.Token); // closed also when a check fails
             child = (await step.TreeAsync())[1];
             Assert.IsFalse(child.SafeHandle.IsInvalid); // opened now, as above
             var attached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -85,7 +85,7 @@ public sealed class RunningProgramTests : IDisposable
             {
                 Assert.IsTrue(await attached.Task);
                 await cancel.CancelAsync();
-                Assert.AreEqual(ProgramEnd.Cancelled, (await running.WaitAsync(TimeSpan.FromSeconds(60))).End);
+                Assert.AreEqual(ProgramEnd.Cancelled, (await program.Completion.WaitAsync(TimeSpan.FromSeconds(60))).End);
                 Assert.IsFalse(child.WaitForExit(0));
             }
             finally
