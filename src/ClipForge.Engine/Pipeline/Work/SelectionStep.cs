@@ -99,7 +99,7 @@ public sealed class SelectionStep : IStep
             .. found.Short.Select(c => Of(c, $"короче минимума {profile.MinLength} с")),
         ];
         SelectionResult.Save(job.Database, job.StepId, candidates,
-            new SelectionSettings(model, Prompts.Version, profile.MinLength, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
+            new SelectionSettings(model, Prompts.Version, profile.MinLength, MomentSelector.MaxLength, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
             windows.Count == 0 ? "в записи нет речи"
                 : unsure.Count > 0 ? "во всех клипах, оставшихся после пересечений, распознавание не уверено в словах"
                 : found.Short.Count > 0 ? $"всё предложенное моделью короче минимума {profile.MinLength} с"

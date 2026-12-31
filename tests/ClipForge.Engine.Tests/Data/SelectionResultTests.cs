@@ -69,6 +69,7 @@ public class SelectionResultTests
         Assert.AreEqual("model.gguf", clip["model"]);
         Assert.AreEqual("v1", clip["requests_version"]);
         Assert.AreEqual(20L, clip["min_length_s"]);
+        Assert.AreEqual(90L, clip["max_length_s"]);
         Assert.AreEqual("""{"font": "x"}""", clip["design"]);
         Assert.AreEqual("not_checked", clip["safety"]);
         Assert.AreEqual($@"clips\{clip["id"]}.mp4", clip["video_path"]);
@@ -88,7 +89,7 @@ public class SelectionResultTests
         ];
         CollectionAssert.AreEqual(expected, rows);
         Assert.AreEqual(5L, TestFolder.Count(database,
-            "journal WHERE json_extract(scores, '$.second') = 90 AND json_extract(settings, '$.min_length') = 20"));
+            "journal WHERE json_extract(scores, '$.second') = 90 AND json_extract(settings, '$.min_length') = 20 AND json_extract(settings, '$.max_length') = 90"));
         Assert.AreEqual("плохое слово", database.Connection.Scalar<string>(
             "SELECT json_extract(details, '$.caption') FROM journal WHERE event = 'CaptionErased'"));
     }
@@ -112,6 +113,6 @@ public class SelectionResultTests
         SelectionResult.Save(database, step, [Found[3]], TestFolder.Settings, "все клипы короче минимума");
         Assert.AreEqual(1L, TestFolder.Count(database, "recordings WHERE no_clips_reason = 'все клипы короче минимума'"));
         Assert.AreEqual(0L, TestFolder.Count(database, "unfinished_recordings"));
-        CollectionAssert.AreEqual(new[] { "ProfileChanged", "CandidateDropped", "FinishedWithoutClips" }, TestFolder.Events(database));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "CandidateDropped", "FinishedWithoutClips" }, TestFolder.Events(database));
     }
 }

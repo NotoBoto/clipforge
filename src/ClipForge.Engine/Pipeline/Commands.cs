@@ -33,7 +33,7 @@ public static partial class Commands
             ["channel", "set", var file] => Now(database => output.WriteLine(
                 Channel.Set(database, Profile.Parse(ReadProfile(file))) ? "профиль записан" : "профиль не изменился")),
             ["add", var channel, var recording] => Now(database => output.WriteLine(
-                Channel.AddRecording(database, channel, Number(recording)) ? "запись добавлена" : "такая запись уже есть, ничего не изменилось")),
+                Channel.AddRecording(database, channel, Number(recording), "запись поставлена командой add") ? "запись добавлена" : "такая запись уже есть, ничего не изменилось")),
             ["retry", var recording] => Now(database =>
             {
                 Queue.Retry(database, around.Steps, Number(recording));

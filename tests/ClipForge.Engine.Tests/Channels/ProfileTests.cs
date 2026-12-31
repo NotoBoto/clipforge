@@ -124,7 +124,7 @@ public class ProfileTests
         Assert.IsTrue(Channel.Set(database, With("\"min_length\": 15")));
         Assert.IsTrue(Channel.Set(database, With("\"min_length\": 15, \"camera\": \"no_camera\"")));
 
-        CollectionAssert.AreEqual(new[] { "ProfileChanged", "ProfileChanged", "ProfileChanged", "CameraChanged" }, TestFolder.Events(database));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "ProfileChanged", "ProfileChanged", "CameraChanged" }, TestFolder.Events(database));
         Assert.AreEqual("20→15", database.Connection.Scalar<string>("""
             SELECT json_extract(details, '$.before.min_length') || '→' || json_extract(details, '$.after.min_length')
             FROM journal WHERE id = 2 AND actor = 'User' AND channel_id IS NOT NULL

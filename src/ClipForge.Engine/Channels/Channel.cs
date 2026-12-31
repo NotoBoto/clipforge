@@ -27,8 +27,11 @@ public static class Channel
             connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
 
         var (old, now) = (before is null ? null : JsonNode.Parse(before), JsonNode.Parse(after)!);
-        Log(JournalEvent.ProfileChanged, before is null ? "канал добавлен" : "профиль изменён", old, now);
-        if (!JsonNode.DeepEquals(old?["camera"], now["camera"]))
+        var sameCamera = JsonNode.DeepEquals(old?["camera"], now["camera"]);
+        if (!sameCamera || !JsonNode.DeepEquals(old?["banners"], now["banners"]))
+            connection.Execute("UPDATE channels SET scenes = NULL WHERE id = $id", ("$id", id)); // CH-6: they are of the former places
+        Log(before is null ? JournalEvent.ChannelAdded : JournalEvent.ProfileChanged, before is null ? "канал добавлен" : "профиль изменён", old, now);
+        if (!sameCamera)
             Log(JournalEvent.CameraChanged, "отметка камеры изменена", old?["camera"], now["camera"]);
         return true;
 
@@ -41,8 +44,10 @@ public static class Channel
     });
 
     /// <summary>Puts a recording into the queue with all its steps.</summary>
+    /// <param name="byHand">The reason for the journal when the user put it there (DB-6); null: the program did.</param>
+    /// <param name="title">Of the stream; null: Twitch was not asked.</param>
     /// <returns>False: it is already there, nothing changed.</returns>
-    public static bool AddRecording(Database database, string channel, string recording)
+    public static bool AddRecording(Database database, string channel, string recording, string? byHand = null, string? title = null)
     {
         _ = database.Folder.Recording(recording); // refuses a number that is not one
         return database.Write(transaction =>
@@ -51,26 +56,32 @@ public static class Channel
             var id = connection.Scalar<string>("SELECT id FROM channels WHERE name = $name", ("$name", channel.ToLowerInvariant()))
                 ?? throw new RefusedException("такого канала нет; сначала channel set");
             if (connection.Execute(
-                    "INSERT INTO recordings (id, channel_id, added_at) VALUES ($id, $channel, $at) ON CONFLICT (id) DO NOTHING",
-                    ("$id", recording), ("$channel", id), ("$at", database.Now())) == 0)
+                    "INSERT INTO recordings (id, channel_id, added_at, title) VALUES ($id, $channel, $at, $title) ON CONFLICT (id) DO NOTHING",
+                    ("$id", recording), ("$channel", id), ("$at", database.Now()), ("$title", title)) == 0)
                 return connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null
                     ? false
                     : throw new RefusedException(VideoDeleted);
             Steps.Add(transaction, recording, null, StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows,
                 StepName.AlertTexts, StepName.Selection);
+            if (byHand is not null)
+                Journal.Write(transaction, database.Clock, new JournalEntry(Actor.User, JournalEvent.RecordingAdded, byHand)
+                {
+                    ChannelId = id,
+                    RecordingId = recording,
+                });
             return true;
         });
     }
 
     /// <summary>CH-5, before the first launch of speech: language and donations of this recording no longer change.</summary>
-    public static void FixForSpeech(Database database, string recording) => Fix(database, recording, "profile_speech");
+    public static void FixForSpeech(Database database, string recording) => Fix(database, recording, "profile_speech = c.profile", "profile_speech");
 
-    /// <summary>CH-5, before the selection: nor does the rest. The camera must be answered by then (CH-4).</summary>
+    /// <summary>CH-5, before the selection: nor does the rest, the common longest clip included. The camera must be answered by then (CH-4).</summary>
     public static void FixForSelection(Database database, string recording)
     {
         if (Current(database, recording).Camera is null)
             throw new InvalidOperationException("the camera is not answered (CH-4)");
-        Fix(database, recording, "profile_selection");
+        Fix(database, recording, "profile_selection = c.profile, max_length_s = (SELECT max_length_s FROM settings)", "profile_selection");
     }
 
     /// <summary>The profile a step of this recording works by: the fixed parts as they were, the rest as it is now.</summary>
@@ -91,12 +102,12 @@ public static class Channel
         }, ("$id", recording)).Single();
 
     // The whole profile is copied both times; Current takes from each copy only its part.
-    private static void Fix(Database database, string recording, string column) => database.Write(_ =>
+    private static void Fix(Database database, string recording, string set, string unlessFixed) => database.Write(_ =>
     {
         database.Connection.Execute(
             $"""
-            UPDATE recordings SET {column} = (SELECT profile FROM channels WHERE id = channel_id)
-            WHERE id = $id AND {column} IS NULL
+            UPDATE recordings SET {set} FROM channels c
+            WHERE c.id = channel_id AND recordings.id = $id AND {unlessFixed} IS NULL
             """, ("$id", recording));
     });
 }

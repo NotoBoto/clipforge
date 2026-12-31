@@ -94,7 +94,7 @@ public sealed class RestoreCommandTests : IDisposable
             Assert.AreEqual(2L, old.Scalar<long>("SELECT count(*) FROM recordings")); // the last change is there
         Assert.AreEqual(1, bench.Look(d => Queue.Read(d)).Count);
         Assert.IsTrue(bench.Row().Steps.All(s => s.State == StepState.WaitsAfterRestore));
-        CollectionAssert.AreEqual(new[] { "ProfileChanged", "CameraChanged", "Restored" }, bench.Look(TestFolder.Events));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "CameraChanged", "RecordingAdded", "Restored" }, bench.Look(TestFolder.Events));
         Assert.AreEqual(3, (await CliAsync("run")).Code); // waits for the user
     }
 

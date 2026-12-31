@@ -40,6 +40,7 @@ public sealed class CommandsTests : IDisposable
         await bench.FillAsync();
         Assert.AreEqual(0, (await bench.DoAsync($"add channel_one {address}")).Code);
         Assert.HasCount(6, bench.Look(d => Queue.Read(d).Single().Steps));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "CameraChanged", "RecordingAdded" }, bench.Look(TestFolder.Events)); // WIN-7: once
     }
 
     [TestMethod]
@@ -214,7 +215,7 @@ public sealed class CommandsTests : IDisposable
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(RecordingState.InQueue, bench.Row().State);
         Assert.AreEqual((0L, 0L, 0L), (bench.Step(StepName.Speech).Attempts, bench.Step(StepName.Speech).SpaceStops, bench.Step(StepName.Speech).Round));
-        CollectionAssert.AreEqual(new[] { "ProfileChanged", "CameraChanged", "RecordingCancelled", "RecordingRequeued" }, bench.Look(TestFolder.Events));
+        CollectionAssert.AreEqual(new[] { "ChannelAdded", "CameraChanged", "RecordingAdded", "RecordingCancelled", "RecordingRequeued" }, bench.Look(TestFolder.Events));
     }
 
     /// <summary>The selection needs the windows of donations, and these, once they have to be made again, need the video.</summary>

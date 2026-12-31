@@ -20,6 +20,11 @@ public enum JournalEvent
     ProfileChanged,
     CameraChanged,
     Restored,
+    ChannelAdded,
+    ChannelUnwatched,
+    ChannelWatched,
+    RecordingAdded,
+    MaxLengthChanged,
 }
 
 /// <summary>Scores, Settings and Details are JSON.</summary>
