@@ -32,6 +32,21 @@ public sealed class DonationsTests
             T("добрый вечер расскажи про игру")));
     }
 
+    /// <summary>Every number of DON-5 from both sides: the letters of a piece, of all pieces, of a long one, the half of the text, the gap.</summary>
+    [TestMethod]
+    [DataRow("абвг у ежзи", "абвг ф ежзи", true)]
+    [DataRow("абв у ежзик", "абв ф ежзик", false)]
+    [DataRow("у абвгдежз у", "абвгдежз", true)]
+    [DataRow("у абвгдеж у", "абвгдеж", false)]
+    [DataRow("у абвгдежзик у", "абвгдежзик щщщщщщщщщщщщщщщ", true)]
+    [DataRow("у абвгдежзи у", "абвгдежзи щщщщщщщщщщщщщщщ", false)]
+    [DataRow("у абвгдежз у", "абвгдежз щщщщщщщщ", true)]
+    [DataRow("у абвгдежз у", "абвгдежз щщщщщщщщщ", false)]
+    [DataRow("абвгд у у у ежзик", "абвгд ежзик", true)]
+    [DataRow("абвгд у у у у ежзик", "абвгд ежзик", false)]
+    public void Don5_TheLimitsOfAMatch(string said, string shown, bool isRead) =>
+        Assert.AreEqual(isRead, Donations.Match(T(said), T(shown)) is not null);
+
     [TestMethod]
     public void Don5_WordsGetTheMarkAndStay()
     {
@@ -80,5 +95,6 @@ public sealed class DonationsTests
     [DataRow("""{"header": "а"}""", false)]
     [DataRow("""{"header": 1, "text": "б"}""", false)]
     [DataRow("[]", false)]
+    [DataRow("""{"header": "а", "text": "б \ud83d"}""", false)] // half of a smiley: valid JSON, but not a string
     public void Don3_Reply(string reply, bool isReadable) => Assert.AreEqual(isReadable, Donations.Reply(reply) is ("а", "б"));
 }

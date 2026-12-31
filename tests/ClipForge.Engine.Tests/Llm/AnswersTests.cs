@@ -55,6 +55,9 @@ public sealed class AnswersTests : IDisposable
         await AskAsync(One with { System = "S" }, One with { User = "U" }, One with { Schema = "{ }" }, One with { MaxTokens = 201 });
         await AskAsync("other.gguf", One);
         Assert.HasCount(6, asked);
+
+        using var ofAnotherStep = new Answers(Job(), StepName.AlertTexts, "model.gguf", (_, _, _, _) => Task.FromResult("хорошо, другой шаг"));
+        Assert.AreEqual("хорошо, другой шаг", await ofAnotherStep.AskAsync("вид", One, _ => true, TestContext.CancellationToken));
     }
 
     [TestMethod]

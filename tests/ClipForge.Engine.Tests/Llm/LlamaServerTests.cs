@@ -47,17 +47,26 @@ public sealed class LlamaServerTests : IDisposable
     }
 
     [TestMethod]
-    [DataRow("name", "\"чужой\"", "не загрузилась")] // RUN-6: a stranger answers on the port
-    [DataRow("never_ready", "true", "не загрузилась")]
-    [DataRow("falls", "true", "кодом 3")]
-    public async Task Run6_OnlyTheStartedProgramIsReady(string what, string value, string reason)
+    [Timeout(300_000, CooperativeCancellation = true)]
+    [DataRow("name", "\"чужой\"", "не загрузилась", "/v1/models")] // RUN-6: a stranger answers on the port
+    [DataRow("never_ready", "true", "не загрузилась", "/health")]
+    [DataRow("falls", "true", "кодом 3", null)]
+    public async Task Run6_OnlyTheStartedProgramIsReady(string what, string value, string reason, string? answered)
     {
         fake.Behavior[what] = JsonNode.Parse(value)!;
         fake.Save();
 
-        // A program that falls is waited for, not timed: only where the limit is the point it is short.
-        var start = what == "falls" ? Start : Start with { ReadyLimit = TimeSpan.FromSeconds(3) };
-        var stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => LlamaServer.StartAsync(start, Cancel));
+        // A program that falls is waited for, not timed. Elsewhere the limit is the point, so it is short; Python on a busy PC may
+        // begin later than that, and then nothing was refused yet: again with a longer limit.
+        ModelStoppedException stopped;
+        var limit = TimeSpan.FromSeconds(3);
+        do
+        {
+            var start = answered is null ? Start : Start with { ReadyLimit = limit };
+            stopped = await Assert.ThrowsExactlyAsync<ModelStoppedException>(() => LlamaServer.StartAsync(start, Cancel));
+            limit *= 3;
+        }
+        while (answered is not null && !fake.HasAnswered(answered));
 
         Assert.Contains(reason, ((StepResult.Failed)stopped.Result).Reason);
         Assert.IsTrue(fake.IsClosed);
