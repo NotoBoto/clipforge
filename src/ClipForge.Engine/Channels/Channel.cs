@@ -60,7 +60,11 @@ public static class Channel
             var connection = database.Connection;
             var id = connection.Scalar<string>("SELECT id FROM channels WHERE name = $name", ("$name", channel.ToLowerInvariant()))
                 ?? throw new RefusedException("такого канала нет; сначала channel set");
-            return AddRecording(transaction, database.Clock, id, recording, byHand, title)
+            var row = WatchedStream.Read(connection).Find(s => s.RecordingId == recording);
+            var isAdded = AddRecording(transaction, database.Clock, id, recording, byHand, title ?? row?.Title);
+            if (isAdded && row is not null) // skipped or not ready: it begins now
+                WatchedStream.PutByHand(transaction, database.Clock, row.Id, recording, title);
+            return isAdded
                 || (connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null
                     ? false
                     : throw new RefusedException(VideoDeleted));

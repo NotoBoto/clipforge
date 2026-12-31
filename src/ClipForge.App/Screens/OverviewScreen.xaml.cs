@@ -19,9 +19,8 @@ internal partial class OverviewScreen : UserControl, IScreen
     private ScreenState? last;
 
     /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>; true: at its clips.</param>
-    /// <param name="openStream">Not used: the screen it opens has buttons that do nothing. Goes with the next change of the main window.</param>
     /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
-    public OverviewScreen(Action<string, bool> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press)
+    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press)
     {
         (this.openRecording, this.openFolder, this.openSettings, this.press) = (openRecording, openFolder, openSettings, press);
         InitializeComponent();

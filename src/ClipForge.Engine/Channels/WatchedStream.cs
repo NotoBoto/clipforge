@@ -94,6 +94,26 @@ public sealed record WatchedStream(string ChannelId, string StreamId, DateTimeOf
             });
     }
 
+    /// <summary>
+    /// The user has put the recording of this row into the queue (`add`, WATCH-4, WATCH-5): from now on they are one, and the row is no
+    /// longer cancelled (WATCH-2).
+    /// </summary>
+    internal static void PutByHand(SqliteTransaction transaction, TimeProvider clock, long id, string recording, string? title,
+        StreamState state = StreamState.Queued, bool isLive = false)
+    {
+        var now = clock.GetUtcNow();
+        Change(transaction, clock, id, r => r.Waiting(now) with
+        {
+            State = state,
+            RecordingId = recording,
+            Title = title ?? r.Title,
+            EndedAt = r.EndedAt ?? (isLive ? null : now),
+            Rejected = 0,
+            Cancelled = false,
+            AfterRestore = false,
+        });
+    }
+
     /// <summary>SRC-3 said "not ready": the recording goes back to waiting, or the waiting is over.</summary>
     /// <param name="downloaded">The file was downloaded and is not taken.</param>
     /// <returns>False: the recording has no stream in the table.</returns>

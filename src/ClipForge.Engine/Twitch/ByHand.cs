@@ -88,18 +88,8 @@ internal sealed class ByHand(DataFolder folder, Surroundings around, Func<string
                 : now - video.End < Watching.Search || row is { State: StreamState.Live or StreamState.WaitsForRecording or StreamState.NotReady } ? PutResult.Waits
                 : PutResult.Skipped;
             var state = result switch { PutResult.Queued => StreamState.Queued, PutResult.Waits => StreamState.WaitsForRecording, _ => StreamState.Skipped };
-            // The row of its stream takes the number: from now on it is one with the recording, and no longer cancelled (WATCH-2).
             if (row is not null)
-                WatchedStream.Change(transaction, around.Clock, row.Id, r => r.Waiting(now) with
-                {
-                    State = state,
-                    RecordingId = id,
-                    Title = video.Title ?? r.Title,
-                    EndedAt = r.EndedAt ?? (isLive ? null : now),
-                    Rejected = 0,
-                    Cancelled = false,
-                    AfterRestore = false,
-                });
+                WatchedStream.PutByHand(transaction, around.Clock, row.Id, id, video.Title, state, isLive);
             else if (isShort)
                 WatchedStream.Add(transaction, new WatchedStream(channel, video.StreamId!, video.CreatedAt, state) { RecordingId = id, Title = video.Title }.Waiting(now) with
                 {
