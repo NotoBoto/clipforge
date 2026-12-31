@@ -69,7 +69,12 @@ internal sealed class TestClock : TimeProvider
 
     /// <summary>How much passes between two looks at the clock.</summary>
     public TimeSpan Tick { get; set; }
-    public override DateTimeOffset GetUtcNow() => Time += Tick;
+
+    /// <summary>How far the clock of the PC is from the time that has really passed.</summary>
+    public TimeSpan Wrong { get; set; }
+    public override DateTimeOffset GetUtcNow() => (Time += Tick) + Wrong;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => Time.Ticks;
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 }
 

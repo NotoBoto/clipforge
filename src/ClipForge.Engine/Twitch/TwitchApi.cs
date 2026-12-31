@@ -24,7 +24,9 @@ internal sealed class TwitchApi(HttpMessageHandler handler, TimeProvider clock) 
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1); // the bucket of Twitch is refilled in a minute
 
     private readonly HttpClient http = new(handler) { Timeout = TimeSpan.FromSeconds(30) };
-    private DateTimeOffset limitedUntil;
+    // Not by the clock of the PC, which may be wrong or be set. This time goes on while Windows sleeps, as the limit does.
+    private long limitedAt;
+    private TimeSpan limit;
 
     /// <summary>A redirect would carry the key to another address.</summary>
     public static HttpMessageHandler Network() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
@@ -61,7 +63,7 @@ internal sealed class TwitchApi(HttpMessageHandler handler, TimeProvider clock) 
 
     private async Task<JsonElement> SendAsync(HttpRequestMessage request, CancellationToken cancel)
     {
-        if (clock.GetUtcNow() < limitedUntil)
+        if (clock.GetElapsedTime(limitedAt) < limit)
             throw new TwitchException(429);
         try
         {
@@ -95,9 +97,8 @@ internal sealed class TwitchApi(HttpMessageHandler handler, TimeProvider clock) 
     {
         if (answer.StatusCode != HttpStatusCode.TooManyRequests && Number("Ratelimit-Remaining") != 0)
             return;
-        var now = clock.GetUtcNow();
-        var wait = Number("Ratelimit-Reset") is { } reset ? TimeSpan.FromSeconds(Math.Clamp(reset - now.ToUnixTimeSeconds(), 1, 120)) : Minute;
-        limitedUntil = now + wait; // clamped: the clock of the PC may be wrong
+        limitedAt = clock.GetTimestamp();
+        limit = Number("Ratelimit-Reset") - answer.Headers.Date?.ToUnixTimeSeconds() is { } wait and > 0 ? TimeSpan.FromSeconds(Math.Min(wait, 120)) : Minute;
 
         long? Number(string name) => answer.Headers.TryGetValues(name, out var values)
             && long.TryParse(values.First(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;

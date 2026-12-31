@@ -69,6 +69,14 @@ public sealed class TwitchLinkTests
         return request.Headers.Authorization?.ToString() == $"Bearer {Token}{tokens}" ? Json(200, """{"data": [{"id": "7"}]}""") : Json(401, """{"message": "Invalid OAuth token"}""");
     }
 
+    /// <summary>An answer with the time of Twitch, which is right.</summary>
+    private HttpResponseMessage Dated(int status, params (string Name, long Value)[] headers)
+    {
+        var answer = Json(status, """{"data": []}""", headers);
+        answer.Headers.Date = folder.Clock.Time;
+        return answer;
+    }
+
     private static HttpResponseMessage Json(int status, string body, params (string Name, long Value)[] headers)
     {
         var answer = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
@@ -149,6 +157,7 @@ public sealed class TwitchLinkTests
         Assert.IsNull(link.State);
         await LookAsync(link, KeyFile.Accepted, KeyCopy.Works);
         Assert.DoesNotContain("bait", Encoding.UTF8.GetString(File.ReadAllBytes(Copy)));
+        Assert.AreEqual(0, File.ReadAllBytes(Copy)[40] & 4); // the flags of DPAPI: not CRYPTPROTECT_LOCAL_MACHINE, which any user of the PC can open
         CollectionAssert.AreEquivalent(new[] { Open, Copy }, Directory.GetFiles(Secrets)); // the open file is not deleted by the program
 
         // The request to delete lives through a restart, without connection too.
@@ -399,15 +408,21 @@ public sealed class TwitchLinkTests
         long In(int seconds) => folder.Clock.Time.ToUnixTimeSeconds() + seconds;
         await LookAsync(link, KeyFile.None, KeyCopy.Works);
 
-        twitch = (_, _) => Json(200, """{"data": []}""", ("Ratelimit-Remaining", 0), ("Ratelimit-Reset", In(40)));
+        twitch = (_, _) => Dated(200, ("Ratelimit-Remaining", 0), ("Ratelimit-Reset", In(40)));
         await link.GetAsync("streams?user_id=1", default); // the last one that was allowed
         await QuietAsync(39);
-        twitch = (_, _) => Json(429, "{}", ("Ratelimit-Remaining", 0), ("Ratelimit-Reset", In(90)));
+        twitch = (_, _) => Dated(429, ("Ratelimit-Remaining", 0), ("Ratelimit-Reset", In(90)));
         await NoAnswerAsync(link, 429);
         await QuietAsync(89);
-        twitch = (_, _) => Json(429, "{}", ("Ratelimit-Reset", In(1_000_000))); // the clock of the PC is wrong
+        twitch = (_, _) => Dated(429, ("Ratelimit-Reset", In(1_000_000))); // absurd
         await NoAnswerAsync(link, 429);
         await QuietAsync(119);
+        twitch = (_, _) => Dated(429, ("Ratelimit-Reset", In(-5)));
+        await NoAnswerAsync(link, 429);
+        await QuietAsync(59);
+        twitch = (_, _) => Json(429, "{}", ("Ratelimit-Reset", In(5))); // without the time of Twitch it means nothing
+        await NoAnswerAsync(link, 429);
+        await QuietAsync(59);
         twitch = (_, _) => Json(200, """{"data": []}""", ("Ratelimit-Remaining", 799), ("Ratelimit-Reset", In(1)));
         await link.GetAsync("streams?user_id=1", default);
         await link.GetAsync("streams?user_id=1", default);
@@ -423,6 +438,114 @@ public sealed class TwitchLinkTests
             twitch = (_, _) => null;
             await LookAsync(link, KeyFile.None, KeyCopy.Works, again: true);
         }
+    }
+
+    [TestMethod]
+    [DataRow(5)]
+    [DataRow(-5)]
+    public async Task Rule3_TheClockOfThePcIsWrongAtTheLimit(int minutes)
+    {
+        await MakeCopyAsync();
+        folder.Clock.Wrong = TimeSpan.FromMinutes(minutes);
+        var link = Link();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works);
+        twitch = (_, _) => Dated(429, ("Ratelimit-Reset", folder.Clock.Time.ToUnixTimeSeconds() + 50));
+        await NoAnswerAsync(link, 429);
+        twitch = (_, _) => null;
+        var before = sent;
+        folder.Clock.Time += TimeSpan.FromSeconds(49);
+        await NoAnswerAsync(link, 429);
+        Assert.AreEqual(before, sent);
+        folder.Clock.Time += TimeSpan.FromSeconds(1);
+        await link.GetAsync("streams?user_id=1", default);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Rule3_TheClockIsSetBackDuringThePause(bool limit)
+    {
+        await MakeCopyAsync();
+        twitch = (_, _) => limit ? Json(429, "{}") : throw new HttpRequestException("down");
+        var link = Link();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works, offline: true);
+        Asked(Good);
+        twitch = (_, _) => null;
+        folder.Clock.Wrong = TimeSpan.FromHours(-3);
+        await LookAsync(link, KeyFile.None, KeyCopy.Works, offline: true);
+        Asked();
+        Minute();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works);
+        Asked(Good);
+    }
+
+    /// <summary>"We will check again in a minute" is kept when the file that was not checked is no longer there.</summary>
+    [TestMethod]
+    public async Task Set6_AFileComesAndGoesWithoutConnection()
+    {
+        await MakeCopyAsync();
+        var link = Link();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works);
+        twitch = (_, _) => throw new HttpRequestException("down");
+        Put(Other);
+        await LookAsync(link, KeyFile.NotChecked, KeyCopy.Works, offline: true);
+        File.Delete(Open);
+        await LookAsync(link, KeyFile.None, KeyCopy.Works, offline: true); // still down, and it is known, not guessed
+        Asked(Good, Other, Good);
+        twitch = (_, _) => null;
+        Minute();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works);
+        Minute();
+        await LookAsync(link, KeyFile.None, KeyCopy.Works);
+        Asked(Good);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Set6_TheButtonKeepsTheTokenUntilThereIsANewOne(bool isCopy)
+    {
+        if (isCopy)
+            await MakeCopyAsync();
+        else
+        {
+            Put(Good);
+            Directory.CreateDirectory(Part); // the copy is not saved: works with the file
+        }
+
+        var link = Link();
+        var (file, copy) = isCopy ? (KeyFile.None, KeyCopy.Works) : (KeyFile.NotChecked, KeyCopy.None);
+        await link.LookAsync(false);
+        twitch = (request, _) => request.Method == HttpMethod.Post ? Json(503, "bait") : null;
+        await LookAsync(link, file, copy, again: true, offline: true);
+        await link.GetAsync("streams?user_id=1", default);
+        Assert.AreEqual(1, tokens - (isCopy ? 1 : 0));
+
+        twitch = (_, _) => null;
+        await link.LookAsync(true); // a new one is taken
+        await link.GetAsync("streams?user_id=1", default);
+        Assert.AreEqual(2, tokens - (isCopy ? 1 : 0));
+        twitch = (_, _) => Refusal();
+        await link.LookAsync(true);
+        await NoAnswerAsync(link, null); // refused: the old one is not used any more
+    }
+
+    [TestMethod]
+    [DataRow(503, "503")]
+    [DataRow(403, "403")]
+    [DataRow(0, "no answer")]
+    public async Task Set6_TheStatusIsInTheLog(int status, string words)
+    {
+        await MakeCopyAsync();
+        twitch = (_, _) => status switch
+        {
+            0 => throw new HttpRequestException("bait"),
+            403 => Json(403, """{"message": "invalid client secret bait"}"""),
+            _ => Json(status, """{"message": "bait"}"""),
+        };
+        await Link().LookAsync(false);
+        logs.ForEach(l => l.Dispose());
+        Assert.Contains($"no token. Twitch: {words}", string.Join('\n', Directory.GetFiles(folder.Data.Logs).Select(File.ReadAllText)));
     }
 
     [TestMethod]

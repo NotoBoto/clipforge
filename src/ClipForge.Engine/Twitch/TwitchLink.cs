@@ -30,7 +30,7 @@ public sealed class TwitchLink : IDisposable
     private TwitchKey? working; // the one the token was given for
     private string token = "";
     private bool noConnection;
-    private DateTimeOffset repeatAt;
+    private long? failedAt; // a request for a token had no answer, and there was none after it; not by the clock of the PC
     private volatile KeyState? state;
 
     internal TwitchLink(Surroundings around, TechLog log, CancellationToken stop, Func<byte[], byte[]>? protect = null)
@@ -139,10 +139,9 @@ public sealed class TwitchLink : IDisposable
             var isNew = ReadFiles(again);
             if (fresh is not null)
                 Renew(); // the request to delete the file goes away before the answer
-            if (again)
-                working = null;
-            if ((fresh is not null || working is null) && (isNew || evenSoon || around.Clock.GetUtcNow() >= repeatAt))
-                await AskAsync(cancel);
+            var isTime = failedAt is not { } at || around.Clock.GetElapsedTime(at) >= BeforeRepeat;
+            if ((again || fresh is not null || working is null || failedAt is not null) && (isNew || evenSoon || isTime))
+                await AskAsync(again, cancel);
         }
         else
         {
@@ -170,14 +169,16 @@ public sealed class TwitchLink : IDisposable
             fresh = inFile;
         if (again)
             rejected.Clear();
-        if (working != copy && working != unsaved)
+        if (working != copy && working != unsaved && working != fresh)
             working = null;
         return isNew;
     }
 
-    private async Task AskAsync(CancellationToken cancel)
+    /// <summary>The token in hand stays until there is a new one or a refusal.</summary>
+    private async Task AskAsync(bool again, CancellationToken cancel)
     {
-        noConnection = false;
+        (noConnection, failedAt) = (false, null);
+        var renew = again || fresh is null;
         if (fresh is { } key && await IsAcceptedAsync(key, cancel))
         {
             rejected.Remove(key);
@@ -191,11 +192,13 @@ public sealed class TwitchLink : IDisposable
                 log.Write("the copy of the key", e);
                 unsaved = key;
             }
+
+            return;
         }
 
         foreach (var other in new[] { unsaved, copy })
-            if (working is null && other is not null && !rejected.Contains(other))
-                await IsAcceptedAsync(other, cancel);
+            if ((renew || working is null) && other is not null && !rejected.Contains(other) && await IsAcceptedAsync(other, cancel))
+                return;
     }
 
     private async Task<bool> IsAcceptedAsync(TwitchKey key, CancellationToken cancel)
@@ -205,17 +208,18 @@ public sealed class TwitchLink : IDisposable
             token = await api.TokenAsync(key, cancel);
             working = key;
         }
-        catch (TwitchException e) when (e.Refused)
+        catch (TwitchException e)
         {
+            log.Write($"no token. {e.Message}"); // only the status
+            if (!e.Refused)
+            {
+                (noConnection, failedAt) = (true, around.Clock.GetTimestamp());
+                return false;
+            }
+
             rejected.Add(key);
             if (working == key)
                 working = null;
-        }
-        catch (TwitchException)
-        {
-            noConnection = true;
-            repeatAt = around.Clock.GetUtcNow() + BeforeRepeat;
-            return false;
         }
 
         if (fresh == key)
