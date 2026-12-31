@@ -1,0 +1,33 @@
+<UserControl x:Class="ClipForge.App.Screens.CameraFoot"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:ClassModifier="internal" Focusable="False" PreviewKeyDown="OnKey">
+    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0" Padding="20,10,20,2">
+        <DockPanel x:Name="Bar">
+            <DockPanel x:Name="End" VerticalAlignment="Center" Margin="8,0,0,8">
+                <!-- CAM-8: only here "Сохранить" may stand (task 3.14): none of the answers is ever under it. -->
+                <Border x:Name="SavePlace" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <TextBlock x:Name="Answered" Style="{DynamicResource Quiet}" TextAlignment="Right" />
+                </Border>
+                <Button x:Name="Later" Style="{DynamicResource Link}" Content="Не сейчас" Click="OnLater" HorizontalAlignment="Left" VerticalAlignment="Center" />
+            </DockPanel>
+            <ItemsControl x:Name="Buttons" Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button x:Name="Button" Content="{Binding Text}" Click="OnPress" Margin="8,0,0,8" />
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsMain}" Value="True">
+                                <Setter TargetName="Button" Property="Style" Value="{DynamicResource Main}" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DockPanel>
+    </Border>
+</UserControl>
