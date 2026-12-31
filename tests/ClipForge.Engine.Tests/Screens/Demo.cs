@@ -1,14 +1,18 @@
 using System.Windows.Threading;
 using ClipForge.App;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
 
 namespace ClipForge.Engine.Tests.Screens;
 
 /// <summary>
 /// The window to be tried by hand: <c>ClipForge.Engine.Tests.exe show</c>. Invented recordings in a new folder next to the program, gone at the exit,
-/// imitations of the steps; no network, no video card, no helpers.
+/// imitations of the steps; no network, no video card, no helpers. <c>show camera &lt;folder&gt; &lt;video&gt;</c> makes
+/// a folder with one frame of every 20 seconds of this video, <c>show camera &lt;folder&gt;</c> opens the screen of the camera there; the folder stays, and the draft with it.
 /// </summary>
 internal static class Demo
 {
@@ -60,10 +64,38 @@ internal static class Demo
         }
     }
 
+    /// <summary>A channel whose camera nobody has marked; the video is only read.</summary>
+    private static async Task FillCameraAsync(string folder, string video)
+    {
+        var bench = new Bench(folder);
+        await bench.FillAsync("""{"name": "channel_one"}""");
+        await bench.DoAsync("run");
+        await File.WriteAllTextAsync(Path.Combine(folder, "settings.json"), """{"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}""");
+        var thin = bench.Folder.Data.Video(Bench.First);
+        await DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-skip_frame", "nokey", "-i", video, "-map", "0:v:0", "-vf", "select='isnan(prev_selected_t)+gte(t-prev_selected_t,20)'",
+            "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", "1", "-map_metadata", "-1", thin], default);
+        var length = double.Parse(await DrawnVideo.Run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", thin], default), System.Globalization.CultureInfo.InvariantCulture);
+        using var database = bench.Folder.Open();
+        database.Write(_ => database.Connection.Execute("UPDATE recordings SET title = 'Показ экрана камеры', length_s = $length, stream_started_at = '2026-12-25T16:05:00.000Z'", ("$length", length)));
+    }
+
+    public static int RunCamera(string folder, string? video)
+    {
+        var root = Directory.CreateDirectory(folder).FullName;
+        if (video is null)
+            return Run(root, new Bench(root), isCamera: true);
+        FillCameraAsync(root, video).GetAwaiter().GetResult();
+        return 0;
+    }
+
     public static int Run()
     {
         var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
-        var bench = FillAsync(folder).GetAwaiter().GetResult();
+        return Run(folder, FillAsync(folder).GetAwaiter().GetResult(), isCamera: false);
+    }
+
+    private static int Run(string folder, Bench bench, bool isCamera)
+    {
         var session = Session.Open(folder, bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay })!;
         Console.WriteLine($"process {Environment.ProcessId}, {folder}");
         var thread = new Thread(() =>
@@ -85,12 +117,16 @@ internal static class Demo
                 Dispatcher.CurrentDispatcher.InvokeShutdown();
             }, () => session.Paused, action => window.Press(action));
             window.Open();
+            if (isCamera)
+                window.OpenCamera(new CameraDesk(session.Folder, session.Helpers, TimeProvider.System, TechLog.Daily(session.Folder.Logs)), "channel_one");
             Dispatcher.Run();
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        if (isCamera)
+            return 0;
         try
         {
             bench.Dispose();

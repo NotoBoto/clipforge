@@ -1,4 +1,66 @@
-<!-- Not written yet and not shown: task 3.13. -->
 <UserControl x:Class="ClipForge.App.Screens.CameraScreen"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False">
+    <StackPanel>
+        <TextBlock x:Name="Channel" Style="{DynamicResource Quiet}" />
+        <TextBlock Style="{DynamicResource Heading1}" Text="Где на экране стример" Margin="0,4,0,0" />
+        <TextBlock x:Name="Under" Style="{DynamicResource Quiet}" Margin="0,4,0,0" />
+
+        <Border x:Name="Message" Background="{DynamicResource Sunken}" CornerRadius="8" Padding="18,16" Margin="0,24,0,0">
+            <StackPanel>
+                <TextBlock x:Name="MessageTitle" FontWeight="SemiBold" />
+                <TextBlock x:Name="MessageText" Style="{DynamicResource IfAny}" Margin="0,8,0,0" />
+                <Button x:Name="GiveUpGone" Content="Отменить изменения" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnGiveUp" />
+            </StackPanel>
+        </Border>
+
+        <app:Columns x:Name="Work" Margin="0,16,0,0" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="Question" Style="{DynamicResource Heading2}" Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
+                <TextBlock x:Name="Below" Style="{DynamicResource Quiet}" Margin="0,4,0,10" AutomationProperties.LiveSetting="Polite" />
+                <app:FrameView x:Name="Frame" HorizontalAlignment="Left" FocusVisualStyle="{DynamicResource Focus}" AutomationProperties.Name="Кадр из записи"
+                               AutomationProperties.HelpText="Стрелки двигают рамку, Shift и стрелки меняют размер, Delete убирает" />
+                <WrapPanel x:Name="Links" Margin="0,8,0,4">
+                    <Button x:Name="ReturnMine" Style="{DynamicResource Link}" Content="Вернуть мою рамку" Click="OnReturnMine" Margin="0,0,20,0" />
+                    <Button x:Name="ReturnFormer" Style="{DynamicResource Link}" Content="Вернуть прежнюю рамку" Click="OnReturnFormer" Margin="0,0,20,0" />
+                    <Button x:Name="Remove" Style="{DynamicResource Link}" Content="Убрать рамку" Click="OnRemove" />
+                </WrapPanel>
+                <ItemsControl x:Name="Thumbs" Focusable="False" Margin="-2,0,-8,0" AutomationProperties.Name="Сцены из записи">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{DynamicResource Thumb}" DataContext="{Binding Thumb}" Tag="{Binding DataContext.Image, RelativeSource={RelativeSource AncestorType=ContentPresenter}}"
+                                    Click="OnThumb" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Word}">
+                                <StackPanel>
+                                    <Image Source="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <TextBlock Text="{Binding Name}" FontSize="{DynamicResource F12}" TextWrapping="Wrap" Margin="4,4,4,0" />
+                                    <DockPanel Margin="4,0,4,4">
+                                        <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Left" Margin="0,0,4,0" />
+                                        <TextBlock Text="{Binding Word}" FontSize="{DynamicResource F12}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="Where" Margin="0,16,0,4" />
+                <Slider x:Name="Seek" ValueChanged="OnSeek" SmallChange="5" LargeChange="60" AutomationProperties.LabeledBy="{Binding ElementName=Where}" />
+            </StackPanel>
+            <StackPanel>
+                <StackPanel x:Name="Example" Margin="0,0,0,16">
+                    <TextBlock x:Name="ExampleWords" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,0,0,8" />
+                    <app:ClipView x:Name="Sample" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Пример клипа" />
+                </StackPanel>
+                <TextBlock x:Name="Hint" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,0,0,16"
+                           Text="Рамку можно двигать и тянуть за углы и стороны. С клавиатуры: стрелки двигают, Shift и стрелки меняют размер. Щёлкните по стороне, и стрелки будут двигать только её, по одной точке." />
+                <Button x:Name="GiveUp" Style="{DynamicResource Link}" Content="Отменить изменения" HorizontalAlignment="Left" Click="OnGiveUp" />
+            </StackPanel>
+        </app:Columns>
+    </StackPanel>
+</UserControl>

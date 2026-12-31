@@ -1,0 +1,226 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using ClipForge.Engine.Cameras;
+using ClipForge.Engine.Screens;
+
+namespace ClipForge.App;
+
+/// <summary>A picture of the engine for WPF, made once.</summary>
+internal static class Images
+{
+    private static readonly ConditionalWeakTable<Picture, BitmapSource> Made = [];
+
+    public static BitmapSource Of(Picture picture) => Made.GetValue(picture, p =>
+    {
+        var image = BitmapSource.Create(Picture.Width, Picture.Height, 96, 96, PixelFormats.Bgr24, null, p.Bytes, Picture.Stride);
+        image.Freeze();
+        return image;
+    });
+}
+
+/// <summary>CAM-7: a frame of the recording and the frame drawn on it. What a movement means is decided by <see cref="CameraPage"/>.</summary>
+internal sealed class FrameView : FrameworkElement
+{
+    private const double Reach = 12, Handle = 10;
+    private static readonly Brush Yellow = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x3E)));
+    private static readonly Pen Outline = Frozen(new Pen(Brushes.Black, 5)), Line = Frozen(new Pen(Yellow, 3)), Thin = Frozen(new Pen(Brushes.Black, 1)),
+        ChosenOutline = Frozen(new Pen(Brushes.Black, 9)), Chosen = Frozen(new Pen(Brushes.White, 6));
+
+    private CameraPage? page;
+    private ImageSource? image;
+
+    public FrameView()
+    {
+        Focusable = true;
+        // The focus scrolls to its element, and the picture would slip from under a hand that is drawing.
+        RequestBringIntoView += (_, e) => e.Handled = Mouse.LeftButton == MouseButtonState.Pressed;
+    }
+
+    /// <summary>The frame has changed; true: and the hand has let it go.</summary>
+    public Action<bool> Changed { get; set; } = _ => { };
+    public Action<string> Say { get; set; } = _ => { };
+
+    private double Scale => ActualWidth / Picture.Width;
+
+    public void Show(CameraPage now)
+    {
+        page = now;
+        if (now.Picture is { } picture)
+            image = Images.Of(picture);
+        Opacity = now.IsWaiting ? 0.5 : 1; // the former picture until the new one comes
+        InvalidateVisual();
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+
+    /// <summary>As wide as there is room, but not higher than the limit.</summary>
+    protected override Size MeasureOverride(Size room)
+    {
+        var width = Math.Min(room.Width, MaxHeight * Picture.Width / Picture.Height);
+        return new(width, width * Picture.Height / Picture.Width);
+    }
+
+    protected override void OnRender(DrawingContext canvas)
+    {
+        canvas.DrawRectangle(Brushes.Black, null, new(RenderSize));
+        if (image is not null)
+            canvas.DrawImage(image, new(RenderSize));
+        if (page is not { Look: null, Now.Place: { } place })
+            return;
+        var at = new Rect(place.X * Scale, place.Y * Scale, place.Width * Scale, place.Height * Scale);
+        canvas.DrawRectangle(null, Outline, at);
+        canvas.DrawRectangle(null, Line, at);
+        (Point, Point)? side = page.Side switch
+        {
+            Sides.Left => (at.TopLeft, at.BottomLeft),
+            Sides.Right => (at.TopRight, at.BottomRight),
+            Sides.Top => (at.TopLeft, at.TopRight),
+            Sides.Bottom => (at.BottomLeft, at.BottomRight),
+            _ => null,
+        };
+        if (side is var (from, to))
+        {
+            canvas.DrawLine(ChosenOutline, from, to);
+            canvas.DrawLine(Chosen, from, to);
+        }
+
+        foreach (var x in new[] { 0, 0.5, 1 })
+            foreach (var y in new[] { 0, 0.5, 1 })
+                if (x != 0.5 || y != 0.5)
+                    canvas.DrawRectangle(Brushes.White, Thin, new(at.X + x * at.Width - Handle / 2, at.Y + y * at.Height - Handle / 2, Handle, Handle));
+
+        // Not over the face: above the frame, under it or, if there is no room, inside.
+        var text = new FormattedText(page.Tag, CultureInfo.CurrentUICulture, FlowDirection, new("Segoe UI Semibold"), (double)FindResource("F12"), Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        var (width, height) = (text.Width + 12, text.Height + 4);
+        var top = at.Top - height - 8 >= 0 ? at.Top - height - 8 : at.Bottom + height + 8 <= ActualHeight ? at.Bottom + 8 : at.Top + 8;
+        var tag = new Rect(Math.Clamp(at.X + (top > at.Top && top < at.Bottom ? 10 : 0), 0, Math.Max(0, ActualWidth - width)), top, width, height);
+        canvas.DrawRectangle(Yellow, Thin, tag);
+        canvas.DrawText(text, new(tag.X + 6, tag.Y + 2));
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (page is null)
+            return;
+        e.Handled = true;
+        Focus();
+        if (Down(e.GetPosition(this)))
+            CaptureMouse();
+    }
+
+    /// <returns>False: nothing is taken.</returns>
+    internal bool Down(Point at)
+    {
+        var words = page!.Down(at.X / Scale, at.Y / Scale, Reach / Scale);
+        if (words is not null)
+            Say(words);
+        Changed(false);
+        return words is null;
+    }
+
+    internal void Move(Point at)
+    {
+        page!.Move(at.X / Scale, at.Y / Scale);
+        Changed(false);
+    }
+
+    internal void Up()
+    {
+        page?.Up();
+        Changed(true);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (page is null)
+            return;
+        var at = e.GetPosition(this);
+        if (IsMouseCaptured)
+            Move(at);
+        else
+            Cursor = page.Under(at.X / Scale, at.Y / Scale, Reach / Scale) switch
+            {
+                Sides.None => page is { Look: null, Now.Place: null } ? Cursors.Cross : Cursors.Arrow,
+                Sides.All => Cursors.SizeAll,
+                Sides.Left or Sides.Right => Cursors.SizeWE,
+                Sides.Top or Sides.Bottom => Cursors.SizeNS,
+                Sides.Left | Sides.Top or Sides.Right | Sides.Bottom => Cursors.SizeNWSE,
+                _ => Cursors.SizeNESW,
+            };
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        ReleaseMouseCapture();
+    }
+
+    /// <summary>Also when another window takes the mouse away.</summary>
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        Up();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (page is null)
+            return;
+        var (dx, dy) = e.Key switch
+        {
+            Key.Left => (-1, 0),
+            Key.Right => (1, 0),
+            Key.Up => (0, -1),
+            Key.Down => (0, 1),
+            _ => (0, 0),
+        };
+        if (e.Key == Key.Delete && page.CanRemove)
+            page.Remove();
+        else if ((dx, dy) == (0, 0) || !page.Arrow(dx, dy, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+            return;
+        e.Handled = true;
+        Changed(true);
+    }
+
+    private static T Frozen<T>(T what) where T : Freezable
+    {
+        what.Freeze();
+        return what;
+    }
+}
+
+/// <summary>What a clip of this scene looks like, LAY-3.</summary>
+internal sealed class ClipView : FrameworkElement
+{
+    private const double ClipWidth = 1080, ClipHeight = 1920;
+    private CameraPage? page;
+
+    public void Show(CameraPage now)
+    {
+        page = now;
+        InvalidateVisual();
+    }
+
+    protected override Size MeasureOverride(Size room) => new(Width, Width * ClipHeight / ClipWidth);
+
+    protected override void OnRender(DrawingContext canvas)
+    {
+        if (page is not { Clip: { Count: > 0 } parts, Picture: { } picture })
+            return;
+        var image = Images.Of(picture);
+        // Made tiny and stretched again it is blurred.
+        canvas.DrawRectangle(new ImageBrush(new TransformedBitmap(image, new ScaleTransform(0.03, 0.03))) { Stretch = Stretch.UniformToFill }, null, new(RenderSize));
+        var scale = ActualWidth / ClipWidth;
+        foreach (var (from, to) in parts)
+            canvas.DrawRectangle(new ImageBrush(image) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new(from.X, from.Y, from.Width, from.Height), Stretch = Stretch.Fill }, null,
+                new(to.X * scale, to.Y * scale, to.Width * scale, to.Height * scale));
+    }
+}

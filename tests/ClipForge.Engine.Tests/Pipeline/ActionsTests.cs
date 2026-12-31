@@ -527,7 +527,7 @@ public class ActionsTests
         var around = what == "cancel" ? session.Actions.DoAsync(ScreenAction.DoNotProcess, Bench.First) : session.Actions.DeleteVideoAsync(Question(session)!);
         await FakeStep.Until(() => session.Helpers.IsHeld(Bench.First) || around.IsCompleted, "the button is at work");
         if (session.Helpers.IsHeld(Bench.First))
-            late = Task.Run(() => Assert.IsTrue(session.Helpers.Begin(Bench.First, CancellationToken.None) is null || around.IsCompleted));
+            late = Task.Run(() => Assert.IsTrue(session.Helpers.Begin(Bench.First, CancellationToken.None) is null || !session.Helpers.IsHeld(Bench.First))); // let go a little before the button answers
         Assert.IsNull(await around);
         if (late is not null)
             await late;
