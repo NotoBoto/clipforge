@@ -254,8 +254,7 @@ internal partial class MainWindow : Window
                 {
                     Press = action => Press(action, id),
                     DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
-                }, atClips)), stream => Go(new(Section.Overview, () => RecordingPage.Of(last!, stream) is null ? null : new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer))),
-                    folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
+                }, atClips)), folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question))),
                 _ => throw new InvalidOperationException(),

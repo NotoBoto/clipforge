@@ -5,6 +5,9 @@ namespace ClipForge.Engine.Pipeline;
 /// <summary>How steps and states are called for the user.</summary>
 internal static class Words
 {
+    /// <summary>What to do about a recording that is not ready (STEP-11).</summary>
+    public const string PressCheckAgain = "откройте ClipForge и нажмите «Проверить ещё раз»";
+
     public static string Of(StepRow row) => $"{row.Recording}, {Of(row.Name)}" + (row.Clip is { } clip ? $" клипа {clip}" : "");
 
     public static string Of(StepName name) => name switch

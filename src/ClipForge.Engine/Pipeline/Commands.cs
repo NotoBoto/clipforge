@@ -117,14 +117,17 @@ public static partial class Commands
         using var log = TechLog.Daily(database.Folder.Logs, around.Clock);
         await new Loop(database, around, log, output.WriteLine).RunAsync(cancel);
 
+        var notReady = WatchedStream.NotReady(database.Connection);
         var recordings = Queue.Read(database);
         output.WriteLine("итог: " + (recordings.Count == 0 ? "записей нет"
-            : string.Join(", ", recordings.CountBy(r => r.State).OrderBy(s => s.Key).Select(s => $"{Words.Of(s.Key)} — {s.Value}"))));
+            : string.Join(", ", recordings.CountBy(r => notReady.Contains(r.Id) ? RecordingState.WaitsForUser : r.State).OrderBy(s => s.Key).Select(s => $"{Words.Of(s.Key)} — {s.Value}"))));
         foreach (var recording in recordings)
             if (Words.WhatToDo(recording) is { } todo)
                 output.WriteLine($"  {recording.Id}, {Words.Of(recording.State)}: {todo}");
+        foreach (var recording in notReady)
+            output.WriteLine($"  {recording}, не готова: {Words.PressCheckAgain}");
         return recordings.Any(r => r.State == RecordingState.Failed) ? Error
-            : recordings.Any(r => r.State is RecordingState.WaitsForUser or RecordingState.Unavailable) ? WaitsForUser
+            : notReady.Count > 0 || recordings.Any(r => r.State is RecordingState.WaitsForUser or RecordingState.Unavailable) ? WaitsForUser
             : Ok;
     }
 
