@@ -16,7 +16,6 @@ internal partial class CameraScreen : UserControl, IScreen
     private readonly CameraDesk desk;
     private readonly string channel;
     private readonly ObservableCollection<ThumbItem> thumbs = [];
-    private readonly SemaphoreSlim one = new(1); // saving
     private CancellationTokenSource stop = new();
     private MainWindow? window; // remembered: the last words are said when the screen is no longer in it
     private CameraStart? start;
@@ -81,7 +80,16 @@ internal partial class CameraScreen : UserControl, IScreen
         var cancel = stop.Token;
         Tell(CameraMessage.Preparing);
         GiveUpGone.Visibility = Visibility.Collapsed;
-        start = await Task.Run(() => desk.Read(channel));
+        await desk.One.WaitAsync();
+        try
+        {
+            start = await Task.Run(() => desk.Read(channel));
+        }
+        finally
+        {
+            desk.One.Release();
+        }
+
         if (cancel.IsCancellationRequested)
             return;
         kept = start?.Draft;
@@ -180,14 +188,14 @@ internal partial class CameraScreen : UserControl, IScreen
     private async Task<bool> SaveAsync(CameraDraft? draft)
     {
         var mine = ++saves;
-        await one.WaitAsync();
+        await desk.One.WaitAsync();
         try
         {
             return mine != saves || await Task.Run(() => desk.Save(start!.ChannelId, draft));
         }
         finally
         {
-            one.Release();
+            desk.One.Release();
         }
     }
 

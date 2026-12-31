@@ -22,6 +22,9 @@ public sealed class CameraDesk(DataFolder folder, Helpers helpers, TimeProvider 
 
     public TimeProvider Clock => clock;
 
+    /// <summary>A draft is saved or read: a screen opened again waits for what the former one is still saving (UI-12).</summary>
+    public SemaphoreSlim One { get; } = new(1);
+
     /// <summary>CAM-12, CHN-4: the recording of the draft, otherwise the newest one with its video on the disk.</summary>
     /// <returns>Null: the base cannot be read; why is in the technical log.</returns>
     public CameraStart? Read(string channel)

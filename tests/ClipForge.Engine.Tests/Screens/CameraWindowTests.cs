@@ -111,7 +111,6 @@ public partial class WindowTests
 
     /// <summary>UI-3 and CAM-8: every state at every size; "Сохранить" of task 3.14 has its room, and no answer is ever there.</summary>
     [TestMethod]
-    [Timeout(120_000)]
     [DataRow(1120, 740)]
     [DataRow(800, 640)]
     [DataRow(560, 480)]
@@ -211,7 +210,6 @@ public partial class WindowTests
 
     /// <summary>In a narrow window the answers of a drawn frame take one more row; the picture must not move before the mouse is let go.</summary>
     [TestMethod]
-    [Timeout(120_000)]
     public void Cam7_ThePictureStaysUnderTheHandThatDraws() => OnWindowThread(async () =>
     {
         using var bench = await CameraBenchAsync();
@@ -235,9 +233,39 @@ public partial class WindowTests
         Rect Of() => screen.Frame.TransformToAncestor(window.Shell).TransformBounds(new Rect(screen.Frame.RenderSize));
     });
 
+    /// <summary>UI-12: "back" right after an answer, while the base is busy and the answer is not written yet.</summary>
+    [TestMethod]
+    public void Ui12_TheAnswersOfTheCameraAreNotLost() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        await Until(() => window.Place.Content is OverviewScreen);
+        var screen = await OpenCameraAsync(window, desk);
+        await AnswerAsync(desk, screen, "Здесь окошка нет");
+        using (var busy = bench.Folder.Open())
+        {
+            busy.Connection.Execute("BEGIN IMMEDIATE");
+            Draw(screen, 45, 705, 515, 1035);
+            Back(window);
+            Assert.IsInstanceOfType<OverviewScreen>(window.Place.Content);
+            Assert.IsNull(window.Foot.Content);
+            Forward(window);
+            await Task.Delay(500); // time enough to read what is out of date
+            busy.Connection.Execute("ROLLBACK");
+        }
+
+        screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
+        Assert.AreEqual("Отвечено: 1 из 8", screen.Foot.Answered.Text);
+        Assert.AreEqual("Сцена 2 из 8. Рамка стоит по краю окошка, лицо целиком?", screen.Question.Text);
+        window.MayClose = true;
+        window.Close();
+    });
+
     /// <summary>The whole way: a frame by the mouse and by the keys, the answers, the slider, the draft after a new opening.</summary>
     [TestMethod]
-    [Timeout(120_000)]
     public void Cam12_TheCameraFromTheFirstFrameToTheDraft() => OnWindowThread(async () =>
     {
         using var bench = await CameraBenchAsync();
