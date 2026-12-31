@@ -52,7 +52,15 @@ class LayoutTest(unittest.TestCase):
         subprocess.run([*program, str(self.folder / "video.mkv")], check=True)
 
     def step(
-        self, start: float, end: float, cameras=(CAMERA,), ffmpeg="ffmpeg", zoom=False, words=(), banners=None
+        self,
+        start: float,
+        end: float,
+        cameras=(CAMERA,),
+        ffmpeg="ffmpeg",
+        zoom=False,
+        words=(),
+        banners=None,
+        faces=True,
     ) -> dict:
         given = {
             "version": 1,
@@ -65,7 +73,7 @@ class LayoutTest(unittest.TestCase):
         out = self.folder / "sheet.part.json"
         size = {"width": 1920, "height": 1080, "fps": FPS}
         job = {"video": str(self.folder / "video.mkv"), "ffmpeg": ffmpeg, "cameras": cameras, "sheet": given, **size}
-        job["zoom"] = zoom
+        job["zoom"], job["faces"] = zoom, faces
         if banners:
             job["banners"] = banners
         file = self.folder / "job.json"
@@ -295,6 +303,35 @@ class LayoutTest(unittest.TestCase):
         self.draw((face("1000"), 3), ("color=c=0x303030:s=1920x1080:r=30", 3))
         scenes = self.step(0, 6, [[0, 0, 1920, 1080]])["scenes"]
         self.assertEqual([s["kind"] for s in scenes], ["face", "screen"])
+
+    def test_LAY_7_channels_without_a_camera_window(self):
+        # A big face that is lost from 0.9 to 2.4 s (LAY-10), then a screen with a small face on it.
+        small = "color=c=0x909090:s=1920x1080:r=30,drawbox=1700:120:90:90:red:fill"
+        self.draw((face("if(between(t,0.9,2.4),-300,1000)"), 7), (small, 4))
+        words = [{"start": 3, "end": 6.2, "text": "Фраза."}]
+        on_face, on_screen = [900, 200, 400, 400], [1600, 100, 300, 200]
+        given = {
+            "zoom": True,
+            "words": words,
+            "banners": {"face": [[0, 900, 200, 100]], "screen": [on_face, on_screen]},
+        }
+
+        sheet = self.step(0, 11, [], **given)
+        first, second = sheet["scenes"]
+        self.assertEqual((first["kind"], first["crop"]["x"]), ("face", 816))
+        self.assertEqual(set(second), {"start", "end", "kind"})
+        self.assertEqual(second["kind"], "screen")
+        self.assertAlmostEqual(second["start"], 7, delta=1.01 / FPS)
+        self.assertEqual([(z["start"], z["end"]) for z in sheet["zooms"]], [(3, 6.2)])
+        self.assertIn(layout.named([0, 900, 200, 100]), [b["place"] for b in sheet["blurs"]])
+
+        # No camera at all: the same faces are somebody else's, they change nothing.
+        with mock.patch.object(layout, "detector", side_effect=AssertionError):
+            sheet = self.step(0, 11, [], faces=False, **given)
+        self.assertEqual(sheet["scenes"], [{"start": 0, "end": 11, "kind": "screen"}])
+        self.assertEqual(sheet["zooms"], [])
+        found = [(b["place"], b["start"], b["end"]) for b in sheet["blurs"]]
+        self.assertEqual(found, [(layout.named(place), 0, 11) for place in (on_face, on_screen)])
 
     def test_an_error_of_ffmpeg_after_good_frames_is_a_failure_of_the_step(self):
         self.draw((face("1000"), 3))

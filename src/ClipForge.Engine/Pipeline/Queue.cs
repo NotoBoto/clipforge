@@ -63,15 +63,16 @@ public static class Queue
 
     private const string OfDeletedClip = "EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND file_deleted_at IS NOT NULL)";
 
-    public static bool WaitsForUser(this StepState state) => state is StepState.WaitsForCamera or StepState.WaitsForClipLook
-        or StepState.WaitsForSwearWords or StepState.WaitsAfterRestore;
+    public static bool WaitsForUser(this StepState state) => state is StepState.WaitsForCamera or StepState.WaitsForSwearWords
+        or StepState.WaitsAfterRestore;
 
     /// <summary>In the order they were added.</summary>
     public static List<RecordingRow> Read(Database database, string? recording = null)
     {
+        // LAY-7: 'WaitsForClipLook' of an older program waited for the code that is here now.
         var steps = database.Connection.Query(
             $"""
-            SELECT id, recording_id, clip_id, name, state, attempts, space_stops, round, reason, begun, finished_at, {OfDeletedClip} FROM steps
+            SELECT id, recording_id, clip_id, name, iif(state = 'WaitsForClipLook', 'Queued', state), attempts, space_stops, round, reason, begun, finished_at, {OfDeletedClip} FROM steps
             WHERE $recording IS NULL OR recording_id = $recording ORDER BY id
             """,
             r => new StepRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), Enum.Parse<StepName>(r.GetString(3)),

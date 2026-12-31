@@ -161,14 +161,10 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             return;
         }
 
-        if (row.Name == StepName.Selection)
+        if (row.Name == StepName.Selection && Channel.Current(database, row.Recording).Camera is null)
         {
-            var camera = Channel.Current(database, row.Recording).Camera;
-            if (camera is not { Kind: CameraKind.Places })
-            {
-                Set(row, camera is null ? StepState.WaitsForCamera : StepState.WaitsForClipLook, null, row.Attempts);
-                return;
-            }
+            Set(row, StepState.WaitsForCamera, null, row.Attempts);
+            return;
         }
 
         CardReading? card = null;

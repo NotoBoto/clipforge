@@ -131,7 +131,7 @@ def look(video: Path, sheet: dict) -> list[list]:
     """The face the crop follows, every half a second, by the code of the product."""
     from clipforge_worker import layout
     from clipforge_worker import scene as sc
-    job = {"ffmpeg": "ffmpeg", "video": str(video), "width": FRAME[0], "height": FRAME[1], "fps": 60, "sheet": sheet}
+    job = {"ffmpeg": "ffmpeg", "video": str(video), "width": FRAME[0], "height": FRAME[1], "fps": 60, "faces": True, "sheet": sheet}
     found, _ = layout.look(job, lambda *_: None)
     timed, result = [(sheet["start"] + i * layout.STEP + layout.LATE, f) for i, f in enumerate(found)], []
     for s in sheet["scenes"]:
