@@ -18,9 +18,13 @@
             </DrawingImage.Drawing>
         </DrawingImage>
     </Window.Icon>
+    <Window.CommandBindings>
+        <CommandBinding Command="BrowseBack" Executed="OnBack" />
+        <CommandBinding Command="BrowseForward" Executed="OnForward" />
+    </Window.CommandBindings>
     <DockPanel x:Name="Shell">
         <Border x:Name="MenuPlace" Background="{DynamicResource Rail}">
-            <ListBox x:Name="Sections" AutomationProperties.Name="Разделы" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Ink}"
+            <ListBox x:Name="Sections" AutomationProperties.Name="Разделы" IsTextSearchEnabled="False" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Ink}"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                      SelectionChanged="OnSectionChanged">
                 <ListBox.ItemsPanel>
