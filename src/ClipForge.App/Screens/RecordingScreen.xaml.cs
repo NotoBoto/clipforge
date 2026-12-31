@@ -40,6 +40,8 @@ internal partial class RecordingScreen : UserControl, IScreen
     /// <summary>The user has agreed to this question.</summary>
     public Action<DeletionQuestion> DeleteVideo { get; init; } = _ => { };
 
+    public bool IsAsking => asked is not null;
+
     public void Show(ScreenState state)
     {
         if (look(state) is not { } now)
