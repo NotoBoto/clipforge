@@ -49,6 +49,46 @@ class CameraProbeTest(unittest.TestCase):
         self.assertEqual(sorted(boxes), [other, WINDOW])
         self.assertEqual(len(set(labels)), 2)
 
+    def test_PROBE_1_a_strip_at_the_edge_of_the_frame_is_not_the_window(self):
+        window = (1500, 0, 405, 300)  # 15 points of something else between the window and the edge
+        grays = [drawn(i, window) for i in range(10)]
+        for gray in grays[:2]:  # its right side is a little weaker than the others, as in a real recording
+            gray[0:300, 1905:] = gray[0, 1904]
+        boxes, _ = probe.propose([[(1650, 100, 100, 100)]] * 10, grays)
+        self.assertEqual(boxes, [window])
+
+    def test_PROBE_1_a_camera_that_fades_out_is_doubted(self):
+        # the camera is lost in the panel on the right of it: the panel begins with a line further on and is as high
+        grays = [drawn(i) for i in range(10)]
+        for i, gray in enumerate(grays):
+            gray[300:700, 0:500] = np.linspace(230 - i, 120, 500)
+            gray[300:700, 500:560] = 120
+            gray[300:700, 560:1400] = 170
+        boxes, labels = probe.propose([[(180, 420, 120, 120)]] * 10, grays)
+        self.assertEqual(boxes, [(0, 300, 560, 400)])
+        self.assertEqual(probe.kinds(boxes, labels, grays)[0]["doubt"], ["right"])
+
+    def test_PROBE_1_a_faint_side_is_doubted_and_a_clear_window_is_not(self):
+        grays = [drawn(i, WINDOW) for i in range(10)]
+        self.assertEqual(probe.doubts(grays, WINDOW), [])
+        self.assertEqual(probe.doubts(grays, (0, 0, 1920, 1080)), [])  # nothing to judge on the edges of the frame
+        for gray in grays[:4]:  # the left side shows in 6 frames of 10
+            gray[700:1000, 1300:1501] = gray[700, 1501]
+        self.assertEqual(probe.doubts(grays, WINDOW), ["left"])
+
+    def test_PROBE_1_a_rare_window_after_many_other_places(self):
+        places = [(100 + 400 * (n % 4), 100 + 300 * (n // 4), 90, 90) for n in range(9)]
+        faces = [[place] for place in places for _ in range(12)] + [[FACE]] * 9
+        window = (1530, 700, 380, 300)
+        boxes, _ = probe.propose(faces, [drawn(i % 50, window if i >= 108 else None) for i in range(117)])
+        self.assertEqual(boxes, [window])
+
+    def test_PROBE_1_the_picture_shows_the_window(self):
+        # a face where the window would be is enough for the label, but the border is not there in most of the frames
+        grays = [drawn(i, WINDOW if i in (2, 11) else None) for i in range(12)]
+        kind = probe.kinds([WINDOW], ["screen_cam0"] * 12, grays)[0]
+        self.assertEqual((kind["samples"], kind["show"], kind["doubt"]), (12, [11], []))
+
     def test_PROBE_1_a_rare_kind_is_shown(self):
         grays = [drawn(i) for i in range(20)]
         boxes, labels = probe.propose([[BIG]] * 19 + [[]], grays)
@@ -77,15 +117,17 @@ class CameraProbeTest(unittest.TestCase):
         self.assertIn("kinds of scenes 1, with a window 1, look at ['c2', 'c3']", lines[2])
 
     def test_PROBE_1_no_check_before_the_bar(self):
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(probe, "OUT", Path(tmp)),
-            mock.patch.object(sys, "argv", ["camera_probe.py", "propose", "check"]),
-            mock.patch.object(probe, "look", side_effect=AssertionError("must not run")),
-            self.assertRaises(SystemExit) as stopped,
-        ):
-            probe.main()
-        self.assertIn("bar", str(stopped.exception))
+        for part in ("check", "check2"):
+            with (
+                self.subTest(part),
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(probe, "OUT", Path(tmp)),
+                mock.patch.object(sys, "argv", ["camera_probe.py", "propose", part]),
+                mock.patch.object(probe, "look", side_effect=AssertionError("must not run")),
+            ):
+                with self.assertRaises(SystemExit) as stopped:
+                    probe.main()
+                self.assertIn("bar", str(stopped.exception))
 
 
 if __name__ == "__main__":

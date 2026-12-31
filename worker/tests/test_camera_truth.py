@@ -39,14 +39,31 @@ class CameraTruthTest(unittest.TestCase):
 
     def test_PROBE_1_every_outcome(self):
         lines = self.compare(kind("screen_cam0", [50], moved(PLACE, 12)), kind("unsure", [150]))
-        self.assertIn("window 2: right 1, not there 0, asked 1, silent 0", lines[0])
+        self.assertIn("window 2, silent mistakes 0: right 1", lines[0])
+        self.assertIn("asked 1", lines[0])
         # 13 points away is another place; the window nobody asked about is a silent mistake
         lines = self.compare(kind("screen_cam0", [350], moved(PLACE, 13)), kind("face", [150]))
-        self.assertIn("window 2: right 0, not there 1, asked 0, silent 1", lines[0])
+        self.assertIn("window 2, silent mistakes 2: right 0", lines[0])
+        self.assertIn("wrong without a warning 1, asked 0, missed without a question 1", lines[0])
         self.assertIn("no window 0", lines[0])
 
     def test_PROBE_1_the_width_counts_too(self):
-        self.assertIn("right 0, not there 1", self.compare(kind("screen_cam0", [50], [*PLACE[:2], 413, 300]))[0])
+        self.assertIn(
+            "right 0, wrong with a warning 0, wrong without a warning 1",
+            self.compare(kind("screen_cam0", [50], [*PLACE[:2], 413, 300]))[0],
+        )
+
+    def test_PROBE_1_a_warning_keeps_a_wrong_frame_from_being_silent(self):
+        right = kind("screen_cam1", [150], OTHER)
+        wrong = kind("screen_cam0", [50], moved(PLACE, 40))
+        self.assertIn("silent mistakes 1", self.compare(right, {**wrong, "doubt": []})[0])
+        self.assertIn("silent mistakes 0", self.compare(right, {**wrong, "doubt": ["left"]})[0])
+        self.assertIn("silent mistakes 0", self.compare(right, wrong, kind("unsure", [350]))[0])
+        self.assertIn(
+            "silent mistakes 1", self.compare(right, wrong, kind("unsure", [250]))[0]
+        )  # asked in another scene
+        warned = self.compare({**right, "doubt": ["top"]}, kind("screen_cam0", [50], PLACE))[0]
+        self.assertIn("warnings on right frames 1", warned)
 
     def test_PROBE_1_extra_frames(self):
         lines = self.compare(
@@ -56,7 +73,7 @@ class CameraTruthTest(unittest.TestCase):
             kind("screen_cam3", [150], OTHER),
             kind("screen", [310, 250]),
         )
-        self.assertIn("right 2, not there 0, asked 0, silent 0", lines[0])
+        self.assertIn("silent mistakes 0: right 2", lines[0])
         self.assertIn("no window 1, the same window twice 1", lines[0])
         self.assertEqual([line for line in lines if "look at it" in line], [lines[2]])
         self.assertTrue(lines[2].startswith("p1, a"))
