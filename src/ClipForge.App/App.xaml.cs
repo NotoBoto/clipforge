@@ -39,8 +39,15 @@ public partial class App : Application
             return;
         }
 
-        window = new MainWindow(session.Read) { CheckKey = session.Twitch.LookAsync, Change = session.Change };
-        tray = new Tray(open: window.Open, exit: ExitAsync);
+        window = new MainWindow(session.Read)
+        {
+            CheckKey = session.Twitch.LookAsync,
+            Change = session.Change,
+            Do = session.Actions.DoAsync,
+            DeleteVideo = session.Actions.DeleteVideoAsync,
+            Data = session.Folder.Root,
+        };
+        tray = new Tray(open: window.Open, exit: ExitAsync, isPaused: () => session.Paused, press: action => window.Press(action));
         window.Open();
         window.OpenFor(session);
     }

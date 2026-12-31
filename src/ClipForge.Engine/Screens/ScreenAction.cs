@@ -1,6 +1,6 @@
 namespace ClipForge.Engine.Screens;
 
-/// <summary>What the user can do about a recording (REC-1), in the order of the buttons. Task 3.4 and later ones show a button once its action works.</summary>
+/// <summary>What the user can do about a recording (REC-1), in the order of the buttons; and the pause (WIN-2).</summary>
 [Flags]
 public enum ScreenAction
 {
@@ -16,10 +16,18 @@ public enum ScreenAction
     DeleteAgain = 1 << 8,
     Resume = 1 << 9,
     DoNotProcess = 1 << 10,
+    Pause = 1 << 11,
 }
+
+/// <param name="IsMain">The one that helps, among several.</param>
+public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain);
 
 public static class ScreenActions
 {
+    /// <summary>A button is shown once its action works. A later task adds its own here: FreeSpace — 3.9, MarkCamera — 3.14; those of a stream — 3.7.</summary>
+    public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
+        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess;
+
     /// <summary>The words on the button of one action.</summary>
     public static string Of(ScreenAction one) => one switch
     {
@@ -34,6 +42,7 @@ public static class ScreenActions
         ScreenAction.DeleteAgain => "Удалить файл ещё раз",
         ScreenAction.Resume => "Снять паузу",
         ScreenAction.DoNotProcess => "Не обрабатывать эту запись",
+        ScreenAction.Pause => "Пауза",
         _ => throw new ArgumentOutOfRangeException(nameof(one)),
     };
 

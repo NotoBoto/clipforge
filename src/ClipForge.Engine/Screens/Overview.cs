@@ -94,6 +94,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             var what = now is null ? "" : string.Join(" · ", new[] { Row(state, now).Title, RecordingPage.Below(all, now.StartedAt, null) }.Where(s => s != ""));
             if (state.Broken)
                 return ("Обработка остановилась: ошибка программы", "Программа попробует снова через минуту. Подробности — в техническом журнале, папка logs.");
+            if (state.Paused && all.IsGoing)
+                return ("Останавливаем: идущий шаг ещё не закрылся", "Пока включена пауза, новые шаги не начнутся.");
             if (state.Paused)
                 return ("Пауза: записи не обрабатываются", watches ? "Новые стримы программа замечает и ставит в очередь." : "");
             if (now is not null)

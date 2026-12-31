@@ -37,8 +37,9 @@ public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat
         if (NoClipsReason is not null)
             return [];
         var chat = Steps.Single(s => s.Name == StepName.Chat);
-        // SRC-6: after two failures the recording goes on, and the third attempt is made right before the selection.
-        var next = Steps.FirstOrDefault(s => s.Clip is null && s.State != StepState.Done && (s != chat || s.Attempts != 2));
+        // SRC-6: after two failures the recording goes on, and the third attempt is made right before the selection. While the second one
+        // is going it is already counted.
+        var next = Steps.FirstOrDefault(s => s.Clip is null && s.State != StepState.Done && (s != chat || s.Attempts != 2 || s.State == StepState.Running));
         if (next is null)
             return Steps.Where(s => s.Clip is not null && s.State != StepState.Done).DistinctBy(s => s.Clip);
         return [next.Name == StepName.Selection && chat.State != StepState.Done ? chat : next];
@@ -119,7 +120,8 @@ public static class Queue
     });
 
     /// <summary>`retry`: what is done stays done, but for the texts of donations before the selection; the rest begins with new attempts and a new round of questions (STEP-7).</summary>
-    public static void Retry(Database database, IReadOnlyList<IStep> steps, string recording) => database.Write(transaction =>
+    /// <param name="onlyStopped">WIN-5: for the window, where the loop is at work: a step that goes or just waits is left alone.</param>
+    public static void Retry(Database database, IReadOnlyList<IStep> steps, string recording, bool onlyStopped = false) => database.Write(transaction =>
     {
         var found = Find(database, recording);
         if (found.VideoDeleted)
@@ -130,10 +132,11 @@ public static class Queue
         const string again = """
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
-        database.Connection.Execute($"{again} WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}", ("$id", recording));
+        var which = onlyStopped ? "state IN ('Failed', 'Unavailable', 'Cancelled', 'WaitsAfterRestore')" : "state <> 'Done'";
+        database.Connection.Execute($"{again} WHERE recording_id = $id AND {which} AND NOT {OfDeletedClip}", ("$id", recording));
         // STEP-6: the texts of donations have no file of their own to miss. Those in answers.jsonl are not asked again.
         database.Connection.Execute($"""
-            {again} WHERE recording_id = $id AND name = 'AlertTexts'
+            {again} WHERE recording_id = $id AND name = 'AlertTexts' AND state = 'Done'
             AND EXISTS (SELECT 1 FROM steps s WHERE s.recording_id = $id AND s.name = 'Selection' AND s.state <> 'Done')
             """, ("$id", recording));
         // Again and again: a step that is back in the queue may itself need a file that is lost.

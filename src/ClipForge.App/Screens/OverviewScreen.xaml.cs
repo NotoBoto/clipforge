@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 
@@ -13,27 +14,52 @@ internal partial class OverviewScreen : UserControl, IScreen
     private readonly Action<long> openStream;
     private readonly Action openSettings;
     private readonly ObservableCollection<Affair> affairs = [];
+    private readonly Action<ScreenAction, string> press;
     private OverviewOpen open = new();
+    private bool paused;
     private ScreenState? last;
 
     /// <param name="openRecording">Opens the screen of the recording with this number; true: at its clips.</param>
     /// <param name="openStream">The same for a stream without a recording.</param>
-    public OverviewScreen(Action<string, bool> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings)
+    /// <param name="press">Does this with the recording; with none — about all of them.</param>
+    public OverviewScreen(Action<string, bool> openRecording, Action<long> openStream, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press)
     {
-        (this.openRecording, this.openStream, this.openFolder, this.openSettings) = (openRecording, openStream, openFolder, openSettings);
+        (this.openRecording, this.openStream, this.openFolder, this.openSettings, this.press) = (openRecording, openStream, openFolder, openSettings, press);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
+        ShowPause();
+    }
+
+    private void OnPause(object sender, RoutedEventArgs e) => press(paused ? ScreenAction.Resume : ScreenAction.Pause, "");
+
+    private void ShowPause()
+    {
+        Pause.Content = ScreenActions.Of(paused ? ScreenAction.Resume : ScreenAction.Pause);
+        Pause.ToolTip = paused ? null : "Освободит компьютер сразу. Прерванный шаг потом продолжится или начнётся заново";
+        Pause.SetResourceReference(StyleProperty, paused ? "Main" : typeof(Button));
     }
 
     public void Show(ScreenState state)
     {
         last = state;
+        if (paused != state.Paused)
+        {
+            paused = state.Paused;
+            ShowPause();
+        }
+
         var now = Overview.From(state, open);
         if (now.Equals(DataContext)) // nothing new: nothing is redrawn
             return;
         DataContext = now;
+        var focused = Window.GetWindow(this) is { } window && FocusManager.GetFocusedElement(window) is Button button && AffairList.IsAncestorOf(button) ? button : null;
         RowList.Change(affairs, now.Affairs, a => a.Key);
         Body.Visibility = Visibility.Visible;
+        if (focused is null)
+            return;
+        UpdateLayout();
+        if (!focused.IsVisible || !AffairList.IsAncestorOf(focused)) // UI-7: what was pressed is done and gone
+            Heading.Focus();
     }
 
     private void Open(OverviewOpen what)
@@ -71,10 +97,20 @@ internal partial class OverviewScreen : UserControl, IScreen
             Open(open with { Affair = affair.IsOpen ? null : affair.Key });
     }
 
+    private void OnAffairDo(object sender, RoutedEventArgs e)
+    {
+        var affair = (Affair)((FrameworkElement)sender).DataContext;
+        foreach (var row in affair.About)
+            press(affair.Do, row.Recording!);
+    }
+
     private void OnAffairButton(object sender, RoutedEventArgs e)
     {
-        if (((Affair)((FrameworkElement)sender).DataContext).Folder is { } folder)
+        var affair = (Affair)((FrameworkElement)sender).DataContext;
+        if (affair.Folder is { } folder)
             openFolder(folder);
+        else if (affair.Button == AffairButton.Folder)
+            press(ScreenAction.OpenData, "");
         else
             openSettings();
     }

@@ -64,7 +64,10 @@
         </DataTemplate>
     </UserControl.Resources>
     <StackPanel x:Name="Body" Visibility="Hidden">
-        <TextBlock Style="{DynamicResource Heading1}" Text="{Binding Heading}" />
+        <DockPanel>
+            <Button x:Name="Pause" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0" Click="OnPause" />
+            <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="{Binding Heading}" Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
+        </DockPanel>
         <TextBlock Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" Text="{Binding Below}" Margin="0,4,0,0" />
 
         <StackPanel Margin="0,24,0,0">
@@ -98,11 +101,12 @@
                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <TextBlock x:Name="Text" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
-                                    <StackPanel x:Name="Buttons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-                                        <Button Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnAffairButton" />
-                                        <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore"
+                                    <WrapPanel x:Name="Buttons" Grid.Column="2" VerticalAlignment="Center" Margin="16,0,-8,0">
+                                        <Button Style="{DynamicResource IfWords}" Content="{Binding DoWords}" Click="OnAffairDo" Margin="0,2,8,2" />
+                                        <Button Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnAffairButton" Margin="0,2,8,2" />
+                                        <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore" Margin="0,2,8,2"
                                                 AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding More}" />
-                                    </StackPanel>
+                                    </WrapPanel>
                                 </Grid>
                                 <Border x:Name="About" Style="{StaticResource List}" Margin="0,12,0,0" Visibility="Collapsed">
                                     <app:RowList Rows="{Binding About}" ItemTemplate="{StaticResource RowOfList}" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="{Binding Title}" />
@@ -125,7 +129,7 @@
                             <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
                                 <Setter TargetName="Buttons" Property="Grid.Column" Value="1" />
                                 <Setter TargetName="Buttons" Property="Grid.Row" Value="1" />
-                                <Setter TargetName="Buttons" Property="Margin" Value="0,8,0,0" />
+                                <Setter TargetName="Buttons" Property="Margin" Value="0,8,-8,0" />
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>

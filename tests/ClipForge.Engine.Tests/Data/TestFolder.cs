@@ -60,7 +60,19 @@ internal sealed class TestFolder(string? existing = null) : IDisposable
         Assert.IsGreaterThan(0, new FileInfo(Data.Database + "-wal").Length);
     }
 
-    public void Dispose() => Directory.Delete(Data.Root, recursive: true);
+    public void Dispose()
+    {
+        for (var i = 0; ; i++)
+            try
+            {
+                Directory.Delete(Data.Root, recursive: true);
+                return;
+            }
+            catch (IOException) when (i < 50) // a closed window may still be reading the base on another thread
+            {
+                Thread.Sleep(20);
+            }
+    }
 }
 
 internal sealed class TestClock : TimeProvider

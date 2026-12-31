@@ -19,6 +19,9 @@ public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOff
     /// <summary>The size of the downloaded file; null: there is none.</summary>
     public long? VideoBytes { get; init; }
 
+    /// <summary>FILE-2, DB-8: a file under the name of the video that the base does not know, as after a return to a copy; a whole one is not downloaded again.</summary>
+    public bool UnknownVideo { get; init; }
+
     /// <summary>DON-1: nothing to look for, the place is not marked.</summary>
     public bool NoDonationPlace { get; init; }
 
@@ -49,6 +52,9 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
     /// <summary>How far the going step is, if it says so.</summary>
     public GoingStep? Going { get; init; }
 
+    /// <summary>WIN-2: also for a moment after a pause, until the programs of the step are closed.</summary>
+    public bool IsGoing => Items.Any(i => i.Row.Has(StepState.Running));
+
     /// <summary>One moment of the base, whatever the loop writes meanwhile.</summary>
     public static RecordingsState Read(Database database)
     {
@@ -77,6 +83,7 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
                 {
                     Title = r.Text(5),
                     VideoBytes = row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists ? video.Length : null, // FILE-4
+                    UnknownVideo = !row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists,
                     NoDonationPlace = r.GetBoolean(6),
                     NoCamera = r.GetBoolean(7),
                     Clips = [.. clips[row.Id]],
