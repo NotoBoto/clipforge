@@ -24,9 +24,9 @@ public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain)
 
 public static class ScreenActions
 {
-    /// <summary>A button is shown once its action works. A later task adds its own here: FreeSpace — 3.9, MarkCamera — 3.14.</summary>
+    /// <summary>A button is shown once its action works. A later task adds its own here: FreeSpace — 3.9.</summary>
     public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.ProcessAnyway | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
-        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess;
+        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | ScreenAction.MarkCamera;
 
     /// <summary>The words on the button of one action.</summary>
     public static string Of(ScreenAction one) => one switch

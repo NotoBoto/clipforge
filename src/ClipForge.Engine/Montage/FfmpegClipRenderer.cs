@@ -161,7 +161,14 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
 
         var places = (sheet.Blurs ?? []).Select(b => (b.Place, b.Sigma, From: First(b), To: Last(b)))
             .Where(b => b.From <= b.To && b.From < frames)
-            .GroupBy(b => (b.Place, b.Sigma), b => $"between(n,{b.From},{b.To})").ToList();
+            .GroupBy(b => (b.Place, b.Sigma), b => $"between(n,{b.From},{b.To})");
+        return Blurs([.. places.Select(p => (p.Key.Place, p.Key.Sigma, Sum([.. p])))]);
+    }
+
+    /// <summary>The filter itself; the screen of the camera shows the banners with it too (CAM-9).</summary>
+    /// <param name="places">When: an expression of ffmpeg.</param>
+    internal static string Blurs(IReadOnlyList<(Crop Place, double Sigma, string When)> places)
+    {
         if (places.Count == 0)
         {
             return "";
@@ -169,7 +176,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         var graph = new StringBuilder().Append(CultureInfo.InvariantCulture, $",split={places.Count + 1}[c0]{Labels("p", places.Count)}");
         for (var k = 0; k < places.Count; k++)
         {
-            var ((place, sigma), when) = (places[k].Key, Sum([.. places[k]]));
+            var (place, sigma, when) = places[k];
             graph.Append(CultureInfo.InvariantCulture, $";[p{k}]{Cut(place)},gblur=sigma={Number(sigma)}:steps=3:enable='{when}'[q{k}]");
             graph.Append(CultureInfo.InvariantCulture, $";[c{k}][q{k}]overlay={place.X}:{place.Y}:enable='{when}'");
             graph.Append(k + 1 < places.Count ? $"[c{k + 1}]" : "");

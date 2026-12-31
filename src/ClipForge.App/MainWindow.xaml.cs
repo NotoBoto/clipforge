@@ -99,6 +99,9 @@ internal partial class MainWindow : Window
     /// <summary>The data folder, for the button that opens it.</summary>
     public string Data { get; init; } = "";
 
+    /// <summary>For the screen of the camera: one for the whole session, or an answer that is still being saved could be lost.</summary>
+    public CameraDesk? Cameras { get; init; }
+
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
@@ -133,6 +136,8 @@ internal partial class MainWindow : Window
     {
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
+        else if (action == ScreenAction.MarkCamera)
+            OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).Channel);
         else
             await ActAsync((action, recording), () => Do(action, recording));
     }
@@ -221,9 +226,10 @@ internal partial class MainWindow : Window
             Hide();
     }
 
-    /// <summary>CAM-1. No button leads here before task 3.14: there is no "save" yet.</summary>
-    internal void OpenCamera(CameraDesk desk, string channel) =>
-        Go(new(Section.Overview, () => new CameraScreen(desk, channel) { Leave = OpenSection }));
+    /// <summary>CAM-1.</summary>
+    /// <param name="onlyBanners">CHN-4: "Отметить баннеры", the button comes with the screen of a channel (3.11).</param>
+    internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false) =>
+        Go(new(Section.Overview, () => new CameraScreen(desk, channel, onlyBanners) { Leave = OpenSection }));
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 

@@ -46,6 +46,7 @@ public partial class App : Application
             Do = session.Actions.DoAsync,
             DeleteVideo = session.Actions.DeleteVideoAsync,
             Data = session.Folder.Root,
+            Cameras = session.Cameras,
         };
         tray = new Tray(open: window.Open, exit: ExitAsync, isPaused: () => session.Paused, press: action => window.Press(action));
         window.Open();

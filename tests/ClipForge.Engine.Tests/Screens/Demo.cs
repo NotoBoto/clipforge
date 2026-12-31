@@ -1,8 +1,6 @@
 using System.Windows.Threading;
 using ClipForge.App;
-using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
-using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
@@ -105,6 +103,7 @@ internal static class Demo
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
+                Cameras = session.Cameras,
             };
             using var tray = new Tray(window.Open, () =>
             {
@@ -114,7 +113,7 @@ internal static class Demo
             }, () => session.Paused, action => window.Press(action));
             window.Open();
             if (isCamera)
-                window.OpenCamera(new CameraDesk(session.Folder, session.Helpers, TimeProvider.System, TechLog.Daily(session.Folder.Logs)), "channel_one");
+                window.OpenCamera(session.Cameras, "channel_one");
             Dispatcher.Run();
         });
         thread.SetApartmentState(ApartmentState.STA);

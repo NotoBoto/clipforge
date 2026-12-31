@@ -93,7 +93,7 @@ internal partial class OverviewScreen : UserControl, IScreen
     private void OnAffairDo(object sender, RoutedEventArgs e)
     {
         var affair = (Affair)((FrameworkElement)sender).DataContext;
-        foreach (var row in affair.About)
+        foreach (var row in affair.Do == ScreenAction.MarkCamera ? affair.About.Take(1) : affair.About) // one screen, of the channel it names
             press(affair.Do, row.Id);
     }
 
