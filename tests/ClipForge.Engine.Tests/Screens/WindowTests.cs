@@ -185,6 +185,16 @@ public class WindowTests
         var log = File.ReadAllText(Directory.GetFiles(folder.Data.Logs).Single());
         Assert.Contains("the start: UnauthorizedAccessException", log);
         Assert.DoesNotContain("secret", log); // LOG-2
+        Assert.EndsWith("Подробности — в техническом журнале, папка logs.", words);
+    }
+
+    [TestMethod]
+    public void Ui10_ALogThatCannotBeWrittenIsNotPromised()
+    {
+        using var folder = new TestFolder();
+        File.WriteAllText(folder.Data.Logs, ""); // a file in place of the folder: no log can be made
+        var words = App.App.Words(new UnauthorizedAccessException(), folder.Data.Root);
+        Assert.EndsWith("возможно, она закрыта для записи или на диске нет места.", words);
     }
 
     [TestMethod]

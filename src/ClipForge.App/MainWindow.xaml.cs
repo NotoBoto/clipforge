@@ -28,7 +28,6 @@ internal partial class MainWindow : Window
     private double textScale = 1;
     private bool reading;
     private ScreenState? last;
-    private WindowState beforeMinimized;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
     /// <param name="palette">For tests; as in Windows if not given.</param>
@@ -69,7 +68,7 @@ internal partial class MainWindow : Window
             return false;
         Show();
         if (WindowState == WindowState.Minimized)
-            WindowState = beforeMinimized;
+            WindowState = WindowState.Normal; // Windows itself makes it maximized again if it was
         Activate();
         return true;
     }
@@ -112,8 +111,6 @@ internal partial class MainWindow : Window
         base.OnStateChanged(e);
         if (WindowState == WindowState.Minimized)
             Hide();
-        else
-            beforeMinimized = WindowState;
     }
 
     private async void OnSectionChanged(object sender, SelectionChangedEventArgs e)
