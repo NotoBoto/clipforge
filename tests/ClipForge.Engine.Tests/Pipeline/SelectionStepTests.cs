@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClipForge.Engine.Screens;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
@@ -20,12 +22,20 @@ public sealed class SelectionStepTests : IDisposable
     private readonly Surroundings around;
     private int seconds = 600;
     private string? chat;
+    private Action? onStart; // the step is already at work
     private Func<int, double?> confidence = _ => null; // of the line that begins at this second; null: the transcript has none
 
     public SelectionStepTests()
     {
         // Marks the line of the 130th second, as session 2.13 will do.
-        var step = new SelectionStep { MarkDonations = (_, words) => [.. words.Select(w => w with { Donation = w.Start == 130 })] };
+        var step = new SelectionStep
+        {
+            MarkDonations = (_, words) =>
+            {
+                onStart?.Invoke();
+                return [.. words.Select(w => w with { Donation = w.Start == 130 })];
+            },
+        };
         around = bench.Around with { Steps = [.. bench.Around.Steps.Select(s => s.Name == StepName.Selection ? step : s)] };
         // A line of 9 s every 10 s; windows begin every 60 s.
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
@@ -389,6 +399,33 @@ public sealed class SelectionStepTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": "Подпись"}""", "Отбор", "Подпись")]
+    [DataRow("""{"selection_card": "Отбор"}""", "Отбор", "Отбор")]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": ""}""", "Отбор", "Отбор")]
+    [DataRow("""{"selection_card": "Отбор", "caption_card": "---\nзаметки"}""", "Отбор", "Отбор")]
+    [DataRow("""{"caption_card": "Подпись"}""", null, "Подпись")]
+    [DataRow("""{"selection_card": "---\nзаметки", "caption_card": "Подпись"}""", null, "Подпись")]
+    [DataRow("{}", null, null)]
+    [DataRow("""{"selection_card": "", "caption_card": ""}""", null, null)]
+    [DataRow("""{"selection_card": null, "caption_card": null}""", null, null)]
+    public async Task Ch2_EachCardMayBeAbsent(string cards, string? selection, string? caption)
+    {
+        seconds = 60; // one window, its lines are all the speech
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 29, 90))).Answer("caption", """{"caption": ""}""");
+        var profile = JsonNode.Parse(cards)!.AsObject();
+        (profile["name"], profile["camera"]) = ("channel_one", "no_window");
+        await bench.FillAsync(profile.ToJsonString());
+
+        await RunAsync();
+
+        Assert.AreEqual(Card(selection) + (selection is null ? "" : "Расшифровка:\n") + Lines(6, n => $"[{n}–{n + 9}] "), FakeLlama.User(fake.Requests("clips").Single()));
+        Assert.AreEqual($"{Card(caption)}Расшифровка клипа:\n{Lines(3, _ => "")}\n\n{Prompts.CaptionReminder}", FakeLlama.User(fake.Requests("caption").Single()));
+
+        static string Card(string? card) => card is null ? "" : $"Карточка канала:\n{card}\n\n";
+        static string Lines(int count, Func<int, string> time) => string.Join('\n', Enumerable.Range(0, count).Select(n => $"{time(n * 10)}{Bait} {n * 10}."));
+    }
+
+    [TestMethod]
     [DataRow(10, "100-119 -")]
     [DataRow(20, "100-119 короче минимума 20 с")]
     public async Task Sel6_TheShortestClipIsThatOfTheProfile(int length, string expected)
@@ -399,6 +436,86 @@ public sealed class SelectionStepTests : IDisposable
         await RunAsync();
 
         Assert.AreEqual(expected, Read("SELECT start_s, end_s, ifnull(not_clip_reason, '-') FROM candidates", r => $"{r[0]}-{r[1]} {r[2]}").Single());
+    }
+
+    /// <summary>SET-5, CH-5: the setting of the moment when the selection began, in the questions, the clips and the journal; a change on the way is for the next one.</summary>
+    [TestMethod]
+    [DataRow(60, 180, "120-179", "до 60 секунд:", "обрезано до 60 с: 1")]
+    [DataRow(180, 60, "120-189", "до 3 минут:")]
+    public async Task Ch5_TheLongestClipIsTheOneCopiedIntoTheRecording(int before, int during, string clip, string asked, params string[] cut)
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((120, 189, 90)), Window(120)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync();
+        SetLongest(before);
+        onStart = () => SetLongest(during);
+
+        await RunAsync();
+
+        Assert.AreEqual(during, bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength);
+        Assert.IsTrue(fake.Requests("clips").All(r => r.GetProperty("body").GetProperty("messages")[0].GetProperty("content").GetString()!.Contains(asked)));
+        Assert.AreEqual((clip, before, before, before), Read(
+            """
+            SELECT c.start_s || '-' || c.end_s, c.max_length_s, r.max_length_s, json_extract(j.settings, '$.max_length')
+            FROM clips c JOIN recordings r ON r.id = c.recording_id JOIN journal j ON j.clip_id = c.id AND j.event = 'ClipCreated'
+            """, r => (r.GetString(0).Replace(".0", ""), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3))).Single());
+        CollectionAssert.AreEqual(cut, Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)));
+    }
+
+    /// <summary>SEL-6, SEL-14: the model proposed enough, it was the longest clip that made it too short.</summary>
+    [TestMethod]
+    public async Task Sel6_TooShortBecauseOfTheLongestClipIsSaidSo()
+    {
+        const string reason = "после обрезки до 55 с короче минимума 50 с", none = "всё предложенное моделью отброшено по длине: от 50 до 55 с";
+        fake.Answer("score", Score(50)).Answer("clips", Clips((100, 189, 90)), Window(0)).Answer("clips", NoClips);
+        await bench.FillAsync("""{"name": "channel_one", "selection_card": "Карточка", "camera": [[0, 0, 400, 300]], "min_length": 50}""");
+        SetLongest(55);
+
+        await RunAsync();
+
+        Assert.AreEqual($"100-149 {reason}", Read("SELECT start_s, end_s, not_clip_reason FROM candidates", r => $"{r[0]}-{r[1]} {r[2]}").Single());
+        Assert.AreEqual(reason, Read(ReasonsOf("CandidateDropped"), r => r.GetString(0)).Single());
+        Assert.AreEqual("обрезано до 55 с: 1", Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)).Single());
+        Assert.AreEqual(none, Read(ReasonsOf("FinishedWithoutClips"), r => r.GetString(0)).Single());
+        Assert.Contains($"({none})", await RunAsync(command: "status"));
+    }
+
+    /// <summary>SEL-6, SEL-14: one was too short by itself, the other became so because of the longest clip.</summary>
+    [TestMethod]
+    public async Task Sel6_EachShortClipHasItsOwnReason()
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 19, 80), (100, 189, 90)), Window(0)).Answer("clips", NoClips);
+        await bench.FillAsync("""{"name": "channel_one", "selection_card": "Карточка", "camera": [[0, 0, 400, 300]], "min_length": 50}""");
+        SetLongest(55);
+
+        await RunAsync();
+
+        CollectionAssert.AreEqual(new[] { "0-19 короче минимума 50 с", "100-149 после обрезки до 55 с короче минимума 50 с" },
+            Read("SELECT start_s, end_s, not_clip_reason FROM candidates ORDER BY start_s", r => $"{r[0]}-{r[1]} {r[2]}"));
+        Assert.AreEqual("всё предложенное моделью отброшено по длине: от 50 до 55 с", bench.Row().NoClipsReason);
+        Assert.AreEqual("обрезано до 55 с: 1", Read(ReasonsOf("CandidatesCut"), r => r.GetString(0)).Single());
+    }
+
+    /// <summary>SEL-6: the number has the overlapped clips too, and its line belongs to the recording.</summary>
+    [TestMethod]
+    public async Task Sel6_TheNumberOfCutClipsCountsTheOverlappedOnes()
+    {
+        fake.Answer("score", Score(50)).Answer("clips", Clips((0, 99, 90), (10, 129, 80)), Window(0)).Answer("clips", NoClips).Answer("caption", """{"caption": ""}""");
+        await bench.FillAsync();
+        SetLongest(60);
+
+        await RunAsync();
+
+        CollectionAssert.AreEqual(new[] { "-", "пересёкся с лучшим" }, Read("SELECT ifnull(not_clip_reason, '-') FROM candidates ORDER BY start_s", r => r.GetString(0)));
+        Assert.AreEqual((Bench.First, "обрезано до 60 с: 2"),
+            Read("SELECT ifnull(recording_id, '-'), reason FROM journal WHERE event = 'CandidatesCut'", r => (r.GetString(0), r.GetString(1))).Single());
+    }
+
+    private static string ReasonsOf(string journalEvent) => $"SELECT reason FROM journal WHERE event = '{journalEvent}'";
+
+    private void SetLongest(int seconds)
+    {
+        using var database = bench.Folder.Open(); // as the window: a connection of its own
+        ClipLengthBlock.Save(database, $"{seconds}");
     }
 
     [TestMethod]

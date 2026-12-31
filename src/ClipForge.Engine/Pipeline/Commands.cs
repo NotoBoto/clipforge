@@ -30,8 +30,13 @@ public static partial class Commands
         around ??= new Surroundings();
         Func<Database, Task<int>>? command = arguments switch
         {
-            ["channel", "set", var file] => Now(database => output.WriteLine(
-                Channel.Set(database, Profile.Parse(ReadProfile(file))) ? "профиль записан" : "профиль не изменился")),
+            ["channel", "set", var file] => Now(database =>
+            {
+                var profile = Profile.Parse(ReadProfile(file));
+                var cardRemoved = profile.SelectionCardForModel == "" && Channel.HasSelectionCard(database, profile.Name);
+                output.WriteLine((Channel.Set(database, profile) ? "профиль записан" : "профиль не изменился")
+                    + (cardRemoved ? "; карточка отбора убрана" : ""));
+            }),
             ["add", var channel, var recording] => Now(database => output.WriteLine(
                 Channel.AddRecording(database, channel, Number(recording), "запись поставлена командой add") ? "запись добавлена" : "такая запись уже есть, ничего не изменилось")),
             ["retry", var recording] => Now(database =>

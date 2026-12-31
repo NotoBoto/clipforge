@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ClipForge.App.Screens;
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
@@ -27,7 +28,10 @@ internal partial class MainWindow : Window
     private readonly Func<ScreenState> read;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private double textScale = 1;
-    private bool reading, acting;
+    private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
+    private Action? undo;
+    private bool acting;
     private ScreenState? last;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
@@ -47,6 +51,11 @@ internal partial class MainWindow : Window
         Sections.SelectedIndex = 0;
         SizeChanged += (_, _) => Arrange();
         timer.Tick += async (_, _) => await RefreshAsync();
+        silence.Tick += (_, _) =>
+        {
+            if (!Undo.IsKeyboardFocused && !Said.IsMouseOver) // not from under the hands (UI-7)
+                Say(null);
+        };
         Loaded += (_, _) => Arrange();
         IsVisibleChanged += async (_, _) =>
         {
@@ -70,6 +79,9 @@ internal partial class MainWindow : Window
 
     /// <summary>The data folder, for the button that opens it.</summary>
     public string Data { get; init; } = "";
+
+    /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
+    public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
@@ -123,17 +135,10 @@ internal partial class MainWindow : Window
         await RefreshAsync();
     }
 
-    private void Say(string? words)
-    {
-        Notice.Text = words;
-        NoticePlace.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
     public async Task RefreshAsync()
     {
-        if (reading || !IsVisible || IsBusy)
+        if (!IsVisible || IsBusy || !one.Wait(0))
             return;
-        reading = true;
         try
         {
             var state = last = await Task.Run(read);
@@ -142,8 +147,39 @@ internal partial class MainWindow : Window
         }
         finally
         {
-            reading = false;
+            one.Release();
         }
+    }
+
+    /// <summary>UI-8: saves what was typed into a field and shows the screen as it is now.</summary>
+    public async Task<Saved?> SaveAsync(TextBox field, Func<Database, Saved> change)
+    {
+        await one.WaitAsync();
+        try
+        {
+            var saved = await Task.Run(() => Change(change));
+            last = await Task.Run(read);
+            if (!IsBusy || field.IsFocused) // the hands may already be in another field
+                (Place.Content as IScreen)?.Show(last);
+            return saved;
+        }
+        finally
+        {
+            one.Release();
+        }
+    }
+
+    /// <param name="words">Null: silence.</param>
+    /// <param name="undo">Null: there is nothing to take back.</param>
+    public void Say(string? words, Action? undo = null)
+    {
+        silence.Stop();
+        this.undo = undo;
+        SaidWords.Text = words;
+        Said.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
+        Undo.Visibility = undo is null ? Visibility.Collapsed : Visibility.Visible;
+        if (words is not null)
+            silence.Start();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -190,11 +226,17 @@ internal partial class MainWindow : Window
     private async void Put(UserControl screen)
     {
         Place.Content = screen;
-        Say(null);
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
         await RefreshAsync();
+    }
+
+    private void OnUndo(object sender, RoutedEventArgs e)
+    {
+        var action = undo;
+        Say(null);
+        action?.Invoke();
     }
 
     private void OnTextScale(double scale)

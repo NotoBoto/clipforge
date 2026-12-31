@@ -56,7 +56,6 @@ public class ProfileTests
     [DataRow("\"donation_template\": \"AAAA\"")]
     [DataRow("\"words\": {\"a\": null}")]
     [DataRow("\"words\": {\"a\": \"x\", \"A\": \"y\"}")]
-    [DataRow("\"caption_card\": \"---\\nзаметки\"")]
     public void Ch1_AWrongFieldIsRefused(string field) => Assert.ThrowsExactly<RefusedException>(() => With(field));
 
     [TestMethod]
@@ -89,7 +88,6 @@ public class ProfileTests
 
     [TestMethod]
     [DataRow("{\"selection_card\": \"карточка\"}")]
-    [DataRow("{\"name\": \"channel_one\"}")]
     [DataRow("{\"name\": \"../x\", \"selection_card\": \"карточка\"}")]
     [DataRow("{\"name\": \"channel_one\", \"selection_card\": \"карточка")]
     [DataRow("null")]
@@ -132,6 +130,32 @@ public class ProfileTests
         Assert.AreEqual(1L, TestFolder.Count(database,
             "journal WHERE id = 4 AND json_extract(details, '$.before') IS NULL AND json_extract(details, '$.after') = 'no_camera'"));
         Assert.AreEqual(1L, TestFolder.Count(database, "channels"));
+    }
+
+    [TestMethod]
+    [DataRow(180, null, 20)]
+    [DataRow(20, null, 20)]
+    [DataRow(15, null, 15)]
+    [DataRow(15, 15, 15)]
+    [DataRow(15, 16, null)]
+    [DataRow(15, 20, null)]
+    public void Ch1_TheShortestClipIsNotLongerThanTheCommonLongestOne(int longest, int? given, int? written)
+    {
+        using var database = folder.OpenFilled();
+        database.Write(t => CommonSettings.Change(t, folder.Clock, s => s with { MaxLength = longest }));
+        var (rows, before) = (TestFolder.Events(database).Count, Channel.Current(database, TestFolder.Recording).ToJson());
+
+        var profile = Profile.Parse($$"""{"name": "channel_one", "selection_card": "новая"{{(given is null ? "" : $", \"min_length\": {given}")}}}""");
+        if (written is null)
+        {
+            Assert.Contains($"min_length — не больше {longest}", Assert.ThrowsExactly<RefusedException>(() => Channel.Set(database, profile)).Message);
+            Assert.AreEqual((rows, before), (TestFolder.Events(database).Count, Channel.Current(database, TestFolder.Recording).ToJson()));
+            return;
+        }
+
+        Assert.IsTrue(Channel.Set(database, profile));
+        Assert.AreEqual((long)written, database.Connection.Scalar<long>("SELECT json_extract(profile, '$.min_length') FROM channels"));
+        Assert.IsFalse(Channel.Set(database, profile));
     }
 
     [TestMethod]

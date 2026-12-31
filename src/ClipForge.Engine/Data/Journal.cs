@@ -25,6 +25,7 @@ public enum JournalEvent
     ChannelWatched,
     RecordingAdded,
     MaxLengthChanged,
+    CandidatesCut,
 }
 
 /// <summary>Scores, Settings and Details are JSON.</summary>

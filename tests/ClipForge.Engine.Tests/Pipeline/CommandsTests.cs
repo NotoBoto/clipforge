@@ -30,6 +30,28 @@ public sealed class CommandsTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow("карточка", null, true)]
+    [DataRow("карточка", "", true)]
+    [DataRow("карточка", "---\nзаметки", true)]
+    [DataRow("карточка", "другая", false)]
+    [DataRow("---\nзаметки", null, false)]
+    [DataRow(null, null, false)] // a new channel
+    public async Task Ch2_TheAnswerSaysThatTheSelectionCardIsRemoved(string? before, string? after, bool said)
+    {
+        if (before is not null)
+            await bench.SetProfileAsync(With(before));
+        var file = Path.Combine(bench.Folder.Data.Root, "new.json");
+        File.WriteAllText(file, With(after));
+
+        var (code, output) = await bench.DoAsync($"channel set {file}");
+
+        Assert.AreEqual((0, "профиль записан" + (said ? "; карточка отбора убрана" : "")), (code, output.Trim()));
+        Assert.AreEqual((0, "профиль не изменился"), await bench.DoAsync($"channel set {file}") is var (again, text) ? (again, text.Trim()) : default);
+
+        static string With(string? card) => new Engine.Channels.Profile { Name = "channel_one", SelectionCard = card }.ToJson();
+    }
+
+    [TestMethod]
     [DataRow("1000000001")]
     [DataRow("https://www.twitch.tv/videos/1000000001?t=1h2m")]
     [DataRow("twitch.tv/videos/1000000001/")]

@@ -16,7 +16,7 @@ public static class Channel
         var connection = database.Connection;
         var (id, before) = connection.Query("SELECT id, profile FROM channels WHERE name = $name",
             r => (r.GetString(0), (string?)r.GetString(1)), ("$name", profile.Name)).SingleOrDefault();
-        var after = profile.ToJson();
+        var after = profile.Within(CommonSettings.Read(connection).MaxLength).ToJson();
         if (before == after)
             return false;
 
@@ -42,6 +42,10 @@ public static class Channel
                 Details = JsonSerializer.Serialize(new { before = from, after = to }, Journal.Json),
             });
     });
+
+    /// <summary>CH-2: whether the channel, if there is one, has a card for the selection.</summary>
+    internal static bool HasSelectionCard(Database database, string name) => database.Connection.Scalar<string>(
+        "SELECT profile FROM channels WHERE name = $name", ("$name", name)) is { } profile && Profile.Parse(profile).SelectionCardForModel != "";
 
     /// <summary>Puts a recording into the queue with all its steps.</summary>
     /// <param name="byHand">The reason for the journal when the user put it there (DB-6); null: the program did.</param>

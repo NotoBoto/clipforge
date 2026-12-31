@@ -50,8 +50,9 @@ public sealed class SelectionStep : IStep
         CancellationToken cancel)
     {
         var profile = job.Profile;
+        var longest = (int)job.Database.Connection.Scalar<long>("SELECT max_length_s FROM recordings WHERE id = $id", ("$id", job.Recording)); // CH-5
         var chat = ReadChat(job);
-        var selector = new MomentSelector(words, chat, profile.SelectionCardForModel, profile.MinLength);
+        var selector = new MomentSelector(words, chat, profile.SelectionCardForModel, profile.MinLength, longest);
 
         var windows = selector.Windows();
         var replies = await answers.AskAllAsync(First, [.. windows.Select(selector.First)], r => Replies.First(r) is not null, cancel);
@@ -67,7 +68,7 @@ public sealed class SelectionStep : IStep
         var found = selector.Clips(shortlist.Zip(replies, (window, reply) => (window, reply ?? "")));
 
         // One after another: the next pair depends on the answer. The step has a thread of its own, so it may wait here.
-        var clips = MomentSelector.Join(found.Clips, (a, b) =>
+        var clips = selector.Join(found.Clips, (a, b) =>
             answers.AskAsync(Topics, selector.SameTopic(a, b), r => Replies.SameTopic(r) is not null, cancel).GetAwaiter().GetResult()
                 is { } reply && Replies.SameTopic(reply) == true);
         if (answers.TooManyBad(Topics, isPass: false) is { } topics)
@@ -96,14 +97,16 @@ public sealed class SelectionStep : IStep
             .. unsure.Select(c => Of(c, Unsure(selector.Confidence(c)!.Value))),
             .. clips.Concat(unsure).SelectMany(c => c.Parts).Select(c => Of(c, "соединён с соседним")),
             .. found.Overlapped.Select(c => Of(c, "пересёкся с лучшим")),
-            .. found.Short.Select(c => Of(c, $"короче минимума {profile.MinLength} с")),
+            .. found.Short.Select(c => Of(c, (c.IsCut ? $"после обрезки до {longest} с " : "") + $"короче минимума {profile.MinLength} с")),
         ];
         SelectionResult.Save(job.Database, job.StepId, candidates,
-            new SelectionSettings(model, Prompts.Version, profile.MinLength, MomentSelector.MaxLength, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
+            new SelectionSettings(model, Prompts.Version, profile.MinLength, longest, profile.Clips, File.ReadAllText(Path.Combine(Style.Folder, "style.json"))),
             windows.Count == 0 ? "в записи нет речи"
                 : unsure.Count > 0 ? "во всех клипах, оставшихся после пересечений, распознавание не уверено в словах"
+                : found.Short.Any(c => c.IsCut) ? $"всё предложенное моделью отброшено по длине: от {profile.MinLength} до {longest} с"
                 : found.Short.Count > 0 ? $"всё предложенное моделью короче минимума {profile.MinLength} с"
-                : "модель не предложила ни одного клипа");
+                : "модель не предложила ни одного клипа",
+            found.Clips.Concat(found.Short).Concat(found.Overlapped).Count(c => c.IsCut));
         return new StepResult.Done();
 
         Candidate Of(Clip clip, string? notClip, int? place = null)
