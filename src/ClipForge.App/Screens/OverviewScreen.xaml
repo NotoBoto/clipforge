@@ -103,6 +103,7 @@
                                     </StackPanel>
                                     <WrapPanel x:Name="Buttons" Grid.Column="2" VerticalAlignment="Center" Margin="16,0,-8,0">
                                         <Button Style="{DynamicResource IfWords}" Content="{Binding DoWords}" Click="OnAffairDo" Margin="0,2,8,2" />
+                                        <Button Style="{DynamicResource IfWords}" Content="{Binding CancelWords}" Click="OnAffairCancel" Margin="0,2,8,2" />
                                         <Button Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnAffairButton" Margin="0,2,8,2" />
                                         <Button x:Name="More" Style="{DynamicResource Link}" Content="{Binding More}" Click="OnAffairMore" Margin="0,2,8,2"
                                                 AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding More}" />

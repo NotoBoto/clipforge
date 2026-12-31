@@ -63,7 +63,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             RestartPauses();
             if (Paused)
             {
-                await WaitAsync(Minute, cancel);
+                await around.WaitAsync(Minute, wake, cancel);
                 continue;
             }
 
@@ -76,19 +76,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             if (waiting.FirstOrDefault(s => s.At <= now).Step is { } step)
                 await TakeAsync(step);
             else // in short pieces: the PC may sleep, the clock may be moved
-                await WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), cancel);
+                await around.WaitAsync(waiting.Select(s => s.At - now).Append(Minute).Min(), wake, cancel);
         }
     }
 
     /// <summary>The queue was changed from another thread: look at it now.</summary>
     public void Wake() => wake.Release();
-
-    private async Task WaitAsync(TimeSpan time, CancellationToken cancel)
-    {
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        await await Task.WhenAny(around.Wait(time, either.Token), wake.WaitAsync(either.Token));
-        await either.CancelAsync();
-    }
 
     /// <summary>
     /// The copy of the base (DB-7) and the old logs (LOG-1): at the start and once a day, for the window works for weeks. A failure

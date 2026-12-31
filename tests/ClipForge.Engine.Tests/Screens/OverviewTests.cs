@@ -20,7 +20,7 @@ public class OverviewTests
         With(item, r => r with { Id = $"{1000000000 + n}" }) with { Channel = channel, StartedAt = item.StartedAt!.Value.AddHours(n - 20), AddedAt = item.AddedAt.AddMinutes(n - 100) };
 
     internal static ScreenState State(params RecordingItem[] items) =>
-        new(new(items) { At = RecordingPageTests.Now, Going = new(3, new(9000, 15120)) }, Works, new([new("primer_studio", true, false, false)], false), Room);
+        new(new(items) { At = RecordingPageTests.Now, Going = new(3, new(9000, 15120)) }, Works, new([new("primer_studio", true, false, false)]), Room);
 
     private static ScreenState Streams(params WatchedStream[] streams) => State() with { Recordings = RecordingPageTests.State(null, streams) };
 
@@ -36,17 +36,17 @@ public class OverviewTests
             Item(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), Item(StepName.Speech, StepState.Failed, Error, 3),
         ];
         items = [.. items.Select((item, n) => Numbered(n + 1, item))];
-        var state = State() with { Paused = true, Key = NoKey, Disk = Full, Channels = new([new("primer_studio", false, false, false)], true) };
+        var state = State() with { Paused = true, Key = NoKey, Disk = Full, Channels = new([new("primer_studio", false, false, false)], CheckResult.NoConnection) };
         void Says(string heading, string below) => Assert.AreEqual((heading, below), Overview.From(state with { Recordings = state.Recordings with { Items = items } }) is var now ? (now.Heading, now.Below) : default);
 
-        var watched = state with { Channels = new([new("primer_studio", true, false, false)], false) };
+        var watched = state with { Channels = new([new("primer_studio", true, false, false)]) };
         Says("Останавливаем: идущий шаг ещё не закрылся", "Пока включена пауза, новые шаги не начнутся.");
         var running = items[0];
         items.RemoveAt(0);
         Says("Пауза: записи не обрабатываются", ""); // no connection, nobody is watched
         (var bare, state) = (state, watched);
         Says("Пауза: записи не обрабатываются", "Новые стримы программа замечает и ставит в очередь.");
-        state = watched with { Channels = watched.Channels! with { NoConnection = true } };
+        state = watched with { Channels = watched.Channels! with { Check = CheckResult.NoConnection } };
         Says("Пауза: записи не обрабатываются", "");
         state = bare;
         items.Insert(0, running);
@@ -75,15 +75,17 @@ public class OverviewTests
         state = before;
         items.Clear();
         Says("Нет связи с Twitch", "Новые стримы сейчас не видны. Проверим снова через минуту.");
-        state = state with { Channels = state.Channels! with { NoConnection = false } };
+        state = state with { Channels = state.Channels! with { Check = CheckResult.Failed } };
+        Says("Проверить каналы не получилось", "Новые стримы сейчас не видны. Проверим снова через минуту.");
+        state = state with { Channels = state.Channels! with { Check = CheckResult.Good } };
         Says("Новые стримы не видны: ни за одним каналом не следим", "");
-        state = state with { Channels = new([new("primer_studio", true, false, false)], false) };
+        state = state with { Channels = new([new("primer_studio", true, false, false)]) };
         Says("Ждём новых стримов", "Каналы проверяются раз в минуту.");
 
         // Besides the table: the first check has not ended, no channels, between two steps, an error of the program.
         state = state with { Channels = null };
         Says("Проверяем связь с Twitch…", "");
-        state = state with { Channels = new([], false) };
+        state = state with { Channels = new([]) };
         Says("Каналов пока нет", "");
         items.Add(Item(StepName.Speech, StepState.Queued));
         Says("Обработка скоро продолжится", "");
@@ -130,11 +132,13 @@ public class OverviewTests
         yield return ("Запись так и не готова: primer_studio", day + "Скачали дважды, оба раза она ещё менялась. Сама программа больше не проверяет.", Mark.NeedsYou, true,
             ScreenAction.CheckAgain | ScreenAction.DoNotProcess, AffairButton.None, "Подробнее", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.NotReady, recording: Id, rejected: 2) }), queued);
         yield return ("Twitch не находит канал severny_veter", "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Mark.Error, true, none, AffairButton.None, "",
-            fine with { Channels = new([new("severny_veter", true, false, true)], false) }, fine with { Channels = new([new("severny_veter", false, false, true)], false) });
+            fine with { Channels = new([new("severny_veter", true, false, true)]) }, fine with { Channels = new([new("severny_veter", false, false, true)]) });
         yield return ("Мало места: 1 запись ждёт", "Нужно 5 ГБ, свободно 3. Программа проверяет место сама и продолжит, как только его хватит.", Mark.NeedsYou, true, ScreenAction.FreeSpace, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), queued);
         yield return ("Записи дошли до предела", "Записям разрешено занимать не больше 200 ГБ. Новые ждут.", Mark.NeedsYou, true, none, AffairButton.None, "", fine with { Disk = Full }, fine);
-        yield return ("Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none, AffairButton.None, "", Key(Works with { NoConnection = true }), fine);
+        yield return ("Нет связи с Twitch", "Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none, AffairButton.None, "", Key(Works with { Check = CheckResult.NoConnection }), fine);
+        yield return ("Проверить каналы не получилось", "Twitch ответил ошибкой или непонятно, либо это сбой самой программы. Проверим снова через минуту. Скачанные записи обрабатываются дальше.", Mark.Error, false, none,
+            AffairButton.None, "", fine with { Channels = fine.Channels! with { Check = CheckResult.Failed } }, fine);
         yield return ("Удалите насовсем открытый файл с ключом Twitch", "Ключ Twitch зашифрован. Удалите открытый файл twitch.json насовсем (Shift+Delete): из корзины ключ можно достать.", Mark.NeedsYou, false,
             none, AffairButton.Folder, "", Key(Works with { File = KeyFile.Accepted }), fine);
         yield return ("Ключ Twitch лежит открытым", "Ключ не удалось зашифровать, он лежит открытым.", Mark.NeedsYou, false, none, AffairButton.Settings, "",
@@ -150,17 +154,18 @@ public class OverviewTests
             var affair = Overview.From(state).Affairs.Single();
             Assert.AreEqual((title, text, mark, stops, can, button, more), (affair.Title, affair.Text, affair.Mark, affair.Stops, affair.Can, affair.Button, affair.More));
             Assert.AreEqual(can == ScreenAction.None && button == AffairButton.Folder ? @"D:\Primer\secrets" : null, affair.Folder);
-            Assert.AreEqual(title.StartsWith("Запись так и не готова") ? "" : can switch // 3.7, 3.9 and 3.14 bring the rest
+            Assert.AreEqual(title.StartsWith("Запись так и не готова") ? "Не обрабатывать эту запись" : "", affair.CancelWords, title);
+            Assert.AreEqual(can switch // 3.9 and 3.14 bring the rest
             {
                 ScreenAction.Retry => "Повторить",
                 ScreenAction.Continue => "Продолжить обработку",
-                ScreenAction.CheckAgain or (ScreenAction.CheckAgain | ScreenAction.OpenData) => "Проверить ещё раз",
+                ScreenAction.CheckAgain or (ScreenAction.CheckAgain | ScreenAction.OpenData) or (ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Проверить ещё раз",
                 _ => "",
             }, affair.DoWords, title);
             Assert.IsEmpty(Overview.From(without).Affairs, title);
         }
 
-        Assert.HasCount(1, Overview.From(State() with { Key = NoKey with { NoConnection = true } }).Affairs, "without a key there is nothing to connect with");
+        Assert.HasCount(1, Overview.From(State() with { Key = NoKey with { Check = CheckResult.NoConnection } }).Affairs, "without a key there is nothing to connect with");
 
         // REC-5: only the row of the list says it.
         var left = Overview.From(State(With(Item(StepName.Render, StepState.Done), r => r with { VideoDeleted = true })));
@@ -203,7 +208,7 @@ public class OverviewTests
         yield return ("not-given", One(StepName.Video, StepState.Unavailable, Gone), "Недоступна: Twitch не отдал запись. Она удалена, закрыта или у Twitch сбой; можно повторить", "Можно попробовать ещё раз: нажмите «Повторить».", false);
         yield return ("file-left", One(StepName.Render, StepState.Done, with: r => r with { VideoDeleted = true }), "Готово: 10 клипов. Видео удалено, но файл остался",
             "Откройте запись и нажмите «Удалить файл ещё раз».", true);
-        yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Решите, проверить ли её ещё раз. Кнопок для этого пока нет.", false);
+        yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Нажмите «Проверить ещё раз». Не нужна — нажмите «Не обрабатывать эту запись».", false);
         yield return ("live", Streams(Stream(StreamState.Live)), "Стрим идёт, запись появится после него", none, false);
         yield return ("waits", Streams(Stream(StreamState.WaitsForRecording)), "Стрим закончился, ждём запись", none, false);
         yield return ("back-to-waiting", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.WaitsForRecording, recording: Id) }), "Стрим закончился, ждём запись", none, false);
@@ -303,10 +308,12 @@ public class OverviewTests
             Assert.AreEqual(title, Overview.From(State(Several(2, item))).Affairs.Single().Title);
         Assert.AreEqual("Клипы не собрались: 2 записи", Overview.From(State(Numbered(1, Item(StepName.Render, StepState.Failed, Error, 3)),
             Numbered(2, Item(StepName.Render, StepState.Failed, Error, 3, others: 2)))).Affairs.Single().Title); // whatever clips they are
+        Assert.AreEqual(("Запись так и не готова: 2 записи", "Проверить ещё раз", ""), Overview.From(Streams(Stream(StreamState.NotReady, 1), Stream(StreamState.NotReady, 2))).Affairs.Single() is var late
+            ? (late.Title, late.DoWords, late.CancelWords) : default); // several are not cancelled by one press
         var camera = Item(StepName.Selection, StepState.WaitsForCamera);
         Assert.HasCount(2, Overview.From(State(Several(2, camera, false))).Affairs);
         Assert.AreEqual("Отметьте камеру: 3 канала", Overview.From(State(Several(3, camera, false))).Affairs.Single().Title);
-        ChannelsState lost = new([.. Enumerable.Range(1, 3).Select(n => new ChannelItem($"primer_{n}", true, false, true))], false);
+        ChannelsState lost = new([.. Enumerable.Range(1, 3).Select(n => new ChannelItem($"primer_{n}", true, false, true))]);
         Assert.AreEqual("Twitch не находит 3 канала", Overview.From(State() with { Channels = lost }).Affairs.Single().Title);
     }
 
@@ -322,7 +329,7 @@ public class OverviewTests
         CollectionAssert.AreEqual(new[] { "Не найден ключ Twitch", "Речь не распозналась", "Ждёт вас после возврата к копии" }, now.Affairs.Select(a => a.Title).ToList());
         Assert.AreEqual("Показать ещё 2", now.MoreAffairs);
         // What does not stop the work does not hide what does.
-        now = Overview.From(state with { Key = Works with { File = KeyFile.Accepted, NoConnection = true } }, new(Affairs: true));
+        now = Overview.From(state with { Key = Works with { File = KeyFile.Accepted, Check = CheckResult.NoConnection } }, new(Affairs: true));
         CollectionAssert.AreEqual(new[] { "Речь не распозналась", "Ждёт вас после возврата к копии", "Отметьте камеру: primer_studio", "Записи дошли до предела", "Нет связи с Twitch", "Удалите насовсем открытый файл с ключом Twitch" },
             now.Affairs.Select(a => a.Title).ToList());
         now = Overview.From(state with { Key = NoKey }, new(Affairs: true));
@@ -370,9 +377,9 @@ public class OverviewTests
         Assert.AreEqual("Записей пока нет. Первая появится здесь, когда закончится стрим и Twitch выложит запись.", now.Empty);
         foreach (var step in new[] { StepState.Running, StepState.Queued }) // there is one, it is above
             Assert.AreEqual((0, ""), Overview.From(State(Item(StepName.Speech, step))) is var first ? (first.Past.Count, first.Empty) : default);
-        ChannelsState channels = new([.. Enumerable.Range(1, 4).Select(n => new ChannelItem($"primer_{n}", true, true, false)), new("primer_5", false, true, false)], false);
+        ChannelsState channels = new([.. Enumerable.Range(1, 4).Select(n => new ChannelItem($"primer_{n}", true, true, false)), new("primer_5", false, true, false)]);
         Assert.AreEqual(new ChannelsWords("4 канала под наблюдением", "Сейчас в эфире: primer_1, primer_2, primer_3 и ещё 1", true), Overview.From(State() with { Channels = channels }).Channels);
-        Assert.AreEqual(new ChannelsWords("4 канала под наблюдением", "Кто в эфире, сейчас не узнать", false), Overview.From(State() with { Channels = channels with { NoConnection = true } }).Channels);
+        Assert.AreEqual(new ChannelsWords("4 канала под наблюдением", "Кто в эфире, сейчас не узнать", false), Overview.From(State() with { Channels = channels with { Check = CheckResult.NoConnection } }).Channels);
         var unknown = Overview.From(State() with { Channels = null, Disk = null });
         Assert.AreEqual((null, null, "Записей пока нет."), (unknown.Disk, unknown.Channels, unknown.Empty));
     }

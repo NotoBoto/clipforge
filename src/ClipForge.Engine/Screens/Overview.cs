@@ -1,3 +1,4 @@
+using System.Globalization;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -17,6 +18,9 @@ public enum Mark { Waits, Held, Works, NeedsYou, Error, Done, Nothing }
 public sealed record OverviewRow(string? Recording, long Stream, string Title, string Below, string Length, double Share, double Done, Same<TapeMark> Marks, string State, Mark Mark)
 {
     public string Id => Recording ?? $"stream {Stream}";
+
+    /// <returns>Null: it is the number of a recording.</returns>
+    internal static long? StreamOf(string id) => id.Split(' ') is ["stream", var number] ? long.Parse(number, CultureInfo.InvariantCulture) : null;
 
     /// <summary>OVR-5: whether anything is needed from the user; empty: a short row.</summary>
     public string Needs { get; init; } = "";
@@ -109,8 +113,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             if (standing > 0)
                 return ("Работа ждёт вас", Russian.Count(standing, "запись стоит", "записи стоят", "записей стоят")
                     + $", пока вы не решите, что с {(standing == 1 ? "ней" : "ними")} делать." + (watches ? " Новые стримы программа продолжает замечать." : ""));
-            if (NoConnection(state))
-                return ("Нет связи с Twitch", "Новые стримы сейчас не видны. Проверим снова через минуту.");
+            if (Check(state) is not CheckResult.Good and var check)
+                return (TwitchBlock.Of(check), "Новые стримы сейчас не видны. Проверим снова через минуту.");
             if (state.Channels is { Items.Count: > 0 } && !state.Channels.Items.Any(c => c.Watched))
                 return ("Новые стримы не видны: ни за одним каналом не следим", "");
             if (queue.Count > 0) // between two steps
@@ -127,12 +131,12 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
         {
             var live = channels.Items.Where(c => c is { Watched: true, Live: true }).Select(c => c.Name).ToList();
             return new($"{Russian.Count(channels.Items.Count(c => c.Watched), "канал", "канала", "каналов")} под наблюдением",
-                NoConnection(state) ? "Кто в эфире, сейчас не узнать" : live.Count == 0 ? "Сейчас никто не в эфире"
-                    : $"Сейчас в эфире: {string.Join(", ", live.Take(3))}" + (live.Count > 3 ? $" и ещё {live.Count - 3}" : ""), live.Count > 0 && !NoConnection(state));
+                Check(state) != CheckResult.Good ? "Кто в эфире, сейчас не узнать" : live.Count == 0 ? "Сейчас никто не в эфире"
+                    : $"Сейчас в эфире: {string.Join(", ", live.Take(3))}" + (live.Count > 3 ? $" и ещё {live.Count - 3}" : ""), live.Count > 0 && Check(state) == CheckResult.Good);
         }
     }
 
-    internal static bool NoConnection(ScreenState state) => state.Key is { NoConnection: true } || state.Channels is { NoConnection: true };
+    internal static CheckResult Check(ScreenState state) => state.Key is { Check: not CheckResult.Good and var check } ? check : state.Channels?.Check ?? CheckResult.Good;
 
     /// <summary>DISK-1.</summary>
     internal static bool IsFull(DiskState? disk) => disk is not null && disk.Recordings >= disk.Limit;

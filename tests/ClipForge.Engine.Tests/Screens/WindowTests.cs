@@ -40,7 +40,7 @@ public class WindowTests
         var state = State();
         ScreenState Only(params RecordingItem[] items) => state with { Recordings = state.Recordings with { Items = [.. items.Select((item, n) => OverviewTests.Numbered(n + 1, item))] } };
         RecordingItem Broken(StepName step, string reason = "программа закончилась с кодом 1") => RecordingPageTests.Item(step, StepState.Failed, reason, 3);
-        ChannelsState channels = new([new("primer_studio", true, false, true), new("kofe_i_kod", true, true, false), new("lampovo_live", true, false, false)], false);
+        ChannelsState channels = new([new("primer_studio", true, false, true), new("kofe_i_kod", true, true, false), new("lampovo_live", true, false, false)]);
         yield return ("work", state with { Channels = channels }, "Обрабатывается стрим primer_studio");
         yield return ("affairs", Only(Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Video, "TwitchDownloader (info): нет сети"), Broken(StepName.Render),
             RecordingPageTests.Item(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), RecordingPageTests.Item(StepName.Selection, StepState.WaitsForSwearWords)) with
@@ -53,6 +53,12 @@ public class WindowTests
         yield return ("stopping", Only(RecordingPageTests.Item(StepName.Speech, StepState.Running)) with { Paused = true }, "Останавливаем: идущий шаг ещё не закрылся");
         yield return ("quiet", Only([.. Enumerable.Range(1, 10).Select(n => RecordingPageTests.Item(StepName.Render, StepState.Done) with { LengthS = n * 2500 })]) with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } }, "Ждём новых стримов");
         yield return ("delete-key", Only() with { Key = OverviewTests.Works with { File = KeyFile.Accepted } }, "Ждём новых стримов");
+        var late = Only() with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } };
+        StreamItem Late(int id) => new(RecordingPageTests.Stream(Engine.Channels.StreamState.NotReady, id), "kofe_i_kod");
+        yield return ("not-ready", late with { Recordings = late.Recordings with { Streams = [Late(7)] } }, "Работа ждёт вас");
+        yield return ("not-ready-several", late with { Recordings = late.Recordings with { Streams = [Late(7), Late(8)] } }, "Работа ждёт вас");
+        yield return ("no-connection", late with { Channels = late.Channels with { Check = CheckResult.NoConnection } }, "Нет связи с Twitch");
+        yield return ("check-failed", late with { Channels = late.Channels with { Check = CheckResult.Failed } }, "Проверить каналы не получилось");
         foreach (var last in OverviewTests.LastOnes())
             yield return ($"last-{last.Name}", last.State, Overview.From(last.State).Heading);
         yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Проверяем связь с Twitch…");
@@ -148,9 +154,10 @@ public class WindowTests
                 {
                     ("asking", null),
                     ("works", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder)),
-                    ("offline", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, NoConnection: true)),
+                    ("offline", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, Check: CheckResult.NoConnection)),
+                    ("failed", new(KeyFile.None, KeyCopy.Works, SecretsFolder.There, folder, Check: CheckResult.Failed)),
                     ("delete", new(KeyFile.Accepted, KeyCopy.Works, SecretsFolder.There, folder)),
-                    ("new-offline", new(KeyFile.NotChecked, KeyCopy.None, SecretsFolder.There, folder, NoConnection: true)),
+                    ("new-offline", new(KeyFile.NotChecked, KeyCopy.None, SecretsFolder.There, folder, Check: CheckResult.NoConnection)),
                     ("rejected", new(KeyFile.Rejected, KeyCopy.None, SecretsFolder.There, folder)),
                     ("none", new(KeyFile.None, KeyCopy.None, SecretsFolder.There, folder)),
                     ("no-folder", new(KeyFile.None, KeyCopy.None, SecretsFolder.Missing, folder)),
@@ -597,11 +604,18 @@ public class WindowTests
         window.Show();
         await Until(() => Buttons(window).Any());
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Пауза", "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
+        CollectionAssert.AreEqual(new[] { "Пауза", "Проверить ещё раз", "Не обрабатывать эту запись", "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
         Click(Buttons(window).Single(b => b.Content is "Открыть папку"));
         CollectionAssert.AreEqual(new[] { "\"D:\\Primer\\secrets\"" }, asked);
+        Click(Buttons(window).Single(b => b.Content is "Проверить ещё раз"));
+        Click(Buttons(window).Single(b => b.Content is "Не обрабатывать эту запись"));
         Click(Buttons(window).Single(b => b.Content is "Подробнее"));
         await Until(() => Texts(window).Any(t => t.Text == "Запись не готова")); // the screen of a stream
+        window.UpdateLayout();
+        foreach (var action in new[] { ScreenAction.CheckAgain, ScreenAction.DoNotProcess })
+            Click(Below(window.Place).OfType<Button>().Single(b => b.DataContext is ActionButton one && one.Action == action));
+        CollectionAssert.AreEqual(new[] { ScreenAction.CheckAgain, ScreenAction.DoNotProcess, ScreenAction.CheckAgain, ScreenAction.DoNotProcess }.Select(a => (a, "stream 7")).ToList(), done);
+        done.Clear();
 
         state = Overviews().Single(o => o.Name == "affairs").State;
         window.Sections.SelectedIndex = -1;

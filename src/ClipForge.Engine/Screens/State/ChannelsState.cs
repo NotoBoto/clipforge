@@ -8,13 +8,13 @@ namespace ClipForge.Engine.Screens.State;
 public sealed record ChannelItem(string Name, bool Watched, bool Live, bool Lost);
 
 /// <summary>The channels, watched or not (OVR-1, OVR-4, OVR-5).</summary>
-/// <param name="NoConnection">The last check of the channels failed.</param>
-public sealed record ChannelsState(IReadOnlyList<ChannelItem> Items, bool NoConnection)
+/// <param name="Check">Of all the channels; a failure about one of them does not count.</param>
+public sealed record ChannelsState(IReadOnlyList<ChannelItem> Items, CheckResult Check = CheckResult.Good)
 {
     /// <summary>SET-6: the watched channels are being checked.</summary>
-    public bool Polls => !NoConnection && Items.Any(c => c.Watched);
+    public bool Polls => Check == CheckResult.Good && Items.Any(c => c.Watched);
 
     /// <returns>Null: the first check has not ended yet.</returns>
     internal static ChannelsState? Read(SqliteConnection connection, Watching.LastLook? last) => last is null ? null
-        : new([.. WatchedChannel.Read(connection).Select(c => new ChannelItem(c.Name, c.Watched, last.Live.Contains(c.Id), c.Gone))], !last.Succeeded);
+        : new([.. WatchedChannel.Read(connection).Select(c => new ChannelItem(c.Name, c.Watched, last.Live.Contains(c.Id), c.Gone))], last.Check);
 }

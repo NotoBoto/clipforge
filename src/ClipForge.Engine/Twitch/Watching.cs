@@ -3,6 +3,7 @@ using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens.State;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Twitch;
@@ -21,15 +22,24 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
     private readonly Dictionary<string, int> misses = []; // answers in a row without the channel (WATCH-7)
     private readonly Dictionary<long, int> late = []; // good checks after the day of waiting that did not find the recording ready
+    private readonly SemaphoreSlim retry = new(0);
     private string? trouble;
     private volatile LastLook? last;
 
     /// <param name="Live">The channels (our ids) that were live at the last good check.</param>
-    /// <param name="Succeeded">False: the last check failed.</param>
-    internal sealed record LastLook(IReadOnlySet<string> Live, bool Succeeded);
+    internal sealed record LastLook(IReadOnlySet<string> Live, CheckResult Check);
 
     /// <summary>Null: the first check has not ended yet.</summary>
     public LastLook? Last => last;
+
+    /// <summary>OVR-1: Twitch has just accepted a key. After a failure the channels are checked at once and not in a minute.</summary>
+    public void Retry()
+    {
+        if (last is null or { Check: CheckResult.Good })
+            return;
+        last = null;
+        retry.Release();
+    }
 
     /// <summary>Until the exit; does not wait for the queue and goes on during the pause.</summary>
     public async Task RunAsync(CancellationToken stop)
@@ -39,7 +49,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
             while (true)
             {
                 await LookAsync(stop);
-                await around.Wait(Minute, stop);
+                await around.WaitAsync(Minute, retry, stop);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -56,7 +66,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
         }
         catch (Exception e) when (e is not OperationCanceledException || !stop.IsCancellationRequested)
         {
-            last = new(last?.Live ?? new HashSet<string>(), false);
+            last = new(last?.Live ?? new HashSet<string>(), (e as TwitchException)?.Check ?? CheckResult.Failed);
             Trouble(e);
         }
     }
@@ -80,7 +90,7 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
         foreach (var some in numbers.Values.Distinct().Chunk(PerRequest)) // without `first` only twenty are given
             live.AddRange(TwitchAnswer.Streams(await ask($"streams?first={PerRequest}&{string.Join('&', some.Select(n => $"user_id={n}"))}", stop)));
         database.Write(t => Follow(t, numbers, live));
-        last = new(numbers.Where(n => live.Exists(s => s.UserId == n.Value)).Select(n => n.Key).ToHashSet(), true);
+        last = new(numbers.Where(n => live.Exists(s => s.UserId == n.Value)).Select(n => n.Key).ToHashSet(), CheckResult.Good);
 
         var now = around.Clock.GetUtcNow();
         foreach (var number in database.Write(t => WatchedStream.Read(t.Connection!).FindAll(s => IsWaiting(s) || MayHaveAnother(t, s, now))).Select(s => numbers.GetValueOrDefault(s.ChannelId)).OfType<string>().Distinct().ToList())

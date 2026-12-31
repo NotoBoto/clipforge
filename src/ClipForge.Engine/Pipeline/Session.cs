@@ -39,6 +39,7 @@ public sealed class Session : IAsyncDisposable
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
         watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
+        Twitch.OnAccepted = watching.Retry;
         // Without the folder of the secrets there is never a key: nothing to ask with.
         watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask : Task.Run(() => watching.RunAsync(stop.Token)));
     }
@@ -101,9 +102,9 @@ public sealed class Session : IAsyncDisposable
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
             var (key, channels) = (Twitch.State, ChannelsState.Read(read.Connection, watching.Last));
-            // The last request may be about one channel only, and an answer nobody can read is no connection too: the check of all the channels knows.
+            // The last request may be about one channel only: the check of all the channels knows.
             if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
-                key = key with { NoConnection = channels.NoConnection };
+                key = key with { Check = channels.Check };
             isRead = true;
             return new(seen, key, channels, Paused: Paused, Disk: new(around.FreeBytes(Folder.Root), new DriveInfo(Folder.Root).TotalSize, seen.Items.Sum(i => i.VideoBytes ?? 0), long.MaxValue), Broken: broken, ClipLength: length);
         }
