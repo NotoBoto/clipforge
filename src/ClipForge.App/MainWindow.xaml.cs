@@ -31,7 +31,7 @@ internal partial class MainWindow : Window
     private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
     private Action? undo;
-    private bool acting;
+    private object? acting; // the last press while it is at work
     private ScreenState? last;
 
     /// <param name="read">The state for the screens; called on another thread.</param>
@@ -115,21 +115,25 @@ internal partial class MainWindow : Window
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
         else
-            await ActAsync(() => Do(action, recording));
+            await ActAsync((action, recording), () => Do(action, recording));
     }
 
-    private async Task ActAsync(Func<Task<string?>> act)
+    /// <param name="what">The same twice in a row is one press; another one waits for its turn in the engine.</param>
+    private async Task ActAsync(object what, Func<Task<string?>> act)
     {
-        if (acting) // pressed twice
+        if (what.Equals(acting))
             return;
-        acting = true;
+        acting = what;
+        Say(null); // now and not at the end: what another press has said by then stays
         try
         {
-            Say(await act());
+            if (await act() is { } words)
+                Say(words);
         }
         finally
         {
-            acting = false;
+            if (what.Equals(acting))
+                acting = null;
         }
 
         await RefreshAsync();
@@ -215,7 +219,7 @@ internal partial class MainWindow : Window
                 Section.Overview => new OverviewScreen(id => Put(new RecordingScreen(id, Explorer)
                 {
                     Press = action => Press(action, id),
-                    DeleteVideo = question => _ = ActAsync(() => DeleteVideo(question)),
+                    DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
                 }), action => Press(action)),
                 Section.Channels => new ChannelsScreen(),
                 Section.Settings => new SettingsScreen(CheckKey),

@@ -99,7 +99,13 @@ internal partial class RecordingScreen : UserControl, IScreen
 
     private void OnDelete(object sender, RoutedEventArgs e) => DeleteVideo(asked!);
 
-    private void OnAction(object sender, RoutedEventArgs e) => Press(((ActionButton)((FrameworkElement)sender).DataContext).Action);
+    private void OnAction(object sender, RoutedEventArgs e)
+    {
+        if (((ActionButton)((FrameworkElement)sender).DataContext).Action is var action && action == ScreenAction.DeleteAgain) // REC-5
+            OnAsk(sender, e);
+        else
+            Press(action);
+    }
 
     private void OnKey(object sender, KeyEventArgs e)
     {

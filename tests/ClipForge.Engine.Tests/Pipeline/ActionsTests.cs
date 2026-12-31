@@ -295,6 +295,93 @@ public class ActionsTests
         Assert.AreEqual(StepState.Done, bench.Step(StepName.Video).State);
     }
 
+    /// <summary>The file is lost, and the recording is cancelled while the loop looks for it: nothing is made for a cancelled recording.</summary>
+    [TestMethod]
+    [DataRow(StepName.Video, 1)]
+    [DataRow(StepName.Chat, 3)] // no more attempts: it would become "without the chat"
+    public async Task Win3_ACancelledRecordingDoesNotGetItsLostFileBack(StepName lost, int attempts)
+    {
+        await bench.FillAsync();
+        Hang(StepName.Speech);
+        await using (Open())
+            await going.Task;
+        bench.Started.Clear();
+        Break($"UPDATE steps SET attempts = {attempts} WHERE name = '{lost}'" + (lost == StepName.Chat ? "; UPDATE steps SET state = 'Done' WHERE name IN ('Speech', 'AlertWindows', 'AlertTexts')" : ""));
+        foreach (var file in new[] { bench.Folder.Data.Transcript(Bench.First), bench.Folder.Data.Alerts(Bench.First) })
+            File.WriteAllText(file, "{}");
+        Directory.CreateDirectory(bench.Folder.Data.AlertFrames(Bench.First));
+        File.Delete(lost == StepName.Video ? Video : bench.Folder.Data.Chat(Bench.First));
+        var pressed = false;
+        bench.OnFiles = () =>
+        {
+            if (pressed || !Environment.StackTrace.Contains("RequeueMissing"))
+                return;
+            pressed = true;
+            Break("UPDATE steps SET state = 'Cancelled', reason = 'отменён пользователем' WHERE state <> 'Done'");
+        };
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.IsTrue(pressed);
+        Assert.IsEmpty(bench.Started);
+        Assert.AreEqual((StepState.Done, "yes"), (bench.Step(lost).State, bench.Row().Chat));
+    }
+
+    /// <summary>One button at a time, and the exit waits for the one that is at work.</summary>
+    [TestMethod]
+    [Timeout(60_000)] // when it fails, what it holds would never end
+    public async Task Win1_ButtonsAndTheExitWaitForEachOther()
+    {
+        await bench.FillAsync();
+        using var hold = new ManualResetEventSlim();
+        var session = Open(Still with
+        {
+            OnDelete = at =>
+            {
+                if (at != "before file")
+                    return;
+                going.SetResult();
+                hold.Wait();
+            },
+        });
+        await Finished();
+        var deletion = session.Actions.DeleteVideoAsync(Question(session)!);
+        await going.Task;
+        var pause = session.Actions.DoAsync(ScreenAction.Pause);
+        await Task.Delay(200);
+        Assert.IsFalse(session.Paused);
+        var exit = session.DisposeAsync().AsTask();
+        await Task.Delay(200);
+        Assert.IsFalse(exit.IsCompleted || deletion.IsCompleted);
+        hold.Set();
+        Assert.IsNull(await deletion);
+        Assert.IsNull(await pause);
+        await exit;
+        Assert.IsFalse(File.Exists(Video));
+    }
+
+    [TestMethod]
+    [Timeout(60_000)] // when it fails, what it holds would never end
+    public async Task Win2_APauseThatCannotStopTheStepSaysSo()
+    {
+        await bench.FillAsync();
+        var end = new TaskCompletionSource();
+        bench.Behaviors[StepName.Speech] = async (_, _, _) =>
+        {
+            going.TrySetResult();
+            await end.Task;
+            return null;
+        };
+        await using var session = Open(Still with { CloseLimit = TimeSpan.FromMilliseconds(100) });
+        await going.Task;
+        Assert.AreEqual("Пауза включена, но идущий шаг не закрылся и ещё работает. Новые шаги не начнутся.", await session.Actions.DoAsync(ScreenAction.Pause));
+        Assert.AreEqual(("Останавливаем: идущий шаг ещё не закрылся", "Останавливаем", "Останавливается, шаг «Распознать речь»"), Said());
+        end.SetResult();
+        await FakeStep.Until(() => bench.Step(StepName.Speech).State == StepState.Done, "the speech");
+        Assert.AreEqual(("Пауза: записи не обрабатываются", "Пауза", "В очереди, начнётся после паузы"), Said());
+
+        (string, string, string) Said() => session.Read() is var state && RecordingPage.Of(state, Bench.First)! is var page
+            ? (Overview.From(state).Heading, page.Boxes[0].Title, page.Steps.Single(s => s.IsNow).Note) : default;
+    }
+
     [TestMethod]
     [Timeout(60_000)] // when it fails, what it holds would never end
     [DataRow("cancel")]
@@ -455,11 +542,12 @@ public class ActionsTests
     public async Task Win5_OnlyWhatStoppedIsBroughtBack(string state, bool isBroughtBack)
     {
         await bench.FillAsync();
-        Break($"UPDATE steps SET state = '{state}', attempts = 2 WHERE name = 'Selection'; UPDATE steps SET state = 'Failed', attempts = 3 WHERE name = 'Video'");
+        Break($"UPDATE steps SET state = '{state}', attempts = 2 WHERE name = 'Selection'; UPDATE steps SET state = 'Failed', attempts = 3 WHERE name = 'Video'; UPDATE steps SET state = 'Running', attempts = 1 WHERE name = 'AlertTexts'");
         using var database = bench.Folder.Open();
         Queue.Retry(database, bench.Around.Steps, Bench.First, onlyStopped: true);
         Assert.AreEqual(isBroughtBack ? (StepState.Queued, 0L) : (Enum.Parse<StepState>(state), 2L), bench.Step(StepName.Selection) is var step ? (step.State, step.Attempts) : default);
         Assert.IsTrue(bench.Step(StepName.Video) is { State: StepState.Queued, Attempts: 0 });
+        Assert.IsTrue(bench.Step(StepName.AlertTexts) is { State: StepState.Running, Attempts: 1 });
     }
 
     [TestMethod]
@@ -515,7 +603,7 @@ public class ActionsTests
         // DEL-5: nothing brings it back, and nothing is left to ask.
         Assert.IsNull(Question(session));
         var before = bench.Result();
-        foreach (var again in new[] { ScreenAction.Requeue, ScreenAction.Retry, ScreenAction.DeleteAgain })
+        foreach (var again in new[] { ScreenAction.Requeue, ScreenAction.Retry })
             Assert.IsNull(await session.Actions.DoAsync(again, Bench.First));
         Assert.IsNull(await session.Actions.DeleteVideoAsync(question));
         Assert.AreEqual(before, bench.Result());
@@ -536,10 +624,10 @@ public class ActionsTests
             Assert.AreEqual(" Обработка этой записи прекратится.", Text(Of(state)), $"{state}");
         Assert.AreEqual("Удалить видео «Вечер разговоров и шахмат», 10,9 ГБ?", DeletionQuestion.Of(Screens.RecordingPageTests.State(null), Of(StepState.Running))!.Title);
 
-        // Not downloaded, deleted, left: there is nothing to ask.
+        // Not downloaded, deleted: there is nothing to ask.
         Assert.IsNull(Text(item(StepName.Video, StepState.Running, null, 0, 0, "yes", 9, true) with { VideoBytes = 5 }));
         Assert.IsNull(Text(Of(StepState.Queued) with { VideoBytes = null }));
-        Assert.IsNull(Text(Screens.RecordingPageTests.With(Of(StepState.Cancelled), r => r with { VideoDeleted = true })));
+        Assert.IsNull(Text(Screens.RecordingPageTests.With(Of(StepState.Cancelled), r => r with { VideoDeleted = true }) with { VideoBytes = null }));
 
         RecordingItem Of(StepState state) => item(StepName.Speech, state, null, 0, 0, "yes", 9, true) is var one && state == StepState.Cancelled
             ? Screens.RecordingPageTests.With(one, r => r with { Steps = [.. r.Steps.Select(s => s.State == StepState.Queued ? s with { State = StepState.Cancelled } : s)] }) : one;
@@ -578,11 +666,6 @@ public class ActionsTests
         Assert.IsFalse(step.IsCancellationRequested);
         Assert.AreEqual(what != "download", File.Exists(Video));
         Assert.AreEqual(0, Events("VideoDeleted"));
-
-        // REC-5: "delete the file again" is no way around the question.
-        await session.Actions.DoAsync(ScreenAction.DeleteAgain, Bench.First);
-        Assert.IsFalse(step.IsCancellationRequested);
-        Assert.AreEqual((what != "download", 0), (File.Exists(Video), Events("VideoDeleted")));
     }
 
     [TestMethod]
@@ -606,19 +689,32 @@ public class ActionsTests
     }
 
     [TestMethod]
-    public async Task Rec5_ABusyFileIsLeftAndDeletedLater()
+    [DataRow("busy", "Файл не удалился: он открыт в другой программе. Закройте её и попробуйте ещё раз.")]
+    [DataRow("read only", "Файл не удалился: в его свойствах стоит «Только чтение» или к нему закрыт доступ. Исправьте это и попробуйте ещё раз.")]
+    public async Task Rec5_AFileIsLeftWithTheReasonAndDeletedLater(string why, string words)
     {
         await bench.FillAsync();
         await using var session = Open();
         await Finished();
-        using (File.Open(Video, FileMode.Open, FileAccess.Read, FileShare.Read)) // a player
+        var first = Question(session)!;
+        using (why == "busy" ? File.Open(Video, FileMode.Open, FileAccess.Read, FileShare.Read) : null) // a player
         {
-            Assert.IsNull(await session.Actions.DeleteVideoAsync(Question(session)!)); // the box of the screen says it
+            File.SetAttributes(Video, why == "busy" ? FileAttributes.Normal : FileAttributes.ReadOnly);
+            Assert.AreEqual(words, await session.Actions.DeleteVideoAsync(first));
             Assert.IsTrue(session.Read().Recordings.Items[0].VideoLeft);
-            Assert.AreEqual("Файл всё ещё занят. Закройте программу, в которой он открыт, и попробуйте ещё раз.", await session.Actions.DoAsync(ScreenAction.DeleteAgain, Bench.First));
+            Assert.AreEqual(words, await session.Actions.DeleteVideoAsync(Question(session)!));
         }
 
-        Assert.IsNull(await session.Actions.DoAsync(ScreenAction.DeleteAgain, Bench.First));
+        // The file of the user in its place: not without its own question.
+        File.SetAttributes(Video, FileAttributes.Normal);
+        File.WriteAllText(Video, "файл пользователя");
+        await session.Actions.DoAsync(ScreenAction.DeleteAgain, Bench.First);
+        Assert.IsNull(await session.Actions.DeleteVideoAsync(first));
+        Assert.IsTrue(File.Exists(Video));
+        var again = Question(session)!;
+        Assert.StartsWith("Удалить оставшийся файл видео «", again.Title);
+        Assert.Contains("Если вы положили его сюда сами, он тоже пропадёт.", again.Text);
+        Assert.IsNull(await session.Actions.DeleteVideoAsync(again));
         Assert.IsFalse(File.Exists(Video));
         Assert.AreEqual(1, Events("VideoDeleted"));
     }
@@ -649,7 +745,7 @@ public class ActionsTests
             {
                 using var make = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{home}\" \"{outside}\"") { CreateNoWindow = true })!;
                 await make.WaitForExitAsync();
-                Assert.AreEqual("Видео не удалено: с файлом или папкой на пути к нему что-то не так. Подробности — в техническом журнале, папка logs.", await session.Actions.DeleteVideoAsync(question));
+                Assert.AreEqual("Видео не удалено: на пути к нему стоит ссылка на другое место, а через ссылки программа не удаляет. Уберите её и попробуйте ещё раз.", await session.Actions.DeleteVideoAsync(question));
             }
             else
             {

@@ -12,9 +12,13 @@ public sealed record DeletionQuestion(string Recording, string Size, string Titl
     public static DeletionQuestion? Of(RecordingsState state, RecordingItem item)
     {
         var row = item.Row;
-        if (row.VideoDeleted || item.VideoBytes is not { } bytes || !row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done }))
+        if (item.VideoBytes is not { } bytes || !(item.VideoLeft || (!row.VideoDeleted && row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done }))))
             return null;
         var size = Russian.Gb(bytes);
+        var name = $"видео «{RecordingPage.Title(state, item.Title, item.StartedAt, item.AddedAt)}», {size}?";
+        if (item.VideoLeft) // REC-5: nothing tells a leftover from a file the user has put there
+            return new(row.Id, size, $"Удалить оставшийся файл {name}", "Видео уже отмечено удалённым, но файл на его месте есть. Он удалится мимо корзины, вернуть его нельзя. "
+                + "Если вы положили его сюда сами, он тоже пропадёт. Готовые клипы, расшифровка и чат останутся.");
         var end = row.State switch // DEL-5
         {
             RecordingState.NoClips or RecordingState.Finished => "",
@@ -22,7 +26,7 @@ public sealed record DeletionQuestion(string Recording, string Size, string Titl
             _ when row.Has(StepState.Running) => " Идущий шаг остановится, обработка этой записи прекратится.",
             _ => " Обработка этой записи прекратится.",
         };
-        return new(row.Id, size, $"Удалить видео «{RecordingPage.Title(state, item.Title, item.StartedAt, item.AddedAt)}», {size}?",
+        return new(row.Id, size, $"Удалить {name}",
             "Файл удалится мимо корзины, вернуть его нельзя. Заново он не скачается, а клипы этой записи нельзя будет перемонтировать."
             + end + " Готовые клипы, расшифровка и чат останутся.");
     }

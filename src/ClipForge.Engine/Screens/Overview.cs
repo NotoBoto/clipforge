@@ -20,6 +20,7 @@ public sealed record Overview(string Heading, string Below, IReadOnlyList<Overvi
         var items = state.Recordings.Items;
         var (heading, below) =
             state.Broken ? ("Обработка остановилась: ошибка программы", "Программа попробует снова через минуту. Подробности — в техническом журнале, папка logs.")
+            : state.Paused && state.Recordings.IsGoing ? ("Останавливаем: идущий шаг ещё не закрылся", "Пока включена пауза, новые шаги не начнутся.")
             : state.Paused ? ("Пауза: записи не обрабатываются", "")
             : items.FirstOrDefault(i => i.Row.Has(StepState.Running)) is { } running ? ($"Обрабатывается стрим {running.Channel}", "")
             : items.Any(i => i.Row.State == RecordingState.InQueue) ? ("Обработка скоро продолжится", "")

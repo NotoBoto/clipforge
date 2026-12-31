@@ -14,8 +14,11 @@ namespace ClipForge.Engine.Pipeline;
 public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, TechLog log)
 {
     private const string NotStopped = "Не получилось остановить обработку этой записи. Ничего не изменилось, попробуйте ещё раз.",
+        NotPaused = "Пауза включена, но идущий шаг не закрылся и ещё работает. Новые шаги не начнутся.",
         NotDeleted = "Видео не удалено: с файлом или папкой на пути к нему что-то не так. Подробности — в техническом журнале, папка logs.",
-        StillBusy = "Файл всё ещё занят. Закройте программу, в которой он открыт, и попробуйте ещё раз.",
+        BehindLink = "Видео не удалено: на пути к нему стоит ссылка на другое место, а через ссылки программа не удаляет. Уберите её и попробуйте ещё раз.",
+        Busy = "Файл не удалился: он открыт в другой программе. Закройте её и попробуйте ещё раз.",
+        Locked = "Файл не удалился: в его свойствах стоит «Только чтение» или к нему закрыт доступ. Исправьте это и попробуйте ещё раз.",
         NoSwearWords = "Словаря брани всё ещё нет: файл words.tsv не найден, пуст или неполон.",
         Broken = "Не получилось: ошибка программы. Подробности — в техническом журнале, папка logs.";
 
@@ -30,9 +33,7 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
                 var pause = action == ScreenAction.Pause;
                 database.Write(t => CommonSettings.Change(t, around.Clock, s => s with { Paused = pause }));
                 loop.Paused = pause;
-                if (pause)
-                    await loop.Helpers.StopStepAsync();
-                return null;
+                return pause && !await loop.Helpers.StopStepAsync() ? NotPaused : null;
             case ScreenAction.DoNotProcess:
                 return await loop.Helpers.WithoutAsync(recording, () => Queue.Cancel(database, recording)) ? null : NotStopped;
             case ScreenAction.CheckAgain when Queue.Find(database, recording).Has(StepState.WaitsForSwearWords):
@@ -40,12 +41,6 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
             case ScreenAction.CheckAgain or ScreenAction.Retry or ScreenAction.Continue or ScreenAction.Requeue:
                 Queue.Retry(database, around.Steps, recording, onlyStopped: true);
                 return null;
-            case ScreenAction.DeleteAgain:
-                // DEL-4: only what is marked already, so there is nothing to ask and nothing to stop.
-                if (!Queue.Find(database, recording).VideoDeleted)
-                    return null;
-                Delete(database, recording, confirmed: true);
-                return File.Exists(folder.Video(recording)) ? StillBusy : null;
             default:
                 throw new ArgumentOutOfRangeException(nameof(action));
         }
@@ -57,28 +52,32 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
         var state = RecordingsState.Read(database);
         if (state.Items.FirstOrDefault(i => i.Row.Id == confirmed.Recording) is not { } item || DeletionQuestion.Of(state, item) != confirmed)
             return null;
-        if (!Delete(database, confirmed.Recording, confirmed: false)) // refused before anything is stopped
-            return NotDeleted;
-        return !await loop.Helpers.WithoutAsync(confirmed.Recording, () => Delete(database, confirmed.Recording, confirmed: true)) ? NotStopped
-            : Queue.Find(database, confirmed.Recording).VideoDeleted ? null // a file that is left has a box of its own (REC-5)
-            : NotDeleted;
+        if (Delete(database, confirmed.Recording, confirmed: false) is { } refused) // before anything is stopped
+            return refused;
+        string? left = null;
+        return await loop.Helpers.WithoutAsync(confirmed.Recording, () => left = Delete(database, confirmed.Recording, confirmed: true)) ? left : NotStopped;
     });
 
     /// <summary>The exit: waits for the button that is at work; no other one begins.</summary>
     internal Task FinishAsync() => one.WaitAsync();
 
-    /// <returns>False: refused. The words are those of the command, so they are for the log only (UI-10).</returns>
-    private bool Delete(Database database, string recording, bool confirmed)
+    /// <returns>Null or what is in the way. The words of the command are for the log only (UI-10).</returns>
+    private string? Delete(Database database, string recording, bool confirmed)
     {
         try
         {
             Deletion.DeleteVideo(database, recording, confirmed, around.OnDelete, TextWriter.Null);
-            return true;
+            return null;
         }
         catch (RefusedException e)
         {
             log.Write($"the button of deletion: {e.Message}");
-            return false;
+            return Deletion.LinkTo(folder, folder.Video(recording)) is not null ? BehindLink : e.InnerException switch
+            {
+                IOException { HResult: unchecked((int)0x80070020) } => Busy, // ERROR_SHARING_VIOLATION
+                UnauthorizedAccessException => Locked,
+                _ => NotDeleted,
+            };
         }
     }
 

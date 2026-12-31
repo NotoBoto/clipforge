@@ -47,7 +47,8 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
         if (going && said.FindLastIndex(s => s.Title != "") is >= 0 and var last) // WIN-3; no box: the screen shows it alone
             said[last] = said[last] with { Can = said[last].Can | ScreenAction.DoNotProcess };
         if (going && paused)
-            said.Insert(0, new(Mark.Held, "", "Пауза", "Пока она включена, записи не обрабатываются.", ScreenAction.Resume));
+            said.Insert(0, state.IsGoing ? new(Mark.Held, "", "Останавливаем", "Идущий шаг ещё не закрылся. Пока включена пауза, новые шаги не начнутся.", ScreenAction.Resume)
+                : new(Mark.Held, "", "Пауза", "Пока она включена, записи не обрабатываются.", ScreenAction.Resume));
         if (row.Chat == "none" && (row.State != RecordingState.Cancelled || Ready(item) > 0)) // REC-2
             said.Add(new(Mark.Held, "", "Чат скачать не удалось", (Ready(item) > 0 ? "Клипы сделаны без него: выбор мог получиться хуже."
                 : going ? "Моменты выбираются без него: выбор может получиться хуже." : "Моменты выбирались без него.") + " Делать ничего не нужно."));
@@ -55,7 +56,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
         {
             line += row.State == RecordingState.Cancelled ? ", но файл остался" : ". Видео удалено, но файл остался";
             said.Insert(0, new(Mark.NeedsYou, "", "Видео отмечено удалённым, но файл остался",
-                $"Файл был занят другой программой и занимает {Russian.Gb(item.VideoBytes!.Value)}. Закройте её и удалите файл ещё раз. Вернуть запись в работу уже нельзя.",
+                $"Он занимает {Russian.Gb(item.VideoBytes!.Value)}. Если он открыт в другой программе, закройте её и удалите файл ещё раз. Если дело в другом, программа скажет, что мешает. Вернуть запись в работу уже нельзя.",
                 ScreenAction.DeleteAgain));
         }
 
@@ -76,7 +77,10 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
         var reason = step.Reason ?? "";
         switch (step.State)
         {
-            case StepState.Running or StepState.Queued when paused && step.Begun:
+            case StepState.Running when paused:
+                yield return new(Mark.Held, $"Останавливается, шаг «{name}»");
+                break;
+            case StepState.Queued when paused && step.Begun:
                 yield return new(Mark.Held, $"На паузе, шаг «{name}»");
                 break;
             case StepState.Running:

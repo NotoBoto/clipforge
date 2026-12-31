@@ -478,6 +478,17 @@ public class WindowTests
         Assert.AreSame(screen.Keep, Focused());
         Assert.IsEmpty(deleted);
 
+        // REC-5: the button in the box asks as well.
+        Click(screen.Keep);
+        Show(RecordingPageTests.With(RecordingPageTests.Item(StepName.Selection, StepState.Cancelled), r => r with { VideoDeleted = true }));
+        Click(Button(ScreenAction.DeleteAgain));
+        Assert.IsTrue(screen.Question.IsVisible && Texts(screen).Any(t => t.Text.Contains("Если вы положили его сюда сами")));
+        Assert.AreSame(screen.Keep, Focused());
+        Assert.IsTrue(deleted.Count == 0 && pressed.Count == 0);
+        Click(screen.Keep);
+        Show(RecordingPageTests.Item(StepName.Selection, StepState.Failed));
+        Click(screen.Ask);
+
         Click(screen.Delete);
         Assert.AreEqual((RecordingPageTests.Id, "10,9 ГБ"), (deleted.Single().Recording, deleted[0].Size));
         Assert.Contains(" Обработка этой записи прекратится.", deleted[0].Text);
@@ -511,6 +522,40 @@ public class WindowTests
         Button Button(ScreenAction action) => Below(screen).OfType<Button>().Single(b => b.IsVisible && b.DataContext is ActionButton a && a.Action == action);
         IInputElement? Focused() => FocusManager.GetFocusedElement(window);
         void Press(Key key) => screen.Keep.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = UIElement.KeyDownEvent });
+    });
+
+    /// <summary>The same button twice is one press; another one is not lost, and does not hide what the first has said.</summary>
+    [TestMethod]
+    public void Win2_APauseDuringACancelIsNotLost() => OnWindowThread(async () =>
+    {
+        List<ScreenAction> done = [];
+        var (cancel, pause) = (new TaskCompletionSource<string?>(), new TaskCompletionSource<string?>());
+        var window = new MainWindow(() => State(), Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Do = (action, _) =>
+            {
+                done.Add(action);
+                return action == ScreenAction.Pause ? pause.Task : cancel.Task;
+            },
+        };
+        window.Show();
+        foreach (var action in new[] { ScreenAction.DoNotProcess, ScreenAction.DoNotProcess, ScreenAction.Pause, ScreenAction.Pause })
+            window.Press(action, action == ScreenAction.Pause ? "" : RecordingPageTests.Id);
+        CollectionAssert.AreEqual(new[] { ScreenAction.DoNotProcess, ScreenAction.Pause }, done);
+        cancel.SetResult("не вышло");
+        await Until(() => window.Said.IsVisible);
+        pause.SetResult(null);
+        await window.RefreshAsync();
+        await Task.Delay(50);
+        Assert.AreEqual((true, "не вышло"), (window.Said.IsVisible, window.SaidWords.Text));
+        window.Press(ScreenAction.Pause); // at work no more: pressed anew
+        Assert.HasCount(3, done);
+        window.MayClose = true;
+        window.Close();
     });
 
     /// <summary>The buttons of the window with a real session and imitations of the steps: pause, cancel, return, delete.</summary>

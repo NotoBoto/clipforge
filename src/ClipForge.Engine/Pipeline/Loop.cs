@@ -476,10 +476,13 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     }
 
     // The buttons write from another thread: a step they changed after the row was read is left as they made it. Only the loop writes
-    // 'Running', so that one is its own. A deleted video is not downloaded again (DEL-4).
+    // 'Running', so that one is its own. A deleted video is not downloaded again (DEL-4), and a lost file of a recording is not made
+    // again once it was cancelled and nothing reads it.
     private const string AsRead = """
         id = $id AND (state = 'Running' OR attempts = $was_attempts AND iif(state = 'WaitsForClipLook', 'Queued', state) = $was)
         AND NOT EXISTS (SELECT 1 FROM recordings WHERE id = recording_id AND video_deleted_at IS NOT NULL)
+        AND (state <> 'Done' OR EXISTS (SELECT 1 FROM steps other WHERE other.recording_id = steps.recording_id
+            AND other.state NOT IN ('Done', 'Failed', 'Unavailable', 'Cancelled')))
         """;
 
     private bool IsAsRead(StepRow row) => database.Connection.Scalar<long>($"SELECT count(*) FROM steps WHERE {AsRead}", Read(row)) > 0;

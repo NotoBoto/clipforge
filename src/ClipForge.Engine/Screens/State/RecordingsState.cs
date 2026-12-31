@@ -46,6 +46,9 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
     /// <summary>How far the going step is, if it says so.</summary>
     public GoingStep? Going { get; init; }
 
+    /// <summary>WIN-2: also for a moment after a pause, until the programs of the step are closed.</summary>
+    public bool IsGoing => Items.Any(i => i.Row.Has(StepState.Running));
+
     /// <summary>One moment of the base, whatever the loop writes meanwhile.</summary>
     public static RecordingsState Read(Database database)
     {
