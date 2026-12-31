@@ -77,6 +77,7 @@ public class RecordingPageTests
         yield return ("space", Item(StepName.Video, StepState.WaitsForSpace, "свободно 12.5 ГиБ, нужно 41.8 ГиБ"), false, "Ждёт места: нужно 41,8 ГБ, свободно 12,5", Mark.NeedsYou, DoNotProcess | FreeSpace);
         yield return ("space-ended", Item(StepName.Speech, StepState.WaitsForSpace, "место кончилось посреди шага: свободно 1.5 ГиБ, нужно 5 ГиБ"), false,
             "Место кончилось во время шага", Mark.NeedsYou, DoNotProcess | FreeSpace);
+        yield return ("limit", Item(StepName.Video, StepState.WaitsForLimit, "занято 195.3 ГиБ, нужно ещё 10.7 ГиБ, предел 200 ГиБ"), false, "Ждёт места: записи дошли до предела 200 ГБ", Mark.NeedsYou, DoNotProcess | OpenDisk);
         yield return ("camera", Item(StepName.Selection, StepState.WaitsForCamera), false, "Ждёт отметки камеры", Mark.NeedsYou, DoNotProcess | MarkCamera);
         yield return ("words", Item(StepName.Selection, StepState.WaitsForSwearWords, "в словаре брани нет слов"), false, "Ждёт словаря брани", Mark.NeedsYou, DoNotProcess | CheckAgain | OpenData);
         yield return ("restored", Item(StepName.Speech, StepState.WaitsAfterRestore), false, "Ждёт вас после возврата к копии", Mark.NeedsYou, DoNotProcess | Continue);
@@ -176,7 +177,7 @@ public class RecordingPageTests
         CollectionAssert.AreEqual(new[]
         {
             "Проверить ещё раз", "Продолжить обработку", "Всё равно обработать", "Вернуть в очередь", "Отметить камеру", "Освободить место",
-            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза",
+            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза", "Открыть место на диске",
         }, ((ScreenAction)~0).Each().Select(ScreenActions.Of).ToList());
         foreach (var said in Rows().Select(r => RecordingPage.Of(new ScreenState(Going(r.Item), Paused: r.Paused), Id)! is var page ? (page with { Deletion = null }).ToString() + page.Deletion?.Title + page.Deletion?.Text + string.Join('\n', RecordingWords.Of(Going(r.Item), r.Item).Boxes) : ""))
         {

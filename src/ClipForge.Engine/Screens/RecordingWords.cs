@@ -117,6 +117,14 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
                 yield return new(Mark.NeedsYou, $"Ждёт места: нужно {need} ГБ, свободно {free}", "Ждёт места на диске",
                     $"Нужно {need} ГБ, свободно {free}. Программа проверяет место сама и продолжит, как только его хватит.", ScreenAction.FreeSpace);
                 break;
+            case StepState.WaitsForLimit:
+                // "занято 195.3 ГиБ, нужно ещё 10.7 ГиБ, предел 200 ГиБ"; the second one is not always known
+                var said = reason.Replace('.', ',').Split(' ');
+                var limit = said.ElementAtOrDefault(^2) ?? "?";
+                yield return new(Mark.NeedsYou, $"Ждёт места: записи дошли до предела {limit} ГБ", "Записи дошли до предела",
+                    $"Вы разрешили записям занимать не больше {limit} ГБ" + (said.Length == 10 ? $". Сейчас они занимают {said[1]} ГБ, а этой нужно ещё {said[5]} ГБ" : "")
+                    + ". Удалите ненужные видео или увеличьте предел: программа продолжит сама.", ScreenAction.OpenDisk);
+                break;
             case StepState.WaitsForCamera:
                 yield return new(Mark.NeedsYou, "Ждёт отметки камеры", "Отметьте камеру", "Запись разобрана, осталось выбрать моменты и собрать клипы.", ScreenAction.MarkCamera);
                 break;

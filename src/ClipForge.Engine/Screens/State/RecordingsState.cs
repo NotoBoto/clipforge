@@ -20,7 +20,10 @@ public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOff
     public long? VideoBytes { get; init; }
 
     /// <summary>FILE-2, DB-8: a file under the name of the video that the base does not know, as after a return to a copy; a whole one is not downloaded again.</summary>
-    public bool UnknownVideo { get; init; }
+    public bool UnknownVideo => UnknownBytes is not null;
+
+    /// <summary>The size of that file.</summary>
+    public long? UnknownBytes { get; init; }
 
     /// <summary>DON-1: nothing to look for, the place is not marked.</summary>
     public bool NoDonationPlace { get; init; }
@@ -55,6 +58,10 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
     /// <summary>WIN-2: also for a moment after a pause, until the programs of the step are closed.</summary>
     public bool IsGoing => Items.Any(i => i.Row.Has(StepState.Running));
 
+    /// <summary>DISK-1: every screen says about the limit what is true for this place on the disk.</summary>
+    internal RecordingsState With(DiskState disk) =>
+        this with { Items = [.. Items.Select(i => i with { Row = i.Row with { Steps = [.. i.Row.Steps.Select(s => RecordingsLimit.Now(s, disk))] } })] };
+
     /// <summary>One moment of the base, whatever the loop writes meanwhile.</summary>
     public static RecordingsState Read(Database database)
     {
@@ -83,7 +90,7 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
                 {
                     Title = r.Text(5),
                     VideoBytes = row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists ? video.Length : null, // FILE-4
-                    UnknownVideo = !row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists,
+                    UnknownBytes = !row.Steps.Single(s => s.Name == StepName.Video).OwnsFiles && video.Exists ? video.Length : null,
                     NoDonationPlace = r.GetBoolean(6),
                     NoCamera = r.GetBoolean(7),
                     Clips = [.. clips[row.Id]],

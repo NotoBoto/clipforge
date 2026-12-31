@@ -99,6 +99,9 @@ internal partial class MainWindow : Window
     /// <summary>The data folder, for the button that opens it.</summary>
     public string Data { get; init; } = "";
 
+    /// <summary>SET-3; if not given, nothing outside the window is read or changed.</summary>
+    public Autostart Autostart { get; init; } = new(_ => null, (_, _) => { }, "");
+
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
@@ -133,6 +136,8 @@ internal partial class MainWindow : Window
     {
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
+        else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
+            Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings);
         else
             await ActAsync((action, recording), () => Do(action, recording));
     }
@@ -246,7 +251,7 @@ internal partial class MainWindow : Window
                 }, atClips)), stream => Go(new(Section.Overview, () => RecordingPage.Of(last!, stream) is null ? null : new RecordingScreen(s => RecordingPage.Of(s, stream), Explorer))),
                     folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
-                Section.Settings => new SettingsScreen(CheckKey),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question))),
                 _ => throw new InvalidOperationException(),
             }));
     }

@@ -98,7 +98,7 @@ public partial class WindowTests
                     window.UpdateLayout();
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder)
                         Shoot(window, Path.Combine(folder, $"overview-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
-                    var side = Texts(window).Single(t => t.Text == "Работа");
+                    var side = Texts(window).Single(t => t.Text == "Место на диске");
                     var main = (FrameworkElement)Below(window.Place).OfType<Columns>().Single().Children[0];
                     Assert.AreEqual(width < 58 * 14 * textScale, Place(side).Top >= Place(main).Bottom && Place(side).Left == Place(main).Left, "the right column goes down");
                     Assert.AreEqual(now.Recordings.Items.Count == 0 || Overview.From(now).Past.Count > 0, Texts(window).Any(t => t.Text == "Последние записи"), name);
@@ -604,7 +604,7 @@ public partial class WindowTests
         window.Show();
         await Until(() => Buttons(window).Any());
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Пауза", "Проверить ещё раз", "Не обрабатывать эту запись", "Подробнее", "Открыть папку" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
+        CollectionAssert.AreEqual(new[] { "Пауза", "Проверить ещё раз", "Не обрабатывать эту запись", "Подробнее", "Открыть папку", "Что занимает место" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
         Click(Buttons(window).Single(b => b.Content is "Открыть папку"));
         CollectionAssert.AreEqual(new[] { "\"D:\\Primer\\secrets\"" }, asked);
         Click(Buttons(window).Single(b => b.Content is "Проверить ещё раз"));
@@ -621,7 +621,7 @@ public partial class WindowTests
         window.Sections.SelectedIndex = -1;
         window.Sections.SelectedIndex = 0;
         await Until(() => Buttons(window).Any(b => b.Content is "Показать ещё 3"));
-        CollectionAssert.AreEqual(new[] { "Пауза", "Открыть настройки", "Повторить все", "Показать", "Повторить", "Подробнее", "Показать ещё 3" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
+        CollectionAssert.AreEqual(new[] { "Пауза", "Открыть настройки", "Повторить все", "Показать", "Повторить", "Подробнее", "Показать ещё 3", "Что занимает место" }, Buttons(window).Select(b => b.Content).OfType<string>().ToList());
         var show = Buttons(window).Single(b => b.Content is "Показать");
         show.Focus();
         var rows = Buttons(window).Count();
