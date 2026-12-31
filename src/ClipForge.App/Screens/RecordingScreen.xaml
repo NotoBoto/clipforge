@@ -52,7 +52,7 @@
 
         <StackPanel x:Name="TapePlace" Margin="0,44,0,0">
             <Border Background="{DynamicResource Tape}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="2" Height="30">
-                <Grid x:Name="TapeMarks" Margin="-1,-4" />
+                <Grid x:Name="TapeMarks" Margin="-1,-4" SizeChanged="OnTapeWidth" />
             </Border>
             <DockPanel Margin="0,6,0,0">
                 <TextBlock x:Name="TapeEnd" DockPanel.Dock="Right" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
@@ -70,7 +70,7 @@
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
                                 <!-- Until task 3.4, which puts the buttons of Can here. -->
-                                <TextBlock x:Name="NoButtons" Text="Кнопок здесь пока нет. Нужную команду показывает ClipForge.Cli status; выполняют её, закрыв ClipForge."
+                                <TextBlock x:Name="NoButtons" Text="Кнопок здесь пока нет."
                                            Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
                             </StackPanel>
                         </DockPanel>
@@ -127,7 +127,7 @@
                             </StackPanel>
                         </Border>
                         <DataTemplate.Triggers>
-                            <DataTrigger Binding="{Binding File}" Value="{x:Null}">
+                            <DataTrigger Binding="{Binding ClipFile}" Value="{x:Null}">
                                 <Setter TargetName="Links" Property="Visibility" Value="Collapsed" />
                                 <Setter TargetName="NoFile" Property="Visibility" Value="Visible" />
                             </DataTrigger>

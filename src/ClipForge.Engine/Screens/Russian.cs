@@ -31,7 +31,7 @@ internal static class Russian
     };
 
     /// <summary>1:16:44, the place in the recording.</summary>
-    public static string Place(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture);
+    public static string Place(double seconds) => $"{(long)seconds / 3600}:{(long)seconds / 60 % 60:00}:{(long)seconds % 60:00}";
 
     /// <summary>25 декабря; the year only when it is another one.</summary>
     public static string Day(DateTimeOffset day, DateTimeOffset now) => day.ToString(day.Year == now.Year ? "d MMMM" : "d MMMM yyyy", Culture);

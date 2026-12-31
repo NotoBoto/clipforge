@@ -16,6 +16,7 @@ internal partial class RecordingScreen : UserControl, IScreen
     private readonly ObservableCollection<Said> boxes = [];
     private readonly ObservableCollection<ClipRow> clips = [];
     private readonly ObservableCollection<StepLine> steps = [];
+    private readonly List<TextBlock> numbers = [];
     private Tape? tape;
 
     /// <param name="explorer">Starts explorer.exe with these arguments.</param>
@@ -65,6 +66,7 @@ internal partial class RecordingScreen : UserControl, IScreen
         TapeEnd.Text = now.Length;
         AutomationProperties.SetName(TapeMarks, $"Лента стрима, {now.Length}, отмечено мест, откуда взяты клипы: {now.Marks.Count}");
         TapeMarks.Children.Clear();
+        numbers.Clear();
         if (now.Done > 0)
             Put("TapeDone", 0, now.Done, "").Margin = new(1, 4, 0, 4);
         foreach (var mark in now.Marks)
@@ -80,6 +82,8 @@ internal partial class RecordingScreen : UserControl, IScreen
             place.SetResourceReference(Shape.FillProperty, brush);
             var text = new TextBlock { Text = number };
             text.SetResourceReference(TextBlock.FontSizeProperty, "F12");
+            text.SizeChanged += OnTapeWidth;
+            numbers.Add(text);
             var above = new Canvas { VerticalAlignment = VerticalAlignment.Top, Children = { text } }; // a canvas cuts nothing
             Canvas.SetBottom(text, 2);
             Grid.SetColumn(place, 1);
@@ -88,6 +92,20 @@ internal partial class RecordingScreen : UserControl, IScreen
             row.Children.Add(above);
             TapeMarks.Children.Add(row);
             return place;
+        }
+    }
+
+    /// <summary>A number that would lie on another one is not shown; the first clips have the right of way.</summary>
+    private void OnTapeWidth(object sender, SizeChangedEventArgs e)
+    {
+        List<Rect> taken = [];
+        foreach (var number in numbers)
+        {
+            var place = new Rect(number.TranslatePoint(default, TapeMarks), number.RenderSize);
+            var fits = !taken.Exists(place.IntersectsWith);
+            number.Visibility = fits ? Visibility.Visible : Visibility.Hidden; // hidden, not collapsed: it keeps its size
+            if (fits)
+                taken.Add(Rect.Inflate(place, 3, 0));
         }
     }
 
@@ -105,7 +123,7 @@ internal partial class RecordingScreen : UserControl, IScreen
     private void Open(object sender, string how)
     {
         // Without the file Explorer would open some other folder; the row will say so in a second.
-        if (((ClipRow)((FrameworkElement)sender).DataContext).File is { } file && File.Exists(file))
+        if (((ClipRow)((FrameworkElement)sender).DataContext).ClipFile is { } file && File.Exists(file))
             explorer($"{how}\"{file}\"");
     }
 }

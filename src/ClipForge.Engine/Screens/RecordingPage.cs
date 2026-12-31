@@ -16,8 +16,8 @@ public sealed record TapeMark(string Number, double At, double Length);
 public sealed record Tape(string Length, double Done, IReadOnlyList<TapeMark> Marks);
 
 /// <summary>REC-6.</summary>
-/// <param name="File">Null: the file is not on the disk.</param>
-public sealed record ClipRow(string Title, string Below, string Why, string? File);
+/// <param name="ClipFile">Null: the file is not on the disk.</param>
+public sealed record ClipRow(string Title, string Below, string Why, string? ClipFile);
 
 /// <param name="IsNow">What the recording has come to.</param>
 /// <param name="Aloud">For the screen reader: the icon says it to the others (UI-6).</param>
@@ -64,7 +64,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
             words.Boxes,
             [.. ready.Select(c => new ClipRow($"{c.Number}. {(c.Clip.Caption == "" ? "Без подписи" : c.Clip.Caption)}",
                 $"{Russian.Place(c.Clip.Start)} · {Math.Round(c.Clip.End - c.Clip.Start)} с",
-                $"{c.Clip.Reason.TrimEnd().TrimEnd('.')}. Балл {Russian.Number(c.Clip.Score)}.", c.Clip.File))],
+                $"{c.Clip.Reason.TrimEnd().TrimEnd('.')}. Балл {Russian.Number(c.Clip.Score)}.", c.Clip.ClipFile))],
             isTaken ? Lines(all, item, state.Paused) : []);
     }
 

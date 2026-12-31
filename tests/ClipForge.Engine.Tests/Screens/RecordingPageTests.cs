@@ -97,6 +97,7 @@ public class RecordingPageTests
         yield return ("off-deleted", With(off, r => r with { VideoDeleted = true }) with { VideoBytes = null }, false, "Отменено: видео удалено", Mark.Nothing, None);
         yield return ("off-left", With(off, r => r with { VideoDeleted = true }), false, "Отменено: видео удалено, но файл остался", Mark.NeedsYou, DeleteAgain);
         yield return ("done", done, false, "Готово: 10 клипов", Mark.Done, None);
+        yield return ("done-close", done with { Clips = [.. done.Clips.Select((c, n) => c with { Start = 9000 + (n * 60), End = 9030 + (n * 60) })] }, false, "Готово: 10 клипов", Mark.Done, None);
         yield return ("done-chat-empty", With(done, r => r with { Chat = "empty" }), false, "Готово: 10 клипов, чат пуст", Mark.Done, None);
         yield return ("done-no-chat", With(done, r => r with { Chat = "none" }), false,
             "Готово: 10 клипов. Чат не скачался, клипы сделаны без него. Делать ничего не нужно", Mark.NeedsYou, None);
@@ -208,6 +209,7 @@ public class RecordingPageTests
     [DataRow("остановлен: занято 9000 МиБ, нужно меньше 11900; 84 °C, нужно меньше 83; 3 раза подряд", "Видеокарта перегревалась", "до 83 °C", StepName.Speech)]
     [DataRow("остановлен: видеокарта не отвечает; 3 раза подряд", "Видеокарта не отвечала", "сколько видеопамяти занято", StepName.AlertTexts)]
     [DataRow("ответы модели не разобраны: first — 30 из 100", "Моменты не выбрались", "нельзя разобрать", StepName.Selection)]
+    [DataRow("профиль не читается: строка 3, поле camera", "Профиль канала не читается", "ошибка. Попыток было 3.", StepName.Selection)]
     [DataRow("нечто новое", "Донаты не прочитались", "Попыток было 3.", StepName.AlertTexts)]
     public void Rec3_TheReasonIsTheRealOne(string reason, string title, string why, StepName step)
     {
@@ -233,9 +235,10 @@ public class RecordingPageTests
     {
         var engine = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "..", "src", "ClipForge.Engine"));
         var written = new Regex(""""(?:new (?:StepResult\.)?(?:Failed|Error)\(|new (?:Settings|Refused)Exception\(|GiveUp\(\w+, |RefusedException Unclear\(\) => new\(|Stopped\("\w+", [\w.]+, |NoQuality = )\$?"([^"]*[а-яё][^"]*)"""");
-        var reasons = new[] { @"Pipeline\Work", @"Pipeline\IStep.cs", @"Pipeline\Loop.cs", "Llm", @"Sources", @"Data\DataFolder.cs" }.Select(p => Path.Combine(engine, p))
+        var reasons = new[] { @"Pipeline\Work", @"Pipeline\IStep.cs", @"Pipeline\Loop.cs", "Llm", @"Sources", "Channels", @"Data\DataFolder.cs" }.Select(p => Path.Combine(engine, p))
             .SelectMany(p => File.Exists(p) ? [p] : Directory.GetFiles(p, "*.cs"))
-            .SelectMany(f => written.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value)).Where(r => r is not "номер записи должен состоять из цифр").ToList();
+            .SelectMany(f => written.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
+            .Where(r => r is not ("номер записи должен состоять из цифр" or "такого канала нет; сначала channel set")).ToList(); // only when a recording is added
         Assert.IsGreaterThan(25, reasons.Count, string.Join('\n', reasons));
         // The commas of the loop: a file by its name, the reason of the guard, the room; the name of a path.
         string Filled(string reason) => Regex.Replace(reason.Replace("{reason}", "занято 11950 МиБ, нужно меньше 11900; 70 °C, нужно меньше 83")
@@ -284,6 +287,10 @@ public class RecordingPageTests
         Assert.AreEqual("3. Без подписи", page.Clips[2].Title);
         Assert.AreEqual(new TapeMark("1", 1300 / 15120.0, 23 / 15120.0), page.Tape.Marks[0]);
 
+        var late = item with { LengthS = 100_000, Clips = [item.Clips[0] with { Start = 94_205.9, End = 94_230 }, .. item.Clips.Skip(1)] }; // more than a day
+        page = RecordingPage.Of(new ScreenState(State(late)), Id)!;
+        Assert.AreEqual(("26:10:05 · 24 с", "27 ч 47 мин"), (page.Clips[0].Below, page.Tape.Length));
+
         // A deleted clip is not shown, the numbers of the others stay.
         item = With(item, r => r with { Steps = [.. r.Steps.Select(s => s.Clip == item.Clips[1].Id ? s with { ClipDeleted = true } : s)] });
         page = RecordingPage.Of(new ScreenState(State(item)), Id)!;
@@ -313,11 +320,11 @@ public class RecordingPageTests
         var page = Page();
         Assert.AreEqual("Готово: 2 клипа", Line());
         Assert.AreEqual(("Запись, добавлена 26 декабря", "2 клипа"), (page.Head.Title, page.Head.Clips));
-        Assert.IsTrue(page.Clips.All(c => File.Exists(c.File)));
+        Assert.IsTrue(page.Clips.All(c => File.Exists(c.ClipFile)));
         Assert.AreEqual("Пропущен: место доната не отмечено", page.Steps[3].Note);
 
-        File.Delete(page.Clips[0].File!);
-        Assert.IsNull(Page().Clips[0].File);
+        File.Delete(page.Clips[0].ClipFile!);
+        Assert.IsNull(Page().Clips[0].ClipFile);
         using (File.Open(bench.Folder.Data.Video(Bench.First), FileMode.Open, FileAccess.Read, FileShare.Read)) // DEL-4: held by a player
             Assert.AreEqual(1, (await bench.DoAsync($"delete video {Bench.First} --yes")).Code);
         Assert.AreEqual("Готово: 2 клипа. Видео удалено, но файл остался", Line());
@@ -331,6 +338,7 @@ public class RecordingPageTests
     public async Task Rec1_TheStreamOfTheRecordingIsRead()
     {
         using var bench = new Bench();
+        bench.Folder.Clock.Zone = TimeZoneInfo.CreateCustomTimeZone("+3", TimeSpan.FromHours(3), null, null);
         await bench.FillAsync();
         using (var database = bench.Folder.Open())
             database.Write(transaction =>
@@ -342,7 +350,7 @@ public class RecordingPageTests
         var state = bench.Look(RecordingsState.Read);
         Assert.AreEqual("Стрим закончился, ждём запись", RecordingWords.Of(state, state.Items[0]).Line);
         var page = RecordingPage.Of(new(state), Bench.First)!;
-        Assert.AreEqual(("Вечер", "25 декабря, 16:05 · 15 мин"), (page.Head.Title, page.Head.Below));
+        Assert.AreEqual(("Вечер", "25 декабря, 19:05 · 15 мин"), (page.Head.Title, page.Head.Below));
         Assert.IsEmpty(page.Steps);
         Assert.AreEqual("channel_one", state.Streams.Single().Channel);
     }
@@ -365,6 +373,18 @@ public class RecordingPageTests
         var state = session.Read().Recordings;
         Assert.AreEqual("Распознаётся речь: 10 мин из 1 ч 30 мин", RecordingWords.Of(state, state.Items[0]).Line);
         end.SetResult();
+    }
+
+    /// <summary>What the step before has said is not said of this one.</summary>
+    [TestMethod]
+    public void Rec1_TheProgressOfAnotherStepIsNotShown()
+    {
+        var item = Item(StepName.Speech, StepState.Running);
+        var state = Going(item) with { Going = new(2, new(9000, 15120)) };
+        Assert.AreEqual("Распознаётся речь", RecordingWords.Of(state, item).Line);
+        var page = RecordingPage.Of(new ScreenState(state), Id)!;
+        Assert.AreEqual(("Идёт", 0.0), (page.Steps[2].Note, page.Tape.Done));
+        Assert.AreEqual(9000 / 15120.0, RecordingPage.Of(new ScreenState(Going(item)), Id)!.Tape.Done);
     }
 
     [TestMethod]

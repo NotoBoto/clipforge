@@ -6,8 +6,8 @@ using ClipForge.Engine.Processes;
 namespace ClipForge.Engine.Screens.State;
 
 /// <summary>A clip whose place in the stream is known; whether it is made says its step.</summary>
-/// <param name="File">The full path; null: not on the disk.</param>
-public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? File);
+/// <param name="ClipFile">The full path; null: not on the disk.</param>
+public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? ClipFile);
 
 /// <param name="StartedAt">When the stream began; null: not asked yet.</param>
 /// <param name="LengthS">The length of the stream; null: not asked yet.</param>

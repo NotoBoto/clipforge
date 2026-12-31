@@ -166,6 +166,14 @@ public class WindowTests
                     NothingIsCut(window);
                     foreach (var box in look(state)!.Boxes)
                         Assert.IsTrue(Texts(screen).Any(t => t.Text == box.Text), name);
+                    Assert.IsFalse(Texts(screen).Any(t => t.Text.Contains("ClipForge.Cli")), $"{name}: status has no command for some of them");
+                    var numbers = Texts(screen.TapeMarks).Where(t => t.Text != "").OrderBy(Left).ToList();
+                    Assert.AreEqual(look(state)!.Tape.Marks.Count > 0, numbers.Exists(t => t.Text == "1"), name);
+                    if (name == "done")
+                        Assert.HasCount(10, numbers);
+                    foreach (var (one, next) in numbers.Zip(numbers.Skip(1)))
+                        Assert.IsLessThanOrEqualTo(Left(next), Left(one) + one.ActualWidth, $"{name}: the numbers {one.Text} and {next.Text}");
+                    double Left(TextBlock text) => text.TranslatePoint(default, screen.TapeMarks).X;
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots && palette != Palette.Contrast)
                         Shoot(window, Path.Combine(shots, $"{width}x{height}-{textScale * 100:0}-{palette}", $"recording-{name}.png"));
                 }
@@ -198,8 +206,10 @@ public class WindowTests
         Click(Buttons().Single());
         await Until(() => Texts(window).Any(t => t.Text == "2 клипа"));
         CollectionAssert.AreEqual(new[] { "Смотреть", "Показать в папке", "Почему выбран", "Смотреть", "Показать в папке", "Почему выбран" }, Buttons().Select(b => b.Content).ToList());
+        Assert.AreEqual(2, Texts(window).Count(t => t.Text == "не проверен")); // SAFE-1
+        Assert.AreEqual(1, Texts(window).Count(t => t.Text == "Проверку безопасности клипы не проходили: посмотрите сами, прежде чем выкладывать."));
 
-        var file = RecordingPage.Of(new(bench.Look(RecordingsState.Read)), Bench.First)!.Clips[0].File!;
+        var file = RecordingPage.Of(new(bench.Look(RecordingsState.Read)), Bench.First)!.Clips[0].ClipFile!;
         Click(Buttons().First());
         Click(Buttons().Skip(1).First());
         CollectionAssert.AreEqual(new[] { $"\"{file}\"", $"/select,\"{file}\"" }, asked);
