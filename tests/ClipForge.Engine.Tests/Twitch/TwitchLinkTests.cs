@@ -6,6 +6,7 @@ using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Processes;
 using ClipForge.Engine.Twitch;
 
 namespace ClipForge.Engine.Tests.Twitch;
@@ -724,6 +725,47 @@ public sealed class TwitchLinkTests
                 await Task.Delay(50);
             }
         }
+    }
+
+    /// <summary>WATCH-1 in the whole program: a stream begins and ends, its recording is processed; the words of SET-6 are said only while the channels are really checked.</summary>
+    [TestMethod]
+    public async Task Set6_Watch1_TheChannelsAreCheckedInTheWindow()
+    {
+        using var bench = new Bench();
+        await MakeCopyAsync();
+        var (isLive, status) = (false, 200);
+        twitch = (request, _) => request.RequestUri!.AbsolutePath.Split('/')[^1] switch
+        {
+            "users" => Json(200, """{"data": [{"id": "1", "login": "channel_one"}]}"""),
+            "streams" when status != 200 => Json(status, "{}"),
+            "streams" => Json(200, isLive ? """{"data": [{"id": "7", "user_id": "1", "title": "x", "type": "live", "started_at": "2026-12-26T10:00:00Z"}], "pagination": {}}""" : """{"data": []}"""),
+            "videos" => Json(200, """{"data": [{"id": "70", "stream_id": "7", "title": "x", "created_at": "2026-12-26T10:00:05Z", "duration": "1h0m5s"}]}"""),
+            _ => null,
+        };
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with
+        {
+            Secrets = Secrets,
+            Network = () => new Fake(Answer),
+            Wait = async (time, cancel) =>
+            {
+                await Task.Delay(20, cancel);
+                lock (bench)
+                    bench.Folder.Clock.Time += time;
+            },
+        })!;
+        await Says("Связь есть.", ""); // there is nothing to check
+        Assert.IsNotNull(session.Change(d => $"{Engine.Channels.Channel.Set(d, Engine.Channels.Profile.Parse(Bench.Profile))}"));
+        await Says("Связь есть.", "Каналы проверяются раз в минуту.");
+        status = 429;
+        await Says("Нет связи с Twitch.", "Проверим снова через минуту.");
+        Assert.IsFalse(session.Read().Channels!.Polls);
+        (status, isLive) = (200, true);
+        await FakeStep.Until(() => session.Read().Channels is { Items: [{ Live: true }], NoConnection: false }, "the stream is seen");
+        isLive = false;
+        await FakeStep.Until(() => session.Read().Recordings.Items is [{ Row: { Id: "70", State: RecordingState.Finished } }], "the recording is processed");
+
+        Task Says(string title, string below) =>
+            FakeStep.Until(() => session.Read() is var now && TwitchBlock.From(now.Key, now.Channels is { Polls: true }) is var block && (block.Title, block.Below) == (title, below), title + below);
     }
 
     [TestMethod]

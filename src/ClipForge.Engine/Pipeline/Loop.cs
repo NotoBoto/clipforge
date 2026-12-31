@@ -54,7 +54,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             RequeueMissing();
             RestartPauses();
             var now = Now; // one for all: between two looks at the clock a pause may end
-            var waiting = Queue.Read(database).SelectMany(r => r.Next())
+            var waiting = Queue.Read(database).Where(r => !r.Held).SelectMany(r => r.Next())
                 .Where(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace)
                 .Select(s => (Step: s, At: NotBefore(s, now))).ToList();
             if (waiting.Count == 0 && !StaysOpen)
@@ -255,7 +255,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }
         catch (RecordingGoneException e)
         {
-            result = new StepResult.Unavailable(e.Message);
+            result = e.NotReady && row.Name == StepName.Video ? new StepResult.NotReady(e.Message) : new StepResult.Unavailable(e.Message);
         }
         catch (SettingsException e)
         {
@@ -383,6 +383,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             case StepResult.Error error:
                 Set(row, StepState.Failed, error.Reason, row.Attempts + 1, ended: true); // the chat too: `retry` brings it back
                 break;
+            case StepResult.NotReady no when GoBack(no.Downloaded):
+                Say(row, no.Reason);
+                break;
+            case StepResult.NotReady no:
+                Settle(row, new StepResult.Unavailable(no.Reason), free);
+                break;
             case StepResult.Unavailable { Reason: var reason }:
                 if (row.Name == StepName.Chat)
                     GiveUp(row, reason, row.Attempts);
@@ -401,6 +407,16 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 Stopped("space_stops", StepState.WaitsForSpace, $"место кончилось посреди шага: {NoSpace(free, Reserve)}");
                 break;
         }
+
+        // WATCH-2: together with the row of the stream, or after a crash the count of the attempts or of the files would be wrong.
+        bool GoBack(bool downloaded) => database.Write(transaction =>
+        {
+            if (!WatchedStream.Return(transaction, around.Clock, row.Recording, downloaded))
+                return false;
+            database.Connection.Execute("UPDATE steps SET state = 'Queued', reason = NULL, attempts = $attempts, finished_at = NULL WHERE id = $id",
+                ("$attempts", row.Attempts), ("$id", row.Id));
+            return true;
+        });
 
         // GPU-4, STEP-8: not an attempt, but not for ever either; the count is in the base.
         void Stopped(string count, StepState wait, string reason)

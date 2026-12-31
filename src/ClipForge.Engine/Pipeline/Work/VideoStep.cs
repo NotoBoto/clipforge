@@ -59,11 +59,33 @@ public sealed class VideoStep(Func<StepJob, IRecordingSource>? source = null) : 
         // Not deleted: it may be whole (held by another program during the check), and the new one may still fail to get its name.
         if (file is not null && file.Problem(info.Seconds, quality) is null)
         {
+            if (await IsNotReadyAsync(job, info, cancel))
+                return new StepResult.NotReady("запись выросла, пока скачивалась", Downloaded: true);
             ReadyFile.PutAside(job.Folder.Video(job.Recording), job.Database.Clock);
             job.Database.Write(transaction => Save(transaction, job, job.Database.Now(), age.TotalSeconds, age <= SoundAsked ? refused : null));
         }
 
         return new StepResult.Done();
+    }
+
+    /// <summary>SRC-3, of a recording with a stream in the table: a stream that went on during the download made it longer. Only a clear answer counts.</summary>
+    private async Task<bool> IsNotReadyAsync(StepJob job, RecordingInfo before, CancellationToken cancel)
+    {
+        if (job.Database.Connection.Scalar<long>("SELECT count(*) FROM streams WHERE recording_id = $id", ("$id", job.Recording)) == 0)
+            return false;
+        try
+        {
+            return (await Source(job).AskAsync(job.Recording, cancel)).Seconds > before.Seconds + 5;
+        }
+        catch (RecordingGoneException e)
+        {
+            return e.NotReady;
+        }
+        catch (Exception e) when (!cancel.IsCancellationRequested)
+        {
+            job.Log?.Write("the second question", e);
+            return false;
+        }
     }
 
     /// <summary>FILE-2: when a stranger's file was downloaded, its age then and the muted chunks are not known.</summary>

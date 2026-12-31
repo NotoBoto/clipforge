@@ -23,6 +23,7 @@ public sealed class Session : IAsyncDisposable
     private readonly TechLog log;
     private readonly Loop loop;
     private readonly CancellationTokenSource stop = new();
+    private readonly Watching watching;
     private readonly Task work, watch;
     private volatile bool broken;
     private RecordingsState seen = new([]);
@@ -35,7 +36,9 @@ public sealed class Session : IAsyncDisposable
         loop = new Loop(database, around, log, _ => { }) { StaysOpen = true };
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
-        watch = Task.Run(Twitch.RunAsync);
+        watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
+        // Without the folder of the secrets there is never a key: nothing to ask with.
+        watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask : Task.Run(() => watching.RunAsync(stop.Token)));
     }
 
     public DataFolder Folder { get; }
@@ -86,8 +89,9 @@ public sealed class Session : IAsyncDisposable
             using var read = Database.OpenToRead(Folder, around.Clock) ?? throw new RefusedException("базы нет");
             seen = RecordingsState.Read(read) with { Going = loop.Going };
             var length = ClipLengthState.Read(read);
+            var channels = ChannelsState.Read(read.Connection, watching.Last, Twitch.State?.NoConnection ?? false);
             isRead = true;
-            return new(seen, Twitch.State, Broken: broken, ClipLength: length);
+            return new(seen, Twitch.State, channels, Broken: broken, ClipLength: length);
         }
         catch (Exception e)
         {
