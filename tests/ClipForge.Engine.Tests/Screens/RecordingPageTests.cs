@@ -33,7 +33,7 @@ public class RecordingPageTests
                     done || state == StepState.Done ? $@"D:\Primer\clips\{clip}.mp4" : null));
             }
 
-        return new(new(Id, null, chat, false, steps), "primer_studio", Now, new(2026, 12, 25, 19, 5, 0, TimeSpan.FromHours(3)), 15120)
+        return new(new(Id, null, chat, false, steps), "primer_studio", "primer_studio", Now, new(2026, 12, 25, 19, 5, 0, TimeSpan.FromHours(3)), 15120)
         {
             Title = "Вечер разговоров и шахмат",
             VideoBytes = at == StepName.Video && state != StepState.Done ? null : 11_703_000_000,

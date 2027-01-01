@@ -9,9 +9,10 @@ namespace ClipForge.Engine.Screens.State;
 /// <param name="ClipFile">The full path; null: not on the disk.</param>
 public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? ClipFile);
 
+/// <param name="ChannelId">Ours; the name may change (WATCH-7).</param>
 /// <param name="StartedAt">When the stream began; null: not asked yet.</param>
 /// <param name="LengthS">The length of the stream; null: not asked yet.</param>
-public sealed record RecordingItem(RecordingRow Row, string Channel, DateTimeOffset AddedAt, DateTimeOffset? StartedAt, double? LengthS)
+public sealed record RecordingItem(RecordingRow Row, string ChannelId, string Channel, DateTimeOffset AddedAt, DateTimeOffset? StartedAt, double? LengthS)
 {
     /// <summary>Null: Twitch was not asked (WIN-7).</summary>
     public string? Title { get; init; }
@@ -81,14 +82,14 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
             """
             SELECT r.id, c.name, r.added_at, r.stream_started_at, r.length_s, r.title,
                 json_extract(coalesce(r.profile_speech, c.profile), '$.donation_area') IS NULL,
-                json_extract(coalesce(r.profile_selection, c.profile), '$.camera') IS NULL
+                json_extract(coalesce(r.profile_selection, c.profile), '$.camera') IS NULL, c.id
             FROM recordings r JOIN channels c ON c.id = r.channel_id ORDER BY r.added_at, r.rowid
             """,
             r =>
             {
                 var row = rows[r.GetString(0)];
                 var video = new FileInfo(folder.Video(row.Id));
-                return new RecordingItem(row, r.GetString(1), Local(r.GetDateTimeOffset(2)), r.Time(3) is { } start ? Local(start) : null,
+                return new RecordingItem(row, r.GetString(8), r.GetString(1), Local(r.GetDateTimeOffset(2)), r.Time(3) is { } start ? Local(start) : null,
                     r.IsDBNull(4) ? null : r.GetDouble(4))
                 {
                     Title = r.Text(5),

@@ -11,7 +11,7 @@ namespace ClipForge.App.Screens;
 internal partial class DonationScreen : UserControl, IScreen
 {
     private readonly CameraDesk desk;
-    private readonly ChannelProfile channel;
+    private ChannelProfile channel;
     private readonly RecordingItem recording;
     private readonly CancellationTokenSource stop = new();
     private MainWindow? window;
@@ -23,7 +23,6 @@ internal partial class DonationScreen : UserControl, IScreen
     {
         (this.desk, this.channel, this.recording, place) = (desk, channel, recording, channel.Profile.DonationArea);
         InitializeComponent();
-        Channel.Content = channel.Channel.Name;
         Under.Text = ChannelPage.UnderDonations(recording, desk.Clock.GetLocalNow());
         Frame.Changed = _ => Draw();
         Frame.Say = words => window?.Say(words);
@@ -50,9 +49,17 @@ internal partial class DonationScreen : UserControl, IScreen
 
     public Action Leave { get; init; } = () => { };
 
-    /// <summary>Nothing here changes by itself.</summary>
+    /// <summary>UI-9: "Отменить" of the former marking may come to this screen as it was opened again.</summary>
     public void Show(ScreenState state)
     {
+        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel.Channel.Id) is not { } now)
+            return;
+        Channel.Content = now.Channel.Name; // WATCH-7
+        if (now.Profile.DonationArea == channel.Profile.DonationArea)
+            return;
+        (channel, place) = (now, now.Profile.DonationArea);
+        if (page is not null)
+            Put(page.Now.At, page.PictureOf(page.Now.At));
     }
 
     /// <summary>"Сохранить" and the slider are seen together with the frame, unless the window is very low.</summary>
@@ -74,16 +81,23 @@ internal partial class DonationScreen : UserControl, IScreen
             if (picture is null)
                 continue;
             Frame.ReleaseMouseCapture(); // what is being drawn stays as it is now
-            page = new(new(recording.Row.Id, [new(at, place)]), Seek.Maximum, [new(at, picture)], desk.Clock) { Name = "Место доната" };
-            Draw();
+            Put(at, picture);
         }
 
         IsTaking = false;
     }
 
+    private void Put(double at, Picture picture)
+    {
+        page = new(new(recording.Row.Id, [new(at, place)]), Seek.Maximum, [new(at, picture)], desk.Clock) { Name = "Место доната" };
+        Draw();
+    }
+
     private void Draw()
     {
-        place = page!.Now.Place;
+        if (page!.Now.Place != place)
+            window!.DropUndo((typeof(DonationScreen), channel.Channel.Id));
+        place = page.Now.Place;
         Frame.Show(page);
         ShowLinks();
     }
@@ -117,6 +131,6 @@ internal partial class DonationScreen : UserControl, IScreen
         if (IsLoaded)
             Leave();
         window.Say(area is null ? "Места доната больше нет" : "Место доната сохранено",
-            saved.Before is null ? null : async () => await window.SaveAsync(null, database => ChannelFields.DonationArea(database, id, former)));
+            saved.Before is null ? null : async () => await window.SaveAsync(null, database => ChannelFields.DonationArea(database, id, former)), (typeof(DonationScreen), id));
     }
 }

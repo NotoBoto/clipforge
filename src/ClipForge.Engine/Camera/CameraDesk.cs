@@ -43,6 +43,7 @@ public sealed class CameraDesk(DataFolder folder, Helpers helpers, TimeProvider 
     }
 
     /// <summary>CAM-12, CHN-4: the recording of the draft, otherwise the newest one with its video on the disk.</summary>
+    /// <param name="channel">Our id.</param>
     /// <param name="onlyBanners">CHN-4: "Отметить баннеры"; a draft that is begun goes on as it was.</param>
     /// <returns>Null: the base cannot be read; why is in the technical log.</returns>
     public CameraStart? Read(string channel, bool onlyBanners = false)
@@ -50,7 +51,7 @@ public sealed class CameraDesk(DataFolder folder, Helpers helpers, TimeProvider 
         try
         {
             using var database = Database.OpenToRead(folder, clock) ?? throw new RefusedException("базы нет");
-            var row = WatchedChannel.Read(database.Connection).Single(c => c.Name == channel);
+            var row = WatchedChannel.Read(database.Connection).Single(c => c.Id == channel);
             var draft = row.Draft is null ? null : CameraDraft.Parse(row.Draft);
             var all = database.Connection.Query(
                 "SELECT id, coalesce(stream_started_at, added_at) AS at, length_s, video_deleted_at IS NOT NULL FROM recordings WHERE channel_id = $id ORDER BY at DESC",

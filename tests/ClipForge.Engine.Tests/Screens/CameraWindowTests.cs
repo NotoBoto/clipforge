@@ -85,9 +85,9 @@ public partial class WindowTests
 
     private static CameraDesk Desk(Bench bench, Helpers helpers, Action? onSaved = null) => new(bench.Folder.Data, helpers, new ManualTime(), null) { OnSaved = onSaved ?? (() => { }) };
 
-    private static async Task<CameraScreen> OpenCameraAsync(MainWindow window, CameraDesk desk)
+    private static async Task<CameraScreen> OpenCameraAsync(Bench bench, MainWindow window, CameraDesk desk)
     {
-        window.OpenCamera(desk, "channel_one");
+        window.OpenCamera(desk, bench.Channel);
         var screen = (CameraScreen)window.Place.Content;
         await Until(() => screen.Work.IsVisible);
         window.UpdateLayout();
@@ -131,11 +131,11 @@ public partial class WindowTests
             foreach (var textScale in new[] { 1, 1.5 })
             {
                 var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
-                desk.Save(desk.Read("channel_one")!.ChannelId, null);
+                desk.Save(desk.Read(bench.Channel)!.ChannelId, null);
                 var window = Make(() => State(), palette, textScale);
                 (window.Width, window.Height) = (width, height);
                 window.Show();
-                var screen = await OpenCameraAsync(window, desk);
+                var screen = await OpenCameraAsync(bench, window, desk);
                 var (saves, answers) = (new List<Rect>(), new List<Rect>());
                 Look("ask");
                 Draw(screen, 45, 705, 515, 1035);
@@ -245,7 +245,7 @@ public partial class WindowTests
         var window = Make(() => State());
         (window.Width, window.Height) = (560, 480);
         window.Show();
-        var screen = await OpenCameraAsync(window, Desk(bench, new(TimeSpan.FromSeconds(5))));
+        var screen = await OpenCameraAsync(bench, window, Desk(bench, new(TimeSpan.FromSeconds(5))));
         var was = Of();
         var scale = screen.Frame.ActualWidth / Picture.Width;
         screen.Frame.Down(new(45 * scale, 705 * scale));
@@ -271,7 +271,7 @@ public partial class WindowTests
         var window = Make(() => State());
         window.Show();
         await Until(() => window.Place.Content is OverviewScreen);
-        var screen = await OpenCameraAsync(window, desk);
+        var screen = await OpenCameraAsync(bench, window, desk);
         await AnswerAsync(desk, screen, "Здесь окошка нет");
         using (var busy = bench.Folder.Open())
         {
@@ -306,22 +306,22 @@ public partial class WindowTests
         Directory.CreateDirectory(Path.Combine(pictures, "away"));
         foreach (var file in Directory.GetFiles(pictures, "*.bgr"))
             File.Move(file, Path.Combine(pictures, "away", Path.GetFileName(file)));
-        window.OpenCamera(desk, "channel_one"); // ffmpeg can make none
+        window.OpenCamera(desk, bench.Channel); // ffmpeg can make none
         await Until(() => ((CameraScreen)window.Place.Content).MessageTitle.Text == CameraMessage.Failed.Title);
         Assert.IsFalse(((CameraScreen)window.Place.Content).Work.IsVisible);
         foreach (var file in Directory.GetFiles(Path.Combine(pictures, "away")))
             File.Move(file, Path.Combine(pictures, Path.GetFileName(file)));
-        var screen = await OpenCameraAsync(window, desk);
-        Assert.IsNull(desk.Read("channel_one")!.Draft); // only looked at
+        var screen = await OpenCameraAsync(bench, window, desk);
+        Assert.IsNull(desk.Read(bench.Channel)!.Draft); // only looked at
         Assert.IsFalse(screen.GiveUp.IsVisible);
         Assert.AreSame(screen.Question, FocusManager.GetFocusedElement(window)); // no main button here
 
         screen.Seek.Value = 5000; // CAM-6: only a scene is added, nothing is answered
         await Until(() => screen.Frame.Opacity == 1);
         await AnswerAsync(desk, screen, "Добавить эту сцену");
-        await Until(() => desk.Read("channel_one")!.Draft?.Scenes.Count == 9);
-        desk.Save(desk.Read("channel_one")!.ChannelId, null);
-        screen = await OpenCameraAsync(window, desk);
+        await Until(() => desk.Read(bench.Channel)!.Draft?.Scenes.Count == 9);
+        desk.Save(desk.Read(bench.Channel)!.ChannelId, null);
+        screen = await OpenCameraAsync(bench, window, desk);
 
         Click(Foot(screen, "Здесь окошка нет")); // CAM-8: too early
         Click(Foot(screen, "Не сейчас"));
@@ -330,9 +330,9 @@ public partial class WindowTests
 
         Draw(screen, 45, 705, 515, 1035);
         Assert.AreEqual("Рамка подтянута к краю окошка.", screen.Below.Text);
-        await Until(() => desk.Read("channel_one")!.Draft?.Scenes[0].Place == DrawnWindow);
+        await Until(() => desk.Read(bench.Channel)!.Draft?.Scenes[0].Place == DrawnWindow);
         Click(screen.ReturnMine);
-        await Until(() => desk.Read("channel_one")!.Draft?.Scenes[0].Place == new Place(45, 705, 470, 330) || desk.Read("channel_one")!.Draft?.Scenes[0].Place?.X is 44 or 46);
+        await Until(() => desk.Read(bench.Channel)!.Draft?.Scenes[0].Place == new Place(45, 705, 470, 330) || desk.Read(bench.Channel)!.Draft?.Scenes[0].Place?.X is 44 or 46);
         Assert.IsFalse(screen.ReturnMine.IsVisible);
         Assert.AreSame(screen.Frame, FocusManager.GetFocusedElement(window));
         var was = Placed();
@@ -341,7 +341,7 @@ public partial class WindowTests
         Draw(screen, 1000, 100, 1200, 300);
         Assert.AreEqual("Рамка уже есть. Потяните её за край или уберите", window.SaidWords.Text);
         Key(System.Windows.Input.Key.Delete);
-        await Until(() => desk.Read("channel_one")!.Draft!.Scenes[0].Place is null);
+        await Until(() => desk.Read(bench.Channel)!.Draft!.Scenes[0].Place is null);
         Draw(screen, 45, 705, 515, 1035);
 
         await AnswerAsync(desk, screen, "Поправить");
@@ -380,7 +380,7 @@ public partial class WindowTests
 
         Click(screen.GiveUp);
         await Until(() => window.Undo.IsVisible && screen.Work.IsVisible && screen.Foot.Answered.Text == "Отвечено: 0 из 8");
-        Assert.IsNull(desk.Read("channel_one")!.Draft);
+        Assert.IsNull(desk.Read(bench.Channel)!.Draft);
         Click(window.Undo);
         await Until(() => screen.Foot.Answered.Text == "Отвечено: 2 из 9");
 
@@ -391,7 +391,7 @@ public partial class WindowTests
         await Until(() => screen.MessageTitle.Text == "Кадров нет: видео этой записи удалено"); // the timer may be reading already: then its next turn shows it
         Assert.IsFalse(screen.Work.IsVisible);
         Click(screen.GiveUpGone);
-        await Until(() => desk.Read("channel_one")!.Draft is null && !screen.GiveUpGone.IsVisible);
+        await Until(() => desk.Read(bench.Channel)!.Draft is null && !screen.GiveUpGone.IsVisible);
         window.MayClose = true;
         window.Close();
 
@@ -458,11 +458,11 @@ public partial class WindowTests
         var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
         var window = Make(() => State());
         window.Show();
-        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        window.OpenCamera(desk, bench.Channel, onlyBanners: true);
         await Until(() => window.Place.Content is CameraScreen { MessageTitle.Text: var title } && title == CameraMessage.Failed.Title); // no kind is known
 
         Python($"@if not exist \"{root}\\go\" ping -n 2 127.0.0.1 >nul\r\n@<nul set /p=screen_cam0>\"%~dpn4.kind\"\r\n@exit 0");
-        var screen = await OpenCameraAsync(window, desk);
+        var screen = await OpenCameraAsync(bench, window, desk);
         Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", screen.Question.Text); // it is not waited for
         screen.Frame.Down(new(1, 1)); // and what is begun stays
         await AnswerAsync(desk, screen, "Здесь окошка нет");
@@ -470,8 +470,8 @@ public partial class WindowTests
         await Until(() => screen.Below.Text == "Окошко стояло здесь на прежней записи. Проверьте рамку.");
         Assert.AreEqual("Отвечено: 1 из 8", screen.Foot.Answered.Text);
 
-        desk.Save(desk.Read("channel_one")!.ChannelId, null);
-        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        desk.Save(desk.Read(bench.Channel)!.ChannelId, null);
+        window.OpenCamera(desk, bench.Channel, onlyBanners: true);
         screen = (CameraScreen)window.Place.Content;
         await Until(() => screen.Work.IsVisible);
         Assert.AreEqual(("Какие баннеры размыть", "Сцена 1 из 8. Есть ли здесь баннеры?", 8), (screen.Heading.Text, screen.Question.Text, screen.Thumbs.Items.Count));
@@ -485,7 +485,7 @@ public partial class WindowTests
         void Python(string lines) => File.WriteAllText(Path.Combine(root, "python.cmd"), lines);
     });
 
-    /// <summary>WIN-6, CHN-4: the kind of a frame, or a marking given up before and taken back, comes while "Сохранить" is at work.</summary>
+    /// <summary>WIN-6, CHN-4: the kind of a frame comes while "Сохранить" is at work; a marking given up before cannot be taken back over the new answers.</summary>
     [TestMethod]
     [DataRow("waits")] // for its turn
     [DataRow("writes")]
@@ -505,7 +505,7 @@ public partial class WindowTests
         var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
         var window = Make(() => State());
         window.Show();
-        var screen = await OpenCameraAsync(window, desk);
+        var screen = await OpenCameraAsync(bench, window, desk);
         if (when == "undo")
         {
             await AnswerAsync(desk, screen, "Здесь окошка нет");
@@ -525,9 +525,9 @@ public partial class WindowTests
         }
         Click(screen.Foot.Keep);
         if (when == "undo")
-            Click(window.Undo);
+            Assert.IsFalse(window.Undo.IsVisible);
         File.WriteAllText(Path.Combine(root, "go"), "");
-        var start = desk.Read("channel_one")!;
+        var start = desk.Read(bench.Channel)!;
         await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
         if (when == "writes")
             held.Connection.Execute("COMMIT");
@@ -535,7 +535,7 @@ public partial class WindowTests
             desk.One.Release();
         await Until(() => window.Place.Content is ChannelsScreen);
         await desk.One.WaitAsync(); // whatever was still to be written
-        Assert.AreEqual((1L, when == "undo" ? 1L : 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
+        Assert.AreEqual((1L, 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
         window.MayClose = true;
         window.Close();
     });
@@ -548,7 +548,7 @@ public partial class WindowTests
         var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
         var window = Make(() => State());
         window.Show();
-        var screen = await OpenCameraAsync(window, desk);
+        var screen = await OpenCameraAsync(bench, window, desk);
         for (var i = 0; i < 8; i++)
             await AnswerAsync(desk, screen, "Здесь окошка нет");
         Change("CREATE TRIGGER broken BEFORE UPDATE OF scenes ON channels BEGIN SELECT RAISE(ABORT, 'broken'); END");

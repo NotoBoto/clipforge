@@ -130,9 +130,9 @@ internal partial class ChannelScreen : UserControl, IScreen
             Watch(button == ChannelButton.Watch);
     }
 
-    private void OnCamera(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, from: Section.Channels);
+    private void OnCamera(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, channel, from: Section.Channels);
 
-    private void OnBanners(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, onlyBanners: true, from: Section.Channels);
+    private void OnBanners(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, channel, onlyBanners: true, from: Section.Channels);
 
     private void OnDonation(object sender, RoutedEventArgs e) => Window.OpenDonation(channel);
 
@@ -143,7 +143,7 @@ internal partial class ChannelScreen : UserControl, IScreen
         if (last!.Profiles.Single(p => p.Channel.Id == channel).Channel.Draft is not { } draft)
             return;
         var isDone = await SaveAsync(null);
-        window.Say(isDone ? "Отметка отменена" : "Не сохранено: ошибка программы.", isDone ? async () => await SaveAsync(CameraDraft.Parse(draft)) : null);
+        window.Say(isDone ? "Отметка отменена" : "Не сохранено: ошибка программы.", isDone ? async () => await SaveAsync(CameraDraft.Parse(draft)) : null, (typeof(CameraScreen), channel));
 
         async Task<bool> SaveAsync(CameraDraft? what)
         {
@@ -155,6 +155,7 @@ internal partial class ChannelScreen : UserControl, IScreen
             finally
             {
                 desk.One.Release();
+                _ = CameraScreen.ReloadAsync(window, channel);
                 await window.RefreshAsync();
             }
         }

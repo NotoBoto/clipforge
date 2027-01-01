@@ -44,6 +44,7 @@ internal partial class MainWindow : Window
     private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
     private Action? undo;
+    private object? undoOf;
     private object? acting; // the last press while it is at work
     private ScreenState? last;
     private readonly Stack<Stop> back = [], forward = [];
@@ -169,7 +170,7 @@ internal partial class MainWindow : Window
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
         else if (action == ScreenAction.MarkCamera)
-            OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).Channel);
+            OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).ChannelId);
         else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
             Sections.SelectedItem = ItemOf(Section.Settings);
         else
@@ -240,15 +241,23 @@ internal partial class MainWindow : Window
 
     /// <param name="words">Null: silence.</param>
     /// <param name="undo">Null: there is nothing to take back.</param>
-    public void Say(string? words, Action? undo = null)
+    /// <param name="of">What it would bring back, for <see cref="DropUndo"/>.</param>
+    public void Say(string? words, Action? undo = null, object? of = null)
     {
         silence.Stop();
-        this.undo = undo;
+        (this.undo, undoOf) = (undo, of);
         SaidWords.Text = words;
         Said.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
         Undo.Visibility = undo is null ? Visibility.Collapsed : Visibility.Visible;
         if (words is not null)
             silence.Start();
+    }
+
+    /// <summary>"Отменить" would write over what the user has just done; that of anything else stays.</summary>
+    public void DropUndo(object of)
+    {
+        if (undo is not null && of.Equals(undoOf))
+            Say(null);
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -268,15 +277,16 @@ internal partial class MainWindow : Window
     }
 
     /// <summary>CAM-1.</summary>
-    /// <param name="onlyBanners">CHN-4: "Отметить баннеры", the button comes with the screen of a channel (3.11).</param>
+    /// <param name="channel">Our id: the name may change while this place is in the history (WATCH-7).</param>
+    /// <param name="onlyBanners">CHN-4: "Отметить баннеры".</param>
     internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false, Section from = Section.Overview) =>
-        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannel(channel) }));
+        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannelOf(channel) }));
 
     /// <summary>CHN-5: the place of the donations.</summary>
     /// <param name="channel">Our id.</param>
     internal void OpenDonation(string channel) => Go(new(Section.Channels, () =>
         last!.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it && ChannelPage.Newest(last, it.Channel.Name) is { } recording
-            ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannel(it.Channel.Name) } : null));
+            ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannelOf(channel) } : null));
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 
@@ -311,9 +321,12 @@ internal partial class MainWindow : Window
     }, atClips));
 
     /// <param name="name">Null, or no longer there, as after a change of the name at Twitch: the list of all of them.</param>
-    internal void OpenChannel(string? name)
+    internal void OpenChannel(string? name) => OpenChannelOf(last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id);
+
+    /// <param name="id">Our id; null or not there: the list of all of them.</param>
+    private void OpenChannelOf(string? id)
     {
-        if (last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id is { } id)
+        if (id is not null && last?.Profiles.Any(p => p.Channel.Id == id) == true)
             Go(new(Section.Channels, () => ChannelPage.Of(last!, id, new()) is null ? null
                 : new ChannelScreen(id, drafts.TryGetValue(id, out var draft) ? draft : drafts[id] = new(), Hand, (recording, atClips) => OpenRecording(Section.Channels, recording, atClips), OpenSection)));
         else

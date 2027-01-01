@@ -31,7 +31,6 @@ public sealed record StepLine(string Name, string Note, Mark Mark, bool IsNow, b
 }
 
 /// <summary>The screen of one recording or of a stream without a recording yet (REC-1…REC-3, REC-6).</summary>
-/// <param name="Boxes">Only with the buttons that already work.</param>
 /// <param name="Steps">Empty: nothing to tell about them, the recording is not taken yet.</param>
 public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<Said> Boxes, IReadOnlyList<ClipRow> Clips, IReadOnlyList<StepLine> Steps)
 {
@@ -70,7 +69,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var ready = item.Clips.Select((clip, n) => (Clip: clip, Number: n + 1))
             .Where(c => row.Steps.Any(s => s.Clip == c.Clip.Id && s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })).ToList();
         var speech = row.Steps.FirstOrDefault(s => s.Name == StepName.Speech);
-        List<Said> boxes = [.. words.Boxes.Select(b => b with { Can = b.Can & ScreenActions.Working })];
+        List<Said> boxes = [.. words.Boxes];
         if (Affairs.WillAskForCamera(item))
             boxes.Add(new(Mark.NeedsYou, "", "Отметьте камеру", Affairs.EarlyCamera, ScreenAction.MarkCamera));
         var isTaken = row.State != RecordingState.Unavailable && item.Stream is null or { State: Channels.StreamState.Queued };
@@ -100,7 +99,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         return all.Streams.FirstOrDefault(s => s.Row.Id == stream) is not { } item ? null
             : all.Items.Any(i => i.Row.Id == item.Row.RecordingId) ? Of(state, item.Row.RecordingId!)
             : new(new(item.Channel, Title(all, item.Row.Title, item.Row.StartedAt, all.At), Below(all, item.Row.StartedAt, item.Row.LastLength), "", ""),
-                new("", 0, []), [.. RecordingWords.Of(all, item).Boxes.Select(b => b with { Can = b.Can & ScreenActions.Working })], [], []);
+                new("", 0, []), RecordingWords.Of(all, item).Boxes, [], []);
     }
 
     /// <summary>REC-1: never the number of the recording.</summary>

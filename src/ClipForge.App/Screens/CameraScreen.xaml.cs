@@ -39,17 +39,20 @@ internal partial class CameraScreen : UserControl, IScreen
     private bool isSaving;
     private bool isDrawing, isTaking, isAsking, isBlurring;
 
+    /// <param name="channel">Our id.</param>
     public CameraScreen(CameraDesk desk, string channel, bool onlyBanners = false)
     {
         (this.desk, this.channel, this.onlyBanners) = (desk, channel, onlyBanners);
         InitializeComponent();
         Foot = new() { Press = OnPress, Save = OnSave, Leave = () => Leave() };
-        Channel.Content = channel;
         Thumbs.ItemsSource = thumbs;
         Frame.Changed = isDone =>
         {
             if (isDone)
+            {
+                DropUndo();
                 Draw(keep: true);
+            }
             else if (page is not null)
                 Frame.Show(page); // other words and buttons take another room, and the picture would move under the hand
         };
@@ -64,6 +67,8 @@ internal partial class CameraScreen : UserControl, IScreen
     /// <summary>The frames do not change by themselves; only the video can go away.</summary>
     public void Show(ScreenState state)
     {
+        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it)
+            Channel.Content = it.Channel.Name; // WATCH-7
         if (page is not null && state.Recordings.Items.Any(i => i.Row.Id == page.Draft.Recording && i.Row.VideoDeleted))
             Tell(CameraMessage.Gone);
     }
@@ -86,6 +91,10 @@ internal partial class CameraScreen : UserControl, IScreen
 
     /// <summary>A frame that does not fit into the window could not be drawn on without scrolling.</summary>
     private void OnRoom(object sender, SizeChangedEventArgs? e) => Frame.MaxHeight = Math.Max(120, window!.Scroll.ActualHeight - 16);
+
+    /// <summary>CAM-12: "Отменить" also works from another screen; the camera of this channel, opened meanwhile, would write over the marking it does not show.</summary>
+    internal static Task ReloadAsync(MainWindow window, string channel) =>
+        window.Place.Content is CameraScreen open && open.channel == channel ? open.LoadAsync() : Task.CompletedTask;
 
     private async Task LoadAsync()
     {
@@ -311,6 +320,13 @@ internal partial class CameraScreen : UserControl, IScreen
         return border;
     }
 
+    /// <summary>Before the change is drawn and kept. Not for what the program finds itself.</summary>
+    private void DropUndo()
+    {
+        if (page is { } now && !ReferenceEquals(now.Draft, kept ?? opened))
+            window?.DropUndo((typeof(CameraScreen), channel));
+    }
+
     private async void Keep(CameraDraft draft)
     {
         kept = draft;
@@ -339,6 +355,7 @@ internal partial class CameraScreen : UserControl, IScreen
         if (page is not { IsHeld: false } now)
             return;
         var words = now.Press(button);
+        DropUndo();
         if (button is CameraButton.Fix or CameraButton.AddFrame)
         {
             Draw(keep: true);
@@ -396,12 +413,14 @@ internal partial class CameraScreen : UserControl, IScreen
     private void OnKind(object sender, RoutedEventArgs e)
     {
         page!.SetKind(sender == NoCamera ? CameraKind.None : CameraKind.NoWindow);
+        DropUndo();
         Draw(keep: true);
     }
 
     private void OnRemoveWindow(object sender, RoutedEventArgs e)
     {
         page!.RemoveWindow(((CameraNote)((FrameworkElement)sender).DataContext).Window!.Value);
+        DropUndo();
         Draw(keep: true);
         Heading.Focus();
     }
@@ -446,6 +465,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private void Change(Action<CameraPage> change)
     {
         change(page!);
+        DropUndo();
         Draw(keep: true);
         Frame.Focus(); // the link may be gone
     }
@@ -465,8 +485,7 @@ internal partial class CameraScreen : UserControl, IScreen
         window?.Say("Отметка отменена", async () =>
         {
             await SaveAsync(former);
-            if (Window.GetWindow(this) is not null) // IsLoaded is a turn late: "Сохранить" may have left the screen meanwhile
-                await LoadAsync();
-        });
+            await ReloadAsync(window, channel);
+        }, (typeof(CameraScreen), channel));
     }
 }

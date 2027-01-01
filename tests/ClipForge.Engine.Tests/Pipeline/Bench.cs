@@ -1,3 +1,4 @@
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
@@ -154,6 +155,9 @@ internal sealed class Bench : IDisposable, ICardMeter
         File.WriteAllText(file, profile);
         Assert.AreEqual((0, "профиль записан"), await DoAsync($"channel set {file}") is var (code, said) ? (code, said.Trim()) : default);
     }
+
+    /// <summary>Our id of the first channel.</summary>
+    public string Channel => Look(d => WatchedChannel.Read(d.Connection)[0].Id);
 
     public T Look<T>(Func<Database, T> look)
     {
