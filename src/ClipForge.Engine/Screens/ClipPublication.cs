@@ -17,7 +17,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
     public bool Goes { get; init; }
 
     /// <summary>With the account: in a small window the rest may be below the edge.</summary>
-    public string Accept => Goes ? $"Принять и опубликовать в {(Account.StartsWith('@') ? Account : "TikTok")}" : JustAccept;
+    public string Accept => Goes ? $"Принять и опубликовать в {(Account.StartsWith('@') ? Account.Split(',')[0] : "TikTok")}" : JustAccept;
     public bool CanAsk { get; init; }
     public bool CanWithdraw { get; init; }
 
@@ -38,7 +38,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
         var isAccepted = stored is { State: ClipState.Accepted, HasEdit: false };
         if (release is not null && (HasGone(release) || (isAccepted && release.State == ReleaseState.Queued)))
         {
-            var account = Name(state, release.Account);
+            var account = Name(state, item, release.Account);
             var (mark, words) = release.State switch
             {
                 ReleaseState.Queued => (Mark.Waits, $"В очереди. {Wait(state, release)}".TrimEnd()),
@@ -72,7 +72,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
                 Note: former == "" ? Sentence(why) : former);
         return new(former == "" ? Mark.Nothing : Mark.Error,
             isMine ? "После «Принять» клип выйдет в TikTok, его увидят все." : $"{(former == "" ? "Сам не уйдёт." : former)} После «Опубликовать» выйдет в TikTok, его увидят все.",
-            Name(state, stored.AccountToPublish!), OrNone(stored.TextToPublish), former == "" ? "Не отправлен" : former)
+            Name(state, item, stored.AccountToPublish!), OrNone(stored.TextToPublish), former == "" ? "Не отправлен" : former)
         {
             Goes = true,
             CanAsk = isAccepted,
@@ -98,11 +98,11 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
     }
 
     /// <summary>ACC-2. Without a name the end of the number, as in the settings.</summary>
-    private static string Name(ScreenState state, string id)
+    private static string Name(ScreenState state, RecordingItem item, string id)
     {
         var found = state.Accounts?.FirstOrDefault(a => a.Id == id);
-        return found is { Name: not "" } ? $"@{found.Name}"
-            : $"аккаунт …{id[^Math.Min(4, id.Length)..]}, {(state.Accounts is not null && found is null ? "больше не подключён" : "имя пока неизвестно")}";
+        return found is { Name: not "" } ? $"@{found.Name}{(found.NeedsLogin ? ", нужен новый вход" : "")}"
+            : $"аккаунт …{id[^Math.Min(4, id.Length)..]}, выбранный для {item.Channel}; {(state.Accounts is not null && found is null ? "он больше не подключён" : "имя сейчас узнать не удалось")}";
     }
 
     private static string OrNone(string? text) => string.IsNullOrEmpty(text) ? "Без подписи" : text;

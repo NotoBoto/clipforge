@@ -70,14 +70,15 @@ public static class Releases
         Read(connection, "state = 'Queued' AND account = ifnull($account, account) ORDER BY asked_at, rowid", ("$account", account));
 
     /// <summary>QUE-4: when the first one of the queue of the account goes; null: nothing waits or publishing there is off.</summary>
-    public static DateTimeOffset? NextAt(Database database, string account) => NextAt(database, account, database.Clock.GetUtcNow());
+    public static DateTimeOffset? NextAt(Database database, string account) => database.Clock.GetUtcNow() is var now
+        ? NextAt(database, account, PublishSettings.WaitOf(database.Connection, account) is { } wait && wait > now ? wait : now) : null;
 
     internal static DateTimeOffset? NextAt(Database database, string account, DateTimeOffset now)
     {
         var settings = PublishSettings.Read(database.Connection, account);
         if (settings is not { On: true, Stopped: null } || PublishCommon.Read(database.Connection).Stopped is not null || Queue(database.Connection, account).FirstOrDefault() is not { } first)
             return null;
-        var gone = Read(database.Connection, "account = $account AND step > 0 AND state <> 'NotOut'", ("$account", account)).Select(r => (r.SentAt ?? r.ChangedAt, r.ChangedAt)).ToList();
+        var gone = Read(database.Connection, $"account IN {PublishSettings.Same} AND step > 0 AND state <> 'NotOut'", ("$account", account)).Select(r => (r.SentAt ?? r.ChangedAt, r.ChangedAt)).ToList();
         return Schedule.Next(settings, gone, first.AskedAt + BeforeFirst is var ready && ready > now ? ready : now, database.Clock.LocalTimeZone);
     }
 

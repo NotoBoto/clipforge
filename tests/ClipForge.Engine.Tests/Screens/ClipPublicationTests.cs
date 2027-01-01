@@ -56,8 +56,10 @@ public class ClipPublicationTests
         PublishSettings.Choose(bench.Base, bench.Channel, "a4");
         bench.Set(s => s with { On = true }, "a4");
         Assert.AreEqual((Goes, "@invented_two", "подпись", Two), Seen());
-        Assert.AreEqual((Goes, "аккаунт …a4, больше не подключён", "подпись", "Принять и опубликовать в TikTok"), Seen([Known[0]]));
-        Assert.AreEqual("аккаунт …a4, имя пока неизвестно", new ClipsPage(clock, memory, ClipList.Waiting, bench.Clips[0]).Look(Read(bench, null, publisher)).Clip!.Publication!.Account);
+        Assert.AreEqual((Goes, "аккаунт …a4, выбранный для channel_one; он больше не подключён", "подпись", "Принять и опубликовать в TikTok"), Seen([Known[0]]));
+        Assert.AreEqual("аккаунт …a4, выбранный для channel_one; имя сейчас узнать не удалось", new ClipsPage(clock, memory, ClipList.Waiting, bench.Clips[0]).Look(Read(bench, null, publisher)).Clip!.Publication!.Account);
+
+        Assert.AreEqual((Goes, "@invented_two, нужен новый вход", "подпись", Two), Seen([Known[1] with { NeedsLogin = true }]));
 
         bench.Base.Connection.Execute("UPDATE clips SET caption = ''");
         Assert.AreEqual((Goes, "@invented_two", "Без подписи", Two), Seen());

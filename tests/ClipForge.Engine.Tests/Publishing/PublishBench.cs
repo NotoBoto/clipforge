@@ -51,7 +51,12 @@ internal sealed class PublishBench : IDisposable
     public StoredClip Shown(int n) => ClipStates.Find(Base.Connection, Clips[n]);
     public Release? Of(int n) => Releases.Of(Base.Connection, Clips[n]);
     public void Accept(int n) => ClipStates.Accept(Base, Shown(n));
-    public void Set(Func<PublishSettings, PublishSettings> change, string account = "a1") => PublishSettings.Change(Base, account, change);
+    public void Set(Func<PublishSettings, PublishSettings> change, string account = "a1")
+    {
+        Service.Connected.TryAdd(account, ($"invented_{account}", null));
+        PublishSettings.Change(Base, account, change);
+    }
+
     public PublishSettings Settings(string account = "a1") => PublishSettings.Read(Base.Connection, account);
 
     /// <summary>The channel of the first two clips.</summary>

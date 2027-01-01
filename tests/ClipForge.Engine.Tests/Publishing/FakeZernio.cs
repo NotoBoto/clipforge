@@ -47,6 +47,9 @@ internal sealed class FakeZernio : IDisposable
 
     public string? RetryAfter { get; set; }
 
+    /// <summary>What is connected: the id, the login and the id of TikTok, which the service may leave out.</summary>
+    public Dictionary<string, (string Name, string? User)> Connected { get; } = new() { ["a1"] = ("invented", null) };
+
     public static string Error(string code) => $$$"""{"error": {"code": "{{{code}}}", "message": "текст с именем"}}""";
 
     public void Dispose()
@@ -94,7 +97,12 @@ internal sealed class FakeZernio : IDisposable
         "GET profiles" => (200, """{"data": [{"id": "p0", "effectiveContentRetention": "standard"}, {"id": "p1", "effectiveContentRetention": "none"}]}"""),
         "POST profiles" => (201, """{"id": "p2"}"""),
         "GET connect/tiktok" => (200, $$"""{"authUrl": "{{root}}login"}"""),
-        "GET accounts" => (200, """{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "username": "invented"}, {"id": "a2", "platform": "tiktok", "status": "disconnected"}, {"id": "a3", "platform": "x", "status": "connected"}]}"""),
+        "GET accounts" => (200, JsonSerializer.Serialize(new
+        {
+            data = Connected.Select(a => new { id = a.Key, platform = "tiktok", status = "connected", username = a.Value.Name, platformUserId = a.Value.User })
+                .Append(new { id = "b1", platform = "tiktok", status = "disconnected", username = "old", platformUserId = (string?)null })
+                .Append(new { id = "b2", platform = "x", status = "connected", username = "other", platformUserId = (string?)null }),
+        })),
         "POST media/uploads" => (201, $$"""{"id": "u1", "uploadUrl": "{{root}}storage", "url": "{{root}}file.mp4"}"""),
         "PUT storage" => (200, ""),
         "POST media/uploads/u1/complete" => (200, $$"""{"id": "u1", "url": "{{root}}file.mp4"}"""),

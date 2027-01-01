@@ -932,6 +932,154 @@ public class PublisherTests
         Assert.AreEqual((isAll, !isAll, false), (publisher.Problem is not null, publisher.ProblemOf("a1") is not null, publisher.ProblemOf("a2") is not null));
     }
 
+    /// <summary>ACC-7, rule 7: connected anew, the same TikTok has another id at the service, and its limits go on.</summary>
+    [TestMethod]
+    [DataRow("invented", null, "INVENTED", null, "counts")]
+    [DataRow("invented", "t1", "renamed", "t1", "counts")]
+    [DataRow("invented", "t1", "renamed", "t2", "goes")] // certainly another one
+    [DataRow("invented", null, "renamed", null, "asks")]
+    [DataRow("invented", "t1", "renamed", null, "asks")]
+    [DataRow("", null, "", null, "asks")] // the service tells nothing
+    public async Task Acc7_TheLimitsStayWithTheTikTokAccountAndNotWithTheId(string name, string? user, string then, string? thenUser, string what)
+    {
+        bench.Service.Connected["a1"] = (name, user);
+        bench.Set(s => s with { PerDay = 1 });
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        bench.Service.Connected.Clear();
+        bench.Service.Connected["a9"] = (then, thenUser);
+        bench.Set(s => s with { On = true, PerDay = 1 }, "a9");
+        PublishSettings.Choose(bench.Base, bench.Channel, "a9");
+        bench.Accept(1);
+        await bench.StepAsync(Gap, publisher);
+        Assert.HasCount(what == "goes" ? 2 : 1, bench.Service.Posts);
+        Assert.HasCount(what == "goes" ? 2 : 1, bench.Service.Calls.Where(c => c.Call == "PUT storage")); // nothing is uploaded in vain
+        Assert.AreEqual(what == "asks", bench.Settings("a9").Stopped is not null);
+        if (what == "asks")
+        {
+            Assert.AreEqual((ReleaseState.Queued, bench.Settings("a9").Stopped), (bench.Of(1)!.State, publisher.ProblemOf("a9")));
+            await publisher.AllowAsync("a9");
+            await bench.StepAsync(Soon, publisher);
+            Assert.HasCount(2, bench.Service.Posts); // the user has looked
+        }
+        else if (what == "counts")
+        {
+            await bench.StepAsync(TimeSpan.FromDays(1), publisher);
+            Assert.HasCount(2, bench.Service.Posts);
+        }
+    }
+
+    /// <summary>ACC-7: the same id, and another login behind it.</summary>
+    [TestMethod]
+    [DataRow("t1", "t1", false)]
+    [DataRow("t1", "t2", true)]
+    [DataRow(null, null, true)]
+    public async Task Acc7_AnotherLoginBehindTheIdIsNotPublishedTo(string? user, string? thenUser, bool isStopped)
+    {
+        bench.Service.Connected["a1"] = ("invented", user);
+        bench.Accept(0);
+        bench.Accept(1);
+        var publisher = await bench.StepAsync(Soon);
+        bench.Service.Connected["a1"] = ("renamed", thenUser);
+        await bench.StepAsync(Gap, publisher);
+        Assert.AreEqual((isStopped, isStopped ? 1 : 2), (bench.Settings().Stopped is not null, bench.Service.Posts.Count()));
+    }
+
+    /// <summary>ACC-7: not connected any more, or the access has run out: nothing is uploaded, the clip waits, the reason is seen.</summary>
+    [TestMethod]
+    [DataRow("""{"data": []}""")]
+    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "disconnected"}]}""")]
+    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "needsReconnection": true}]}""")]
+    public async Task Acc7_ADisconnectedAccountWaits(string accounts)
+    {
+        bench.Service.Instead["GET accounts"] = (200, accounts);
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        Assert.Contains("отключён", publisher.ProblemOf("a1")!);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
+        Assert.IsEmpty(bench.Service.Calls.Where(c => c.Call.StartsWith("POST", StringComparison.Ordinal)));
+        bench.Service.Instead.Clear();
+        await bench.StepAsync(Gap, publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
+    /// <summary>Rule 3: only a limit the service calls that of the account holds one account; any other may be that of the key.</summary>
+    [TestMethod]
+    [DataRow("POST media/uploads", "account", false)]
+    [DataRow("POST media/uploads", "team", true)]
+    [DataRow("POST media/uploads", null, true)]
+    [DataRow("POST posts", "account", false)]
+    [DataRow("POST posts", "team", true)]
+    [DataRow("POST posts", null, true)]
+    [DataRow("GET posts/post1", "account", false)]
+    [DataRow("GET posts/post1", "team", true)]
+    public async Task Acc5_ALimitOfTheKeyHoldsAllAccounts(string call, string? scope, bool isAll)
+    {
+        bench.AddChannel("a2");
+        bench.Set(s => s with { On = true }, "a2");
+        bench.Accept(0);
+        var publisher = call.StartsWith("GET", StringComparison.Ordinal) ? await bench.StepAsync(Soon) : bench.Start();
+        bench.Service.RetryAfter = "3600";
+        bench.Service.Instead[call] = (429, JsonSerializer.Serialize(new { error = new { code = "rate_limited", details = new { scope } } }));
+        await bench.StepAsync(Soon, publisher);
+        bench.Service.Instead.Clear();
+        var before = bench.Service.Calls.Count;
+        bench.Accept(2);
+        Assert.AreEqual(isAll ? bench.Folder.Clock.Time.AddHours(1) : bench.Folder.Clock.Time.AddMinutes(1), Releases.NextAt(bench.Base, "a2")); // QUE-4
+        publisher = await bench.StepAsync(Soon);
+        Assert.AreEqual(isAll, bench.Service.Calls.Count == before);
+        Assert.AreEqual(isAll ? ReleaseState.Queued : ReleaseState.Sent, bench.Of(2)!.State);
+        await bench.StepAsync(TimeSpan.FromHours(1), publisher);
+        Assert.AreNotEqual(ReleaseState.Queued, bench.Of(2)!.State);
+    }
+
+    /// <summary>Rule 3: the copy is from before the account was chosen, and what the service asked has to be kept all the same.</summary>
+    [TestMethod]
+    public async Task Once6_AWaitIsKeptForAnAccountTheCopyDoesNotKnow()
+    {
+        using var late = new PublishBench(isOn: false);
+        var copy = Backup.Make(late.Base, Backup.Daily);
+        PublishSettings.Choose(late.Base, late.Channel, "a1");
+        late.Set(s => s with { On = true });
+        late.Accept(0);
+        await late.StepAsync(Soon);
+        late.Restore(copy);
+        late.Service.RetryAfter = "3000";
+        late.Service.Instead["GET posts/post1"] = (429, """{"error": {"code": "rate_limited", "details": {"scope": "account"}}}""");
+        var publisher = await late.StepAsync(Soon);
+        var before = late.Service.Calls.Count;
+        await late.StepAsync(Soon, publisher);
+        Assert.HasCount(before, late.Service.Calls);
+    }
+
+    /// <summary>SEND-4: after the exit is asked for nothing new is sent.</summary>
+    [TestMethod]
+    public async Task Send4_NothingIsSentAfterTheExitIsAskedFor()
+    {
+        bench.Accept(0);
+        using var exit = new CancellationTokenSource();
+        bench.Folder.Clock.Time += Soon;
+        await bench.Start(point =>
+        {
+            if (point == "prepared")
+                exit.Cancel();
+        }).StepAsync(exit.Token);
+        Assert.IsEmpty(bench.Service.Posts);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
+    }
+
+    [TestMethod]
+    public async Task Send2_AFileOfAClipHeldByAnotherProgramIsSaid()
+    {
+        bench.Accept(0);
+        Publisher publisher;
+        using (File.Open(bench.Folder.Data.Clip(bench.Clips[0]), FileMode.Open, FileAccess.Read, FileShare.None))
+            publisher = await bench.StepAsync(Soon);
+        Assert.Contains("занят", publisher.ProblemOf("a1")!);
+        await bench.StepAsync(TimeSpan.FromMinutes(15), publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
     /// <summary>ACC-6: the program pays for nothing and says what the service refused.</summary>
     [TestMethod]
     [DataRow("GET connect/tiktok", 402, "payment_required")]

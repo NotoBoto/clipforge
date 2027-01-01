@@ -55,6 +55,7 @@ internal sealed class ReleaseFile(DataFolder folder)
             // In the order of the file, not of the clock of the PC: it may have been set back.
             foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).ToList() ?? [])
             {
+                PublishSettings.Add(database.Connection, row.Account); // the copy may be from before it: its waits and limits need the row
                 // Of the same clip and still in the queue: the one that went takes its place.
                 Releases.Drop(transaction, database.Clock, row.Clip, "клип уже уходил: строка в releases.jsonl", Actor.Program);
                 // A clip is sent again only when the former sending is known not to have gone, so a line that said it was lost.
