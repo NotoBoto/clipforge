@@ -19,7 +19,7 @@ internal partial class PublishBlock : UserControl
     {
         InitializeComponent();
         (PerDay.Save, Gap.Save, From.Save, To.Save) = (Engine.Screens.PublishBlock.SavePerDay, Engine.Screens.PublishBlock.SaveGap, Engine.Screens.PublishBlock.SaveFrom, Engine.Screens.PublishBlock.SaveTo);
-        (Before.Save, After.Save) = (Engine.Screens.PublishBlock.SaveBefore, Engine.Screens.PublishBlock.SaveAfter);
+        (Shelf.Save, Before.Save, After.Save) = (Engine.Screens.PublishBlock.SaveShelf, Engine.Screens.PublishBlock.SaveBefore, Engine.Screens.PublishBlock.SaveAfter);
         Before.Input.TextChanged += (_, _) => ShowExample(); // at once: while a field has the focus, nothing else is redrawn
         After.Input.TextChanged += (_, _) => ShowExample();
     }
@@ -51,6 +51,7 @@ internal partial class PublishBlock : UserControl
         Gap.Show(publish.Settings.GapMinutes);
         From.Show(publish.Settings.FromHour);
         To.Show(publish.Settings.ToHour);
+        Shelf.Show(publish.Settings.ShelfDays);
         Before.Show(publish.Settings.Before);
         After.Show(publish.Settings.After);
         ShowExample();

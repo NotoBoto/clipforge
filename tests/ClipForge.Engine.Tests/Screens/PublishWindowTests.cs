@@ -127,6 +127,7 @@ public partial class WindowTests
         await Until(() => Saved().PerDay == 4 && !block.PerDay.Input.IsReadOnly);
         block.Heading.Focus();
         await PutAsync(block.Gap, "90", () => Saved().GapMinutes == 90);
+        await PutAsync(block.Shelf, "100", () => Saved().ShelfDays == 90);
         await PutAsync(block.To, "9", () => Saved().ToHour == 11);
         Assert.AreEqual("Можно от 11 до 24. Сохранено: 11. Конец должен быть позже начала.", window.SaidWords.Text);
         await PutAsync(block.From, "23", () => block.From.Input.Text == "10" && window.SaidWords.Text == "Можно от 0 до 10. Сохранено: 10");

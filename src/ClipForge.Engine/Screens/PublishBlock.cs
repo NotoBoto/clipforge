@@ -57,7 +57,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, Publish
         var settings = state.Settings;
         if (settings.Stopped is { } reason)
             return (Mark.NeedsYou, "Публикация остановлена и ждёт вас",
-                $"{reason.TrimEnd('.')}. Клипы из очереди убраны. Сейчас задано: в сутки не больше {settings.PerDay}, не чаще раза в {Every(settings)}, с {settings.FromHour}:00 до {settings.ToHour}:00."
+                $"{reason.TrimEnd('.')}. {(state.Waiting == 0 ? "Очередь пуста" : Queue(state.Waiting))}. Сейчас задано: {(to is null ? "" : $"аккаунт {to}, ")}в сутки не больше {settings.PerDay}, не чаще раза в {Every(settings)}, с {settings.FromHour}:00 до {settings.ToHour}:00."
                 + (missing == "" ? "" : $" {missing}"));
         if (!settings.On)
             return (Mark.Nothing, "Публикация выключена", state.Waiting == 0 ? "Принятые клипы никуда не уходят." : $"Очередь ждёт включения: {Russian.Clips(state.Waiting)}.");
@@ -94,6 +94,9 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, Publish
 
     public static Saved SaveTo(Database database, string text) =>
         Number(database, text, s => s.ToHour, s => (s.FromHour + 1, 24, "Конец должен быть позже начала."), (s, n) => s with { ToHour = n });
+
+    /// <summary>PSET-6.</summary>
+    public static Saved SaveShelf(Database database, string text) => Number(database, text, s => s.ShelfDays, _ => (1, 90, ""), (s, n) => s with { ShelfDays = n });
 
     public static Saved SaveBefore(Database database, string text) => Change(database, s => s with { Before = text }, "Сохранено");
 

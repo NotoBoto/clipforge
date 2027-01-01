@@ -58,7 +58,7 @@ public class PublishBlockTests
             (On with { Waiting = 3, NextAt = Now.AddHours(22) }, Known, false, Mark.Done, "Следующий клип уйдёт завтра в 10:00|В очереди 3 клипа, аккаунт @invented_one."),
             (On with { Waiting = 3, NextAt = Now }, Known, false, Mark.Done, "Следующий клип уходит сейчас|В очереди 3 клипа, аккаунт @invented_one."),
             (On with { Settings = On.Settings with { Stopped = "База вернулась к копии. Проверьте настройки публикации" } }, Known, false, Mark.NeedsYou,
-                "Публикация остановлена и ждёт вас|База вернулась к копии. Проверьте настройки публикации. Клипы из очереди убраны. Сейчас задано: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00."),
+                "Публикация остановлена и ждёт вас|База вернулась к копии. Проверьте настройки публикации. Очередь пуста. Сейчас задано: аккаунт @invented_one, в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00."),
         })
         {
             var block = Of(state, accounts, paused: paused);

@@ -84,6 +84,8 @@
             <screens:NumberField x:Name="From" Title="Публиковать с, часов" Hint="Раньше этого часа клипы не уходят" Margin="0,14,0,0" />
             <screens:NumberField x:Name="To" Title="Публиковать до, часов" Hint="Последний клип уходит не позже чем за 15 минут до этого часа. 24 — до полуночи" Margin="0,14,0,0" />
 
+            <screens:NumberField x:Name="Shelf" Title="Срок годности клипа, дней" Hint="Клип, который столько простоял в очереди, сам не выйдет. Можно от 1 до 90" Margin="0,14,0,0" />
+
             <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к каждому клипу, который вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
             <screens:NumberField x:Name="After" Title="Ваш текст после подписи" Hint="Например, хэштеги. Можно оставить пустым" Lines="2" Margin="0,14,0,0" />
             <TextBlock Style="{DynamicResource Quiet}" Text="Под клипом будет:" Margin="0,14,0,6" />
