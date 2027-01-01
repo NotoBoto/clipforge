@@ -14,17 +14,13 @@ internal sealed class RowList : ItemsControl
 
     private readonly ObservableCollection<OverviewRow> shown = [];
 
-    /// <summary>A press on a row: its <see cref="OverviewRow.Id"/>; true: on its button that leads to the clips.</summary>
-    public event Action<string, bool>? Opened;
+    /// <summary>A press on a row: its <see cref="OverviewRow.Id"/>.</summary>
+    public event Action<string>? Opened;
 
     public RowList()
     {
         ItemsSource = shown;
-        AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
-        {
-            var button = (Button)e.OriginalSource;
-            Opened?.Invoke(((OverviewRow)button.DataContext).Id, button.Name == "Watch");
-        }));
+        AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) => Opened?.Invoke(((OverviewRow)((Button)e.OriginalSource).DataContext).Id)));
     }
 
     public Same<OverviewRow>? Rows

@@ -446,7 +446,7 @@ internal partial class ClipsScreen : UserControl, IScreen
             case "Folder": ShowInFolder(row.ClipFile); break;
             case "Decline": Run(page.Decline(row.Id)); break;
             case "Return": Run(page.Return(row.Id)); break;
-            case "Recording": Window.OpenRecording(Section.Clips, row.Recording, atClips: false); break;
+            case "Recording": Window.OpenRecording(Section.Clips, row.Recording); break;
             case "Retry" when page.CanDecide:
                 var index = Same(tag).IndexOf(button);
                 await Window.PressAsync(ScreenAction.Retry, row.Recording);
@@ -454,6 +454,13 @@ internal partial class ClipsScreen : UserControl, IScreen
                     FocusSame(tag, index);
                 break;
         }
+    }
+
+    private void OnCheck(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        button.Focus(); // as in OnRow
+        Run(page.Check(((ClipGroup)button.DataContext).Rows[0].Id));
     }
 
     private void ShowInFolder(string? file)
@@ -498,7 +505,7 @@ internal partial class ClipsScreen : UserControl, IScreen
     {
         if (page.Film != Film.Seen)
             return;
-        player.Seek(((ReasonLine)((FrameworkElement)sender).DataContext).Start!.Value);
+        player.Seek(((TimedLine)((FrameworkElement)sender).DataContext).Start!.Value);
         player.Play();
         Gate();
     }

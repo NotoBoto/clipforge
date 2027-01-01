@@ -14,7 +14,19 @@
     </UserControl.Resources>
     <StackPanel x:Name="Body" Visibility="Hidden">
         <DockPanel>
-            <Button x:Name="Pause" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0" Click="OnPause" />
+            <WrapPanel DockPanel.Dock="Right" Margin="8,-8,0,0">
+                <WrapPanel.Style>
+                    <Style TargetType="WrapPanel">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter Property="Orientation" Value="Vertical" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </WrapPanel.Style>
+                <Button x:Name="Waiting" Style="{DynamicResource Main}" Content="{Binding Waiting}" VerticalAlignment="Top" Margin="8,8,0,0" Click="OnClips" />
+                <Button x:Name="Pause" VerticalAlignment="Top" Margin="8,8,0,0" Click="OnPause" />
+            </WrapPanel>
             <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="{Binding Heading}" Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         </DockPanel>
         <TextBlock Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" Text="{Binding Below}" Margin="0,4,0,0" />
