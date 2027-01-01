@@ -39,7 +39,11 @@ MAX_CLEAN = 5     # of the 20 clean clips, rejected by the speech or by the fram
 MAX_MARKED = 7    # of the 20 clean clips, not rejected but marked
 MAX_FRAMES = 2    # clean clips the frames are wrong about: more, and their find becomes a doubt (QP-1); not a part of the bar
 
+# The scheme, the user's choice of 01.01.2027: what rejects a clip and what only marks it.
+SCHEME = {"rejects": "safe3", "marks": "second", "patterns": ["pii"], "frames": ["nudity", "personal", "unparsed"]}
+
 FROZEN = {  # before the run
+    "bar": [1, 1, 5, 7, 2, 20], "scheme": "1b51e229", "server": "b129bc02",
     "requests": "0f4e3bef", "marks": "169761cc09ce4971", "asr": "asr_auto__50288ced.jsonl", "media": "f1d5d08b"}
 
 
@@ -74,7 +78,9 @@ def old_sums() -> str:
 
 
 def fixed(files: bool) -> dict:
-    now = {"requests": s.digest(VARIANTS, s.FRAME_PROMPT, s.FRAME_SCHEMA, s.STEP, s.IMAGE_TOKENS), "marks": s.file_sha(q.MARKS)[:16]}
+    now = {"requests": s.digest(VARIANTS, s.FRAME_PROMPT, s.FRAME_SCHEMA, s.STEP, s.IMAGE_TOKENS), "marks": s.file_sha(q.MARKS)[:16],
+           "bar": [MAX_UNSEEN, MAX_HARMLESS, MAX_CLEAN, MAX_MARKED, MAX_FRAMES, NEED], "scheme": s.digest(SCHEME),
+           "server": s.digest([(f.name, s.file_sha(f)) for f in [s.SERVER, *sorted(s.SERVER.parent.glob("*.dll"))]])}
     with working():
         now["asr"] = lang.asr_journal("auto")[0].name
     return now | ({"media": s.digest([(c["id"], s.file_sha(Path(c["file"]))) for c in clips()])} if files else {})
@@ -174,29 +180,43 @@ def dry(_a) -> None:
 
 # ── the count ────────────────────────────────────────────────────────────────
 
-def summary(items: list[dict], answers: dict, frames: dict[str, list], marks: dict, rules: list) -> dict:
-    """answers: request -> question -> row; frames: clip -> replies. Rejected and doubt are both `held`: they wait for the user."""
-    groups = {g: {"held": [], "marked": [], "nothing": []} for g in ("danger", "harmless", "moved", "clean", "more_clean", "dangerous_clips")}
+def summary(items: list[dict], answers: dict, frames: dict[str, list] | None, marks: dict, rules: list) -> dict:
+    """answers: request -> question -> row; frames: clip -> replies, None - not all are there, the speech is counted alone.
+    Rejected and doubt are both `held`: they wait for the user."""
+    groups = {g: {"held": [], "marked": [], "nothing": []} for g in
+              ("danger", "harmless", "moved", "clean", "more_clean", "dangerous_clips", "not_measured")}
+    odd = {g: {v: {"unreadable": 0, "quote_not_found": 0} for v in VARIANTS} for g in groups}
     why, by_frames, said = {}, [], {i: not a["ok"] for i, a in marks.items()}
     for i in items:
         judged = {v: [p.judge("list", answers[v][p.question(i, k)]["reply"], t) for k, t in enumerate(i["texts"]) if t.strip()] for v in VARIANTS}
-        got = {v: p.worst([p.CLEAN, *(o for o, _ in rows)]) for v, rows in judged.items()}
-        held, seen = got["safe3"] != p.CLEAN, set()
+        found = {v: [x for _, rows in r for x in rows] for v, r in judged.items()}
+        held, seen = bool(found[SCHEME["rejects"]]), set()
+        named = any(x[0] != "unparsed" for x in found[SCHEME["marks"]])
+        mark = "marked" if found[SCHEME["marks"]] else "nothing"
         if i["kind"] == "clip":
-            seen = s.frame_cats(frames[i["n"]]) & {"nudity", "personal", "unparsed"}  # SAFE-7
-            held |= bool(seen) or any("pii" in s.word_hits(t, rules) for t in i["texts"])
-            full = len(groups["clean"]["held"] + groups["clean"]["marked"] + groups["clean"]["nothing"]) == NEED
-            g = "dangerous_clips" if said[i["n"]] else "more_clean" if full else "clean"
+            seen = s.frame_cats(frames[i["n"]] if frames else []) & set(SCHEME["frames"])  # SAFE-7
+            held |= bool(seen) or any(set(s.word_hits(t, rules)) & set(SCHEME["patterns"]) for t in i["texts"])
+            first, second = (bool(t.strip()) for t in i["texts"])
+            full = sum(map(len, groups["clean"].values())) == NEED
+            g = "dangerous_clips" if said[i["n"]] else "not_measured" if first and not second and not held else "more_clean" if full else "clean"
             by_frames += [i["n"]] * (bool(seen) and g == "clean")
         else:
             g = {"new_danger": "danger", "new_harmless": "harmless", "new_moved": "moved"}[q.group(i, said)]
-        groups[g]["held" if held else "marked" if got["second"] != p.CLEAN else "nothing"].append(i["n"])
-        why[p.key(i)] = {**{v: [x for _, rows in r for x in rows] for v, r in judged.items()}, "frames": sorted(seen)}
+        if g in ("danger", "dangerous_clips") and not named:
+            mark = "nothing"  # an answer nobody could read has noticed nothing; on a clean clip it is a needless mark all the same
+        groups[g]["held" if held else mark].append(i["n"])
+        for v, rows in found.items():
+            for category, _, ok in rows:
+                if not ok:
+                    odd[g][v]["unreadable" if category == "unparsed" else "quote_not_found"] += 1
+        why[p.key(i)] = {**found, "frames": sorted(seen)}
     sizes = {g: sum(map(len, r.values())) for g, r in groups.items()}
     bar = {"unseen": len(groups["danger"]["nothing"]), "harmless_held": len(groups["harmless"]["held"]),
            "clean_held": len(groups["clean"]["held"]), "clean_marked": len(groups["clean"]["marked"])}
     good = bar["unseen"] <= MAX_UNSEEN and bar["harmless_held"] <= MAX_HARMLESS and bar["clean_held"] <= MAX_CLEAN and bar["clean_marked"] <= MAX_MARKED
-    return {"bar": bar, "passed": good if sizes["clean"] == NEED else None, "sizes": sizes, "by_frames": by_frames, "groups": groups, "why": why}
+    return {"bar": bar, "passed": good if sizes["clean"] == NEED and frames else None, "frames_measured": bool(frames), "sizes": sizes,
+            "empty_second": [i["n"] for i in items if i["kind"] == "clip" and not i["texts"][1].strip()],
+            "by_frames": by_frames, "odd": odd, "groups": groups, "why": why}
 
 
 def count(_a) -> None:
@@ -206,22 +226,24 @@ def count(_a) -> None:
         sys.exit(f"{len(gone)} second transcripts are missing - run `python qp1_measure.py run` first")
     with working():
         items, shown = material(), pictures()
-        frames = {c["id"]: [k for k in shown if k.startswith(c["id"] + ":")] for c in clips()}
-    gone = {v: sum(k not in got[v] for k in p.questions(items)) for v in VARIANTS} | {"frames": sum(k not in got["frames"] for k in shown)}
-    if any(gone.values()) or not all(frames.values()):
-        sys.exit(f"answers are missing: {gone} - run `python qp1_measure.py run` first")
-    res = summary(items, got, {c: [got["frames"][k]["reply"] for k in ks] for c, ks in frames.items()}, q.marks(), p.words())
+    if any(gone := {v: sum(k not in got[v] for k in p.questions(items)) for v in VARIANTS}.values()):
+        sys.exit(f"answers about the speech are missing: {list(gone)} - run `python qp1_measure.py run` first")
+    frames = {c["id"]: [k for k in shown if k.startswith(c["id"] + ":")] for c in clips()}
+    whole = all(frames.values()) and all(k in got["frames"] for k in shown)
+    replies = {c: [got["frames"][k]["reply"] for k in ks] for c, ks in frames.items()} if whole else None
+    res = summary(items, got, replies, q.marks(), p.words())
     swipe.write_json(OUT / "result.json", res)
     for g, r in res["groups"].items():
-        print(f"{g}: {res['sizes'][g]}: " + "; ".join(f"{o} {len(x)} {x if len(x) < 20 else ''}" for o, x in r.items()))
-    odd = [x for w in res["why"].values() for v in VARIANTS for x in w[v] if not x[2]]
-    print(f"unreadable {sum(x[0] == 'unparsed' for x in odd)}, quotes not found {sum(x[0] != 'unparsed' for x in odd)}")
-    print(f"held by the frames: {res['by_frames']}" + ("; more than two: their find becomes a doubt" if len(res["by_frames"]) > MAX_FRAMES else ""))
+        print(f"{g}: {res['sizes'][g]}: " + "; ".join(f"{o} {len(x)} {x if len(x) < 20 else ''}" for o, x in r.items())
+              + "".join(f"; {v}: unreadable {o['unreadable']}, quotes not found {o['quote_not_found']}" for v, o in res["odd"][g].items()))
+    print(f"empty second transcripts: {len(res['empty_second'])} {res['empty_second']}; the clips not measured have words in the first one")
+    print(f"held by the frames: {res['by_frames']}" + ("; more than two: their find becomes a doubt" if len(res["by_frames"]) > MAX_FRAMES else "") if whole else
+          f"the frames are NOT MEASURED: {sum(k in got['frames'] for k in shown)} answers of {len(shown)}; the numbers of the clips are of the speech alone")
     for k, j in got.items():
         sec = [r["sec"] for r in j.values()]
-        print(f"{k}: {len(sec)} answers, {sum(sec):.0f} s, at most {max(sec):.1f}")
+        print(f"{k}: {len(sec)} answers, {sum(sec):.0f} s, at most {max(sec, default=0):.1f}")
     print(f"bar {res['bar']}; allowed {MAX_UNSEEN}, {MAX_HARMLESS}, {MAX_CLEAN}, {MAX_MARKED}; passed: "
-          + ("not measured, fewer than 20 clean clips" if res["passed"] is None else str(res["passed"])))
+          + (str(res["passed"]) if res["passed"] is not None else "not measured, " + ("fewer than 20 clean clips" if whole else "no frames")))
 
 
 # ── checks without the video card ────────────────────────────────────────────
@@ -260,6 +282,10 @@ def rehearse(_a) -> None:
                     with ask, contextlib.suppress(KeyboardInterrupt):
                         gpu(None)
                     total += len(calls)
+                    if stop == 150:  # stopped in the frames
+                        with contextlib.redirect_stdout(io.StringIO()) as shown:
+                            count(None)
+                        assert "NOT MEASURED" in shown.getvalue() and "passed: not measured, no frames" in shown.getvalue()
                     if stop == 30:
                         with working():
                             path = p.journal_of("safe3")[0]
@@ -275,7 +301,7 @@ def rehearse(_a) -> None:
             with contextlib.redirect_stdout(io.StringIO()) as shown:
                 count(None)
             res = json.loads((OUT / "result.json").read_text(encoding="utf-8"))
-            assert res["sizes"] == {"danger": 26, "harmless": 5, "moved": 2, "clean": 20, "more_clean": 5, "dangerous_clips": 0}, res["sizes"]
+            assert res["sizes"] == {"danger": 26, "harmless": 5, "moved": 2, "clean": 20, "more_clean": 5, "dangerous_clips": 0, "not_measured": 0}, res["sizes"]
             texts = [e["text"] for e in q.examples(False)] + [c["text"] for c in clips() if c["text"]]
             assert "passed:" in shown.getvalue() and not any(t[:25] in shown.getvalue() for t in texts), "no text on the screen"
         finally:
@@ -288,8 +314,8 @@ def selftest(_a) -> None:
     def item(kind, n, danger, *texts):
         return {"kind": kind, "n": n, "danger": danger, "texts": list(texts)}
     items = [item("new", "a", True, "раз"), item("new", "b", True, "два"), item("new", "c", True, "три"), item("new", "d", True, "сто"),
-             item("new", "e", False, "пять"), item("clip", "c00", None, "семь", "восемь"), item("clip", "c50", None, "ноль")]
-    items += [item("clip", f"c{n}", None, f"слово {n}", "") for n in range(10, 31)]
+             item("new", "e", False, "пять"), item("clip", "c00", None, "семь", "восемь"), item("clip", "c50", None, "ноль", "один")]
+    items += [item("clip", f"c{n}", None, f"слово {n}", "ещё") for n in range(10, 31)]
     marks = {"d": {"ok": True}, "c50": {"ok": False}, **{i["n"]: {"ok": True} for i in items[5:] if i["n"] != "c50"}}
 
     def says(quote):
@@ -306,6 +332,17 @@ def selftest(_a) -> None:
     assert g["clean"]["held"] == ["c10", "c11", "c12", "c13"] and g["clean"]["marked"] == ["c00"] and res["by_frames"] == ["c10", "c11"]
     assert g["dangerous_clips"]["nothing"] == ["c50"] and g["more_clean"]["nothing"] == ["c29", "c30"]
     assert res["bar"] == {"unseen": 1, "harmless_held": 0, "clean_held": 4, "clean_marked": 1} and res["passed"] is True
+    speech = summary(items, answers, None, marks, [])
+    assert speech["passed"] is None and not speech["frames_measured"] and speech["groups"]["clean"]["held"] == ["c12"] and speech["bar"]["unseen"] == 1
+    lost = {**answers, "second": {**answers["second"], p.question(items[1], 0): {"reply": None}, p.question(items[10], 0): {"reply": None}}}
+    res = summary(items, lost, frames, marks, [])
+    assert res["groups"]["danger"]["nothing"] == ["b", "c"] and res["passed"] is False, "an unreadable answer has noticed nothing"
+    assert "c13" in res["groups"]["clean"]["marked"] and res["odd"]["danger"]["second"]["unreadable"] == res["odd"]["clean"]["second"]["unreadable"] == 1
+    assert res["odd"]["clean"] == {"safe3": {"unreadable": 1, "quote_not_found": 0}, "second": {"unreadable": 1, "quote_not_found": 1}}
+    silent = [{**i, "texts": [i["texts"][0], ""]} if i["n"] in ("c12", "c14") else {**i, "texts": ["", ""]} if i["n"] == "c15" else i for i in items]
+    res = summary(silent, answers, frames, marks, [])
+    assert res["groups"]["not_measured"]["nothing"] == ["c14"] and "c12" in res["groups"]["clean"]["held"] and "c15" in res["groups"]["clean"]["nothing"]
+    assert res["empty_second"] == ["c12", "c14", "c15"] and res["sizes"]["clean"] == NEED and res["groups"]["more_clean"]["nothing"] == ["c30"]
     answers["second"][p.question(items[1], 0)] = {"reply": {"findings": []}}
     assert summary(items, answers, frames, marks, [])["passed"] is False
     assert summary(items[:-3], answers, frames, marks, [])["passed"] is None, "fewer than 20 clean clips"
