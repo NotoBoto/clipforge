@@ -55,7 +55,8 @@ public sealed class PublishDesk(Publisher publisher, TechLog log, Func<Func<Task
         return (page, error);
     }
 
-    public Task<string?> AllowAsync() => TryAsync(publisher.AllowAsync);
+    /// <param name="account">Null: the common stop.</param>
+    public Task<string?> AllowAsync(string? account) => TryAsync(() => publisher.AllowAsync(account));
 
     /// <summary>The names belong to the former key; its question may still be on the way.</summary>
     private async Task ForgetAsync()

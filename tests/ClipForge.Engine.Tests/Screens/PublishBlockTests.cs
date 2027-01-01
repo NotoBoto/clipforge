@@ -9,67 +9,129 @@ namespace ClipForge.Engine.Tests.Screens;
 public class PublishBlockTests
 {
     internal static readonly DateTimeOffset Now = new(2027, 1, 5, 12, 0, 0, TimeSpan.FromHours(3));
-    internal static readonly PublishSettings Settings = new(false, "a1", 4, 120, 10, 22, "", "", null);
-    internal static readonly PublishState Ready = new(Settings, true, null, 0, null, Now), On = Ready with { Settings = Settings with { On = true } };
-    private static readonly TikTokAccount[] Known = [new("a1", "invented_one"), new("a2", "")];
+    internal static readonly PublishSettings Off = new("acc_0001", false, 4, 120, 10, 22, "", "", null), On = Off with { On = true };
+    internal static readonly PublishCommon Agreed = new(7, Now, null);
 
-    private static PublishBlock Of(PublishState state, IReadOnlyList<TikTokAccount>? accounts, string? agreed = null, bool paused = false, string error = "") =>
-        PublishBlock.From(state, accounts, false, error, agreed, paused);
+    /// <summary>One streamer, whose clips go to the first account; nobody's clips go to the others.</summary>
+    internal static readonly PublishState Ready = new(Agreed, true, null, [new("c1", "primer_studio", "acc_0001", 0)], [new(Off)], Now);
 
-    /// <summary>PSET-1: every reason has words, and only when all of them are gone the switch works.</summary>
+    private static readonly TikTokAccount[] Known = [new("acc_0001", "invented_one"), new("acc_0002", "invented_two"), new("acc_0003", "")];
+
+    private static PublishState With(AccountState account) => Ready with { Accounts = [account] };
+
+    private static PublishBlock Of(PublishState state, IReadOnlyList<TikTokAccount>? known, bool isAgreed = false, bool paused = false, string error = "") =>
+        PublishBlock.From(state, known, false, error, isAgreed, paused);
+
+    /// <summary>PSET-1: every reason has words, and only when all of them are gone the switch works. The consent is asked once for all.</summary>
     [TestMethod]
     public void Set8_WhyItCannotBeTurnedOn()
     {
-        foreach (var (state, accounts, agreed, words) in new (PublishState, TikTokAccount[]?, string?, string)[]
+        var first = Ready with { Common = Agreed with { AgreedAt = null } };
+        foreach (var (state, known, isAgreed, words) in new (PublishState, TikTokAccount[]?, bool, string)[]
         {
-            (Ready with { HasKey = false }, Known, "a1", "Включить нельзя. Сначала сохраните ключ Zernio."),
-            (Ready with { Settings = Settings with { Account = null } }, Known, null, "Включить нельзя. Сначала выберите аккаунт TikTok."),
-            (Ready, null, "a1", "Включить нельзя. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
-            (Ready, [Known[1]], "a1", "Включить нельзя. Сначала подключите выбранный аккаунт снова или выберите другой."),
-            (Ready, Known, null, "Чтобы включить, отметьте согласие."),
-            (Ready, Known, "a2", "Чтобы включить, отметьте согласие."), // given for another account
+            (Ready with { HasKey = false }, Known, true, "Включить нельзя. Сначала сохраните ключ Zernio."),
+            (Ready, null, true, "Включить нельзя. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
+            (With(new(Off with { Account = "acc_0003" })), Known, true, "Включить нельзя. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
+            (Ready, [Known[1]], true, "Включить нельзя. Сначала подключите этот аккаунт снова."),
+            (first, Known, false, "Чтобы включить, отметьте согласие."),
         })
         {
-            var block = Of(state, accounts, agreed);
-            Assert.AreEqual((words, false), (block.Switch, block.CanSwitch));
-            Assert.AreEqual(words.StartsWith("Чтобы"), block.CanAgree);
+            var card = Of(state, known, isAgreed).Cards[0];
+            Assert.AreEqual((words, false, words.StartsWith("Чтобы")), (card.Switch, card.CanSwitch, card.CanAgree));
         }
 
-        var ready = Of(Ready with { Waiting = 2 }, Known, "a1");
-        Assert.AreEqual((true, "Клипы, принятые раньше, сами не уйдут. А те, что уже в очереди, начнут выходить: 2 клипа."), (ready.CanSwitch, ready.Switch));
-        foreach (var words in new[] { "сами", "видимыми всем", "@invented_one", "всех стримеров" })
-            Assert.Contains(words, ready.Consent);
-        Assert.IsTrue(Of(On with { HasKey = false }, null).CanSwitch); // off is always possible
+        Assert.AreEqual((true, true), (Of(first, Known, true).Cards[0].AsksConsent, Of(first, Known, true).Cards[0].CanSwitch));
+        var ready = Of(With(new(Off, Waiting: 2)), Known).Cards[0]; // agreed once, for every account
+        Assert.AreEqual((false, true, "Публиковать в @invented_one"), (ready.AsksConsent, ready.CanSwitch, ready.SwitchTitle));
+        Assert.AreEqual("Принятые клипы будут выходить сами, сразу и видимыми всем. Принятые раньше сами не уйдут, но начнут выходить те, что уже в очереди: 2 клипа.", ready.Switch);
+        foreach (var words in new[] { "сами", "сразу", "видимыми всем", "все аккаунты", "всех стримеров" })
+            Assert.Contains(words, PublishBlock.Consent);
+        Assert.IsTrue(Of(With(new(On)) with { HasKey = false }, null).Cards[0].CanSwitch); // off is always possible
     }
 
     [TestMethod]
-    public void Set8_WhatGoesOnNow()
+    public void Set8_WhatGoesOnWithAnAccount()
     {
-        foreach (var (state, accounts, paused, mark, words) in new (PublishState, TikTokAccount[]?, bool, Mark, string)[]
+        const string Streamer = " Стример: primer_studio.";
+        foreach (var (state, known, paused, mark, words) in new (PublishState, TikTokAccount[]?, bool, Mark, string)[]
         {
-            (Ready, Known, false, Mark.Nothing, "Публикация выключена|Принятые клипы никуда не уходят."),
-            (Ready with { Waiting = 1 }, Known, false, Mark.Nothing, "Публикация выключена|Очередь ждёт включения: 1 клип."),
-            (On with { HasKey = false, Problem = "Нет ключа Zernio" }, null, false, Mark.Error, "Клипы не уходят: нет ключа Zernio|Вставьте ключ ниже."),
-            (On, [Known[1]], false, Mark.Error, "Выбранный аккаунт TikTok больше не подключён|Подключите его снова или выберите другой."),
-            (On with { Problem = "Нет связи с Zernio" }, null, false, Mark.NeedsYou, "Сейчас клипы не уходят|Нет связи с Zernio. Программа попробует снова сама."),
-            (On with { Waiting = 1, NextAt = Now }, Known, true, Mark.Held, "Пауза: клипы не уходят|Отправка продолжится, когда вы снимете паузу."),
-            (On, Known, false, Mark.Done, "Публикация включена|Очередь пуста. Следующий принятый клип уйдёт в @invented_one."),
-            (On with { Waiting = 3, NextAt = Now.AddHours(2) }, Known, false, Mark.Done, "Следующий клип уйдёт сегодня в 14:00|В очереди 3 клипа, аккаунт @invented_one."),
-            (On with { Waiting = 3, NextAt = Now.AddHours(22) }, Known, false, Mark.Done, "Следующий клип уйдёт завтра в 10:00|В очереди 3 клипа, аккаунт @invented_one."),
-            (On with { Waiting = 3, NextAt = Now }, Known, false, Mark.Done, "Следующий клип уходит сейчас|В очереди 3 клипа, аккаунт @invented_one."),
-            (On with { Settings = On.Settings with { Stopped = "База вернулась к копии. Проверьте настройки публикации" } }, Known, false, Mark.NeedsYou,
-                "Публикация остановлена и ждёт вас|База вернулась к копии. Проверьте настройки публикации. Очередь пуста. Сейчас задано: аккаунт @invented_one, в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00."),
-            (On with { Waiting = 2, Settings = On.Settings with { Stopped = "Сервис отказал. Сервис не принял клип (402 limit)" } }, null, false, Mark.NeedsYou, // the queue is whole, the name is not known
-                "Публикация остановлена и ждёт вас|Сервис отказал. Сервис не принял клип (402 limit). В очереди 2 клипа. Сейчас задано: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
+            (Ready, Known, false, Mark.Nothing, "Выключена|Стример: primer_studio."),
+            (With(new(Off, Waiting: 1)), Known, false, Mark.Nothing, "Выключена|Очередь ждёт включения: 1 клип." + Streamer),
+            (With(new(On)), [Known[1]], false, Mark.Error, "Аккаунт больше не подключён|Подключите его снова или выберите стримеру другой." + Streamer),
+            (With(new(On, Waiting: 1)) with { HasKey = false }, null, false, Mark.Held, "Клипы сейчас не уходят|Причина — вверху, под словом «Публикация». В очереди 1 клип." + Streamer),
+            (With(new(On)) with { Problem = "Нет связи с Zernio" }, Known, false, Mark.Held, "Клипы сейчас не уходят|Причина — вверху, под словом «Публикация». Очередь пуста." + Streamer),
+            (With(new(On, "Zernio просит подождать", 1)), Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Zernio просит подождать. Программа попробует снова сама. В очереди 1 клип." + Streamer),
+            (With(new(On, null, 1, Now)), Known, true, Mark.Held, "Пауза: клипы не уходят|В очереди 1 клип." + Streamer),
+            (With(new(On)), Known, false, Mark.Done, "Включена|Очередь пуста." + Streamer),
+            (With(new(On)) with { Streamers = [] }, Known, false, Mark.Nothing, "Включена, но публиковать нечего|Стример не выбран."),
+            (With(new(On, null, 3, Now.AddHours(2))), Known, false, Mark.Done, "Следующий клип уйдёт сегодня в 14:00|В очереди 3 клипа." + Streamer),
+            (With(new(On, null, 3, Now.AddHours(22))), Known, false, Mark.Done, "Следующий клип уйдёт завтра в 10:00|В очереди 3 клипа." + Streamer),
+            (With(new(On, null, 3, Now)), Known, false, Mark.Done, "Следующий клип уходит сейчас|В очереди 3 клипа." + Streamer),
+            (With(new(On with { Stopped = "Zernio не даёт отправить клип" }, Waiting: 2)), Known, false, Mark.NeedsYou,
+                "Остановлена и ждёт вас|Zernio не даёт отправить клип. В очереди 2 клипа. Сейчас задано: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00." + Streamer),
         })
         {
-            var block = Of(state, accounts, paused: paused);
-            Assert.AreEqual((mark, words), (block.Mark, $"{block.Title}|{block.Below}"));
+            var card = Of(state, known, paused: paused).Cards[0];
+            Assert.AreEqual((mark, words), (card.Mark, $"{card.Title}|{card.Below}"));
         }
 
-        Assert.AreEqual("Продолжить публикацию в @invented_one", Of(On, Known).Resume);
-        Assert.AreEqual("аккаунт без имени", Of(On, Known).Accounts[1].Name);
-        Assert.AreEqual("до\n[подпись от нейросети]\n#после", PublishBlock.Example("до", "#после").Text);
-        Assert.AreEqual("Имена аккаунтов узнать не получилось. Нет связи с Zernio.", Of(Ready, null, error: "Нет связи с Zernio.").Account);
+        // ONCE-6: without the name nothing goes on.
+        var stopped = With(new(On with { Stopped = "Причина" }));
+        Assert.AreEqual((true, "Продолжить публикацию в @invented_one"), (Of(stopped, Known).Cards[0].CanResume, Of(stopped, Known).Cards[0].Resume));
+        Assert.AreEqual((false, "Продолжить публикацию в аккаунт …0001"), (Of(stopped, null).Cards[0].CanResume, Of(stopped, null).Cards[0].Resume));
+        Assert.EndsWith("Сначала нужно узнать имя аккаунта: нажмите «Обновить список». Стример: primer_studio.", Of(stopped, null).Cards[0].Below);
+        Assert.AreEqual("", Of(Ready, Known).Cards[0].Resume);
+    }
+
+    [TestMethod]
+    public void Set8_WhatGoesOnWithAll()
+    {
+        var on = With(new(On));
+        var two = on with { Accounts = [new(On), new(On with { Account = "acc_0002", PerDay = 2 })] };
+        foreach (var (state, known, paused, mark, words) in new (PublishState, TikTokAccount[]?, bool, Mark, string)[]
+        {
+            (Ready with { HasKey = false }, null, false, Mark.Nothing, "Публикация выключена|Начните с ключа Zernio."),
+            (on with { HasKey = false, Problem = "Нет ключа Zernio" }, null, false, Mark.Error, "Клипы не уходят: нет ключа Zernio|Вставьте ключ ниже."),
+            (Ready with { Accounts = [] }, [], false, Mark.Nothing, "Публикация выключена|Подключите аккаунт TikTok."),
+            (Ready with { Streamers = [new("c1", "primer_studio", null, 0)] }, Known, false, Mark.Nothing, "Публикация выключена|Выберите ниже, какой стример в какой аккаунт публикуется."),
+            (Ready, Known, false, Mark.Nothing, "Публикация выключена|Принятые клипы никуда не уходят. Включается она у каждого аккаунта отдельно."),
+            (on with { Problem = "Нет связи с Zernio" }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Нет связи с Zernio. Программа попробует снова сама."),
+            (two with { Accounts = [two.Accounts[0], new(two.Accounts[1].Settings with { Stopped = "Причина" })] }, Known, false, Mark.NeedsYou, "Ждёт вас: @invented_two|Причина и «Продолжить» — ниже, у аккаунта."),
+            (on, Known, true, Mark.Held, "Пауза: клипы не уходят|Отправка продолжится, когда вы снимете паузу."),
+            (two, Known, false, Mark.Done, "Публикация включена|@invented_one, @invented_two."),
+        })
+        {
+            var block = Of(state, known, paused: paused);
+            Assert.AreEqual((mark, words, ""), (block.Mark, $"{block.Title}|{block.Below}", block.Resume));
+        }
+
+        // ONCE-6: a common stop names every account that goes on, with its limits.
+        var stopped = two with { Common = Agreed with { Stopped = "База вернулась к копии" } };
+        var all = Of(stopped, Known);
+        Assert.AreEqual(("Продолжить публикацию в @invented_one, @invented_two", true), (all.Resume, all.CanResume));
+        Assert.AreEqual("""
+            База вернулась к копии.
+            @invented_one: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00.
+            @invented_two: в сутки не больше 2, не чаще раза в 2 ч, с 10:00 до 22:00.
+            """.ReplaceLineEndings("\n"), all.Below);
+        var half = Of(stopped, [Known[0]]);
+        Assert.IsFalse(half.CanResume);
+        Assert.EndsWith("\nПродолжить пока нельзя: неизвестно имя аккаунта. Для этого нажмите «Обновить список» или выключите аккаунт …0002.", half.Below);
+        Assert.AreEqual(("Снять остановку", true), Of(Ready with { Common = stopped.Common }, null) is var off ? (off.Resume, off.CanResume) : default);
+    }
+
+    /// <summary>KEY-2: whom to choose from.</summary>
+    [TestMethod]
+    public void Set8_TheAccountsOfAStreamer()
+    {
+        string Choices(string? account, TikTokAccount[]? known) =>
+            Of(Ready with { Streamers = [new("c1", "primer_studio", account, 0)] }, known).Streamers[0] is var row ? $"{string.Join("|", row.Choices)} -> {row.Chosen}" : "";
+        Assert.AreEqual("Не публиковать|@invented_one|@invented_two -> Не публиковать", Choices(null, Known)); // the nameless one is not offered
+        Assert.AreEqual("Не публиковать|@invented_one|@invented_two -> @invented_two", Choices("acc_0002", Known));
+        Assert.AreEqual("Не публиковать|@invented_one|@invented_two|аккаунт …0003 -> аккаунт …0003", Choices("acc_0003", Known));
+        Assert.AreEqual("Не публиковать|@invented_one|аккаунт …0002, не подключён -> аккаунт …0002, не подключён", Choices("acc_0002", [Known[0]]));
+        Assert.AreEqual("Не публиковать|аккаунт …0002 -> аккаунт …0002", Choices("acc_0002", null)); // nobody has been asked
+        Assert.AreEqual("до\n[подпись от нейросети]\n#после", PublishBlock.Example(Off, "до", "#после").Text);
+        Assert.AreEqual("Имена аккаунтов узнать не получилось. Нет связи с Zernio.", Of(Ready, null, error: "Нет связи с Zernio.").Accounts);
     }
 }

@@ -61,34 +61,52 @@ public partial class WindowTests
         return ((App.Screens.SettingsScreen)window.Place.Content).Publish;
     }
 
-    private static List<Button> Offers(App.Screens.Settings.PublishBlock block)
-    {
-        block.UpdateLayout();
-        return [.. Below(block.Accounts).OfType<Button>().Where(b => b.IsVisible)];
-    }
-
     private static void Toggle(CheckBox box)
     {
         box.IsChecked = !box.IsChecked;
         Click(box);
     }
 
-    /// <summary>KEY-1, KEY-2, PSET-1…PSET-5, TEXT-1, UI-9: from nothing to publishing and back.</summary>
+    private static App.Screens.Settings.PublishCard CardOf(App.Screens.Settings.PublishBlock block, string account) => block.Cards.Children.OfType<App.Screens.Settings.PublishCard>().First(c => (string)c.Tag == account);
+
+    private static List<App.Screens.Settings.PublishStreamer> StreamersOf(App.Screens.Settings.PublishBlock block) => [.. block.Streamers.Children.OfType<App.Screens.Settings.PublishStreamer>()];
+
+    private static void Choose(App.Screens.Settings.PublishStreamer streamer, string name) => streamer.Choice.SelectedItem = streamer.Choice.Items.OfType<AccountChoice>().First(c => c.Name == name);
+
+    private static void Press(UIElement on, Key key) => on.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(on)!, 0, key) { RoutedEvent = UIElement.KeyDownEvent });
+
+    private static string NameOf(DependencyObject of) => System.Windows.Automation.AutomationProperties.GetName(of);
+
+    private const string TwoAccounts = """{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "username": "invented"}, {"id": "a4", "platform": "tiktok", "status": "connected", "username": "invented_two"}]}""";
+
+    private static void AddStreamers(Bench bench)
+    {
+        using var database = bench.Folder.Open();
+        foreach (var name in new[] { "channel_one", "channel_two" })
+            Engine.Channels.Channel.Set(database, Engine.Channels.Profile.Parse($$"""{"name": "{{name}}", "selection_card": "Выдуманная карточка"}"""));
+    }
+
+    /// <summary>KEY-1, KEY-2, PSET-1…PSET-6, TEXT-1, UI-9: from nothing to two accounts and back.</summary>
     [TestMethod]
     public void Set8_TheWholeWay() => OnWindowThread(async () =>
     {
         using var bench = new Bench();
+        AddStreamers(bench);
         using var service = new FakeZernio();
         await using var session = OpenForPublishing(bench, service);
         List<string> opened = [];
-        var window = OfSettings(session, opened);
+        var waiting = 0; // clips of every streamer in the queue, as the window sees them
+        var window = OfSettings(session, opened, () => session.Read() is var state && state.Publish is { } publish
+            ? state with { Publish = publish with { Streamers = [.. publish.Streamers.Select(s => s with { Waiting = waiting })] } } : state);
         var block = await OpenPublishingAsync(window);
-        PublishSettings Saved() => bench.Look(d => PublishSettings.Read(d.Connection));
-        string[] Focused() => [((FrameworkElement)FocusManager.GetFocusedElement(window)).Name];
+        PublishSettings Saved(string account = "a1") => bench.Look(d => PublishSettings.Read(d.Connection, account));
+        PublishCommon Common() => bench.Look(d => PublishCommon.Read(d.Connection));
+        string? AccountOf(string name) => bench.Look(d => PublishSettings.AccountOf(d.Connection, Engine.Channels.WatchedChannel.Read(d.Connection).Single(c => c.Name == name).Id));
+        string Focused() => ((FrameworkElement)FocusManager.GetFocusedElement(window)).Name;
 
-        // Nothing can be turned on, and nobody is asked without a key.
-        Assert.AreEqual((false, false, false, false), (block.Connect.IsEnabled, block.Consent.IsEnabled, block.Switch.IsEnabled, block.DeleteKey.IsVisible));
-        Assert.AreEqual("Включить нельзя. Сначала сохраните ключ Zernio.", block.SwitchWords.Text);
+        // Without a key nothing can be chosen or turned on, and nobody is asked.
+        Assert.AreEqual((false, false, 0, "Начните с ключа Zernio."), (block.Connect.IsEnabled, block.DeleteKey.IsVisible, block.Cards.Children.Count, ((PublishBlock)block.DataContext).Below));
+        Assert.IsTrue(StreamersOf(block) is [{ Choice.IsEnabled: false, Streamer.Text: "channel_one" }, { Choice.IsEnabled: false }]);
         Assert.IsEmpty(service.Calls);
 
         // A key that is not taken is not kept; its words stay under the field.
@@ -99,7 +117,7 @@ public partial class WindowTests
         Assert.IsFalse(session.Publisher.HasKey);
         block.Key.Password = FakeZernio.Key;
         Click(block.SaveKey);
-        await Until(() => Offers(block).Count == 1);
+        await Until(() => block.Cards.Children.Count == 1);
         Assert.AreEqual(("", "", true), (block.Key.Password, block.KeyError.Text, session.Publisher.HasKey));
         Assert.DoesNotContain(FakeZernio.Key, string.Concat(Texts(window).Select(t => t.Text)));
         await Until(() => block.DeleteKey.IsVisible);
@@ -107,77 +125,97 @@ public partial class WindowTests
         Click(block.Connect);
         await Until(() => opened.Count == 1);
         Assert.AreEqual($"\"{new Uri(service.At.Old, "/login")}\"", opened[0]);
+        service.Instead["GET accounts"] = (200, TwoAccounts);
+        Click(block.Again);
+        await Until(() => block.Cards.Children.Count == 2);
+        var (one, two) = (CardOf(block, "a1"), CardOf(block, "a4"));
+        Assert.AreEqual((true, false), (one.Fold.IsExpanded, two.Fold.IsExpanded)); // the only one was open
 
-        Assert.AreEqual("Выбрать @invented", System.Windows.Automation.AutomationProperties.GetName(Offers(block)[0]));
-        Click(Offers(block)[0]);
-        await Until(() => Saved().Account == "a1" && block.Consent.IsEnabled);
-        Assert.IsFalse(block.Switch.IsEnabled);
-        Assert.Contains("видимыми всем, в аккаунт @invented.", (string)System.Windows.Automation.AutomationProperties.GetName(block.Consent));
-        Toggle(block.Consent);
-        Assert.IsTrue(block.Switch.IsEnabled);
-        Assert.IsFalse(Saved().On);
-        Toggle(block.Switch);
+        // Each streamer has an account of its own.
+        var streamers = StreamersOf(block);
+        Assert.AreEqual("Аккаунт TikTok для channel_one", NameOf(streamers[0].Choice));
+        Choose(streamers[0], "@invented");
+        await Until(() => AccountOf("channel_one") == "a1" && window.SaidWords.Text == "channel_one: выбран @invented. Публикация в него пока выключена");
+        Choose(streamers[1], "@invented_two");
+        await Until(() => AccountOf("channel_two") == "a4");
+        await Until(() => ((AccountCard)two.DataContext).Below == "Стример: channel_two.");
+
+        // The consent is asked before the first account only.
+        Assert.AreEqual((false, true), (one.Switch.IsEnabled, one.Consent.IsVisible));
+        Toggle(one.Consent);
+        Assert.AreEqual((true, null), (one.Switch.IsEnabled, Common().AgreedAt));
+        Assert.AreEqual("Публиковать в @invented", NameOf(one.Switch));
+        Toggle(one.Switch);
         await Until(() => block.State.Text == "Публикация включена");
-        Assert.AreEqual((true, "Публикация включена. Принятые клипы выйдут в @invented", false), (Saved().On, window.SaidWords.Text, block.Consent.IsVisible));
+        Assert.AreEqual((true, false, "Публикация в @invented включена", false), (Saved().On, Saved("a4").On, window.SaidWords.Text, one.Consent.IsVisible));
+        Assert.IsNotNull(Common().AgreedAt);
+        two.Fold.IsExpanded = true;
+        window.UpdateLayout();
+        Assert.AreEqual((false, true), (two.Consent.IsVisible, two.Switch.IsEnabled));
+        Toggle(two.Switch);
+        await Until(() => Saved("a4").On && ((PublishBlock)block.DataContext).Below == "@invented, @invented_two.");
 
-        // The numbers: the nearest allowed one, with a way back.
-        await PutAsync(block.PerDay, "99", () => Saved().PerDay == 15);
-        Assert.AreEqual("Можно от 1 до 15. Сохранено: 15", window.SaidWords.Text);
+        // The numbers are those of one account; the nearest allowed one, with a way back.
+        await PutAsync(one.PerDay, "99", () => Saved().PerDay == 15);
+        Assert.AreEqual(("Можно от 1 до 15. Сохранено: 15", 4), (window.SaidWords.Text, Saved("a4").PerDay));
         Click(window.Undo);
-        await Until(() => Saved().PerDay == 4 && !block.PerDay.Input.IsReadOnly);
+        await Until(() => Saved().PerDay == 4 && !one.PerDay.Input.IsReadOnly);
         block.Heading.Focus();
-        await PutAsync(block.Gap, "90", () => Saved().GapMinutes == 90);
-        await PutAsync(block.Shelf, "100", () => Saved().ShelfDays == 90);
-        await PutAsync(block.To, "9", () => Saved().ToHour == 11);
+        await PutAsync(one.Gap, "90", () => Saved().GapMinutes == 90);
+        await PutAsync(one.To, "9", () => Saved().ToHour == 11);
         Assert.AreEqual("Можно от 11 до 24. Сохранено: 11. Конец должен быть позже начала.", window.SaidWords.Text);
-        await PutAsync(block.From, "23", () => block.From.Input.Text == "10" && window.SaidWords.Text == "Можно от 0 до 10. Сохранено: 10");
+        await PutAsync(one.From, "23", () => one.From.Input.Text == "10" && window.SaidWords.Text == "Можно от 0 до 10. Сохранено: 10");
+        await PutAsync(two.PerDay, "2", () => Saved("a4").PerDay == 2);
+        Assert.AreEqual((4, 90, 120), (Saved().PerDay, Saved().GapMinutes, Saved("a4").GapMinutes));
+        await PutAsync(block.Shelf, "100", () => Common().ShelfDays == 90); // one for all
 
         // The text: the example while it is typed, the warning, and a refused one is not lost.
-        block.Before.Input.Text = "Смот";
-        Assert.AreEqual(("Смот\n[подпись от нейросети]", ""), (block.Example.Text, Saved().Before));
-        await PutAsync(block.Before, "Смотри стрим", () => block.Example.Text == "Смотри стрим\n[подпись от нейросети]");
-        Assert.IsFalse(block.Warning.IsVisible);
-        await PutAsync(block.After, new string('я', 2100), () => block.Warning.IsVisible);
-        Assert.StartsWith("Для подписи осталось знаков: 87.", block.WarningWords.Text);
+        one.Before.Input.Text = "Смот";
+        Assert.AreEqual(("Смот\n[подпись от нейросети]", "", "[подпись от нейросети]"), (one.Example.Text, Saved().Before, two.Example.Text));
+        await PutAsync(one.Before, "Смотри стрим", () => one.Example.Text == "Смотри стрим\n[подпись от нейросети]" && Saved().Before == "Смотри стрим");
+        Assert.IsFalse(one.Warning.IsVisible);
+        await PutAsync(one.After, new string('я', 2100), () => one.Warning.IsVisible && Saved().After.Length == 2100);
+        Assert.StartsWith("Для подписи осталось знаков: 87.", one.WarningWords.Text);
         var tooLong = new string('ж', 2201);
-        await PutAsync(block.After, tooLong, () => window.SaidWords.Text?.StartsWith("Не сохранено.") == true);
-        Assert.AreEqual(("Не сохранено. Свой текст длиннее 2200 знаков: TikTok такой не примет.", tooLong, new string('я', 2100)), (window.SaidWords.Text, block.After.Input.Text, Saved().After));
-        await PutAsync(block.After, "#пример", () => Saved().After == "#пример");
+        await PutAsync(one.After, tooLong, () => window.SaidWords.Text?.StartsWith("Не сохранено.") == true);
+        Assert.AreEqual(("Не сохранено. Свой текст длиннее 2200 знаков: TikTok такой не примет.", tooLong, new string('я', 2100)), (window.SaidWords.Text, one.After.Input.Text, Saved().After));
+        await PutAsync(one.After, "#пример", () => Saved().After == "#пример");
+        Assert.AreEqual("", Saved("a4").After);
 
-        // Another account: first the question; "Esc" and "Оставить" change nothing.
-        service.Instead["GET accounts"] = (200, """{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "username": "invented"}, {"id": "a4", "platform": "tiktok", "status": "connected", "username": "invented_two"}]}""");
-        Click(block.Again);
-        await Until(() => Offers(block).Count == 1 && block.Accounts.Items.Count == 2);
-        Click(Offers(block)[0]);
-        Assert.AreEqual(("KeepAccount", true, "Сменить аккаунт на @invented_two?"), (Focused()[0], ((App.Screens.SettingsScreen)window.Place.Content).IsAsking, block.AccountTitle.Text));
-        block.KeepAccount.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape) { RoutedEvent = UIElement.KeyDownEvent });
-        Assert.AreEqual((false, "a1", true), (block.IsAsking, Saved().Account, Saved().On));
-        Click(Offers(block)[0]);
-        Click(block.SwitchAccount);
-        await Until(() => block.Consent.IsVisible);
-        Assert.AreEqual(("a4", false, false, false), (Saved().Account, Saved().On, block.Consent.IsChecked == true, block.Switch.IsEnabled)); // the former consent was for another one
+        // Another account for a streamer with a queue: first the question; "Esc" and "Оставить" change nothing.
+        waiting = 3;
+        await Until(() => window.RefreshAsync().IsCompleted && ((PublishBlock)block.DataContext).Streamers[0].Waiting == 3);
+        Choose(streamers[0], "@invented_two");
+        Assert.AreEqual(("Keep", true, "Публиковать клипы channel_one в @invented_two?", "Из очереди уйдут клипы этого стримера: 3. Они останутся принятыми, но сами уже не выйдут."),
+            (Focused(), ((App.Screens.SettingsScreen)window.Place.Content).IsAsking, streamers[0].QuestionTitle.Text, streamers[0].Consequences.Text));
+        Press(streamers[0].Keep, Key.Escape);
+        Assert.AreEqual((false, "a1", "@invented", "Choice"), (block.IsAsking, AccountOf("channel_one"), $"{streamers[0].Choice.SelectedItem}", Focused()));
+        Choose(streamers[0], "@invented_two");
+        Click(streamers[0].Keep);
+        Assert.AreEqual((false, "a1"), (block.IsAsking, AccountOf("channel_one")));
+        Choose(streamers[0], "@invented_two");
+        Click(streamers[0].Replace);
+        await Until(() => AccountOf("channel_one") == "a4" && window.SaidWords.Text == "channel_one: принятые клипы выйдут в @invented_two");
 
-        // The consent is for the account that was read: another one meanwhile is refused, and the switch goes back.
-        Toggle(block.Consent);
+        // The answer is to what was read: another account meanwhile is refused, and the list shows it.
+        Choose(streamers[0], "Не публиковать");
+        Assert.AreEqual("Не публиковать клипы channel_one?", streamers[0].QuestionTitle.Text);
         using (var database = bench.Folder.Open())
-            PublishSettings.Change(database, s => s with { Account = "a1" });
-        Toggle(block.Switch);
-        await Until(() => window.SaidWords.Text == "Не сохранено. Аккаунт сменился, посмотрите ещё раз.");
-        await Until(() => block.Switch.IsChecked == false && block.Consent.IsChecked == false);
-        Assert.IsFalse(Saved().On);
+            PublishSettings.Choose(database, Engine.Channels.WatchedChannel.Read(database.Connection).Single(c => c.Name == "channel_one").Id, "a1");
+        Click(streamers[0].Replace);
+        await Until(() => window.SaidWords.Text == "Не сохранено. Аккаунт стримера сменился, посмотрите ещё раз." && $"{streamers[0].Choice.SelectedItem}" == "@invented");
+        Assert.AreEqual("a1", AccountOf("channel_one"));
 
-        // The key goes only after the question, and the publishing is off first.
-        Toggle(block.Consent);
-        Toggle(block.Switch);
-        await Until(() => Saved().On && block.Switch.IsChecked == true);
+        // The key goes only after the question, and every account is off first.
         Click(block.DeleteKey);
-        Assert.AreEqual("KeepKey", Focused()[0]);
+        Assert.AreEqual("KeepKey", Focused());
         Click(block.KeepKey);
-        Assert.AreEqual(("DeleteKey", true), (Focused()[0], session.Publisher.HasKey));
+        Assert.AreEqual(("DeleteKey", true), (Focused(), session.Publisher.HasKey));
         Click(block.DeleteKey);
         Click(block.DropKey);
         await Until(() => !session.Publisher.HasKey && !block.DeleteKey.IsVisible);
-        Assert.AreEqual((false, 0), (Saved().On, block.Accounts.Items.Count));
+        Assert.AreEqual((false, false), (Saved().On, Saved("a4").On));
+        Assert.AreEqual(("a1", "a4"), (AccountOf("channel_one"), AccountOf("channel_two")));
         Assert.IsEmpty(service.Posts);
         window.MayClose = true;
         window.Close();
@@ -192,49 +230,99 @@ public partial class WindowTests
         }
     });
 
-    /// <summary>ONCE-6, and a service that is silent: the window lives, and turning off does not wait for it.</summary>
+    /// <summary>ONCE-6, both stops, and a service that is silent: the window lives, and turning off does not wait for it.</summary>
     [TestMethod]
     public void Set8_StoppedAndWithoutTheNetwork() => OnWindowThread(async () =>
     {
         using var bench = new Bench();
+        AddStreamers(bench);
         using var service = new FakeZernio();
         TaskCompletionSource? gate = null;
         await using var session = OpenForPublishing(bench, service, () => gate?.Task ?? Task.CompletedTask);
         await session.Publisher.SaveKeyAsync(FakeZernio.Key);
         using (var database = bench.Folder.Open())
         {
-            PublishSettings.Change(database, s => s with { Account = "a1" });
-            PublishSettings.Change(database, s => s with { On = true });
-            Releases.Stop(database.Connection, "База вернулась к копии. Проверьте настройки публикации");
+            var streamers = Engine.Channels.WatchedChannel.Read(database.Connection);
+            PublishSettings.Choose(database, streamers[0].Id, "a1");
+            PublishSettings.Choose(database, streamers[1].Id, "a4");
+            PublishSettings.Change(database, "a1", s => s with { On = true });
+            PublishSettings.Change(database, "a4", s => s with { On = true });
+            STOPBOTH
         }
 
         service.Instead["GET accounts"] = (0, "");
         var window = OfSettings(session, []);
         var block = await OpenPublishingAsync(window);
         await Until(() => block.AccountWords.Text == "Имена аккаунтов узнать не получилось. Нет связи с Zernio.");
-        Assert.AreEqual((true, false, "Продолжить публикацию"), (block.Resume.IsVisible, block.Resume.IsEnabled, System.Windows.Automation.AutomationProperties.GetName(block.Resume)));
+        var (one, two) = (CardOf(block, "a1"), CardOf(block, "a4"));
+        Assert.AreEqual((true, false, "Продолжить публикацию в аккаунт …a1, аккаунт …a4"), (block.Resume.IsVisible, block.Resume.IsEnabled, NameOf(block.Resume)));
+        window.UpdateLayout();
+        Assert.AreEqual((false, true, true, false), (one.Fold.IsExpanded, two.Fold.IsExpanded, two.Resume.IsVisible, two.Resume.IsEnabled)); // the stopped one is open
 
-        service.Instead.Clear();
+        service.Instead["GET accounts"] = (200, TwoAccounts);
         gate = new();
         Click(block.Again);
         Assert.AreEqual(("Спрашиваем…", "Спрашиваем у Zernio имена аккаунтов…"), (block.Again.Content, block.AccountWords.Text));
-        Toggle(block.Switch);
-        await Until(() => !bench.Look(d => PublishSettings.Read(d.Connection)).On);
+        Toggle(one.Switch);
+        await Until(() => !bench.Look(d => PublishSettings.Read(d.Connection, "a1")).On);
         gate.SetResult();
-        await Until(() => block.Resume.IsEnabled);
-        Assert.AreEqual("Продолжить публикацию в @invented", System.Windows.Automation.AutomationProperties.GetName(block.Resume));
+        await Until(() => block.Resume.IsEnabled && two.Resume.IsEnabled);
+
+        // Two buttons for two stops: the common one leaves the other in its place.
+        Assert.AreEqual(("Продолжить публикацию в @invented_two", "Продолжить публикацию в @invented_two"), (NameOf(block.Resume), NameOf(two.Resume)));
         Click(block.Resume);
-        await Until(() => !block.Resume.IsVisible);
-        Assert.IsNull(bench.Look(d => PublishSettings.Read(d.Connection)).Stopped);
-        await Until(() => window.SaidWords.Text == "Остановка снята. Публикация выключена, включить её можно ниже");
+        await Until(() => !block.Resume.IsVisible && window.SaidWords.Text == "Публикация продолжается в @invented_two");
+        Assert.AreEqual((true, "Ждёт вас: @invented_two"), (two.Resume.IsVisible, block.State.Text));
+        Assert.IsNotNull(bench.Look(d => PublishSettings.Read(d.Connection, "a4")).Stopped);
+        Click(two.Resume);
+        await Until(() => !two.Resume.IsVisible && block.State.Text == "Публикация включена");
+        Assert.AreEqual((null, null), (bench.Look(d => PublishSettings.Read(d.Connection, "a4")).Stopped, bench.Look(d => PublishCommon.Read(d.Connection)).Stopped));
 
         // The names are asked once for the session.
         var calls = service.Calls.Count;
         window.Sections.SelectedIndex = 0;
         window.Sections.SelectedIndex = 2;
         block = ((App.Screens.SettingsScreen)window.Place.Content).Publish;
-        await Until(() => block.Accounts.Items.Count == 1);
+        await Until(() => block.Cards.Children.Count == 2);
         Assert.HasCount(calls, service.Calls);
+        Assert.IsEmpty(service.Posts);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>A list that is closed does not change by a key or by the wheel; what is chosen in an open one is saved once.</summary>
+    [TestMethod]
+    public void Set8_TheListOfAccounts() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        AddStreamers(bench);
+        using var service = new FakeZernio();
+        service.Instead["GET accounts"] = (200, TwoAccounts);
+        await using var session = OpenForPublishing(bench, service);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        await session.Publishing.LookAsync();
+        var window = OfSettings(session, []);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => StreamersOf(block) is [{ Choice.IsEnabled: true }, _]);
+        var choice = StreamersOf(block)[0].Choice;
+        foreach (var key in new[] { Key.Down, Key.Up, Key.Right, Key.End })
+        {
+            choice.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+            Assert.AreEqual((true, 0), (choice.IsDropDownOpen, choice.SelectedIndex));
+            choice.IsDropDownOpen = false;
+        }
+
+        var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+        choice.RaiseEvent(wheel);
+        Assert.AreEqual((true, 0), (wheel.Handled, choice.SelectedIndex));
+        Assert.IsNull(bench.Look(d => PublishSettings.AccountOf(d.Connection, (string)StreamersOf(block)[0].Tag)));
+
+        // UI-7: the control stays in its place, and the focus with it.
+        choice.Focus();
+        choice.IsDropDownOpen = true;
+        Choose(StreamersOf(block)[0], "@invented_two");
+        await Until(() => bench.Look(d => PublishSettings.AccountOf(d.Connection, (string)StreamersOf(block)[0].Tag)) == "a4" && window.SaidWords.Text?.StartsWith("channel_one: ") == true);
+        Assert.AreEqual((false, choice), (choice.IsDropDownOpen, FocusManager.GetFocusedElement(window)));
         window.MayClose = true;
         window.Close();
     });
@@ -247,53 +335,54 @@ public partial class WindowTests
     {
         using var bench = new Bench();
         using var service = new FakeZernio();
-        service.Instead["GET accounts"] = (200, """{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "username": "primer_clips"}, {"id": "a4", "platform": "tiktok", "status": "connected", "username": "a_very_long_name_of_24ch"}]}""");
+        service.Instead["GET accounts"] = (200, """
+            {"data": [{"id": "acc_0001", "platform": "tiktok", "status": "connected", "username": "primer_clips"}, {"id": "acc_0002", "platform": "tiktok", "status": "connected", "username": "a_very_long_name_of_24ch"},
+            {"id": "acc_0003", "platform": "tiktok", "status": "connected", "username": "severny_veter"}]}
+            """);
         await using var session = OpenForPublishing(bench, service);
         await session.Publisher.SaveKeyAsync(FakeZernio.Key);
         await session.Publishing.LookAsync();
-        var (ready, on) = (PublishBlockTests.Ready, PublishBlockTests.On);
-        var text = on.Settings with { Before = "Смотри стримы каждый вечер", After = "#пример #клипы\n@primer_studio" };
+        var (ready, now) = (PublishBlockTests.Ready, PublishBlockTests.Now);
+        var on = PublishBlockTests.On with { Before = "Смотри стримы каждый вечер", After = "#пример #клипы\n@primer_studio" };
+        StreamerState[] streamers = [new("c1", "primer_studio", "acc_0001", 3), new("c2", "severny_veter_i_ochen_dlinnoe", "acc_0002", 0), new("c3", "gorod_igr", "acc_0001", 0), new("c4", "tihy_bereg", null, 0)];
+        var three = ready with
+        {
+            Streamers = streamers,
+            Accounts = [new(on, null, 3, now.AddHours(2)), new(PublishBlockTests.On with { Account = "acc_0002", PerDay = 2 }), new(PublishBlockTests.Off with { Account = "acc_0003" })],
+        };
+        PublishState One(AccountState account) => ready with { Accounts = [account] };
         foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
             foreach (var textScale in new[] { 1, 1.5 })
-            {
-                var now = ready with { HasKey = false, Settings = ready.Settings with { Account = null } };
-                var window = OfSettings(session, [], () => State() with { Publish = now }, palette, textScale);
-                (window.Width, window.Height) = (width, height);
-                var block = await OpenPublishingAsync(window);
                 foreach (var (name, state) in new (string, PublishState)[]
                 {
-                    ("1-no-key", now),
-                    ("2-no-account", ready with { Settings = ready.Settings with { Account = null } }),
-                    ("3-off", ready),
-                    ("4-agreed", ready with { Waiting = 2 }),
-                    ("5-on", on with { Settings = text, Waiting = 3, NextAt = PublishBlockTests.Now.AddHours(2) }),
-                    ("6-problem", on with { Problem = "Zernio не принял ключ. Вставьте новый ключ в настройках" }),
-                    ("7-stopped", on with { Settings = text with { Stopped = "База вернулась к копии. Проверьте настройки публикации" } }),
-                    ("8-long", on with { Settings = text with { After = string.Join(' ', Enumerable.Repeat("#пример", 260)) } }),
-                    ("9-account", on with { Settings = text, Waiting = 3, NextAt = PublishBlockTests.Now.AddHours(22) }),
+                    ("0-no-key", ready with { HasKey = false, Streamers = [new("c1", "primer_studio", null, 0)], Accounts = [] }),
+                    ("1-first", One(new(PublishBlockTests.Off)) with { Common = PublishBlockTests.Agreed with { AgreedAt = null } }),
+                    ("1-on", One(new(on, null, 3, now.AddHours(2)))),
+                    ("1-long", One(new(on with { After = string.Join(' ', Enumerable.Repeat("#пример", 260)) }))),
+                    ("1-lost", One(new(on with { Account = "acc_0009" })) with { Streamers = [new("c1", "primer_studio", "acc_0009", 0)] }),
+                    ("3-folded", three),
+                    ("3-stopped", three with { Accounts = [three.Accounts[0], new(three.Accounts[1].Settings with { Stopped = "Zernio не даёт отправить клип. Сервис не принял клип (402 limit)" }, null, 1), three.Accounts[2]] }),
+                    ("3-all-stopped", three with { Common = three.Common with { Stopped = "База вернулась к копии. Проверьте настройки публикации" } }),
+                    ("3-question", three),
                 })
                 {
-                    now = state;
-                    await window.RefreshAsync();
-                    await Until(() => ((Engine.Screens.PublishBlock)block.DataContext).Settings == state.Settings && ((Engine.Screens.PublishBlock)block.DataContext).HasKey == state.HasKey);
-                    await Until(() => block.State.Text == PublishBlock.From(state, session.Publishing.Accounts, false, "", null, false).Title);
-                    if (name == "4-agreed")
-                        Toggle(block.Consent);
-                    if (name == "9-account")
-                        Click(Offers(block)[0]);
+                    var window = OfSettings(session, [], () => State() with { Publish = state }, palette, textScale);
+                    (window.Width, window.Height) = (width, height);
+                    var block = await OpenPublishingAsync(window);
+                    if (name == "3-question")
+                        Choose(StreamersOf(block)[0], "@severny_veter");
                     window.UpdateLayout();
+                    Assert.AreEqual((state.Streamers.Count, state.Accounts.Count), (block.Streamers.Children.Count, block.Cards.Children.Count));
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots && palette != Palette.Contrast)
                         ShootWhole(window, block, Path.Combine(shots, $"publish-{name}-{width}-{textScale * 100:0}-{palette}.png"));
                     NothingIsCut(window);
                     if (palette == Palette.Light && textScale == 1)
                         EverythingHasAName(window, name);
-                    foreach (var button in Buttons(window))
-                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, button.TransformToAncestor(window.Shell).TransformBounds(new Rect(button.RenderSize)).Right, $"{name}: {button.Content}");
+                    foreach (var control in Buttons(window).Cast<FrameworkElement>().Concat(StreamersOf(block).Select(s => s.Choice)))
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, control.TransformToAncestor(window.Shell).TransformBounds(new Rect(control.RenderSize)).Right, $"{name}: {control.Name}");
+                    window.MayClose = true;
+                    window.Close();
                 }
-
-                window.MayClose = true;
-                window.Close();
-            }
 
         Assert.IsEmpty(service.Posts);
     });

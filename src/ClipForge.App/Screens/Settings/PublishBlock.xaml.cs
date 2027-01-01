@@ -11,17 +11,12 @@ namespace ClipForge.App.Screens.Settings;
 internal partial class PublishBlock : UserControl
 {
     private ScreenState? last;
-    private string? agreed; // the account the consent was ticked for
-    private AccountRow? asked;
-    private bool isAtWork, hasLooked;
+    private bool isAgreed, isAtWork, hasLooked;
 
     public PublishBlock()
     {
         InitializeComponent();
-        (PerDay.Save, Gap.Save, From.Save, To.Save) = (Engine.Screens.PublishBlock.SavePerDay, Engine.Screens.PublishBlock.SaveGap, Engine.Screens.PublishBlock.SaveFrom, Engine.Screens.PublishBlock.SaveTo);
-        (Shelf.Save, Before.Save, After.Save) = (Engine.Screens.PublishBlock.SaveShelf, Engine.Screens.PublishBlock.SaveBefore, Engine.Screens.PublishBlock.SaveAfter);
-        Before.Input.TextChanged += (_, _) => ShowExample(); // at once: while a field has the focus, nothing else is redrawn
-        After.Input.TextChanged += (_, _) => ShowExample();
+        Shelf.Save = Engine.Screens.PublishBlock.SaveShelf;
     }
 
     /// <summary>Null: the block is not shown.</summary>
@@ -30,7 +25,7 @@ internal partial class PublishBlock : UserControl
     /// <summary>Opens this page in the browser.</summary>
     public Action<string> Open { get; set; } = _ => { };
 
-    public bool IsAsking => KeyQuestion.Visibility == Visibility.Visible || asked is not null;
+    public bool IsAsking => KeyQuestion.Visibility == Visibility.Visible || Streamers.Children.Cast<PublishStreamer>().Any(s => s.IsAsking);
 
     private Engine.Screens.PublishBlock Now => (Engine.Screens.PublishBlock)DataContext;
 
@@ -47,33 +42,41 @@ internal partial class PublishBlock : UserControl
             _ = Desk.LookAsync(); // comes back here
         }
 
-        PerDay.Show(publish.Settings.PerDay);
-        Gap.Show(publish.Settings.GapMinutes);
-        From.Show(publish.Settings.FromHour);
-        To.Show(publish.Settings.ToHour);
-        Shelf.Show(publish.Settings.ShelfDays);
-        Before.Show(publish.Settings.Before);
-        After.Show(publish.Settings.After);
-        ShowExample();
-        if (publish.Settings.On || publish.Settings.Account != agreed)
-            agreed = null; // every turning on is a consent of its own
-        var now = Engine.Screens.PublishBlock.From(publish, Desk.Accounts, Desk.IsAsked, Desk.Error, agreed, state.Paused);
-        (Consent.IsChecked, Switch.IsChecked) = (agreed is not null, publish.Settings.On);
+        Shelf.Show(publish.Common.ShelfDays);
+        isAgreed &= publish.Common.AgreedAt is null;
+        var now = Engine.Screens.PublishBlock.From(publish, Desk.Accounts, Desk.IsAsked, Desk.Error, isAgreed, state.Paused);
+        Fit(Streamers, now.Streamers.Select(s => s.Id), _ => new PublishStreamer { Save = SaveAsync });
+        foreach (var (row, place) in now.Streamers.Zip(Streamers.Children.Cast<PublishStreamer>()))
+            place.Show(row);
+        Fit(Cards, now.Cards.Select(c => c.Id), id => new PublishCard(id) { Save = SaveAsync, Allow = card => AllowAsync(card.Id, card.Name, card.Settings.On), Agree = Agree, Fold = { IsExpanded = now.Cards.Count == 1 } });
+        foreach (var (card, place) in now.Cards.Zip(Cards.Children.Cast<PublishCard>()))
+            place.Show(card, isAgreed);
         if (now.Equals(DataContext))
             return;
         DataContext = now;
         Box.SetResourceReference(Border.BackgroundProperty, now.Mark switch { Mark.Error => "BadSoft", Mark.NeedsYou or Mark.Held => "WarnSoft", _ => "Sunken" });
-        Resume.Visibility = Seen(publish.Settings.Stopped is not null);
-        Resume.IsEnabled = now.CanAgree;
+        Resume.Visibility = Seen(now.Resume != "");
         KeyWords.Text = now.HasKey ? "Ключ сохранён и зашифрован, показать его нельзя. Чтобы заменить, вставьте новый." : "Создайте ключ в кабинете Zernio и вставьте сюда. Программа проверит его и сохранит зашифрованным.";
         DeleteKey.Visibility = Seen(now.HasKey && KeyQuestion.Visibility != Visibility.Visible);
-        Consent.Visibility = Seen(!publish.Settings.On);
     }
 
-    private void ShowExample()
+    /// <summary>One control for each id, in this order. Those that stay are not touched: the focus and what is typed are in them.</summary>
+    private static void Fit(Panel panel, IEnumerable<string> ids, Func<string, FrameworkElement> make)
     {
-        (Example.Text, WarningWords.Text) = Engine.Screens.PublishBlock.Example(Before.Input.Text, After.Input.Text);
-        Warning.Visibility = Seen(WarningWords.Text != "");
+        var wanted = ids.ToList();
+        foreach (var gone in panel.Children.Cast<FrameworkElement>().Where(c => !wanted.Contains((string)c.Tag)).ToList())
+            panel.Children.Remove(gone);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i < panel.Children.Count && (string)((FrameworkElement)panel.Children[i]).Tag == wanted[i])
+                continue;
+            var place = panel.Children.Cast<FrameworkElement>().FirstOrDefault(c => (string)c.Tag == wanted[i]);
+            if (place is null)
+                (place = make(wanted[i])).Tag = wanted[i];
+            else
+                panel.Children.Remove(place);
+            panel.Children.Insert(i, place);
+        }
     }
 
     private static Visibility Seen(bool isSeen) => isSeen ? Visibility.Visible : Visibility.Collapsed;
@@ -109,6 +112,8 @@ internal partial class PublishBlock : UserControl
         return saved is { IsRefused: false };
     }
 
+    private Task SaveAsync(Func<Database, Saved> change) => SaveAsync((MainWindow)Window.GetWindow(this), change);
+
     private static void Put(TextBlock error, string? words)
     {
         error.Text = words ?? "";
@@ -137,9 +142,10 @@ internal partial class PublishBlock : UserControl
 
     private void OnAskDelete(object sender, RoutedEventArgs e)
     {
-        OnKeep(sender, e); // one question at a time
         (KeyQuestion.Visibility, DeleteKey.Visibility) = (Visibility.Visible, Visibility.Collapsed);
-        Face(KeyQuestion, KeepKey);
+        UpdateLayout();
+        KeepKey.Focus(); // UI-9: the answer that changes nothing
+        KeyQuestion.BringIntoView();
     }
 
     private async void OnDeleteKey(object sender, RoutedEventArgs e) => await WorkAsync(null, "", async window =>
@@ -147,7 +153,7 @@ internal partial class PublishBlock : UserControl
         Close();
         Key.Focus();
         // Off first: with another key the publishing would go on by itself.
-        if (!await SaveAsync(window, Engine.Screens.PublishBlock.TurnOff))
+        if (!await SaveAsync(window, Engine.Screens.PublishBlock.TurnAllOff))
             return;
         var error = await Desk!.DeleteKeyAsync();
         Put(KeyError, error);
@@ -172,78 +178,42 @@ internal partial class PublishBlock : UserControl
         UIElementAutomationPeer.CreatePeerForElement(AccountWords).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     });
 
-    private async void OnChoose(object sender, RoutedEventArgs e)
+    private async void OnResume(object sender, RoutedEventArgs e)
     {
-        var row = (AccountRow)((FrameworkElement)sender).DataContext;
-        if (Now.Settings.Account is null)
-        {
-            await SaveAsync((MainWindow)Window.GetWindow(this), Engine.Screens.PublishBlock.Choose(row));
-            Again.Focus(); // the button that was pressed is gone
-            return;
-        }
-
-        Close();
-        asked = row;
-        AccountTitle.Text = $"Сменить аккаунт на {row.Name}?";
-        AccountConsequences.Text = "Публикация выключится, очередь опустеет." + (Now.Waiting == 0 ? "" : $" Сейчас в ней клипов: {Now.Waiting}. Они останутся принятыми, но сами уже не выйдут.");
-        AccountQuestion.Visibility = Visibility.Visible;
-        Face(AccountQuestion, KeepAccount);
-    }
-
-    private async void OnSwitchAccount(object sender, RoutedEventArgs e) => await WorkAsync(null, "", async window =>
-    {
-        var row = asked!;
-        Close();
-        Again.Focus();
-        await SaveAsync(window, Engine.Screens.PublishBlock.Choose(row));
-    });
-
-    private async void OnResume(object sender, RoutedEventArgs e) => await WorkAsync(null, "", async window =>
-    {
-        var error = await Desk!.AllowAsync();
+        var on = Now.Cards.FindAll(c => c.Settings.On);
         Heading.Focus(); // the button is about to go
-        await window.RefreshAsync();
-        window.Say(error ?? (Now.Settings.On ? $"Публикация продолжается, в {Now.To}" : "Остановка снята. Публикация выключена, включить её можно ниже"));
-    });
-
-    private void OnConsent(object sender, RoutedEventArgs e)
-    {
-        agreed = Consent.IsChecked == true ? Now.Settings.Account : null;
-        Show(last!);
+        await AllowAsync(null, string.Join(", ", on.Select(c => c.Name)), on.Count > 0);
     }
 
-    /// <summary>Not through <see cref="WorkAsync"/>: turning off must not wait for an answer of Zernio.</summary>
-    private async void OnSwitch(object sender, RoutedEventArgs e) => await SaveAsync((MainWindow)Window.GetWindow(this),
-        Switch.IsChecked == true ? Engine.Screens.PublishBlock.TurnOn(Now.Settings.Account!, Now.To!) : Engine.Screens.PublishBlock.TurnOff);
-
-    /// <summary>UI-9: the focus is on the answer that changes nothing.</summary>
-    private void Face(FrameworkElement question, Button keep)
+    /// <param name="account">Null: the common stop.</param>
+    private Task AllowAsync(string? account, string names, bool isOn) => WorkAsync(null, "", async window =>
     {
-        UpdateLayout();
-        keep.Focus();
-        question.BringIntoView();
+        var error = await Desk!.AllowAsync(account);
+        await window.RefreshAsync();
+        window.Say(error ?? (isOn ? $"Публикация продолжается в {names}" : "Остановка снята. Публикация выключена"));
+    });
+
+    private void Agree(bool agreed)
+    {
+        isAgreed = agreed;
+        Show(last!);
     }
 
     private void Close()
     {
-        KeyQuestion.Visibility = AccountQuestion.Visibility = Visibility.Collapsed;
+        KeyQuestion.Visibility = Visibility.Collapsed;
         DeleteKey.Visibility = Seen(Now.HasKey);
-        asked = null;
     }
 
     private void OnKeep(object sender, RoutedEventArgs e)
     {
-        var (wasKey, row) = (KeyQuestion.Visibility == Visibility.Visible, asked);
         Close();
-        if (wasKey)
-            DeleteKey.Focus();
-        else if (row is not null)
-            Again.Focus();
+        DeleteKey.Focus();
     }
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key != System.Windows.Input.Key.Escape || !IsAsking)
+        if (e.Key != System.Windows.Input.Key.Escape || KeyQuestion.Visibility != Visibility.Visible)
             return;
         OnKeep(sender, e);
         e.Handled = true;

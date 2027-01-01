@@ -13,7 +13,7 @@
                     <StackPanel>
                         <TextBlock x:Name="State" Text="{Binding Title}" FontWeight="SemiBold" />
                         <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Below}" Margin="0,6,0,0" />
-                        <Button x:Name="Resume" Style="{DynamicResource Main}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnResume" AutomationProperties.Name="{Binding Resume}">
+                        <Button x:Name="Resume" IsEnabled="{Binding CanResume}" Style="{DynamicResource Main}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnResume" AutomationProperties.Name="{Binding Resume}">
                             <TextBlock Text="{Binding Resume}" />
                         </Button>
                     </StackPanel>
@@ -39,82 +39,23 @@
                 </StackPanel>
             </Border>
 
-            <TextBlock Text="Аккаунт TikTok" FontWeight="SemiBold" Margin="0,20,0,2" />
+            <TextBlock Text="Аккаунты TikTok" FontWeight="SemiBold" Margin="0,20,0,2" />
             <TextBlock Style="{DynamicResource Quiet}" Text="«Подключить TikTok» откроет вход в браузере. Проверьте адрес www.tiktok.com и аккаунт. Приложение там называется Social Media Connector, это Zernio. Потом вернитесь сюда и нажмите «Обновить список»." />
-            <TextBlock x:Name="AccountWords" Style="{DynamicResource IfAny}" Text="{Binding Account}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
-            <ItemsControl x:Name="Accounts" Focusable="False" ItemsSource="{Binding Accounts}" AutomationProperties.Name="Подключённые аккаунты TikTok">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,8">
-                            <DockPanel MinHeight="36">
-                                <Button x:Name="Choose" DockPanel.Dock="Right" Margin="20,0,0,0" VerticalAlignment="Center" Click="OnChoose" AutomationProperties.Name="{Binding Name, StringFormat='Выбрать {0}'}">
-                                    <TextBlock Text="Выбрать" />
-                                </Button>
-                                <TextBlock x:Name="Chosen" DockPanel.Dock="Right" Text="Выбран" Foreground="{DynamicResource Ok}" VerticalAlignment="Center" Margin="20,0,0,0" Visibility="Collapsed" />
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            </DockPanel>
-                        </Border>
-                        <DataTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsChosen}" Value="True">
-                                <Setter TargetName="Choose" Property="Visibility" Value="Collapsed" />
-                                <Setter TargetName="Chosen" Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                        </DataTemplate.Triggers>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Border x:Name="AccountQuestion" Background="{DynamicResource BadSoft}" CornerRadius="8" Padding="18,16" Margin="0,10,0,0" Visibility="Collapsed">
-                <StackPanel>
-                    <TextBlock x:Name="AccountTitle" FontWeight="SemiBold" />
-                    <TextBlock x:Name="AccountConsequences" Margin="0,8,0,0" />
-                    <WrapPanel Margin="0,12,0,-8">
-                        <Button x:Name="KeepAccount" Content="Оставить" Margin="0,0,8,8" Click="OnKeep" AutomationProperties.HelpText="{Binding Text, ElementName=AccountConsequences}" />
-                        <Button x:Name="SwitchAccount" Style="{DynamicResource Danger}" Content="Сменить аккаунт" Margin="0,0,8,8" Click="OnSwitchAccount" />
-                    </WrapPanel>
-                </StackPanel>
-            </Border>
+            <TextBlock x:Name="Price" Style="{DynamicResource Quiet}" Text="По описанию Zernio, до двух аккаунтов бесплатно, дальше платно. Программа сама ничего не оплачивает." Margin="0,6,0,0" />
+            <TextBlock x:Name="AccountWords" Style="{DynamicResource IfAny}" Text="{Binding Accounts}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
             <TextBlock x:Name="ConnectError" Style="{DynamicResource IfAny}" Foreground="{DynamicResource Bad}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Assertive" />
             <WrapPanel Margin="0,2,0,0">
-                <Button x:Name="Connect" Content="Подключить TikTok" Margin="0,6,8,0" IsEnabled="{Binding HasKey}" Click="OnConnect" />
+                <Button x:Name="Connect" Content="Подключить TikTok" Margin="0,6,8,0" IsEnabled="{Binding HasKey}" Click="OnConnect" AutomationProperties.HelpText="{Binding Text, ElementName=Price}" />
                 <Button x:Name="Again" Content="Обновить список" Margin="0,6,0,0" IsEnabled="{Binding HasKey}" Click="OnAgain" />
             </WrapPanel>
 
-            <screens:NumberField x:Name="PerDay" Title="Клипов в сутки" Hint="Не больше. Можно от 1 до 15: больше TikTok не принимает" Margin="0,24,0,0" />
-            <screens:NumberField x:Name="Gap" Title="Промежуток между клипами, минут" Hint="120 — раз в 2 часа. Можно от 1 минуты до суток, это 1440" Margin="0,14,0,0" />
-            <screens:NumberField x:Name="From" Title="Публиковать с, часов" Hint="Раньше этого часа клипы не уходят" Margin="0,14,0,0" />
-            <screens:NumberField x:Name="To" Title="Публиковать до, часов" Hint="Последний клип уходит не позже чем за 15 минут до этого часа. 24 — до полуночи" Margin="0,14,0,0" />
+            <screens:NumberField x:Name="Shelf" Title="Не публиковать клипы старше, дней" Hint="Для всех аккаунтов. Считается от «Принять»: сколько клип ждёт в очереди. Можно от 1 до 90" Margin="0,24,0,0" />
 
-            <screens:NumberField x:Name="Shelf" Title="Не публиковать клипы старше, дней" Hint="Считается от «Принять»: сколько клип ждёт в очереди. Можно от 1 до 90" Margin="0,14,0,0" />
+            <TextBlock Text="Какой стример в какой аккаунт" FontWeight="SemiBold" Margin="0,24,0,2" />
+            <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Choosing}" />
+            <StackPanel x:Name="Streamers" />
 
-            <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к каждому клипу, который вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
-            <screens:NumberField x:Name="After" Title="Ваш текст после подписи" Hint="Например, хэштеги. Можно оставить пустым" Lines="2" Margin="0,14,0,0" />
-            <TextBlock Style="{DynamicResource Quiet}" Text="Под клипом будет:" Margin="0,14,0,6" />
-            <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="16,12">
-                <TextBlock x:Name="Example" />
-            </Border>
-            <Border x:Name="Warning" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,14,0,0">
-                <DockPanel>
-                    <ContentControl DockPanel.Dock="Left" VerticalAlignment="Top" Focusable="False" Foreground="{DynamicResource Warn}">
-                        <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,8,0">
-                            <Path Style="{DynamicResource Icon}" Data="{DynamicResource IconNeedsYou}" />
-                        </Viewbox>
-                    </ContentControl>
-                    <TextBlock x:Name="WarningWords" />
-                </DockPanel>
-            </Border>
-
-            <CheckBox x:Name="Consent" Foreground="{DynamicResource Ink}" FocusVisualStyle="{DynamicResource Focus}" Margin="0,24,0,0" Click="OnConsent"
-                      IsEnabled="{Binding CanAgree}" AutomationProperties.Name="{Binding Consent}">
-                <TextBlock Text="{Binding Consent}" Margin="4,0,0,0" />
-            </CheckBox>
-            <DockPanel Margin="0,14,0,0">
-                <CheckBox x:Name="Switch" Style="{DynamicResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0" Click="OnSwitch" IsEnabled="{Binding CanSwitch}"
-                          AutomationProperties.Name="Публиковать" AutomationProperties.HelpText="{Binding Switch}" />
-                <StackPanel>
-                    <TextBlock Text="Публиковать" FontWeight="SemiBold" />
-                    <TextBlock x:Name="SwitchWords" Style="{DynamicResource Quiet}" Text="{Binding Switch}" Margin="0,2,0,0" />
-                </StackPanel>
-            </DockPanel>
+            <StackPanel x:Name="Cards" Margin="0,10,0,0" />
         </StackPanel>
     </Border>
 </UserControl>

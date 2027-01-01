@@ -128,7 +128,7 @@ public sealed class Session : IAsyncDisposable
             if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
                 key = key with { Check = channels.Check };
             isRead = true;
-            return new(seen, key, channels, Paused: Paused, Disk: disk, Broken: broken, ClipLength: length, Sound: settings.Sound) { Profiles = ChannelProfile.Read(read.Connection), Publish = PublishState.Read(read, Publisher) };
+            return new(seen, key, channels, Paused: Paused, Disk: disk, Broken: broken, ClipLength: length, Sound: settings.Sound) { Profiles = ChannelProfile.Read(read.Connection), Publish = PublishState.Read(read, Publisher, Publishing.Accounts) };
         }
         catch (Exception e)
         {
