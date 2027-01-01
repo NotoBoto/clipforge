@@ -122,9 +122,16 @@
                     <TextBlock x:Name="ExampleWords" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,0,0,8" />
                     <app:ClipView x:Name="Sample" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Пример клипа" />
                 </StackPanel>
-                <TextBlock x:Name="Hint" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,0,0,16"
+                <Button x:Name="GiveUp" Style="{DynamicResource Link}" Content="Отменить изменения" HorizontalAlignment="Left" Margin="0,0,0,16" Click="OnGiveUp" />
+                <!-- Under everything that is pressed: it comes late and must not move it from under the mouse. -->
+                <Border x:Name="Off" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,0,0,16" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="OffTitle" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock x:Name="OffText" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Hint" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}"
                            Text="Рамку можно двигать и тянуть за углы и стороны. С клавиатуры: стрелки двигают, Shift и стрелки меняют размер. Щёлкните по стороне, и стрелки будут двигать только её, по одной точке." />
-                <Button x:Name="GiveUp" Style="{DynamicResource Link}" Content="Отменить изменения" HorizontalAlignment="Left" Click="OnGiveUp" />
             </StackPanel>
         </app:Columns>
         <TextBlock x:Name="NoBlur" Style="{DynamicResource Quiet}" Margin="0,8,0,0" Visibility="Collapsed" Text="Размытие в примере показать не получилось. В клипах оно будет." />

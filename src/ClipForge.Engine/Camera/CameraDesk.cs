@@ -112,6 +112,27 @@ public sealed class CameraDesk(DataFolder folder, Helpers helpers, TimeProvider 
         }
     }
 
+    /// <summary>CAM-14: on which of these pictures the window marked here is known to the layout. In turn with <see cref="KindAsync"/>.</summary>
+    /// <returns>Null: not known.</returns>
+    public async Task<IReadOnlyList<bool>?> SeenAsync(string recording, IReadOnlyList<Picture> pictures, Rect mark, CancellationToken cancel)
+    {
+        await kinds.WaitAsync(CancellationToken.None);
+        try
+        {
+            return await WorkAsync(recording, async (file, stop) =>
+            {
+                await using (var all = File.Create(file))
+                    foreach (var picture in pictures)
+                        await all.WriteAsync(picture.Bytes, stop);
+                return await new FrameKind(folder, log).SeenAsync(file, pictures.Count, mark, stop);
+            }, cancel);
+        }
+        finally
+        {
+            kinds.Release();
+        }
+    }
+
     /// <summary>CAM-9: the same frame with these places blurred as in the clip (BAN-3).</summary>
     /// <returns>Null: ffmpeg could not.</returns>
     public Task<Picture?> BlurAsync(string recording, Picture picture, IEnumerable<Rect> places, CancellationToken cancel) => WorkAsync(recording, async (file, stop) =>

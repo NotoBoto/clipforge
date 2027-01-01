@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using ClipForge.Engine.Cameras;
@@ -37,7 +38,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private CameraDraft? opened;
     private int saves;
     private bool isSaving;
-    private bool isDrawing, isTaking, isAsking, isBlurring;
+    private bool isDrawing, isTaking, isAsking, isBlurring, isChecking;
 
     /// <param name="channel">Our id.</param>
     public CameraScreen(CameraDesk desk, string channel, bool onlyBanners = false)
@@ -46,6 +47,7 @@ internal partial class CameraScreen : UserControl, IScreen
         InitializeComponent();
         Foot = new() { Press = OnPress, Save = OnSave, Leave = () => Leave() };
         Thumbs.ItemsSource = thumbs;
+        (OffTitle.Text, OffText.Text) = (CameraPage.Off, CameraPage.OffText);
         Frame.Changed = isDone =>
         {
             if (isDone)
@@ -203,6 +205,26 @@ internal partial class CameraScreen : UserControl, IScreen
         isBlurring = false;
     }
 
+    /// <summary>CAM-14: would the layout know the window by this frame; nobody waits for it.</summary>
+    private async Task CheckAsync()
+    {
+        if (isChecking)
+            return; // it takes the newest frame itself
+        isChecking = true;
+        while (!stop.IsCancellationRequested && page is { Checks: { } question } now)
+        {
+            var (pictures, cancel) = (question.At.Select(now.PictureOf).ToList(), stop.Token);
+            var answer = await Task.Run(() => desk.SeenAsync(now.Draft.Recording, pictures, question.Place, cancel)); // tens of megabytes go to the disk
+            if (stop.IsCancellationRequested || now != page)
+                continue;
+            now.Checked(question, answer);
+            if (!Frame.IsMouseCaptured) // otherwise it is drawn when the hand lets the frame go
+                Draw(keep: false);
+        }
+
+        isChecking = false;
+    }
+
     private void DrawClips(CameraPage now)
     {
         var views = now.Stage == CameraStage.Sum ? [.. Cards.Items.Cast<FrameworkElement>().Select(c => (ClipView)c.Tag)] : new[] { Sample };
@@ -252,6 +274,10 @@ internal partial class CameraScreen : UserControl, IScreen
         Frame.Show(now);
         DrawClips(now);
         _ = BlurAsync();
+        var wasOff = Off.IsVisible;
+        Off.Visibility = Seen(now.IsNowOff);
+        if (Off.IsVisible && !wasOff)
+            UIElementAutomationPeer.CreatePeerForElement(OffTitle).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         Example.Visibility = Seen(now.Look is null && now.ClipOf(now.Now).Count > 0);
         BannerPlace.Visibility = Seen(now.CanAddBanner);
         if (now.Banners is var banners && !banners.Equals(Banners.ItemsSource))
@@ -277,6 +303,7 @@ internal partial class CameraScreen : UserControl, IScreen
         if (keep && !ReferenceEquals(now.Draft, kept ?? opened)) // CAM-12: only looked at — no draft
             Keep(now.Draft);
         GiveUp.Visibility = GiveUpSum.Visibility = Seen(kept is not null);
+        _ = CheckAsync(); // the last: it may draw at once
 
         static Visibility Seen(bool seen) => seen ? Visibility.Visible : Visibility.Collapsed;
     }

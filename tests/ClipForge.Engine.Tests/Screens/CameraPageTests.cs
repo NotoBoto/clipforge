@@ -336,4 +336,105 @@ public class CameraPageTests
         page.LookAt(5);
         Assert.IsEmpty(page.Examples);
     }
+
+    /// <summary>CAM-14: the program answers about the frame that stands here: it is known on the first so many scenes.</summary>
+    private void Check(int known)
+    {
+        while (page.Checks is { } question)
+            page.Checked(question, [.. question.At.Select(at => page.Scenes.Select(s => s.At).Order().Take(known).Contains(at))]);
+    }
+
+    private bool IsWarned => page.Notes.Exists(n => n.Title == CameraPage.Off);
+
+    [TestMethod]
+    public void Cam14_AFrameThatIsNotAtTheEdgeOfTheWindow()
+    {
+        Assert.IsNull(page.Checks); // no frame
+        Pull(600, 400, 1100, 700);
+        Assert.IsFalse(page.IsNowOff); // not looked at yet
+        Assert.HasCount(8, page.Checks!.At); // with one answer one dark frame would tell nothing
+        Check(0);
+        Assert.IsTrue(page.IsNowOff);
+        page.Arrow(0, -1, false);
+        Assert.IsFalse(page.IsNowOff); // it is another frame now
+        var late = page.Checks!;
+        page.Arrow(0, -1, false);
+        page.Checked(late, new bool[8]);
+        Assert.IsFalse(page.IsNowOff); // an answer about the former one
+        Check(1);
+        Assert.IsFalse(page.IsNowOff);
+        Press(CameraButton.Right); // nothing is forbidden
+        Assert.AreEqual(300, page.Now.At);
+    }
+
+    [TestMethod]
+    [DataRow(1, 1, false)]
+    [DataRow(2, 1, false)] // one dark frame of two
+    [DataRow(3, 1, true)]
+    [DataRow(8, 3, true)]
+    [DataRow(8, 4, false)]
+    public void Cam14_TheSumLooksAtAllTheScenesOfTheWindow(int marked, int known, bool isWarned)
+    {
+        var all = CameraDraft.New("1", Length);
+        // As it was saved before: the screen is opened at the sum.
+        page = Make(all with { LastWindow = 1, Windows = [new(1, Window)], Scenes = [.. all.Scenes.Select((s, i) => i < marked ? s with { Answer = CameraAnswer.Right, Window = 1, Place = Window } : s with { Answer = CameraAnswer.NoWindow })] });
+        Assert.AreEqual(CameraStage.Sum, page.Stage);
+        Check(known);
+        Assert.AreEqual(isWarned, IsWarned);
+        if (marked == 3)
+            Assert.AreEqual("Сцены 1, 2 и 3: нажмите «Изменить». Растяните или сожмите рамку точно до краёв окошка, иначе стример может пропасть из клипов. Уже стоит точно? Оставьте как есть.", page.Notes[0].Text);
+        clock.Add(TimeSpan.FromSeconds(0.9));
+        Assert.IsTrue(page.Save());
+        if (!isWarned)
+            return;
+        page.Open(100);
+        Assert.IsTrue(page.IsNowOff);
+        page.Arrow(0, -1, false);
+        Press(CameraButton.Right); // not further than 4 points: the window moves everywhere
+        Check(8);
+        Press(CameraButton.Sum);
+        Assert.IsFalse(IsWarned);
+    }
+
+    [TestMethod]
+    public void Cam14_TwoWindowsAndTwoWarnings()
+    {
+        var (all, second) = (CameraDraft.New("1", Length), new Rect(100, 100, 400, 300));
+        page = Make(all with { LastWindow = 2, Windows = [new(1, Window), new(2, second)], Scenes = [.. all.Scenes.Select((s, i) => s with { Answer = CameraAnswer.Right, Window = i % 2 + 1, Place = i % 2 == 0 ? Window : second })] });
+        Check(0);
+        CollectionAssert.AreEqual(new[] { "Сцены 1, 3, 5 и 7", "Сцены 2, 4, 6 и 8" }, page.Notes.Where(n => n.Title == CameraPage.Off).Select(n => n.Text.Split(':')[0]).ToArray());
+    }
+
+    /// <summary>CAM-7, CAM-14: the screen does not say that the frame is at the edge and that it is not.</summary>
+    [TestMethod]
+    public void Cam14_TheWordsOverThePictureAgree()
+    {
+        Pull(610, 410, 1090, 690);
+        Assert.AreEqual("Рамка подтянута к краю окошка.", page.Below);
+        Check(0);
+        Assert.IsTrue(page.IsNowOff);
+        Assert.AreEqual("Рамка подтянута к линии рядом.", page.Below);
+    }
+
+    [TestMethod]
+    public void Cam14_WhereThereIsNothingToWarnAbout()
+    {
+        Pull(0, 0, 1920, 1080);
+        Assert.AreEqual(new Rect(0, 0, 1920, 1080), page.Now.Place);
+        Assert.IsNull(page.Checks); // LAY-2: it has no border to see
+        page.Remove();
+        Pull(600, 400, 1100, 700);
+        page.Checked(page.Checks!, null); // the program failed
+        Assert.IsNull(page.Checks); // and is not asked again and again
+        Assert.IsFalse(page.IsNowOff);
+        page.LookAt(50);
+        Assert.IsNull(page.Checks);
+        for (var i = 0; i < 8; i++)
+            Press(CameraButton.NoWindow);
+        Assert.IsNull(page.Checks);
+
+        var all = CameraDraft.New("1", Length);
+        page = Make(all with { OnlyBanners = true, LastWindow = 1, Windows = [new(1, Window)], Scenes = [.. all.Scenes.Select(s => s with { Answer = CameraAnswer.Right, Window = 1, Place = Window })] });
+        Assert.IsNull(page.Checks); // the frame cannot be changed there
+    }
 }

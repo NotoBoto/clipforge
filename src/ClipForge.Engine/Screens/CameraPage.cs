@@ -48,7 +48,10 @@ public sealed record CameraNote(string Title, string Text, bool IsWarning, int? 
 /// <param name="Windows">The numbers of the places of the camera; empty: only the kind itself is needed.</param>
 public sealed record KindQuestion(double At, Camera Camera, IReadOnlyList<int> Windows);
 
-/// <summary>CAM-1…CAM-12: the marking of the camera and of the banners by hand. The window tells it what was pressed and draws what it says.</summary>
+/// <summary>CAM-14: on which of these frames would the layout know a window marked here?</summary>
+public sealed record MarkQuestion(Rect Place, IReadOnlyList<double> At);
+
+/// <summary>CAM-1…CAM-12, CAM-14: the marking of the camera and of the banners by hand. The window tells it what was pressed and draws what it says.</summary>
 public sealed class CameraPage
 {
     private static readonly TimeSpan Hold = TimeSpan.FromSeconds(0.9); // the slowest double click that Windows lets one choose
@@ -63,6 +66,7 @@ public sealed class CameraPage
     private bool isFailed;
     private double? adding; // CHN-4: a scene for the banners only, it waits for its kind
     private readonly HashSet<double> told = [];
+    private readonly Dictionary<(Rect Place, double At), bool?> seen = []; // CAM-14; null: the program could not tell
     private int banner; // the one that is moved
     private (int Window, bool OnlyHere)? same; // CAM-10: is it the same window
     private bool isMoving; // CAM-10: everywhere or only here
@@ -268,6 +272,8 @@ public sealed class CameraPage
             var gone = Scenes.Where(s => s.Gone is not null).ToList();
             var open = Scenes.Where(s => !Draft.IsAnswered(s) && !Draft.List(s).Blurred.Any()).ToList();
             var others = Scenes.Where(s => !Draft.IsAnswered(s) && Draft.List(s).Blurred.Any()).ToList();
+            foreach (var place in Marks.Where(IsOff))
+                notes.Add(new(Off, $"{Numbers("Сцена", "Сцены", [.. Of(place)])}: нажмите «Изменить». {OffText}", true));
             if (gone.Count > 0)
                 notes.Add(new("Проверьте баннеры", $"{Numbers("Сцена", "Сцены", gone)}: раньше здесь размывались баннеры, теперь прежние места не действуют, потому что вы изменили ответ о камере.", true));
             if (Draft.Blurred is null && open.Count == Scenes.Count)
@@ -277,7 +283,7 @@ public sealed class CameraPage
             if (others.Count > 0)
                 notes.Add(new("Баннеры проверены не на всех сценах", $"{Numbers("Сцена", "Сцены", others)}: вы не проверили, все ли баннеры закрыты. Размоются только включённые места, остальная реклама будет видна в клипах.", true));
             foreach (var window in Draft.OnlyBanners ? [] : Draft.Windows.Where(w => w.IsFormer && !Draft.Of(w).Any()))
-                notes.Add(new("Окошко с прежней записи здесь не встретилось", $"Оно {Corner(window.Place)}. Оно сохранится вместе с баннерами. Оформление сменилось — уберите его.", false, window.Number));
+                notes.Add(new("Окошко с прежней записи здесь не встретилось", $"Оно {Corner(window.Place)}. Оно сохранится вместе с баннерами. Оформление сменилось — уберите его. Окошко на кадрах есть — значит, его рамка стояла неточно: обведите окошко заново.", false, window.Number));
             if (!Draft.OnlyBanners && Draft.Lists.Any(l => l.Value is { Waits: true, Last.Count: > 0 } && l.Key[0] != 'w' && Scenes.All(s => Draft.Key(s) != l.Key)))
                 notes.Add(new("Баннеры с прежней записи останутся", "Одного вида сцен на этих кадрах нет. Места на нём останутся, как были.", false));
             return new(notes);
@@ -483,6 +489,41 @@ public sealed class CameraPage
         Change(scene with { Former = former.Place, Place = isFree ? former.Place : scene.Place, Window = isFree ? former.Number : scene.Window });
         if (isFree && scene.At == Now.At)
             since = clock.GetTimestamp();
+    }
+
+    /// <summary>CAM-14: the words of the warning.</summary>
+    public const string Off = "Рамка не совпадает с краями окошка",
+        OffText = "Растяните или сожмите рамку точно до краёв окошка, иначе стример может пропасть из клипов. Уже стоит точно? Оставьте как есть.";
+
+    /// <summary>CAM-14: the frame that stands here is not where the layout would look for the window.</summary>
+    public bool IsNowOff => Stage == CameraStage.Camera && Marks.Any(IsOff);
+
+    /// <summary>CAM-14: what the program has to look at now, one place at a time; null: nothing. The answers are kept by the place, so a late one cannot be about another frame.</summary>
+    public MarkQuestion? Checks => pull is not null ? null : Marks.Select(p => new MarkQuestion(p, [.. Scenes.Select(s => s.At).Where(at => !seen.ContainsKey((p, at)))])).FirstOrDefault(q => q.At.Count > 0);
+
+    /// <param name="answer">For every frame of the question; null: not known, then there is no warning.</param>
+    public void Checked(MarkQuestion question, IReadOnlyList<bool>? answer)
+    {
+        foreach (var (i, at) in question.At.Index())
+            seen[(question.Place, at)] = answer?[i];
+    }
+
+    /// <summary>The frames that are judged. One as large as the picture has no border to look for (LAY-2).</summary>
+    private IEnumerable<Rect> Marks => (Draft.OnlyBanners || Look is not null ? []
+        : Stage == CameraStage.Sum ? Scenes.Where(s => s.Answer == CameraAnswer.Right).Select(s => s.Place!).Distinct()
+        : Stage == CameraStage.Camera && Now.Place is { } place ? new[] { place } : []).Where(p => p is not { Width: Picture.Width, Height: Picture.Height });
+
+    /// <summary>The scenes with the window in this very place.</summary>
+    private IEnumerable<CameraScene> Of(Rect place) => Scenes.Where(s => s.Place == place && (s.Answer == CameraAnswer.Right || s.At == Now.At));
+
+    /// <summary>
+    /// The window is known on less than half as many frames as it is marked on. Counted on all the frames that are shown: with the first answer
+    /// there is only one, it may be dark, and the same window is often on the others.
+    /// </summary>
+    private bool IsOff(Rect place)
+    {
+        var known = Scenes.Select(s => seen.GetValueOrDefault((place, s.At))).ToList();
+        return !known.Contains(null) && 2 * known.Count(k => k == true) < Of(place).Count();
     }
 
     /// <summary>What a press here would take; for the pointer of the mouse.</summary>
@@ -729,7 +770,7 @@ public sealed class CameraPage
 
     private string Edges()
     {
-        List<string> words = Mine is null ? [] : ["Рамка подтянута к краю окошка."];
+        List<string> words = Mine is null ? [] : [IsNowOff ? "Рамка подтянута к линии рядом." : "Рамка подтянута к краю окошка."]; // CAM-14: of one length, they change late
         var names = Places.Each.Zip(["слева", "сверху", "справа", "снизу"]).Where(s => Missing.HasFlag(s.First)).Select(s => s.Second).ToList();
         if (names.Count > 0)
             words.Add($"Край окошка не найден: {string.Join(", ", names)}. Проверьте {(names.Count == 1 ? "эту сторону" : "эти стороны")}.");

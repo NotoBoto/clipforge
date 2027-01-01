@@ -17,6 +17,7 @@ STEPS: dict[str, str] = {
     "alerts": "clipforge_worker.alerts",
     "frame_kind": "clipforge_worker.frame_kind",
     "layout": "clipforge_worker.layout",
+    "mark_seen": "clipforge_worker.mark_seen",
     "speech": "clipforge_worker.speech",
 }
 
