@@ -39,12 +39,13 @@ internal partial class CameraScreen : UserControl, IScreen
     private bool isSaving;
     private bool isDrawing, isTaking, isAsking, isBlurring;
 
-    public CameraScreen(CameraDesk desk, string channel, bool onlyBanners = false)
+    /// <param name="channel">Our id.</param>
+    public CameraScreen(CameraDesk desk, string channel, string name, bool onlyBanners = false)
     {
         (this.desk, this.channel, this.onlyBanners) = (desk, channel, onlyBanners);
         InitializeComponent();
         Foot = new() { Press = OnPress, Save = OnSave, Leave = () => Leave() };
-        Channel.Content = channel;
+        Channel.Content = name;
         Thumbs.ItemsSource = thumbs;
         Frame.Changed = isDone =>
         {
@@ -86,6 +87,10 @@ internal partial class CameraScreen : UserControl, IScreen
 
     /// <summary>A frame that does not fit into the window could not be drawn on without scrolling.</summary>
     private void OnRoom(object sender, SizeChangedEventArgs? e) => Frame.MaxHeight = Math.Max(120, window!.Scroll.ActualHeight - 16);
+
+    /// <summary>CAM-12: "Отменить" also works from another screen; the camera of this channel, opened meanwhile, would write over the marking it does not show.</summary>
+    internal static Task ReloadAsync(MainWindow window, string channel) =>
+        window.Place.Content is CameraScreen open && open.channel == channel ? open.LoadAsync() : Task.CompletedTask;
 
     private async Task LoadAsync()
     {
@@ -465,8 +470,7 @@ internal partial class CameraScreen : UserControl, IScreen
         window?.Say("Отметка отменена", async () =>
         {
             await SaveAsync(former);
-            if (Window.GetWindow(this) is not null) // IsLoaded is a turn late: "Сохранить" may have left the screen meanwhile
-                await LoadAsync();
+            await ReloadAsync(window, channel);
         });
     }
 }

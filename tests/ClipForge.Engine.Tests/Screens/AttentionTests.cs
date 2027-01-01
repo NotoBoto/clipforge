@@ -86,6 +86,7 @@ public class AttentionTests
         Assert.AreEqual(0, Next(OverviewTests.State(NoCamera(1, "one"), NoCamera(2, "two"), NoCamera(3, "two"))), "the camera is one for the channel");
         Assert.AreEqual(1, Next(OverviewTests.State(NoCamera(1, "one"), NoCamera(2, "two"), NoCamera(3, "three"))), "now they are one affair");
         Assert.AreEqual(0, Next(OverviewTests.State(NoCamera(1, "one"), NoCamera(2, "two"))), "and now two again");
+        Assert.AreEqual(0, Next(OverviewTests.State(NoCamera(1, "one") with { Channel = "renamed" }, NoCamera(2, "two"))), "WATCH-7: another name, the same channel");
 
         ScreenState Lost(params string[] names) => OverviewTests.State() with { Channels = new([.. names.Select(n => new ChannelItem(n, true, false, true))]) };
         Assert.AreEqual(1, Next(Lost("one", "two", "three")));

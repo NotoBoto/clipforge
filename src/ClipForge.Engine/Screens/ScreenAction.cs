@@ -29,10 +29,6 @@ public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain)
 
 public static class ScreenActions
 {
-    /// <summary>A button is shown once its action works.</summary>
-    public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.ProcessAnyway | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
-        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | ScreenAction.MarkCamera | ScreenAction.Understood | Room;
-
     /// <summary>These two only lead to the place on the disk in the settings: the user deletes there.</summary>
     public const ScreenAction Room = ScreenAction.FreeSpace | ScreenAction.OpenDisk;
 

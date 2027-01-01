@@ -169,7 +169,7 @@ internal partial class MainWindow : Window
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
         else if (action == ScreenAction.MarkCamera)
-            OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).Channel);
+            OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).ChannelId);
         else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
             Sections.SelectedItem = ItemOf(Section.Settings);
         else
@@ -268,15 +268,16 @@ internal partial class MainWindow : Window
     }
 
     /// <summary>CAM-1.</summary>
-    /// <param name="onlyBanners">CHN-4: "Отметить баннеры", the button comes with the screen of a channel (3.11).</param>
+    /// <param name="channel">Our id: the name may change while this place is in the history (WATCH-7).</param>
+    /// <param name="onlyBanners">CHN-4: "Отметить баннеры".</param>
     internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false, Section from = Section.Overview) =>
-        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannel(channel) }));
+        Go(new(from, () => new CameraScreen(desk, channel, last?.Profiles.FirstOrDefault(p => p.Channel.Id == channel)?.Channel.Name ?? "", onlyBanners) { Leave = () => OpenChannelOf(channel) }));
 
     /// <summary>CHN-5: the place of the donations.</summary>
     /// <param name="channel">Our id.</param>
     internal void OpenDonation(string channel) => Go(new(Section.Channels, () =>
         last!.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it && ChannelPage.Newest(last, it.Channel.Name) is { } recording
-            ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannel(it.Channel.Name) } : null));
+            ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannelOf(channel) } : null));
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 
@@ -311,9 +312,12 @@ internal partial class MainWindow : Window
     }, atClips));
 
     /// <param name="name">Null, or no longer there, as after a change of the name at Twitch: the list of all of them.</param>
-    internal void OpenChannel(string? name)
+    internal void OpenChannel(string? name) => OpenChannelOf(last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id);
+
+    /// <param name="id">Our id; null or not there: the list of all of them.</param>
+    private void OpenChannelOf(string? id)
     {
-        if (last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id is { } id)
+        if (id is not null && last?.Profiles.Any(p => p.Channel.Id == id) == true)
             Go(new(Section.Channels, () => ChannelPage.Of(last!, id, new()) is null ? null
                 : new ChannelScreen(id, drafts.TryGetValue(id, out var draft) ? draft : drafts[id] = new(), Hand, (recording, atClips) => OpenRecording(Section.Channels, recording, atClips), OpenSection)));
         else

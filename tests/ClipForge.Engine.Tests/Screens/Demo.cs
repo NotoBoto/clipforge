@@ -182,7 +182,7 @@ internal static class Demo
             }, () => session.Paused, action => window.Press(action));
             window.Open();
             if (isCamera)
-                window.OpenCamera(session.Cameras, "channel_one");
+                window.OpenCamera(session.Cameras, bench.Channel);
             Dispatcher.Run();
         });
         thread.SetApartmentState(ApartmentState.STA);

@@ -106,7 +106,7 @@ public sealed class CameraDeskTests : IDisposable
         Assert.IsNull(await frame);
         Assert.AreEqual(what != "delete", File.Exists(video));
         if (what == "delete")
-            Assert.AreEqual((null, true), (Desk().Read("channel_one")!.Recording, Desk().Read("channel_one")!.VideoGone));
+            Assert.AreEqual((null, true), (Desk().Read(bench.Channel)!.Recording, Desk().Read(bench.Channel)!.VideoGone));
         else
             Assert.IsFalse(IsHeld(video));
 
@@ -131,18 +131,18 @@ public sealed class CameraDeskTests : IDisposable
     {
         await FillAsync();
         var profile = Profile();
-        var start = Desk().Read("channel_one")!;
+        var start = Desk().Read(bench.Channel)!;
         Assert.AreEqual((Bench.First, 20, null, false), (start.Recording, start.Length, start.Draft, start.VideoGone));
         var draft = CameraDraft.New(Bench.First, start.Length);
         draft = draft with { LastWindow = 3, Scenes = [.. draft.Scenes.Select((s, i) => s with { Place = new(i, 2, 300, 200), Answer = CameraAnswer.Right, Window = i })] };
         Assert.IsTrue(Desk().Save(start.ChannelId, draft));
 
-        var again = Desk().Read("channel_one")!.Draft!;
+        var again = Desk().Read(bench.Channel)!.Draft!;
         Assert.AreEqual(draft.ToJson(), again.ToJson());
         await bench.DoAsync("run"); // the whole program anew
         Assert.AreEqual(StepState.WaitsForCamera, bench.Step(StepName.Selection).State);
         Assert.AreEqual((profile, 0), (Profile(), bench.Look(d => TestFolder.Count(d, "clips"))));
-        Assert.AreEqual(draft.ToJson(), Desk().Read("channel_one")!.Draft!.ToJson());
+        Assert.AreEqual(draft.ToJson(), Desk().Read(bench.Channel)!.Draft!.ToJson());
 
         string Profile() => bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!;
     }
@@ -249,7 +249,7 @@ public sealed class CameraDeskTests : IDisposable
         await bench.DoAsync("run");
         await ShowVideoAsync();
         var desk = Desk();
-        var start = desk.Read("channel_one", onlyBanners: true)!;
+        var start = desk.Read(bench.Channel, onlyBanners: true)!;
         Assert.IsTrue(start.New is { OnlyBanners: true, Windows.Count: 1, Scenes.Count: 8 });
         var ad = new Banner(new(500, 500, 100, 50));
         var draft = start.New!.With("screen", new([ad], [ad]));
@@ -366,7 +366,7 @@ public sealed class CameraDeskTests : IDisposable
 
         File.Delete(asked);
         File.Delete(Data.Video(Bench.First));
-        var start = session.Cameras.Read("channel_one")!;
+        var start = session.Cameras.Read(bench.Channel)!;
         Assert.AreEqual((null, null), (start.Recording, start.New)); // no video: no frames, and it is not got again
         Assert.IsFalse(File.Exists(asked));
         Assert.IsFalse(File.Exists(Data.Video(Bench.First)));
@@ -389,23 +389,23 @@ public sealed class CameraDeskTests : IDisposable
     {
         await FillAsync(Bench.First, Bench.Second);
         var desk = Desk();
-        var start = desk.Read("channel_one")!;
+        var start = desk.Read(bench.Channel)!;
         Assert.AreEqual(Bench.Second, start.Recording); // the newest one
         Change("UPDATE recordings SET video_deleted_at = '2026-12-26T12:00:00.000Z' WHERE id = '" + Bench.Second + "'"); // and its file is left (REC-5)
-        Assert.AreEqual(Bench.First, desk.Read("channel_one")!.Recording);
+        Assert.AreEqual(Bench.First, desk.Read(bench.Channel)!.Recording);
         Change("UPDATE recordings SET video_deleted_at = NULL");
         desk.Save(start.ChannelId, CameraDraft.New(Bench.First, 20));
-        Assert.AreEqual(Bench.First, desk.Read("channel_one")!.Recording);
+        Assert.AreEqual(Bench.First, desk.Read(bench.Channel)!.Recording);
         desk.Save(start.ChannelId, null); // given up
-        Assert.AreEqual((Bench.Second, null), (desk.Read("channel_one")!.Recording, desk.Read("channel_one")!.Draft));
+        Assert.AreEqual((Bench.Second, null), (desk.Read(bench.Channel)!.Recording, desk.Read(bench.Channel)!.Draft));
 
         desk.Save(start.ChannelId, CameraDraft.New(Bench.First, 20));
         File.Delete(Data.Video(Bench.First));
-        Assert.AreEqual((null, true, true), (desk.Read("channel_one")!.Recording, desk.Read("channel_one")!.VideoGone, desk.Read("channel_one")!.Draft is not null));
+        Assert.AreEqual((null, true, true), (desk.Read(bench.Channel)!.Recording, desk.Read(bench.Channel)!.VideoGone, desk.Read(bench.Channel)!.Draft is not null));
         desk.Save(start.ChannelId, null);
-        Assert.AreEqual(Bench.Second, desk.Read("channel_one")!.Recording);
+        Assert.AreEqual(Bench.Second, desk.Read(bench.Channel)!.Recording);
         File.Delete(Data.Video(Bench.Second));
-        Assert.AreEqual((null, false), (desk.Read("channel_one")!.Recording, desk.Read("channel_one")!.VideoGone));
+        Assert.AreEqual((null, false), (desk.Read(bench.Channel)!.Recording, desk.Read(bench.Channel)!.VideoGone));
         Assert.IsNull(desk.Read("no_such_channel"));
         Assert.IsFalse(desk.Save("no such id", null));
     }

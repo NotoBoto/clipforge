@@ -232,7 +232,7 @@ public partial class WindowTests
     {
         using var bench = await CameraBenchAsync();
         var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
-        var state = State() with { Key = OverviewTests.NoKey, Profiles = [ChannelPageTests.Of("primer_studio", Marked + """, "words": {"ладъя": "ладья"}""")] };
+        var state = State() with { Key = OverviewTests.NoKey, Profiles = [ChannelPageTests.Of("primer_studio", Marked + """, "words": {"ладъя": "ладья"}"""), ChannelPageTests.Of("channel_one", id: bench.Channel)] };
         var window = Make(() => state, Palette.Dark, desk: desk);
         window.Show();
         await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
@@ -256,7 +256,7 @@ public partial class WindowTests
         window.UpdateLayout();
         Walk<SettingsScreen>("settings");
 
-        var camera = await OpenCameraAsync(window, desk);
+        var camera = await OpenCameraAsync(bench, window, desk);
         Draw(camera, 45, 705, 515, 1035);
         window.UpdateLayout();
         Walk<CameraScreen>("camera");

@@ -11,7 +11,7 @@ namespace ClipForge.App.Screens;
 internal partial class DonationScreen : UserControl, IScreen
 {
     private readonly CameraDesk desk;
-    private readonly ChannelProfile channel;
+    private ChannelProfile channel;
     private readonly RecordingItem recording;
     private readonly CancellationTokenSource stop = new();
     private MainWindow? window;
@@ -50,9 +50,14 @@ internal partial class DonationScreen : UserControl, IScreen
 
     public Action Leave { get; init; } = () => { };
 
-    /// <summary>Nothing here changes by itself.</summary>
+    /// <summary>UI-9: "Отменить" of the former marking may come to this screen as it was opened again.</summary>
     public void Show(ScreenState state)
     {
+        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel.Channel.Id) is not { } now || now.Profile.DonationArea == channel.Profile.DonationArea)
+            return;
+        (channel, place) = (now, now.Profile.DonationArea);
+        if (page is not null)
+            Put(page.Now.At, page.PictureOf(page.Now.At));
     }
 
     /// <summary>"Сохранить" and the slider are seen together with the frame, unless the window is very low.</summary>
@@ -74,11 +79,16 @@ internal partial class DonationScreen : UserControl, IScreen
             if (picture is null)
                 continue;
             Frame.ReleaseMouseCapture(); // what is being drawn stays as it is now
-            page = new(new(recording.Row.Id, [new(at, place)]), Seek.Maximum, [new(at, picture)], desk.Clock) { Name = "Место доната" };
-            Draw();
+            Put(at, picture);
         }
 
         IsTaking = false;
+    }
+
+    private void Put(double at, Picture picture)
+    {
+        page = new(new(recording.Row.Id, [new(at, place)]), Seek.Maximum, [new(at, picture)], desk.Clock) { Name = "Место доната" };
+        Draw();
     }
 
     private void Draw()

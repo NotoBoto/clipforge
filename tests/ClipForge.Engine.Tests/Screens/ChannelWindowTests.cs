@@ -367,6 +367,24 @@ public partial class WindowTests
         await Until(() => screen.CameraButton.Content is "Продолжить отметку");
         Assert.IsNotNull(One(bench).Draft);
 
+        // "Отменить" comes when the camera is open again: the marking is seen there, and the next frame does not write over it.
+        Click(screen.GiveUp);
+        await Until(() => screen.CameraButton.Content is "Отметить камеру");
+        camera = await OpenCamera();
+        Assert.IsFalse(camera.GiveUp.IsVisible);
+        await UndoUnderTheCamera("Верно", answered: 1);
+        // The same after "Отменить изменения" of the camera itself.
+        Click(camera.GiveUp);
+        await Until(() => window.Undo.IsVisible && camera.Work.IsVisible && !camera.GiveUp.IsVisible);
+        bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
+        Click(camera.Foot.Later);
+        await window.RefreshAsync();
+        camera = await OpenCamera();
+        await UndoUnderTheCamera("Здесь окошка нет", answered: 2);
+        bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
+        Click(camera.Foot.Later);
+        window.Say(null);
+
         // The place stays while the slider looks for a donation; it is not saved by itself.
         var donation = await OpenDonation();
         Assert.IsFalse(donation.Remove.IsVisible);
@@ -395,10 +413,44 @@ public partial class WindowTests
         Click(window.Undo);
         await Until(() => window.Place.Content is ChannelScreen { DonationButton.Content: "Отметить место" });
         Assert.IsNull(Area());
+
+        // The same place opened again before "Отменить".
+        donation = await OpenDonation();
+        Draw(donation.Frame, 700, 300, 1500, 540);
+        Click(donation.Keep);
+        await Until(() => window.Place.Content is ChannelScreen { DonationButton.Content: "Изменить место" } && window.Undo.IsVisible);
+        donation = await OpenDonation();
+        Assert.IsTrue(donation.Remove.IsVisible);
+        Click(window.Undo);
+        await Until(() => !donation.Remove.IsVisible);
+        Assert.IsNull(Area());
         window.MayClose = true;
         window.Close();
 
         Engine.Channels.Rect? Area() => bench.Look(d => ChannelProfile.Read(d.Connection)).Single().Profile.DonationArea;
+
+        async Task<CameraScreen> OpenCamera()
+        {
+            Click(((ChannelScreen)window.Place.Content).CameraButton);
+            var opened = (CameraScreen)window.Place.Content;
+            await Until(() => opened.Work.IsVisible);
+            window.UpdateLayout();
+            return opened;
+        }
+
+        async Task UndoUnderTheCamera(string answer, int answered)
+        {
+            Click(window.Undo);
+            await Until(() => camera.Work.IsVisible && camera.GiveUp.IsVisible);
+            window.UpdateLayout();
+            var mine = CameraDraft.Parse(One(bench).Draft!).Scenes[0].Place;
+            Assert.IsNotNull(mine);
+            bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
+            await System.Windows.Threading.Dispatcher.Yield();
+            Click(Foot(camera, answer));
+            await Until(() => CameraDraft.Parse(One(bench).Draft!).Scenes.Count(s => s.Answer is not null) == answered);
+            Assert.AreEqual(mine, CameraDraft.Parse(One(bench).Draft!).Scenes[0].Place);
+        }
 
         async Task<DonationScreen> OpenDonation()
         {
@@ -408,6 +460,46 @@ public partial class WindowTests
             window.UpdateLayout();
             EverythingHasAName(window, "donation"); // UI-7
             return opened;
+        }
+    });
+
+    /// <summary>UI-12, WATCH-7: the channel got another name; "forward" to its camera and to the donations, and from them to the channel.</summary>
+    [TestMethod]
+    public void Ui12_TheCameraOfARenamedChannel() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        await Until(() => screen.CameraButton.Content is "Отметить камеру");
+        Click(screen.CameraButton);
+        await Until(() => window.Place.Content is CameraScreen { Work.IsVisible: true });
+        Back(window);
+        await RenameAsync("channel_two");
+        NavigationCommands.BrowseForward.Execute(null, window);
+        var camera = (CameraScreen)window.Place.Content;
+        Assert.AreEqual("channel_two", camera.Channel.Content);
+        await Until(() => camera.Work.IsVisible || camera.MessageText.Text == CameraMessage.Failed.Text);
+        Assert.IsTrue(camera.Work.IsVisible, camera.MessageTitle.Text);
+        await RenameAsync("channel_three"); // while it is open
+        bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
+        Click(camera.Foot.Later);
+        await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "channel_three" });
+        Click(((ChannelScreen)window.Place.Content).DonationButton);
+        await RenameAsync("channel_four");
+        Click(((DonationScreen)window.Place.Content).Channel);
+        await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "channel_four" });
+        window.MayClose = true;
+        window.Close();
+
+        async Task RenameAsync(string name)
+        {
+            Assert.IsNotNull(await window.SaveAsync(null, d => d.Write(t =>
+            {
+                Channel.Rename(t, d.Clock, bench.Channel, name);
+                return new Saved(0, null, "");
+            })));
         }
     });
 
@@ -458,7 +550,7 @@ public partial class WindowTests
         await desk.One.WaitAsync(); // the last draft is written
         Click(camera.Foot.Keep);
         File.WriteAllText(Path.Combine(root, "go"), "");
-        var start = desk.Read("channel_one")!;
+        var start = desk.Read(bench.Channel)!;
         await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
         desk.One.Release();
         await Until(() => window.Place.Content is ChannelScreen);

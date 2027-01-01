@@ -16,8 +16,8 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 {
     public AffairButton Button { get; init; }
 
-    /// <summary>The main button, for all its recordings at once; none: its task has not come yet.</summary>
-    public ScreenAction Do => Can.HasFlag(ScreenAction.Retry) ? ScreenAction.Retry : Can & ScreenActions.Working & ~(ScreenAction.OpenData | ScreenAction.DoNotProcess);
+    /// <summary>The main button, for all its recordings at once.</summary>
+    public ScreenAction Do => Can.HasFlag(ScreenAction.Retry) ? ScreenAction.Retry : Can & ~(ScreenAction.OpenData | ScreenAction.DoNotProcess);
 
     public string DoWords => Do switch
     {
@@ -72,7 +72,7 @@ internal static class Affairs
     private sealed record Kind(int Place, string Key, string Title, string One, string Text);
 
     /// <param name="Stands">The work on it waits for the user. False: it will.</param>
-    private sealed record Found(Kind Kind, Said Said, string Channel, string Day, OverviewRow Row, bool Stands);
+    private sealed record Found(Kind Kind, Said Said, string ChannelId, string Channel, string Day, OverviewRow Row, bool Stands);
 
     /// <param name="open">The key of the affair whose recordings are shown.</param>
     /// <param name="standing">How many recordings and streams wait for the user; not those where other clips go on.</param>
@@ -81,25 +81,25 @@ internal static class Affairs
         var all = state.Recordings;
         var found = all.Items.SelectMany(i => Find(all, i, state.Paused))
             .Concat(all.Streams.Where(s => all.Items.All(i => i.Row.Id != s.Row.RecordingId))
-                .SelectMany(s => RecordingWords.Of(all, s).Boxes.Select(Own).Select(b => Make(b, s.Channel, s.Row.StartedAt, () => Overview.Row(all, s))).OfType<Found>())).ToList();
+                .SelectMany(s => RecordingWords.Of(all, s).Boxes.Select(Own).Select(b => Make(b, s.Row.ChannelId, s.Channel, s.Row.StartedAt, () => Overview.Row(all, s))).OfType<Found>())).ToList();
         standing = found.Where(f => f.Stands).DistinctBy(f => f.Row.Id).Count();
-        var manyCameras = found.Where(f => f.Kind.Key == Camera).DistinctBy(f => f.Channel).Count() > 2;
-        var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.Channel}" : f.Kind.Key)
+        var manyCameras = found.Where(f => f.Kind.Key == Camera).DistinctBy(f => f.ChannelId).Count() > 2;
+        var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.ChannelId}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);
         // What does not stop the work is below everything that does.
         return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk), .. Chat(all)]).OrderBy(a => !a.Stops)];
 
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
-            var made = RecordingWords.Of(all, item, paused).Boxes.Select(Own).Select(b => Make(b, item.Channel, item.StartedAt ?? item.AddedAt, () => Overview.Row(state, item))).OfType<Found>().ToList();
+            var made = RecordingWords.Of(all, item, paused).Boxes.Select(Own).Select(b => Make(b, item.ChannelId, item.Channel, item.StartedAt ?? item.AddedAt, () => Overview.Row(state, item))).OfType<Found>().ToList();
             // NOTE-1: as soon as the video is here, not only when everything else is done.
             if (WillAskForCamera(item))
-                made.Add(Make(new(Mark.NeedsYou, "", Can: ScreenAction.MarkCamera), item.Channel, default, () => Overview.Row(state, item))! with { Stands = false });
+                made.Add(Make(new(Mark.NeedsYou, "", Can: ScreenAction.MarkCamera), item.ChannelId, item.Channel, default, () => Overview.Row(state, item))! with { Stands = false });
             return Overview.IsTaken(item) ? made.ConvertAll(f => f with { Stands = false }) : made;
         }
 
-        Found? Make(Said said, string channel, DateTimeOffset day, Func<OverviewRow> row) =>
-            KindOf(said) is { } kind ? new(kind, said, channel, $"{Russian.Day(day, all.At)}, {Russian.Time(day)}", row(), true) : null;
+        Found? Make(Said said, string channelId, string channel, DateTimeOffset day, Func<OverviewRow> row) =>
+            KindOf(said) is { } kind ? new(kind, said, channelId, channel, $"{Russian.Day(day, all.At)}, {Russian.Time(day)}", row(), true) : null;
 
         Affair Together(string key, List<Found> group)
         {
@@ -126,7 +126,7 @@ internal static class Affairs
                 Channel = kind.Key == Camera && channels.Count > 1 ? channels[0] : null,
                 Matters = new(kind.Key switch
                 {
-                    Camera => channels.Select(c => $"{Camera} {c}"),
+                    Camera => group.Select(f => $"{Camera} {f.ChannelId}").Distinct(),
                     Space or Full or SwearWords => all.Items.Where(i => group.Exists(f => f.Row.Id == i.Row.Id))
                         .SelectMany(i => i.Row.Steps.Where(s => s.State is StepState.WaitsForSpace or StepState.WaitsForLimit or StepState.WaitsForSwearWords).Select(s => Check(kind.Key, i, s)))
                         .Concat(kind.Key == Full && Overview.IsFull(state.Disk) ? [Full] : []),

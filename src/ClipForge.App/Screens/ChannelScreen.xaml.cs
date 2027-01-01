@@ -130,9 +130,9 @@ internal partial class ChannelScreen : UserControl, IScreen
             Watch(button == ChannelButton.Watch);
     }
 
-    private void OnCamera(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, from: Section.Channels);
+    private void OnCamera(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, channel, from: Section.Channels);
 
-    private void OnBanners(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, onlyBanners: true, from: Section.Channels);
+    private void OnBanners(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, channel, onlyBanners: true, from: Section.Channels);
 
     private void OnDonation(object sender, RoutedEventArgs e) => Window.OpenDonation(channel);
 
@@ -155,6 +155,7 @@ internal partial class ChannelScreen : UserControl, IScreen
             finally
             {
                 desk.One.Release();
+                _ = CameraScreen.ReloadAsync(window, channel);
                 await window.RefreshAsync();
             }
         }

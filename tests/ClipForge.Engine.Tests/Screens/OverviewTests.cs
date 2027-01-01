@@ -17,7 +17,7 @@ public class OverviewTests
 
     /// <summary>A recording with a number and a channel of its own; the later the number, the newer.</summary>
     internal static RecordingItem Numbered(int n, RecordingItem item, string channel = "primer_studio") =>
-        With(item, r => r with { Id = $"{1000000000 + n}" }) with { Channel = channel, StartedAt = item.StartedAt!.Value.AddHours(n - 20), AddedAt = item.AddedAt.AddMinutes(n - 100) };
+        With(item, r => r with { Id = $"{1000000000 + n}" }) with { ChannelId = channel, Channel = channel, StartedAt = item.StartedAt!.Value.AddHours(n - 20), AddedAt = item.AddedAt.AddMinutes(n - 100) };
 
     internal static ScreenState State(params RecordingItem[] items) =>
         new(new(items) { At = RecordingPageTests.Now, Going = new(3, new(9000, 15120)) }, Works, new([new("primer_studio", true, false, false)]), Room);
