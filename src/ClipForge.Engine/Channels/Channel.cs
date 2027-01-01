@@ -24,9 +24,30 @@ public static class Channel
         if (id is null)
             connection.Execute("INSERT INTO channels (id, name, profile) VALUES ($id, $name, $profile)",
                 ("$id", id = Guid.NewGuid().ToString()), ("$name", profile.Name), ("$profile", after));
-        else
-            connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
+        Store(transaction, database.Clock, id, before, after);
+        return true;
+    });
 
+    /// <summary>CHN-5: changes some fields of a profile; the others stay as they are.</summary>
+    /// <returns>False: nothing changed.</returns>
+    internal static bool Change(SqliteTransaction transaction, TimeProvider clock, string id, Func<Profile, Profile> change)
+    {
+        var profile = Read(transaction.Connection!, id);
+        var (before, after) = (profile.ToJson(), Profile.Parse(change(profile).ToJson()).ToJson());
+        if (before == after)
+            return false;
+        Store(transaction, clock, id, before, after);
+        return true;
+    }
+
+    internal static Profile Read(SqliteConnection connection, string id) =>
+        Profile.Parse(connection.Scalar<string>("SELECT profile FROM channels WHERE id = $id", ("$id", id))!);
+
+    /// <param name="before">Null: the channel is new.</param>
+    private static void Store(SqliteTransaction transaction, TimeProvider clock, string id, string? before, string after)
+    {
+        var connection = transaction.Connection!;
+        connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
         var (old, now) = (before is null ? null : JsonNode.Parse(before), JsonNode.Parse(after)!);
         var sameCamera = JsonNode.DeepEquals(old?["camera"], now["camera"]);
         if (!sameCamera || !JsonNode.DeepEquals(old?["banners"], now["banners"]))
@@ -34,15 +55,14 @@ public static class Channel
         Log(before is null ? JournalEvent.ChannelAdded : JournalEvent.ProfileChanged, before is null ? "канал добавлен" : "профиль изменён", old, now);
         if (!sameCamera)
             Log(JournalEvent.CameraChanged, "отметка камеры изменена", old?["camera"], now["camera"]);
-        return true;
 
         void Log(JournalEvent what, string reason, JsonNode? from, JsonNode? to) =>
-            Journal.Write(transaction, database.Clock, new JournalEntry(Actor.User, what, reason)
+            Journal.Write(transaction, clock, new JournalEntry(Actor.User, what, reason)
             {
                 ChannelId = id,
                 Details = JsonSerializer.Serialize(new { before = from, after = to }, Journal.Json),
             });
-    });
+    }
 
     /// <summary>CH-2: whether the channel, if there is one, has a card for the selection.</summary>
     internal static bool HasSelectionCard(Database database, string name) => database.Connection.Scalar<string>(

@@ -149,7 +149,7 @@ public partial class WindowTests
                     },
                 };
                 window.Show();
-                window.Sections.SelectedIndex = 1;
+                window.Sections.SelectedIndex = 2;
                 await Until(() => asked.Count == 1);
                 foreach (var (name, now) in new (string, KeyState?)[]
                 {
@@ -211,7 +211,7 @@ public partial class WindowTests
                     Change = change => session.Change(d => fails ? throw new IOException() : change(d)),
                 };
                 window.Show();
-                window.Sections.SelectedIndex = 1;
+                window.Sections.SelectedIndex = 2;
                 var block = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength;
                 var input = block.Field.Input;
                 await Until(() => input.Text == "180");
@@ -247,7 +247,7 @@ public partial class WindowTests
                 window.Sections.SelectedIndex = 0;
                 window.Undo.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 await Until(() => bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength == 30);
-                window.Sections.SelectedIndex = 1;
+                window.Sections.SelectedIndex = 2;
                 await Until(() => ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input.Text == "30");
                 Assert.AreEqual(0, bench.Look(d => d.Connection.Query("SELECT count(*) FROM journal WHERE event = 'MaxLengthChanged' AND details LIKE '%:70%'", r => r.GetInt32(0))).Single());
                 window.MayClose = true;
@@ -326,7 +326,7 @@ public partial class WindowTests
             },
         };
         window.Show();
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
         await Until(() => input.Text == "180");
 
@@ -854,7 +854,7 @@ public partial class WindowTests
         var window = Make(() => State());
         window.Show();
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Обзор", "Настройки" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
+        CollectionAssert.AreEqual(new[] { "Обзор", "Каналы", "Настройки" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
         window.MayClose = true;
         window.Close();
         return Task.CompletedTask;
@@ -1032,19 +1032,19 @@ public partial class WindowTests
         Forward(window);
         Assert.AreEqual("Recording, 0", Now());
 
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         Back(window);
         Assert.AreEqual("Recording, 0", Now()); // the section in the menu too, and the choice made by "back" is not a new way
         Back(window);
         Forward(window);
         Forward(window);
-        Assert.AreEqual("Settings, 1", Now());
+        Assert.AreEqual("Settings, 2", Now());
 
         Back(window); // a new way forgets "forward"
         Back(window);
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         Forward(window);
-        Assert.AreEqual("Settings, 1", Now());
+        Assert.AreEqual("Settings, 2", Now());
         Back(window);
         Assert.AreEqual("Overview, 0", Now());
         Back(window);
@@ -1067,7 +1067,7 @@ public partial class WindowTests
 
         // The recording between the two screens is gone: it is passed by.
         Forward(window);
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         Back(window);
         Back(window);
         state = state with { Recordings = state.Recordings with { Items = [] } };
@@ -1077,7 +1077,7 @@ public partial class WindowTests
             return !Buttons(window).Any(b => b.DataContext is OverviewRow);
         });
         Forward(window);
-        Assert.AreEqual("Settings, 1", Now());
+        Assert.AreEqual("Settings, 2", Now());
         Back(window);
         Assert.AreEqual("Overview, 0", Now());
         window.MayClose = true;
@@ -1158,7 +1158,7 @@ public partial class WindowTests
             Change = session.Change,
         };
         window.Show();
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
         await Until(() => input.Text == "180");
         window.UpdateLayout();

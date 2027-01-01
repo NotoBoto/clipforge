@@ -40,7 +40,12 @@ internal partial class RecordingScreen : UserControl, IScreen
     /// <summary>The user has agreed to this question.</summary>
     public Action<DeletionQuestion> DeleteVideo { get; init; } = _ => { };
 
+    /// <summary>By the name.</summary>
+    public Action<string> OpenChannel { get; init; } = _ => { };
+
     public bool IsAsking => asked is not null;
+
+    private void OnChannel(object sender, RoutedEventArgs e) => OpenChannel(((RecordingHead)DataContext).Channel);
 
     public void Show(ScreenState state)
     {

@@ -1,0 +1,314 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using ClipForge.App;
+using ClipForge.App.Screens;
+using ClipForge.Engine.Channels;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
+using ClipForge.Engine.Tests.Data;
+using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Twitch;
+
+namespace ClipForge.Engine.Tests.Screens;
+
+/// <summary>Task 3.11 in the window: the list of the channels and the screen of one.</summary>
+public partial class WindowTests
+{
+    private const string Marked = """, "camera": [[40, 700, 480, 340]], "banners": {"face": [[0, 0, 60, 40]]}""";
+
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Chn2_Chn3_NothingIsCut(int width, int height) => OnWindowThread(async () =>
+    {
+        var state = State() with
+        {
+            ClipLength = new(60, []),
+            Channels = new([new("primer_studio", true, true, false)]),
+            Profiles =
+            [
+                ChannelPageTests.Of("primer_studio", Marked + """, "min_length": 50, "words": {"ладъя": "ладья", "прим ер": "пример"}, "selection_card": "Настольные игры\nи разговоры" """),
+                ChannelPageTests.Of("severny_veter_i_dlinnoe", watched: false),
+                ChannelPageTests.Of("propavshiy_kanal", """, "camera": "no_window" """, gone: true),
+                ChannelPageTests.Of("noviy_kanal"),
+            ],
+        };
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                var window = Make(() => state, palette, textScale);
+                (window.Width, window.Height) = (width, height);
+                window.Show();
+                window.Sections.SelectedIndex = 1;
+                await Until(() => Buttons(window).Count(b => b.DataContext is ChannelRow) == 4);
+                Look("list");
+                foreach (var name in state.Profiles.Select(p => p.Channel.Name).ToList())
+                {
+                    window.OpenChannel(name);
+                    await Until(() => window.Place.Content is ChannelScreen { Heading.Text: var shown } && shown == name);
+                    Look(name);
+                    window.Scroll.ScrollToVerticalOffset(window.Scroll.ScrollableHeight / 2);
+                    Look($"{name}-middle");
+                    window.Scroll.ScrollToEnd();
+                    Look($"{name}-end");
+                    Assert.AreEqual(1, window.Sections.SelectedIndex);
+                }
+
+                window.MayClose = true;
+                window.Close();
+
+                void Look(string name)
+                {
+                    window.UpdateLayout();
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                        Shoot(window, Path.Combine(shots, $"channel-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    NothingIsCut(window);
+                    foreach (var one in Buttons(window).Cast<FrameworkElement>().Concat(Below(window.Place).OfType<TextBox>()))
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, one.TransformToAncestor(window.Shell).TransformBounds(new System.Windows.Rect(one.RenderSize)).Right, $"{name}: {one.Name}");
+                }
+            }
+    });
+
+    private static Session OpenWith(Bench bench, InventedTwitch twitch, Func<TimeSpan, CancellationToken, Task>? wait = null) =>
+        Session.Open(bench.Folder.Data.Root, twitch.In(bench.Around, Path.Combine(bench.Folder.Data.Root, "keys")) with { Wait = wait ?? ((_, cancel) => Task.Delay(Timeout.Infinite, cancel)) })!;
+
+    private static MainWindow Of(Session session) => new(session.Read, Palette.Light)
+    {
+        WindowStartupLocation = WindowStartupLocation.Manual,
+        Left = -5000,
+        ShowActivated = false,
+        ShowInTaskbar = false,
+        Change = session.Change,
+        Do = session.Actions.DoAsync,
+        Hand = session.Hand,
+    };
+
+    private static async Task<ChannelScreen> OpenChannelAsync(MainWindow window, string name)
+    {
+        window.Sections.SelectedIndex = 1;
+        await Until(() => Buttons(window).Any(b => b.DataContext is ChannelRow row && row.Name == name));
+        Click(Buttons(window).Single(b => b.DataContext is ChannelRow row && row.Name == name));
+        await Until(() => window.Place.Content is ChannelScreen { Heading.Text: var shown } && shown == name);
+        window.UpdateLayout();
+        return (ChannelScreen)window.Place.Content;
+    }
+
+    private static WatchedChannel One(Bench bench, string name = "channel_one") => bench.Look(d => WatchedChannel.Read(d.Connection)).Single(c => c.Name == name);
+
+    /// <summary>CHN-5, UI-8 with a real session: every field, half of a word, "Отменить", leaving by the side button.</summary>
+    [TestMethod]
+    public void Chn5_TheFieldsAreSaved() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        using (var database = bench.Folder.Open())
+            Channel.Set(database, Profile.Parse("""{"name": "channel_one", "zoom": false, "selection_card": "прежний", "words": {"а": "б"}}"""));
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        Assert.AreEqual(("20", "10", "прежний", ""), (screen.MinLength.Input.Text, screen.Clips.Input.Text, screen.SelectionCard.Input.Text, screen.CaptionCard.Input.Text));
+
+        await Type(screen.MinLength, "5", "10", "Можно от 10 до 180. Сохранено: 10");
+        Assert.AreEqual(10, Now().MinLength);
+        Click(window.Undo);
+        await Until(() => screen.MinLength.Input.Text == "20" && !screen.MinLength.Input.IsReadOnly);
+        Assert.AreEqual(20, Now().MinLength);
+        await Type(screen.Clips, "3", "3", "Сохранено");
+        await Type(screen.SelectionCard, "новый", "новый", "Сохранено");
+        Click(window.Undo);
+        await Until(() => screen.SelectionCard.Input.Text == "прежний" && !screen.SelectionCard.Input.IsReadOnly);
+        Assert.AreEqual("прежний", Now().SelectionCard);
+        await Type(screen.SelectionCard, "", "", "Сохранено");
+        Assert.AreEqual((null, false, 3), (Now().SelectionCard, Now().Zoom, Now().Clips));
+
+        // Half of a word is on the screen and not in the profile, also after a return to the screen.
+        Click(screen.AddWord);
+        await Until(() => Words(screen).Count == 4);
+        window.Say(null);
+        Words(screen)[2].Input.Text = "в";
+        Leave(Words(screen)[2].Input);
+        await Until(() => Texts(screen).Any(t => t.Text == "Заработает, когда заполнены обе части"));
+        Assert.AreEqual("а=б", Written());
+        Assert.IsFalse(window.Said.IsVisible); // it is not true that it is saved
+        window.Sections.SelectedIndex = 0;
+        screen = await OpenChannelAsync(window, "channel_one");
+        await Until(() => Words(screen).Count == 4);
+        Assert.AreEqual("в", Words(screen)[2].Input.Text);
+        Assert.IsTrue(Texts(screen).Any(t => t.Text == "Заработает, когда заполнены обе части"));
+        await Type(Words(screen)[3], "г", "г", "Сохранено");
+        Assert.AreEqual("а=б в=г", Written());
+        await Until(() => Texts(screen).All(t => t.Text != "Заработает, когда заполнены обе части"));
+        Click(Buttons(window).First(b => b.Content is "Убрать"));
+        await Until(() => window.Said.IsVisible);
+        Assert.AreEqual("в=г", Written());
+        Click(window.Undo);
+        await Until(() => Written() is "а=б в=г" or "в=г а=б");
+        Assert.AreEqual("а", Words(screen)[0].Input.Text);
+
+        // UI-12: a number and a link that are not finished.
+        await window.RefreshAsync();
+        screen.Link.Text = "twitch.tv/vid";
+        screen.Clips.Input.Focus();
+        Assert.IsTrue(screen.Clips.Input.IsKeyboardFocused);
+        screen.Clips.Input.Text = "99";
+        Back(window);
+        Assert.IsInstanceOfType<ChannelsScreen>(window.Place.Content);
+        await Until(() => window.Said.IsVisible);
+        Assert.AreEqual(("Можно от 1 до 50. Сохранено: 50", 50), (window.SaidWords.Text, Now().Clips));
+        Forward(window);
+        screen = (ChannelScreen)window.Place.Content;
+        Assert.AreEqual(("twitch.tv/vid", 1), (screen.Link.Text, window.Sections.SelectedIndex));
+        await Until(() => screen.Clips.Input.Text == "50");
+        window.MayClose = true;
+        window.Close();
+
+        Profile Now() => bench.Look(d => ChannelProfile.Read(d.Connection)).Single().Profile;
+
+        string Written() => string.Join(' ', Now().Words.Select(w => $"{w.Key}={w.Value}"));
+
+        static List<NumberField> Words(ChannelScreen screen) => [.. Below(screen.WordRows).OfType<NumberField>()];
+
+        async Task Type(NumberField field, string text, string shown, string words)
+        {
+            field.Input.Text = text;
+            Leave(field.Input);
+            await Until(() => window.Said.IsVisible);
+            Assert.AreEqual((shown, words, true), (field.Input.Text, window.SaidWords.Text, window.Undo.IsVisible));
+        }
+    });
+
+    /// <summary>CHN-6, CHN-8: a channel from before the update is watched only after the button; lost; switched off; nothing is asked.</summary>
+    [TestMethod]
+    public void Chn6_WatchingIsSwitched() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        Sql("UPDATE channels SET watched = 0, search_from = NULL"); // as the update leaves it
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        Assert.IsTrue(Texts(screen).Any(t => t.Text == "Программа не следит за этим каналом: новые стримы она не заметит."));
+        Assert.IsFalse(screen.Unwatch.IsVisible);
+        var watch = Buttons(window).Single(b => b.Content is "Следить");
+        watch.Focus();
+        Click(watch);
+        await Until(() => screen.Unwatch.IsVisible);
+        Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window)); // UI-7
+        Assert.IsTrue(One(bench) is { Watched: true, SearchFrom: not null });
+        Assert.AreEqual("Записи, которые уже в очереди, обработаются до конца.", screen.WillFinish.Text);
+        Click(screen.Unwatch);
+        await Until(() => Buttons(window).Any(b => b.Content is "Следить"));
+        Assert.IsFalse(One(bench).Watched);
+
+        Sql("UPDATE channels SET watched = 1, gone = 1");
+        await window.RefreshAsync();
+        await Until(() => Texts(screen).Any(t => t.Text == "Twitch больше не находит этот канал"));
+        Click(Buttons(window).First(b => b.Content is "Перестать следить за каналом"));
+        await Until(() => Buttons(window).Any(b => b.Content is "Следить"));
+        Assert.IsTrue(One(bench) is { Watched: false, Gone: true });
+        window.MayClose = true;
+        window.Close();
+
+        void Sql(string what)
+        {
+            using var database = bench.Folder.Open();
+            database.Write(_ => database.Connection.Execute(what));
+        }
+    });
+
+    /// <summary>CHN-3, CHN-7 on a pause: the last recording and a link get into the queue, nothing is downloaded, and the screen says so.</summary>
+    [TestMethod]
+    public void Chn3_Chn7_RecordingsByHand() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        using (var database = bench.Folder.Open())
+        {
+            Channel.Set(database, Profile.Parse("""{"name": "channel_one"}"""));
+            database.Write(t => CommonSettings.Change(t, bench.Folder.Clock, s => s with { Paused = true }));
+        }
+
+        var at = bench.Folder.Clock.Time;
+        InventedTwitch twitch = new() { Users = { ["1"] = "channel_one", ["2"] = "chuzhoy_primer" }, Closed = new RecordingGoneException("x", sure: false) };
+        twitch.Recordings.Enqueue(new("2000000001", "1", at.AddDays(-2), 15000));
+        twitch.Recordings.Enqueue(new("2000000002", "1", at.AddDays(-3), 7200));
+        twitch.Recordings.Enqueue(new("2000000003", "2", at.AddDays(-3), 7200));
+        await using var session = OpenWith(bench, twitch);
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+
+        // Not known which one is the last: no button, and no second question before a minute has passed.
+        await Until(() => !twitch.Looked.IsEmpty);
+        await window.RefreshAsync();
+        await window.RefreshAsync();
+        Assert.IsFalse(Buttons(window).Any(b => b.Content is "Обработать последнюю запись"));
+        Assert.HasCount(1, twitch.Looked);
+        twitch.Closed = null;
+        bench.Folder.Clock.Time += TimeSpan.FromMinutes(1);
+        await Until(() => Buttons(window).Any(b => b.Content is "Обработать последнюю запись"));
+        Assert.IsTrue(Texts(screen).Any(t => t.Text.Contains("4 ч 10 мин, скачать нужно около 10,8 ГБ. Программа на паузе: запись встанет в очередь, а скачивание начнётся, когда вы снимете паузу.")));
+        Click(Buttons(window).Single(b => b.Content is "Обработать последнюю запись"));
+        Click(Buttons(window).Single(b => b.Content is "Проверяем…")); // twice is once
+        await Until(() => window.Said.IsVisible);
+        Assert.AreEqual("Запись в очереди. Программа на паузе: скачивание начнётся, когда вы снимете паузу.", window.SaidWords.Text);
+        await Until(() => screen.Records.Items.Count == 1 && !Buttons(window).Any(b => b.Content is "Обработать последнюю запись"));
+
+        await Put("2000000003", "Это запись другого канала: chuzhoy_primer. Обработать её можно на экране того канала.", left: true);
+        twitch.IsDown = true;
+        await Put("2000000002", "Нет связи с Twitch. Ссылка осталась в поле, попробуйте ещё раз позже.", left: true);
+        twitch.IsDown = false;
+        screen.Link.Focus();
+        screen.Link.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(screen.Link)!, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+        await Until(() => screen.Records.Items.Count == 2); // the list is redrawn although the link was typed just now
+        Assert.AreEqual(("", "Запись в очереди. Программа на паузе: скачивание начнётся, когда вы снимете паузу."), (screen.Link.Text, ((MarkedWords)screen.Answer.Content).Text));
+        Assert.IsEmpty(bench.Started);
+        Assert.HasCount(2, bench.Look(d => Queue.Read(d)).ToList());
+
+        // To a recording, by its channel back, and to the list.
+        Click(Buttons(window).First(b => b.DataContext is OverviewRow));
+        Assert.IsInstanceOfType<RecordingScreen>(window.Place.Content);
+        window.UpdateLayout();
+        Click(Buttons(window).First(b => b.Content is "channel_one"));
+        Assert.IsInstanceOfType<ChannelScreen>(window.Place.Content);
+        window.UpdateLayout();
+        Click(Buttons(window).Single(b => b.Content is "Все каналы"));
+        Assert.IsInstanceOfType<ChannelsScreen>(window.Place.Content);
+        window.MayClose = true;
+        window.Close();
+
+        async Task Put(string link, string words, bool left)
+        {
+            screen.Link.Text = link;
+            Click(screen.Process);
+            await Until(() => screen.Answer.IsVisible && ((MarkedWords)screen.Answer.Content).Text == words);
+            Assert.AreEqual(left ? link : "", screen.Link.Text);
+        }
+    });
+
+    /// <summary>OVR-4: the affair about a lost channel leads to it, and the menu says where we are.</summary>
+    [TestMethod]
+    public void Ovr4_OpenTheLostChannel() => OnWindowThread(async () =>
+    {
+        foreach (var count in new[] { 1, 3 })
+        {
+            var names = Enumerable.Range(1, count).Select(n => $"primer_{n}").ToList();
+            var state = State() with { Channels = new([.. names.Select(n => new ChannelItem(n, true, false, true))]), Profiles = [.. names.Select(n => ChannelPageTests.Of(n, gone: true))] };
+            var window = Make(() => state);
+            window.Show();
+            var words = count == 1 ? "Открыть канал" : "Открыть каналы";
+            await Until(() => Buttons(window).Any(b => b.Content is string text && text == words));
+            Click(Buttons(window).Single(b => b.Content is string text && text == words));
+            Assert.AreEqual(count == 1 ? typeof(ChannelScreen) : typeof(ChannelsScreen), window.Place.Content.GetType());
+            Assert.AreEqual(1, window.Sections.SelectedIndex);
+            Back(window);
+            Assert.AreEqual((typeof(OverviewScreen), 0), (window.Place.Content.GetType(), window.Sections.SelectedIndex));
+            window.MayClose = true;
+            window.Close();
+        }
+    });
+}
