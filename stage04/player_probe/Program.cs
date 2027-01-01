@@ -15,12 +15,13 @@ namespace PlayerProbe;
 /// docs/stage04/02_player.md.
 /// <para>dotnet run --project stage04/player_probe -- FOLDER: copies of clips, *.mp4, two or more, and "clock.mp4", 20 s that
 /// fade evenly from white to black, so the brightness of a frame tells its time. The program deletes and replaces files of
-/// its own folder FOLDER\work only. The window lies under the others, the sound is at one hundredth.</para>
+/// its own folder FOLDER\work only. The window lies under the others; the volume is zero: Windows measures the sound of a
+/// program before its volume, so it is seen and not heard.</para>
 /// </summary>
 internal static class Program
 {
-    private const double Quiet = 0.01;
     private const double ClockLength = 20;
+    private const double White = 235, Black = 16; // as this player shows them: the range of the file is not stretched to 0-255
     private static readonly Stopwatch Watch = Stopwatch.StartNew();
     private static int _failed;
 
@@ -53,7 +54,9 @@ internal static class Program
         var work = Directory.CreateDirectory(Path.Combine(folder, "work")).FullName;
         var window = new Window { Width = 270, Height = 480, Left = 0, Top = 0, WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false };
         window.SourceInitialized += (_, _) => SetWindowPos(new WindowInteropHelper(window).Handle, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // to the bottom
-        var player = New(window);
+        var stage = new Grid();
+        window.Content = stage;
+        var player = New(stage);
         window.Show();
 
         // 20 switches: the next clip right after a decision, in the same element
@@ -73,8 +76,41 @@ internal static class Program
             memory.Add(Memory());
         }
         Say(starts.Max() <= 0.5, $"20 switches: picture after {starts.Order().ElementAt(10):0.00} s (median), {starts.Max():0.00} s at worst, {starts[0]:0.00} s the first");
-        Say(sounds.Min() > 0, $"sound heard by Windows in {sounds.Count(s => s > 0)} of 20, peak {sounds.Min():0.00000}-{sounds.Max():0.00000} at volume {Quiet}");
+        Say(sounds.Min() > 0, $"sound heard by Windows in {sounds.Count(s => s > 0)} of 20, peak {sounds.Min():0.00000}-{sounds.Max():0.00000} before the volume, which is 0");
         Say(memory[^1] - memory[4] <= 100, $"memory: {memory[4]:0} MB after 5 switches, {memory[9]:0} after 10, {memory[^1]:0} after 20");
+
+        // the same with the next clip opened beforehand and standing on its first picture in a second element
+        var spare = New(stage);
+        List<double> ready = [], quick = [];
+        const int many = 60; // longer: does the memory go on growing
+        double early = 0;
+        await PlayAsync(player, clips[0]);
+        for (var n = 1; n <= many; n++)
+        {
+            Close(spare);
+            Panel.SetZIndex(spare, 0); // under the playing one
+            spare.Source = new Uri(clips[n % clips.Count]);
+            spare.Pause();
+            ready.Add(await UntilAsync(() => Seen(Look(spare)), 5));
+            await Task.Delay(300);
+            var from = Watch.Elapsed.TotalSeconds;
+            var first = Look(spare);
+            player.Pause();
+            Panel.SetZIndex(player, 0);
+            Panel.SetZIndex(spare, 1);
+            spare.Play();
+            await UntilAsync(() => spare.Position > TimeSpan.Zero && !Same(first, Look(spare)), 5);
+            quick.Add(Watch.Elapsed.TotalSeconds - from);
+            if (await LoudestAsync(0.5) == 0)
+            {
+                Say(false, $"prepared switch {n}: no sound");
+            }
+            (player, spare) = (spare, player);
+            early = n == 5 ? Memory() : early;
+        }
+        Say(quick.Max() <= 0.5, $"{many} switches to a prepared clip: the picture moves after {quick.Order().ElementAt(many / 2):0.00} s (median), {quick.Max():0.00} s at worst; "
+            + $"preparing takes {ready.Max():0.00} s at worst; memory {early:0} MB after 5, {Memory():0} after {many}");
+        Close(spare);
 
         // pause, resume, in a hidden and in a minimized window
         foreach (var (name, hide, show) in new (string, Action, Action)[]
@@ -137,6 +173,16 @@ internal static class Program
             Say(waits.Max() <= 0.5, $"seek, {(paused ? "on pause" : "playing")}: right picture after {waits.Max():0.00} s at worst, off by {errors.Max():0.00} s at most");
         }
 
+        // outside the bar: the colours
+        await PlayAsync(player, clock);
+        player.Pause();
+        player.Position = TimeSpan.FromMilliseconds(40);
+        await Task.Delay(500);
+        var white = Middle(Look(player));
+        player.Position = TimeSpan.FromSeconds(ClockLength - 0.1);
+        await Task.Delay(500);
+        Console.WriteLine($"     colours: white 255 is shown as {white}, black 0 as {Middle(Look(player))}");
+
         // the end and "once more"
         await PlayAsync(player, clock);
         var ended = false;
@@ -151,18 +197,12 @@ internal static class Program
         // the file after closing: deleted, replaced by another one under the same name
         var own = Path.Combine(work, "own.mp4");
         List<double> deletes = [], replaces = [];
+        List<string> playing = [];
         for (var n = 0; n < 5; n++)
         {
             File.Copy(clips[n % clips.Count], own, true);
             await PlayAsync(player, own);
-            if (n == 0)
-            {
-                Console.WriteLine($"     while it plays: delete {Try(() => File.Delete(own))}, replace {Try(() => Replace(clock, own))}");
-                if (!File.Exists(own))
-                {
-                    File.Copy(clips[0], own, true);
-                }
-            }
+            playing.Add(Try(() => File.Move(own, own)) + "/" + Try(() => File.Open(own, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose()));
             Close(player);
             deletes.Add(await UntilAsync(() => Try(() => File.Delete(own)) == "ok", 5));
 
@@ -171,11 +211,14 @@ internal static class Program
             Close(player);
             replaces.Add(await UntilAsync(() => Try(() => Replace(clock, own)) == "ok", 5));
             await PlayAsync(player, own);
-            Say(Math.Abs(player.NaturalDuration.TimeSpan.TotalSeconds - ClockLength) < 0.3 && ClockOf(player) < 3, $"replaced file {n + 1}: the new one is shown");
+            var (length, second) = (player.NaturalDuration.TimeSpan.TotalSeconds, ClockOf(player));
+            Say(Math.Abs(length - ClockLength) < 0.3 && second < 3, $"replaced file {n + 1}: length {length:0.0} s of {ClockLength}, picture of second {second:0.0}");
             Close(player);
             await UntilAsync(() => Try(() => File.Delete(own)) == "ok", 5);
         }
         Say(deletes.Max() <= 0.5 && replaces.Max() <= 0.5, $"after closing: deleted after {deletes.Max():0.00} s, replaced after {replaces.Max():0.00} s at worst");
+
+        Console.WriteLine($"     while it plays, rename/open alone: {string.Join(", ", playing)}");
 
         // a broken file and a missing one
         File.WriteAllBytes(own, new byte[100_000]);
@@ -190,10 +233,10 @@ internal static class Program
         Console.WriteLine(_failed == 0 ? "ALL WITHIN THE BAR" : $"NOT WITHIN THE BAR: {_failed}");
     }
 
-    private static MediaElement New(Window window)
+    private static MediaElement New(Grid stage)
     {
-        var player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Volume = Quiet };
-        window.Content = player;
+        var player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Volume = 0 };
+        stage.Children.Add(player);
         return player;
     }
 
@@ -212,7 +255,7 @@ internal static class Program
         Close(player);
         player.Source = new Uri(file);
         player.Play();
-        var seconds = await UntilAsync(() => error is not null || (player.Position > TimeSpan.Zero && Look(player).Any(b => b != 0)), 5);
+        var seconds = await UntilAsync(() => error is not null || (player.Position > TimeSpan.Zero && Seen(Look(player))), 5);
         player.MediaFailed -= Failed;
         return (seconds, error ?? (double.IsInfinity(seconds) ? "no answer" : null));
     }
@@ -246,14 +289,19 @@ internal static class Program
         return bytes;
     }
 
+    /// <summary>The element is black before the first frame, so black is not a picture yet; no clip here begins with black.</summary>
+    private static bool Seen(byte[] picture) => picture.Where((b, n) => n % 4 != 3).Any(b => b > 20);
+
     private static bool Same(byte[] one, byte[] two) => one.AsSpan().SequenceEqual(two);
 
     /// <summary>The second of the clock clip that is on the picture.</summary>
     private static double ClockOf(MediaElement player)
     {
         var bytes = Look(player);
-        return bytes.All(b => b == 0) ? double.NaN : ClockLength * (1 - bytes[(48 * 54 + 27) * 4] / 255.0);
+        return !Seen(bytes) ? double.NaN : ClockLength * (White - Middle(bytes)) / (White - Black);
     }
+
+    private static int Middle(byte[] picture) => picture[(48 * 54 + 27) * 4];
 
     private static void Replace(string from, string to)
     {

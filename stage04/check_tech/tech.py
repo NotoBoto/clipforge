@@ -5,6 +5,7 @@
   python stage04/check_tech/tech.py drawn                   draws the clips with and without errors
   python stage04/check_tech/tech.py run                     measures both sets; goes on where it stopped
   python stage04/check_tech/tech.py report                  numbers only, no names
+  python stage04/check_tech/tech.py tune                    after the run: the freeze at other levels, on the same clips
   --run FOLDER[=ANSWERS[=TRANSCRIPTS]]   a data folder; the answers of the swipe page and the folder with transcript.jsonl
                                          and subs, if they lie elsewhere
   --out FOLDER   the results, dist/check_tech by default (ignored by git: ids and paths are inside)
@@ -324,11 +325,59 @@ def report(out: Path) -> list[str]:
     return lines
 
 
+LEVELS = [60, 55, 50, 45, 40]
+JOIN = 0.1  # a keyframe redraws a standing picture a little better: one freeze falls into pieces that touch
+
+
+def joined(found: list[list[float]]) -> list[list[float]]:
+    whole: list[list[float]] = []
+    for a, b in found:
+        if whole and a - whole[-1][1] <= JOIN:
+            whole[-1][1] = b
+        else:
+            whole.append([a, b])
+    return whole
+
+
+def tune(out: Path) -> list[str]:
+    """After the run: why freezes are missed. Looks for a new number on the same clips, so it proves nothing about it."""
+    results = load(out / "tune.json")
+    clips = [c for c in load(out / "list.json") if c["ok"]]
+    todo = {c["id"]: (Path(c["clip"]), c["end"] - c["start"]) for c in clips}
+    todo |= {f"drawn: {name}": (out / "drawn" / f"{n:02}.mp4", 20) for n, name in enumerate(cases()) if "freeze" in name or "still" in name}
+    for n, c in enumerate({c["recording"]: c for c in reversed(clips)}.values()):  # a real picture stopped for 12 s, one clip of a recording
+        stopped = out / "drawn" / f"stopped{n}.mp4"
+        if not stopped.exists():
+            raw = stopped.with_suffix(".raw.mp4")
+            graph = "trim=duration=10,setpts=PTS-STARTPTS,loop=loop=359:size=1:start=150,trim=duration=20"
+            for args in (["-i", c["clip"], "-vf", graph, "-b:v", "6M", str(raw)], ["-i", str(raw), "-crf", "20", str(stopped)]):
+                if (got := call(["ffmpeg", "-v", "error", "-y", *args[:-1], "-an", "-threads", "4", "-c:v", "libx264", "-preset", "veryfast", args[-1]])).returncode:
+                    raise SystemExit(got.stderr)
+            raw.unlink()
+        todo[f"stopped for 12 s: {n}"] = (stopped, 20)
+    for key, (clip, seconds) in todo.items():
+        if key not in results:
+            log = call(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-threads", "4", "-i", str(clip), "-an", "-vf",
+                        f"drawbox=x=0:y={BAND[0]}:w=iw:h={BAND[1]}:color=black:t=fill," + ",".join(f"freezedetect@f{v}=n=-{v}dB:d=0.5" for v in LEVELS),
+                        "-f", "null", "-"]).stderr
+            results[key] = {str(v): spans(log, f"freezedetect@f{v}", "freeze_start", "freeze_end", seconds) for v in LEVELS}
+            store(out / "tune.json", results)
+    lines = []
+    for how, change in (("as is", lambda found: found), ("joined", joined)):
+        lines.append(f"{how}: longest freeze at {', '.join(f'-{v} dB' for v in LEVELS)}")
+        lines += [f"  {key}: " + ", ".join(f"{longest(change(m[str(v)])):.1f}" for v in LEVELS) for key, m in results.items() if ":" in key]
+        for v in LEVELS:
+            top = sorted((round(longest(change(results[c["id"]][str(v)])), 1) for c in clips), reverse=True)
+            lines.append(f"  good clips, -{v} dB: {', '.join(f'{t} s -> {sum(x >= t - EPS for x in top)}' for t in (5, 7, 10, 15, 20))}; longest {top[:5]}")
+    return lines
+
+
 def selftest(out: Path) -> None:
     log = ("[freezedetect@f60 @ 0x1] lavfi.freezedetect.freeze_start: 1.5\n[freezedetect@f50 @ 0x2] lavfi.freezedetect.freeze_start: 9\n"
            "[freezedetect@f60 @ 0x1] lavfi.freezedetect.freeze_end: 4\n[freezedetect@f60 @ 0x1] lavfi.freezedetect.freeze_start: 15\n")
     assert spans(log, "freezedetect@f60", "freeze_start", "freeze_end", 20) == [[1.5, 4.0], [15.0, 20]]
     assert spans("[blackdetect@b @ 0x1] black_start:1 black_end:3.5 black_duration:2.5", "blackdetect@b", "black_start", "black_end", 20) == [[1.0, 3.5]]
+    assert joined([[1, 2], [2.05, 4], [5, 6]]) == [[1, 4], [5, 6]]
     # TECH-5: inside, at the edge, in a pause
     assert abs(cut_word([[1, 2], [3, 4]], 1.25) - 0.25) < 1e-9 and cut_word([[1, 2], [3, 4]], 2) == 0 and cut_word([[1, 2], [3, 4]], 2.5) == 0
     clean = {"file": "", "black": [], "f60": [], "s70": [], "volume": -20.0}
@@ -351,7 +400,7 @@ def selftest(out: Path) -> None:
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["selftest", "list", "drawn", "run", "report"])
+    parser.add_argument("command", choices=["selftest", "list", "drawn", "run", "report", "tune"])
     parser.add_argument("--run", action="append", default=[])
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "check_tech")
     args = parser.parse_args()
@@ -369,7 +418,7 @@ def main() -> None:
     elif args.command == "run":
         run(args.out)
     else:
-        print("\n".join(report(args.out)))
+        print("\n".join((tune if args.command == "tune" else report)(args.out)))
 
 
 if __name__ == "__main__":
