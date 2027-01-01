@@ -584,13 +584,13 @@ public sealed class CheckStepsTests : IDisposable
             bench.OnWait = () => Assert.Fail("there is nothing to wait for");
             return Task.FromResult<StepResult?>(null);
         };
-        IStep[] checks = [bench.Checks.First(), .. new Surroundings().Steps.OfType<CheckStep>().Skip(1)];
+        IStep[] checks = [bench.Checks.First(), .. CheckStep.All(new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new NotMadeSpeech())];
         var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. checks] };
         using var output = new StringWriter();
         foreach (var command in new[] { "run", "status" })
             Assert.AreEqual(0, await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, around));
         Assert.AreEqual("Refused Doubt", States());
-        const string missing = "Не проверено: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами\r\n";
+        const string missing = "Не проверено: субтитры, личные данные в речи, донаты на экране, кадры. Посмотрите и послушайте сами\r\n";
         Assert.Contains($"не прошёл проверку: Почти не слышно; {missing}", output.ToString());
         Assert.Contains($"сомнение: {missing}", output.ToString());
         Change(d => ClipStates.Accept(d, ClipStates.Find(d.Connection, Ids()[1])));
@@ -609,6 +609,14 @@ public sealed class CheckStepsTests : IDisposable
         var words = bench.Look(d => RecordingWords.Of(RecordingsState.Read(d), RecordingsState.Read(d).Items[0]));
         Assert.AreEqual("Ошибка: клипы 1, 2: проверка не закончилась", words.Line);
         Assert.Contains("«Повторить» проверит только эти клипы.", words.Boxes.Single().Text);
+    }
+
+    private sealed class NotMadeSpeech : ICheck
+    {
+        public CheckPart Part => CheckPart.Speech;
+        public bool IsMade => false;
+        public string Version(DataFolder folder) => "";
+        public Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel) => run.NotMade();
     }
 
     private sealed class Silent(CheckPart part) : ICheck

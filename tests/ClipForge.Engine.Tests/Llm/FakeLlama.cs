@@ -26,7 +26,7 @@ internal sealed class FakeLlama : IDisposable
     /// <summary>"dies_after", "falls", "never_ready", "name": how the server itself behaves.</summary>
     public Dictionary<string, JsonNode> Behavior { get; } = [];
 
-    /// <summary>The first rule that fits answers. Kinds: score, clips, same_topic, caption.</summary>
+    /// <summary>The first rule that fits answers. Kinds: score, clips, same_topic, caption; the two questions about the speech: profanity, findings.</summary>
     /// <param name="has">A regular expression found in the question.</param>
     public FakeLlama Answer(string kind, string reply, string has = "", int? seed = null, double seconds = 0, int code = 200)
     {

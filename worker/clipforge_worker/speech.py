@@ -29,12 +29,17 @@ def sound(ffmpeg: str, video: str, audio: Path):
         audio.unlink(missing_ok=True)  # FILE-1
 
 
-def run(job: dict, progress) -> None:
+def prepare() -> None:
+    """Before faster_whisper is imported."""
     # ctranslate2 looks for the CUDA libraries of the nvidia-* packages on PATH
     for folder in Path(sys.prefix, "Lib", "site-packages", "nvidia").glob("*/bin"):
         os.environ["PATH"] = f"{folder};{os.environ['PATH']}"
     # Never the network: without tokenizer.json in the folder of the model the library would download one
     os.environ["HF_HUB_OFFLINE"] = "1"
+
+
+def run(job: dict, progress) -> None:
+    prepare()
     from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     audio = sound(job["ffmpeg"], job["video"], Path(job["audio"]))

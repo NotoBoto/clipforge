@@ -100,6 +100,8 @@ internal static class Status
         var known = recordings.SelectMany(r => r.Steps).Where(s => s.OwnsFiles)
             .SelectMany(s => Queue.Files(database, steps, s)).SelectMany(f => new[] { f, ReadyFile.Part(f) })
             .Concat(recordings.Select(r => database.Folder.Answers(r.Id)))
+            .Concat(database.Connection.Query("SELECT recording_id, id FROM clips", r => database.Folder.SecondTranscript(r.GetString(0), r.GetGuid(1)))
+                .SelectMany(f => new[] { f, ReadyFile.Part(f) }))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. new[] { database.Folder.Recordings, database.Folder.Clips }.Where(Directory.Exists)
             .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
