@@ -117,7 +117,8 @@ internal sealed class FrameView : FrameworkElement
             places.Add(At(0, at.Top - tag.Height - 8));
         if (at.Bottom + tag.Height + 8 <= room.Height)
             places.Add(At(0, at.Bottom + 8));
-        places.Add(At(10, at.Top + 8));
+        places.Add(At(10, Math.Clamp(at.Top + 8, 0, Math.Max(0, room.Height - tag.Height))));
+        places.AddRange(taken.SelectMany(t => new[] { At(t.Right + 4 - at.X, places[0].Y), At(t.Left - tag.Width - 4 - at.X, places[0].Y) }).ToList()); // beside the other tag
         return places.Find(p => !taken.Any(p.IntersectsWith)) is { Width: > 0 } free ? free : places[0];
 
         Rect At(double right, double top) => new(new(Math.Clamp(at.X + right, 0, Math.Max(0, room.Width - tag.Width)), top), tag);

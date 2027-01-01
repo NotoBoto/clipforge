@@ -564,7 +564,7 @@ public class CameraWindowsTests
 
     /// <summary>
     /// Section 10 of SCREENS_SPEC, four rows of the table: a scene is not there (N = 1), banners on four kinds, one more banner,
-    /// marked again by another recording (B = 3).
+    /// marked again by another recording.
     /// </summary>
     [TestMethod]
     public void Acceptance_NoMoreActionsThanPromised()
@@ -609,19 +609,27 @@ public class CameraWindowsTests
         Assert.AreEqual((true, 5), (Save(), actions));
         Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad ad2", Blurred);
 
-        // Marked again: all the kinds have a former list, or one of them, the screen, has none.
-        foreach (var (kind, answer, promised) in new[] { ("face", CameraButton.Face, 11 + 3), (null, CameraButton.NoWindow, 12 + 3) })
+        // Marked again, one more for every kind without a former list: none, the screen at the end, the screen between the windows and the face.
+        string[] all = ["screen_cam0", "screen_cam1", "face"], windows = ["screen_cam0", "screen_cam1"];
+        foreach (var (kinds, lists, promised) in new[]
         {
-            Again(scenes: 8);
-            foreach (var told in new[] { "screen_cam0", "screen_cam1", "face", kind, kind, kind, kind, kind })
-                Tell(told);
+            (new[] { "screen_cam0", "screen_cam1", "face", "face" }, all, 11 + 3),
+            (new[] { "screen_cam0", "screen_cam1", "face", null }, all, 11 + 3 + 1),
+            (new[] { "screen_cam0", null, "screen_cam1", "face" }, windows, 11 + 2 + 2),
+        })
+        {
+            var former = Marked with { Banners = Marked.Banners!.Where(b => lists.Contains(b.Key)).ToDictionary() };
+            page = Make(CameraDraft.Of(former, null, "2", Length, onlyBanners: false));
+            var told = Enumerable.Range(0, 8).Select(i => kinds[Math.Min(i, 3)]).ToArray();
+            foreach (var kind in told)
+                Tell(kind);
             actions = 1; // "Изменить отметку"
-            Press([CameraButton.Right, CameraButton.Right, CameraButton.Face, .. Enumerable.Repeat(answer, 5)]);
+            Press([.. told.Select(k => k switch { null => CameraButton.NoWindow, "face" => CameraButton.Face, _ => CameraButton.Right })]);
             Assert.IsFalse(Save()); // it leads to the former banners
             while (page.Stage == CameraStage.Banners)
                 Press(page.Buttons[0].Button);
             Assert.AreEqual((true, promised), (Save(), actions));
-            Assert.AreEqual("face ad; screen_cam0 ad; screen_cam1 ad2", Blurred);
+            Assert.AreEqual((lists == all ? "face ad; " : "") + "screen_cam0 ad; screen_cam1 ad2", Blurred);
         }
     }
 }

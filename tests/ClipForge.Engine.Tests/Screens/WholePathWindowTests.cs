@@ -305,5 +305,16 @@ public partial class WindowTests
         Assert.AreEqual(new Rect(new(167, 84), tag), FrameView.TagOf(new(167, 120, 144, 24), tag, room, []));
         Assert.AreEqual(new Rect(new(177, 128), tag), FrameView.TagOf(new(167, 120, 144, 24), tag, room, [new(0, 0, 460, 110), new(0, 160, 460, 50)]));
         Assert.AreEqual(new Rect(new(167, 84), tag), FrameView.TagOf(new(167, 120, 144, 24), tag, room, [new(room)])); // nowhere: as if it were alone
+
+        // Two small banners side by side at the bottom, in the middle and in the corner; a narrow and a wide window.
+        foreach (var scale in new[] { 460 / 1920.0, 900 / 1920.0 })
+            foreach (var x in new[] { 100, 1780 })
+            {
+                room = new(1920 * scale, 1080 * scale);
+                first = FrameView.TagOf(new(x * scale, 1000 * scale, 60 * scale, 40 * scale), tag, room, []);
+                second = FrameView.TagOf(new((x + 60) * scale, 1010 * scale, 60 * scale, 40 * scale), tag, room, [first]);
+                Assert.IsTrue(new Rect(room).Contains(second), $"{scale}, {x}: {second} is out of the picture");
+                Assert.IsFalse(first.IntersectsWith(second), $"{scale}, {x}: {first} and {second}");
+            }
     }
 }
