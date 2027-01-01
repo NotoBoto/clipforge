@@ -166,7 +166,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
     internal static List<Said> Failed(RecordingItem item)
     {
         var numbers = item.Row.Steps.Where(s => s.Clip is not null).Select(s => s.Clip).Distinct().ToList();
-        return [.. item.Row.Steps.Where(s => s.State == StepState.Failed && !s.ClipDeleted).GroupBy(Errors.Of, s => s).Select(g =>
+        return [.. item.Row.Steps.Where(s => s.State == StepState.Failed && s.Counts).GroupBy(Errors.Of, s => s).Select(g =>
         {
             var (cause, clips) = (g.Key, g.Select(s => s.Clip).Distinct().ToList());
             var title = cause.Title;
@@ -187,7 +187,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
     /// <summary>2 ч 30 мин из 4 ч 12 мин, 3 из 10; null: the step does not say.</summary>
     internal static string? Progress(RecordingsState state, RecordingItem item, StepRow step) => step switch
     {
-        { Clip: not null } => $"{Ready(item)} из {item.Row.Steps.Count(s => s is { Name: StepName.Render, ClipDeleted: false })}",
+        { Clip: not null } => $"{Ready(item)} из {item.Row.Steps.Count(s => s is { Name: StepName.Render, Counts: true })}",
         { Name: StepName.Speech or StepName.AlertWindows } when state.Going is { } going && going.Id == step.Id && (going.Progress.Total ?? item.LengthS) is { } total =>
             $"{Russian.Length(Math.Min(going.Progress.Done, total))} из {Russian.Length(total)}",
         _ => null,
@@ -201,7 +201,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
 
     private static List<Said> Going(RecordingsState state, RecordingItem item, bool paused)
     {
-        var next = item.Row.Next().Where(s => !s.ClipDeleted).ToList();
+        var next = item.Row.Next().Where(s => s.Counts).ToList();
         List<Said> said = [.. Failed(item), .. next.SelectMany(s => Of(state, item, s, paused)).DistinctBy(s => s.Line)];
         if (next.Exists(s => s.State is StepState.Queued) && said.TrueForAll(s => s.Mark == Mark.Error))
             said.Add(new(Mark.Waits, paused ? "В очереди, начнётся после паузы" : "В очереди"));

@@ -235,7 +235,9 @@ public sealed class WorkStepsTests : IDisposable
         Assert.IsEmpty(sheet.Words);
         Assert.IsNull(sheet.Zooms); // ZOOM-6: switched off in the profile
         Assert.DoesNotContain("Dialogue:", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
-        Assert.IsTrue(File.Exists(Data.Clip(clip)));
+        var made = bench.Look(d => ClipStates.Find(d.Connection, clip));
+        Assert.AreEqual((ClipState.Checking, ClipStates.Sha256(Data.Clip(clip))), (made.State, made.Sha256)); // CLIP-3: of the file under its ready name
+        Assert.IsNotNull(made.Sha256);
 
         var broken = Path.Combine(Data.Root, "ffmpeg.cmd");
         File.WriteAllText(broken, "@exit /b 7");
