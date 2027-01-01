@@ -1,145 +1,32 @@
-# Main CI: classifier of the change, secrets scan, Windows build with format and tests (C# and worker/).
-# Security rules (docs/INVARIANTS.md, "CI"):
-#  - all third-party actions pinned by commit SHA;
-#  - minimal permissions; never pull_request_target;
-#  - no secrets in this workflow.
+# Probe branch, not for merging: why the test process ends at the exit of a window thread.
 name: CI
-
-# One run per commit: a branch is checked through its pull request (open a draft to check
-# early), main after every merge; a branch without a pull request by hand.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-# A newer push cancels a branch's older run; on main every merge is checked to the end.
-concurrency:
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
-# Documents-only changes (tools/ci_changes.sh decides): the jobs that build and test are
-# skipped. A skipped job counts as passed for the required checks of main. A run cancelled
-# while "Changes" is going leaves the jobs skipped: tools/merge.ps1 therefore also wants
-# "Changes" itself green, and "Windows build" too unless only documents changed. The secrets scan and "PR rules" always run.
 jobs:
-  changes:
-    name: Changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      code: ${{ steps.detect.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request: the merge commit and its parents; main: the commit and the one before.
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Self-test of the classifier
-        run: sh tools/test/ci_changes_test.sh
-      - name: Code or documents only
-        id: detect
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [ "$EVENT" = pull_request ]; then arg="$BASE_REF"; else arg="$BEFORE"; fi
-          sh tools/ci_changes.sh event "$EVENT" "$arg" | tee -a "$GITHUB_OUTPUT"
-
-  secrets:
-    name: Secrets scan (gitleaks)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install gitleaks 8.30.1 (checksum pinned)
-        run: |
-          curl -sSfL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz gitleaks
-          rm gitleaks.tar.gz
-      - name: Scan full history
-        run: ./gitleaks git --config .gitleaks.toml --redact --no-banner -v .
-
-  build:
-    name: Windows build
-    needs: changes
-    # Skipped only on a clear "documents only": if "Changes" itself failed, the build runs.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+  probe:
     runs-on: windows-2025
     timeout-minutes: 15
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Temporary files and packages on the fast disk
+      - run: dotnet build probe/repro.csproj
+      - name: Run
         shell: bash
-        # The system disk of the image is slow at small writes, and the tests and the restore make thousands of them.
         run: |
-          { echo "TEMP=$RUNNER_TEMP"; echo "TMP=$RUNNER_TEMP"; echo "NUGET_PACKAGES=$RUNNER_TEMP\\nuget"; } >>"$GITHUB_ENV"
-      # Python and the .NET SDK are the ones in the image; global.json picks the SDK.
-      # worker/ first: it takes seconds. stage01/ is not checked (docs/PIPELINE_SPEC.md, CI-1).
-      - name: Take Python 3.12 of the image
-        shell: bash
-        # The version of the worker (CI-6), whatever the default of the image is; numpy has no files for a newer one.
+          dotnet --list-runtimes | grep Desktop.App
+          for m in "thread leave asis 20 1" "thread close asis 20 1" "thread gc asis 20 1" "thread gc asis 20 1" "thread gc2 asis 20 1" "thread gc2 asis 20 1" "thread gc fix 20 1" "thread gc2 fix 20 1" "thread gc2 fix 20 1" "main gc asis" "main gc2 asis" "exit gc asis" "exit gc2 asis" "thread gc asis 40 6" "thread gc2 asis 40 6" "thread gc2 fix 40 6"; do
+            echo "## $m"; code=0; timeout 90 probe/bin/Debug/net10.0-windows/repro.exe $m >out.txt 2>&1 || code=$?
+            tail -6 out.txt; echo "exit $code"
+          done
+      - name: Stack
+        shell: pwsh
         run: |
-          for folder in "$(cygpath "$RUNNER_TOOL_CACHE")"/Python/3.12.*/x64; do :; done
-          if [ ! -x "$folder/python.exe" ]; then
-            echo "::error::The image has no Python 3.12 in $RUNNER_TOOL_CACHE: pin another source of it (docs/PIPELINE_SPEC.md, CI-6)."
-            exit 1
-          fi
-          cygpath -w "$folder" >>"$GITHUB_PATH"
-      - name: Install ruff (version and checksum pinned)
-        run: |
-          python -m pip install --no-deps --only-binary :all: --require-hashes -r worker/requirements-dev.txt
-      - name: Python lint
-        run: python -m ruff check worker
-      - name: Python format
-        run: python -m ruff format --check worker
-      - name: Install ffmpeg 9.0.2 (checksum pinned)
-        shell: bash
-        # The build used on the PC, from the releases of gyan.dev, which ffmpeg.org links to.
-        run: |
-          curl -sSfL --retry 3 -o ffmpeg.7z https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z
-          echo "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077  ffmpeg.7z" | sha256sum -c -
-          7z e ffmpeg.7z -o"$RUNNER_TEMP/ffmpeg" -bso0 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
-          rm ffmpeg.7z
-          "$RUNNER_TEMP/ffmpeg/ffmpeg.exe" -version | head -1
-          "$RUNNER_TEMP/ffmpeg/ffprobe.exe" -version | head -1
-          cygpath -w "$RUNNER_TEMP/ffmpeg" >>"$GITHUB_PATH"
-      - name: Install numpy and opencv (versions and checksums of worker/requirements.txt)
-        shell: bash
-        # The other libraries are imported inside their steps; tests do without them (CI-1).
-        run: |
-          grep -E '^(numpy|opencv-contrib-python)==' worker/requirements.txt >"$RUNNER_TEMP/requirements.txt"
-          python -m pip install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
-          python -c "import sys, cv2, numpy; print(sys.version, cv2.__version__, numpy.__version__)"
-      - name: Build
-        run: dotnet build ClipForge.slnx
-      - name: Python tests and C# format
-        shell: bash
-        # At the same time: neither takes all the cores. Python 3.12 and newer: finding no tests is exit code 5.
-        run: |
-          python -m unittest discover -s worker/tests >"$RUNNER_TEMP/python-tests.txt" 2>&1 & python=$!
-          format=0; dotnet format ClipForge.slnx --verify-no-changes --no-restore --exclude third_party/ || format=$?
-          tests=0; wait "$python" || tests=$?
-          cat "$RUNNER_TEMP/python-tests.txt"
-          echo "Exit codes: Python tests $tests, C# format $format"
-          [ "$tests" = 0 ] && [ "$format" = 0 ]
-      - name: Tests
-        # Finding no tests at all is a failure, not a success.
-        run: dotnet test ClipForge.slnx --no-build -- RunConfiguration.TreatNoTestsAsError=true
-      - name: Self-test of the format check
-        shell: bash
-        run: sh tools/test/format_check_test.sh
-      - name: Self-test of the merge script
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/test/merge_test.ps1
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { "no cdb"; exit 0 }
+          foreach ($m in @(@('thread','gc','asis','20','1'), @('thread','gc2','asis','20','1'))) {
+            & $cdb -g -G -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c "sxd *; sxe c0000602; g; .lastevent; kn 40; q" probe\bin\Debug\net10.0-windows\repro.exe @m | Select-Object -Last 60
+          }
+          exit 0
