@@ -173,6 +173,7 @@ public partial class WindowTests
                 NothingIsCut(window);
                 await AnswerAsync(desk, screen, "Отметить баннеры");
                 Look("banners");
+                Click(Thumb(4)); // one list with other scenes
                 Draw(screen, 700, 100, 1500, 240);
                 Draw(screen, 700, 500, 1300, 600);
                 await Until(() => screen.Banners.Items.Count == 2);
@@ -183,10 +184,30 @@ public partial class WindowTests
                     .Where(d => d.Brush is SolidColorBrush { Color: { R: 0x7D, G: 0xE3, B: 0xFF } }).Select(d => d.Bounds).ToList();
                 Assert.HasCount(2, tags);
                 Assert.IsFalse(tags[0].IntersectsWith(tags[1]), $"{textScale}: the tag of one banner is over the tag of another one");
+                await AnswerAsync(desk, screen, "Верно, размывать");
+                Look("banners-next"); // the second scene of a common list
+                Draw(screen, 1000, 800, 1500, 900);
                 await AnswerAsync(desk, screen, "Закончить с баннерами");
                 Look("finish");
-                await AnswerAsync(desk, screen, "Размывать так: 1 место");
+                await AnswerAsync(desk, screen, "Размывать так: 2 места");
                 Look("sum-banners", hasSave: true);
+                // CAM-9: the longest words: a place confirmed on seven scenes is spoiled on the eighth, whose kind the program has told.
+                var start = desk.Read(bench.Channel)!;
+                var all = CameraDraft.New(start.Recording!, CameraLength);
+                desk.Save(start.ChannelId, all with
+                {
+                    OnlyBanners = true,
+                    LastWindow = 1,
+                    Windows = [new(1, DrawnWindow)],
+                    Scenes = [.. all.Scenes.Select((s, i) => s with { Answer = CameraAnswer.Right, Window = 1, Place = DrawnWindow, IsGuessed = true, Seen = i < 7 ? "w1" : null })],
+                    Lists = new Dictionary<string, BannerList> { ["w1"] = new([new(new(700, 100, 800, 140))], [new(new(700, 100, 800, 140))]) },
+                });
+                screen = await OpenCameraAsync(bench, window, desk);
+                Draw(screen, 1100, 170, 1100, 400);
+                Assert.AreEqual("Проверьте, что все баннеры закрыты целиком. Вы изменили место, подтверждённое на сценах 1, 2, 3, 4, 5, 6 и 7. Они откроются ещё раз. Включённые места размываются на всех сценах, где окошко стоит здесь же: 1, 2, 3, 4, 5, 6, 7 и 8. Если здесь это не так, возьмите другой кадр этой сцены.", screen.Below.Text);
+                window.Said.Visibility = Visibility.Collapsed; // about the draft that was left, over the picture
+                window.Scroll.ScrollToVerticalOffset(window.Scroll.VerticalOffset + screen.Question.TransformToAncestor(window.Scroll).Transform(new()).Y);
+                Look("banners-longest");
                 screen.Work.Visibility = Visibility.Collapsed; // the words instead of the frames
                 screen.Message.Visibility = Visibility.Visible;
                 (screen.MessageTitle.Text, screen.MessageText.Text) = (CameraMessage.Gone.Title, CameraMessage.Gone.Text);
@@ -260,6 +281,42 @@ public partial class WindowTests
         window.Close();
 
         Rect Of() => screen.Frame.TransformToAncestor(window.Shell).TransformBounds(new Rect(screen.Frame.RenderSize));
+    });
+
+    /// <summary>CAM-9: with the reach of the real window a stroke begun next to a place pulls that place; "Добавить место" and a stroke begun further add one.</summary>
+    [TestMethod]
+    public void Cam9_AStrokeNextToAPlace() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        var screen = await OpenCameraAsync(bench, window, desk);
+        for (var i = 0; i < 8; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        await AnswerAsync(desk, screen, "Отметить баннеры");
+        Draw(screen, 700, 100, 1000, 200);
+        await AnswerAsync(desk, screen, "Верно, размывать");
+        Assert.Contains("кнопкой «Добавить место»", screen.Below.Text);
+        var was = Places().Single();
+        var points = Picture.Width / screen.Frame.ActualWidth; // of the picture in one of the screen
+        var (near, far) = ((int)(1000 + 10 * points), (int)(1000 + 14 * points));
+        Draw(screen, near, 150, near + 200, 250);
+        Assert.AreEqual((1, was.X, was.Width + 200), (Places().Count, Places()[0].X, Places()[0].Width));
+        Draw(screen, near + 200, 150, near, 150); // as it was
+        Assert.AreEqual(was, Places().Single());
+        Click(Below(screen).OfType<Button>().Single(b => b.Content is "Добавить место"));
+        Assert.AreEqual((2, was), (Places().Count, Places()[0]));
+        Draw(screen, far, 110, far + 200, 190);
+        Assert.AreEqual((3, was), (Places().Count, Places()[0]));
+        window.MayClose = true;
+        window.Close();
+
+        List<Place> Places()
+        {
+            var page = (CameraPage)typeof(FrameView).GetField("page", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(screen.Frame)!;
+            return [.. page.Draft.List(page.Now).Places.Select(b => b.Place)];
+        }
     });
 
     /// <summary>UI-12: "back" right after an answer, while the base is busy and the answer is not written yet.</summary>
