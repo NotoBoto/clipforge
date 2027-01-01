@@ -191,6 +191,23 @@ public partial class WindowTests
                 Look("finish");
                 await AnswerAsync(desk, screen, "Размывать так: 2 места");
                 Look("sum-banners", hasSave: true);
+                // CAM-9: the longest words: a place confirmed on seven scenes is spoiled on the eighth, whose kind the program has told.
+                var start = desk.Read(bench.Channel)!;
+                var all = CameraDraft.New(start.Recording!, CameraLength);
+                desk.Save(start.ChannelId, all with
+                {
+                    OnlyBanners = true,
+                    LastWindow = 1,
+                    Windows = [new(1, DrawnWindow)],
+                    Scenes = [.. all.Scenes.Select((s, i) => s with { Answer = CameraAnswer.Right, Window = 1, Place = DrawnWindow, IsGuessed = true, Seen = i < 7 ? "w1" : null })],
+                    Lists = new Dictionary<string, BannerList> { ["w1"] = new([new(new(700, 100, 800, 140))], [new(new(700, 100, 800, 140))]) },
+                });
+                screen = await OpenCameraAsync(bench, window, desk);
+                Draw(screen, 1100, 170, 1100, 400);
+                Assert.AreEqual("Проверьте, что все баннеры закрыты целиком. Вы изменили место, подтверждённое на сценах 1, 2, 3, 4, 5, 6 и 7. Они откроются ещё раз. Включённые места размываются на всех сценах, где окошко стоит здесь же: 1, 2, 3, 4, 5, 6, 7 и 8. Если здесь это не так, возьмите другой кадр этой сцены.", screen.Below.Text);
+                window.Said.Visibility = Visibility.Collapsed; // about the draft that was left, over the picture
+                window.Scroll.ScrollToVerticalOffset(window.Scroll.VerticalOffset + screen.Question.TransformToAncestor(window.Scroll).Transform(new()).Y);
+                Look("banners-longest");
                 screen.Work.Visibility = Visibility.Collapsed; // the words instead of the frames
                 screen.Message.Visibility = Visibility.Visible;
                 (screen.MessageTitle.Text, screen.MessageText.Text) = (CameraMessage.Gone.Title, CameraMessage.Gone.Text);
