@@ -5,44 +5,25 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
+  probe:
     runs-on: windows-2025
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        gen0: ["", "40000"]
-        copy: [1, 2, 3, 4, 5]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - shell: bash
+      - run: dotnet build probe/repro.csproj
+      - name: Run
+        shell: bash
         run: |
-          curl -sSfL --retry 3 -o ffmpeg.7z https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z
-          echo "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077  ffmpeg.7z" | sha256sum -c -
-          7z e ffmpeg.7z -o"$RUNNER_TEMP/ffmpeg" -bso0 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
-          cygpath -w "$RUNNER_TEMP/ffmpeg" >>"$GITHUB_PATH"
-      - run: dotnet build ClipForge.slnx
-      - name: Loop
+          for m in "thread close drop 20 1" "thread gc drop 20 1" "thread gc2 drop 20 1" "thread gc dropfix 20 1" "thread gc2 dropfix 20 1" "main gc drop" "main gc2 drop" "thread gc2 drop 40 6"; do
+            echo "## $m"; code=0; timeout 90 probe/bin/Debug/net10.0-windows/repro.exe $m >out.txt 2>&1 || code=$?
+            tail -7 out.txt; echo "exit $code"
+          done
+      - name: Stack
         shell: pwsh
-        env:
-          GEN0: ${{ matrix.gen0 }}
         run: |
-          $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\testhost.exe"
-          New-Item $key -Force | Out-Null
-          New-ItemProperty $key DumpFolder -Value C:\dumps -PropertyType ExpandString | Out-Null
-          New-ItemProperty $key DumpType -Value 2 -PropertyType DWord | Out-Null
-          New-Item C:\dumps -ItemType Directory | Out-Null
-          if ($env:GEN0) { $env:DOTNET_GCgen0size = $env:GEN0 }
-          $end = (Get-Date).AddMinutes(13)
-          for ($i = 1; (Get-Date) -lt $end -and -not (Get-ChildItem C:\dumps); $i++) {
-            "## run $i"
-            dotnet test ClipForge.slnx --no-build --logger "console;verbosity=normal" --filter "FullyQualifiedName~WindowTests" > "run.txt"
-            Select-String run.txt -Pattern "Passed:|Failed:|Total tests|state has been|^\s+Failed " | Select-Object -First 8 | ForEach-Object Line
+          foreach ($m in @(@('thread','gc','drop','20','1'), @('thread','gc2','drop','20','1'))) {
+            & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -g -G -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c "sxd *; sxe c0000602; g; .lastevent; kn 40; q" probe\bin\Debug\net10.0-windows\repro.exe @m | Select-String -NotMatch ModLoad | Select-Object -Last 45 | ForEach-Object Line
           }
-          $dump = Get-ChildItem C:\dumps | Select-Object -First 1
-          if (-not $dump) { "no crash"; exit 0 }
-          Get-Content run.txt -Tail 40
-          & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c ".ecxr; .lastevent; ~*kn 45; q" | Select-String -NotMatch "ModLoad" | ForEach-Object Line | Select-Object -Last 900
           exit 0

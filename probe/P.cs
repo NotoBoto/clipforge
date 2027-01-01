@@ -52,7 +52,13 @@ static class P
         });
         Dispatcher.Run();
         Report("after Run", tls);
-        if (a[2] == "fix" && TF_GetThreadMgr(out var m) == 0 && m is not null) { try { m.Deactivate(); Interlocked.Increment(ref notDeactivated); } catch (COMException e) { Console.WriteLine(e.HResult.ToString("x")); } Report("after fix", tls); }
+        if (a[2] is "drop" or "dropfix") // as when the collector takes the wrapper of the manager
+        {
+            var host = tls!.GetType().GetProperty("TextServicesHost", F)!.GetValue(tls);
+            if (host?.GetType().GetField("_threadManager", F)!.GetValue(host) is { } manager) Console.WriteLine($"  refs {Marshal.FinalReleaseComObject(manager)}");
+        }
+
+        if (a[2] is "fix" or "dropfix" && TF_GetThreadMgr(out var m) == 0 && m is not null) { try { m.Deactivate(); Interlocked.Increment(ref notDeactivated); } catch (COMException e) { Console.WriteLine(e.HResult.ToString("x")); } Report("after fix", tls); }
     }
     static async Task<object> Show(string[] a)
     {
