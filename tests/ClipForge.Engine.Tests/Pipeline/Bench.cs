@@ -1,4 +1,5 @@
 using ClipForge.Engine.Channels;
+using ClipForge.Engine.Checks;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
@@ -90,12 +91,48 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
     }
 }
 
+/// <summary>A part of the check without programs: finds nothing in every clip, or what the test says.</summary>
+internal sealed class ImitationCheck(CheckPart part, Bench bench) : ICheck
+{
+    public CheckPart Part => part;
+    public string Version(DataFolder folder) => bench.CheckVersions.GetValueOrDefault(part, "v1");
+
+    public async Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel)
+    {
+        bench.Launched.Add((run.Job.Recording, part));
+        var name = part.Step();
+        StepResult? last = null;
+        if (part != CheckPart.Speech) // it goes second in its step
+        {
+            bench.Started.Add((run.Job.Recording, name));
+            if (bench.Behaviors.TryGetValue(name, out var behavior) && await behavior(run.Job, bench.Count(name, run.Job.Recording), cancel) is { } other)
+            {
+                if (other is not StepResult.Done)
+                    return other;
+                last = other;
+            }
+        }
+
+        foreach (var clip in run.Clips)
+        {
+            run.Begin(clip);
+            if (bench.OnClip?.Invoke(run, part, clip) is { } end)
+                return end;
+            await run.LookAsync(clip, () => Task.FromResult(bench.Finds?.Invoke(part, clip.Id) ?? []));
+            bench.Asked.Add((part, clip.Id));
+        }
+
+        return last;
+    }
+}
+
 /// <summary>The commands on a temporary folder with imitations of the steps, the clock, the disk and the card.</summary>
 internal sealed class Bench : IDisposable, ICardMeter
 {
     public const string First = TestFolder.Recording, Second = "1000000002";
     public const string Profile = """{"name": "channel_one", "selection_card": "Выдуманная карточка", "camera": [[0, 0, 400, 300]]}""";
     public const long GiB = 1L << 30;
+    public static readonly StepName[] CheckSteps = [StepName.CheckFile, StepName.CheckTranscript, StepName.CheckFrames, StepName.CheckWords];
 
     private readonly bool keep;
 
@@ -105,7 +142,7 @@ internal sealed class Bench : IDisposable, ICardMeter
         Folder = existing is null ? new TestFolder() : new TestFolder(existing);
         Around = new Surroundings
         {
-            Steps = [.. Enum.GetValues<StepName>().Select(name => new Imitation(name, this))],
+            Steps = [.. Enum.GetValues<StepName>().Where(n => !n.IsCheck()).Select(name => new Imitation(name, this)), .. Checks],
             Clock = Folder.Clock,
             Card = this,
             FreeBytes = _ => Free(),
@@ -126,9 +163,19 @@ internal sealed class Bench : IDisposable, ICardMeter
     private int waits;
 
     public TestFolder Folder { get; }
+    public IEnumerable<IStep> Checks => CheckStep.All([.. new[] { CheckPart.File, CheckPart.Subtitles, CheckPart.Frames, CheckPart.Donations, CheckPart.Speech }.Select(p => new ImitationCheck(p, this))]);
     public Surroundings Around { get; }
     public List<(string Recording, StepName Step)> Started { get; } = [];
     public Dictionary<StepName, Behavior> Behaviors { get; } = [];
+
+    /// <summary>The parts of the check that had something to look at, in their order, and the clips they answered about.</summary>
+    public List<(string Recording, CheckPart Part)> Launched { get; } = [];
+    public List<(CheckPart Part, Guid Clip)> Asked { get; } = [];
+    public Dictionary<CheckPart, string> CheckVersions { get; } = [];
+    public Func<CheckPart, Guid, IReadOnlyList<Finding>>? Finds { get; set; }
+
+    /// <summary>The part has begun with the clip. Not null: this ends it, as a program that died.</summary>
+    public Func<CheckRun, CheckPart, CheckedClip, StepResult?>? OnClip { get; set; }
     public Action? OnFiles { get; set; }
 
     /// <summary>In the checks of the video, of the chat and of the frames of donations, the second file of its step.</summary>

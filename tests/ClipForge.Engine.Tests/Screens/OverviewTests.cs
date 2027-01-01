@@ -374,7 +374,7 @@ public class OverviewTests
             .. Enumerable.Range(9, 9).Select(n => Numbered(n, Item(StepName.Render, StepState.Done)) with { LengthS = n * 1000 })]);
         state = state with { Recordings = state.Recordings with { Streams = [new(Stream(StreamState.Skipped, 7), "kofe_i_kod")] } };
         var now = Overview.From(state);
-        Assert.AreEqual(("Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", "шаг 3 из 7", 7, 9000 / 15120.0), (now.Now!.Row.State, now.Now.Step, now.Now.Steps.Count, now.Now.Row.Done));
+        Assert.AreEqual(("Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", "шаг 3 из 8", 8, 9000 / 15120.0), (now.Now!.Row.State, now.Now.Step, now.Now.Steps.Count, now.Now.Row.Done));
         CollectionAssert.AreEqual(new[] { "1000000003", "1000000004", "1000000005", "1000000006" }, now.Queue.Select(r => r.Recording).ToList()); // in the order of the work
         Assert.AreEqual("Показать ещё 2", now.MoreQueue);
         Assert.AreEqual(("stream 7", "kofe_i_kod · 26\u00a0декабря,\u00a07:00", "Пропущена: короче 10 минут", ""), (now.Past[0].Id, now.Past[0].Below, now.Past[0].State, now.Past[0].Length)); // the newest on top
@@ -388,8 +388,8 @@ public class OverviewTests
         var back = Overview.From(State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.WaitsForRecording, recording: Id) }));
         Assert.AreEqual((0, "Стрим закончился, ждём запись"), (back.Queue.Count, back.Past.Single().State));
         var paused = Overview.From(State(Numbered(1, Item(StepName.Speech, StepState.Queued, begun: false)), Numbered(2, Item(StepName.Speech, StepState.Queued))) with { Paused = true });
-        Assert.AreEqual(("На паузе, шаг «Распознать речь»", 7, "В очереди, начнётся после паузы"), (paused.Now!.Row.State, paused.Now.Steps.Count, paused.Queue.Single().State));
-        Assert.AreEqual(("Собираются клипы: 3 из 10", "шаг 7 из 7"), Overview.From(State(Item(StepName.Render, StepState.Running, others: 3))).Now is { } last ? (last.Row.State, last.Step) : default);
+        Assert.AreEqual(("На паузе, шаг «Распознать речь»", 8, "В очереди, начнётся после паузы"), (paused.Now!.Row.State, paused.Now.Steps.Count, paused.Queue.Single().State));
+        Assert.AreEqual(("Собираются клипы: 3 из 10", "шаг 7 из 8"), Overview.From(State(Item(StepName.Render, StepState.Running, others: 3))).Now is { } last ? (last.Row.State, last.Step) : default);
         Assert.IsEmpty(Overview.From(State(Item(StepName.Selection, StepState.WaitsForGpu, "видеокарта не отвечает"))).Now!.Steps);
 
         // One clip has failed: between the steps of the others the recording is still in the work.
@@ -445,7 +445,7 @@ public class OverviewTests
             return Task.FromResult<StepResult?>(null);
         };
         await bench.DoAsync("run");
-        Assert.AreEqual(("Обрабатывается стрим channel_one", "шаг 3 из 7"), (going!.Heading, going.Now!.Step));
+        Assert.AreEqual(("Обрабатывается стрим channel_one", "шаг 3 из 8"), (going!.Heading, going.Now!.Step));
         Assert.AreEqual(("Отметьте камеру: channel_one", 2), (going.Affairs.Single().Title, going.Affairs[0].About.Count)); // at once after the download
         Assert.AreEqual(("Работа ждёт вас", 2), (Now().Heading, Now().Affairs.Single().About.Count));
 

@@ -236,7 +236,7 @@ public sealed class WorkStepsTests : IDisposable
         Assert.IsNull(sheet.Zooms); // ZOOM-6: switched off in the profile
         Assert.DoesNotContain("Dialogue:", File.ReadAllText(Data.Subtitles(Bench.First, clip)));
         var made = bench.Look(d => ClipStates.Find(d.Connection, clip));
-        Assert.AreEqual((ClipState.Checking, ClipStates.Sha256(Data.Clip(clip))), (made.State, made.Sha256)); // CLIP-3: of the file under its ready name
+        Assert.AreEqual((ClipState.Waiting, ClipStates.Sha256(Data.Clip(clip))), (made.State, made.Sha256)); // CLIP-3: of the file under its ready name
         Assert.IsNotNull(made.Sha256);
 
         var broken = Path.Combine(Data.Root, "ffmpeg.cmd");
@@ -362,7 +362,7 @@ public sealed class WorkStepsTests : IDisposable
                 new Imitation(StepName.Chat, bench), new SpeechStep(), new Imitation(StepName.AlertWindows, bench), new Imitation(StepName.AlertTexts, bench),
                 new Given(StepName.Selection, job => SelectionResult.Save(job.Database, job.StepId,
                     [TestFolder.Clip(1) with { Start = from, End = 8 }], TestFolder.Settings)),
-                new LayoutStep(), new RenderStep(),
+                new LayoutStep(), new RenderStep(), .. bench.Checks,
             ],
         });
         return (code, output.ToString());

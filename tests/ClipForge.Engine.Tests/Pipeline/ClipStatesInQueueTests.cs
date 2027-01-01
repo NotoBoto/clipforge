@@ -95,11 +95,11 @@ public sealed class ClipStatesInQueueTests : IDisposable
         foreach (var (file, text) in files)
             Assert.AreEqual(text, now.GetValueOrDefault(file), file);
         Assert.AreEqual("Unchecked Unchecked", States(Ready));
-        Assert.AreEqual(restored ? "Unchecked Making" : "Unchecked Checking", States(Half)); // the one still to be made goes the new way by itself
+        Assert.AreEqual(restored ? "Unchecked Making" : "Unchecked Waiting", States(Half)); // the one still to be made goes the new way by itself
         Assert.AreEqual("Unchecked Making", States(Cancelled));
         Assert.AreEqual("Unchecked Making", States(Broken));
-        CollectionAssert.AreEquivalent(restored ? Array.Empty<(string, StepName)>() : [(Half, StepName.Render)], bench.Started);
-        Assert.AreEqual(0L, bench.Look(d => TestFolder.Count(d, "checks")));
+        CollectionAssert.AreEquivalent(restored ? Array.Empty<(string, StepName)>() : [(Half, StepName.Render), .. Bench.CheckSteps.Select(s => (Half, s))], bench.Started);
+        Assert.AreEqual(restored ? 0L : 5L, bench.Look(d => TestFolder.Count(d, "checks"))); // only of the clip that was still to be made
         Assert.AreEqual(restored ? 0L : 1L, bench.Look(d => TestFolder.Count(d, "clips WHERE sha256 IS NOT NULL")));
         Assert.IsTrue(bench.Look(d => d.Connection.Query("SELECT updated_at FROM settings", r => r.GetDateTimeOffset(0))).Single() is var at
             && at <= updated && updated - at < TimeSpan.FromHours(1));
@@ -171,12 +171,6 @@ public sealed class ClipStatesInQueueTests : IDisposable
         var deleted = Clips(Bench.Second).Keys.First();
         Change(d =>
         {
-            foreach (var clip in new[] { accepted, edited, deleted })
-                d.Write(t =>
-                {
-                    VerdictTests.Answers(ClipStates.Find(d.Connection, clip).Sha256).ForEach(a => ClipChecks.Save(t, clip, a));
-                    ClipStates.Conclude(t, d.Clock, clip, VerdictTests.Versions);
-                });
             ClipStates.Accept(d, ClipStates.Find(d.Connection, accepted));
             ClipStates.Accept(d, ClipStates.Find(d.Connection, deleted));
             d.Connection.Execute("UPDATE settings SET deletion_answer = 'yes'");
@@ -198,13 +192,15 @@ public sealed class ClipStatesInQueueTests : IDisposable
         }
 
         Assert.AreEqual(ClipState.Accepted, Clips()[deleted].State); // there is nothing to check
-        Assert.AreEqual(RecordingState.Finished, bench.Row().State);
+        Assert.AreEqual(RecordingState.InQueue, bench.Row().State); // of the checks only
+        Assert.IsFalse(bench.Row().CanCancel);
         Assert.AreEqual(0L, bench.Look(d => TestFolder.Count(d, $"checks WHERE clip_id <> '{deleted}'")));
         Assert.AreEqual(1L, bench.Look(d => TestFolder.Count(d, "settings WHERE deletion_answer IS NULL")));
         Assert.AreEqual(3L, bench.Look(d => TestFolder.Count(d, "journal WHERE event = 'ClipCheckedAnew'")));
         bench.Started.Clear();
-        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        Assert.IsEmpty(bench.Started);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code); // CHK-5: without "retry"
+        CollectionAssert.AreEqual(Bench.CheckSteps.Select(s => (Bench.First, s)).Concat(Bench.CheckSteps.Select(s => (Bench.Second, s))).ToList(), bench.Started);
+        Assert.AreEqual("Waiting Waiting", States(Bench.First));
     }
 
     /// <summary>CLIP-2: its failure is not a failure of the recording, and is back after "undo".</summary>
@@ -244,7 +240,7 @@ public sealed class ClipStatesInQueueTests : IDisposable
         bench.Behaviors.Clear();
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        Assert.AreEqual("Checking Checking", States(Bench.First));
+        Assert.AreEqual("Waiting Waiting", States(Bench.First));
 
         long Unfinished() => bench.Look(d => TestFolder.Count(d, "unfinished_recordings"));
     }
@@ -313,23 +309,6 @@ public sealed class ClipStatesInQueueTests : IDisposable
             return;
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        Assert.AreEqual("Checking Checking", States(Bench.First));
-    }
-
-    /// <summary>UPD-3: a clip with a result is not just "ready".</summary>
-    [TestMethod]
-    public async Task Upd3_StatusSaysTheResult()
-    {
-        await bench.FillAsync();
-        await bench.DoAsync("run");
-        Change(d => d.Write(t =>
-        {
-            var clip = Clips().First();
-            VerdictTests.Answers(clip.Value.Sha256, new Finding(CheckPart.Speech, FindingCategory.Threat, FindingKind.Refusal, 1, Phrase: "секрет")).ForEach(a => ClipChecks.Save(t, clip.Key, a));
-            Assert.IsTrue(ClipStates.Conclude(t, d.Clock, clip.Key, VerdictTests.Versions));
-        }));
-        var said = (await bench.DoAsync("status")).Output;
-        Assert.Contains(" готов, не прошёл проверку", said);
-        Assert.DoesNotContain("секрет", said);
+        Assert.AreEqual("Waiting Waiting", States(Bench.First));
     }
 }

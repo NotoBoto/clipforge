@@ -6,7 +6,7 @@ using ClipForge.Engine.Processes;
 namespace ClipForge.Engine.Screens;
 
 /// <summary>REC-3: what happened, why and what to do.</summary>
-/// <param name="Title">Null: named by the clip that was not made.</param>
+/// <param name="Title">Null: named by the clip that was not made or checked.</param>
 internal sealed record Cause(string? Title, string Why, string Tip, ScreenAction Can = ScreenAction.Retry);
 
 /// <summary>REC-3: the one list of what the engine writes as the reason of an error, in the words of the screens (UI-10).</summary>
@@ -59,12 +59,14 @@ internal static class Errors
                 "Закройте программу, которая занимает видеокарту, например игру, и нажмите «Повторить».")),
 
         // The model and the programs: named by the step.
-        ("^(ответы модели не разобраны: |клипов нет, а ответы модели разобраны не все: )", (s, _) => new(Title(s.Name),
+        ("^(ответы модели не разобраны: |клипов нет, а ответы модели разобраны не все: )", (s, _) => new(s.Name.IsCheck() ? null : Title(s.Name),
             "Слишком много ответов модели нельзя разобрать." + Tries(s), "При повторе эти вопросы зададутся заново, остальные ответы сохранены.")),
         ("^(прерван|готовый файл пропал), попытки кончились$", (s, m) => Broken(s, m.Groups[1].Value == "прерван"
             ? "ClipForge закрывался, не закончив этот шаг." : "Готовый файл этого шага пропал с диска.")),
+        ("^Эта проверка ещё не сделана$", (s, _) => Broken(s, "Эта проверка ещё не сделана.")),
+        ("^файл клипа занят другой программой$", (s, _) => Broken(s, "Файл клипа открыт в другой программе. Закройте её.")),
         ("^камера не отмечена в профиле записи$", (s, _) => Broken(s, "У этой записи не отмечена камера.")),
-        (@"^(программа |сервер модели |модель не |ошибка программы: |отбор закончился, но ничего не сохранил$|[\w.-]+: (файла нет$|не |строка ))",
+        (@"^(программа |сервер модели |модель не |ошибка программы: |отбор закончился, но ничего не сохранил$|проверка ответила не о всех клипах$|[\w.-]+: (файла нет$|не |строка ))",
             (s, _) => Broken(s, s.Name switch
             {
                 StepName.Video => "Программа скачивания завершалась с ошибкой или переставала отвечать.",
