@@ -394,7 +394,7 @@ class PartsTest(unittest.TestCase):
         return result
 
     def test_BAN_2_near_a_change_the_places_of_both_scenes(self):
-        a, b, c = (0, 0, 40, 40), (100, 0, 40, 40), (200, 0, 40, 40)
+        a, b, c = (0, 500, 40, 40), (100, 500, 40, 40), (200, 500, 40, 40)  # none on the camera
         scenes = [(10, 20, "face"), (20, 23, "screen_cam0"), (23, 30, "face"), (30, 40, "screen")]
         self.assertEqual(
             self.blurs(scenes, {"face": [a, b], "screen_cam0": [b, c]}),
@@ -465,6 +465,37 @@ class PartsTest(unittest.TestCase):
             [(10, 20, "face"), (20, 30, "screen")], {"screen": [self.TOP]}, faces=[(10, 20, self.STREAMER)]
         )
         self.assertEqual((found, self.said.getvalue()), ({self.TOP: [(18.9, 30)]}, ""))
+
+    def test_BAN_6_the_margin_of_a_neighbour_is_not_on_the_marked_camera(self):
+        on, part, by = (0, 0, 300, 200), (400, 300, 300, 200), (446, 0, 200, 100)  # by: only touches the window
+        others = {"screen": [on, part, by]}
+        before, after = (10, 20, "screen"), (30, 40, "screen")
+        camera = (20, 30, "screen_cam0")
+        self.assertEqual(
+            self.blurs([before, camera, after], others),
+            {on: [(10, 20), (30, 40)], part: [(10, 20), (30, 40)], by: [(10, 21.1), (28.9, 40)]},
+        )
+        self.assertEqual(self.said.getvalue(), "")
+        # two changes in a row, and nothing but the scene with the camera is open
+        short = [(10, 20, "screen"), (20, 20.8, "screen_cam0"), (20.8, 30, "face")]
+        self.assertEqual(self.blurs(short, {"screen": [on]}), {on: [(10, 20), (20.8, 21.1)]})
+        # the user marked a banner over the camera of this scene: it is blurred there, and its margin is as before
+        self.assertEqual(self.blurs([before, camera], {**others, "screen_cam0": [on]})[on], [(10, 30)])
+        self.assertEqual(self.blurs([before, camera], {"screen_cam0": [on]}), {on: [(18.9, 30)]})
+        # no marked camera in the scene: the margin is as before
+        for label in ("face", "screen"):
+            self.assertEqual(self.blurs([(10, 20, label), (20, 30, "x")], {"x": [on]}), {on: [(18.9, 30)]})
+
+    def test_BAN_6_the_same_camera_in_both_scenes(self):
+        job = {
+            "width": 1920,
+            "height": 1080,
+            "cameras": [CAMERA, CAMERA],
+            "banners": {"screen_cam1": [(0, 0, 300, 200)]},
+        }
+        scenes = [{"start": 10, "end": 20}, {"start": 20, "end": 30}]
+        (found,) = layout.blurs(job, scenes, ["screen_cam0", "screen_cam1"], [[]] * 40)
+        self.assertEqual((found["start"], found["end"]), (20, 30))
 
     def test_BAN_6_with_a_window_only_the_face_in_it_counts(self):
         under = (300, 200, 300, 150)  # the lower right corner of the window is on it

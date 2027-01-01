@@ -248,7 +248,7 @@ def streamer_place(job, label, places, faces):
 
 def blurs(job, scenes, labels, faces):
     """BAN-2: when each place is blurred: in its scenes and FADE seconds around them, within the clip, but not in a scene
-    where the face of the streamer is on it (BAN-6)."""
+    where the face of the streamer is on it, and the margin of a neighbour does not go onto the marked camera (BAN-6)."""
 
     def even(x, y, w, h):
         # The colours of a video have half its points: an odd edge goes outwards.
@@ -268,6 +268,10 @@ def blurs(job, scenes, labels, faces):
                 f"BAN-6: no blur {scene['start']}-{scene['end']} s, the face is there: is this layout in the profile?",
                 file=sys.stderr,
             )
+        if label.startswith("screen_cam"):
+            camera = job["cameras"][int(label.removeprefix("screen_cam"))]
+            others = {place for found in banners.values() for place in found} - set(places)
+            holes += [(place, scene["start"], scene["end"]) for place in others if on_place(camera, place)]
         start = max(round(scene["start"] - FADE, 3), scenes[0]["start"])
         end = min(round(scene["end"] + FADE, 3), scenes[-1]["end"])
         for place in places:
