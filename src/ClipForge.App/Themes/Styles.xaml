@@ -396,46 +396,36 @@
         </Setter>
     </Style>
 
-    <!-- A recording in a list (OverviewRow). What a press means decides the list: it gets the click of both buttons. -->
+    <!-- A recording in a list (OverviewRow). What a press means decides the list. -->
     <DataTemplate x:Key="RowOfList">
-        <Grid>
-            <Button Style="{DynamicResource Row}" AutomationProperties.Name="{Binding Aloud}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="1.15*" />
-                        <ColumnDefinition Width="0.8*" />
-                        <ColumnDefinition Width="1.05*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
-                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                        <TextBlock Text="{Binding Below}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <StackPanel x:Name="Strip" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
-                        <app:TapeLine Row="{Binding}" />
-                        <TextBlock Text="{Binding Length}" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
-                    </StackPanel>
-                    <DockPanel x:Name="State" Grid.Column="2" VerticalAlignment="Center">
-                        <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
-                        <TextBlock x:Name="Words" Text="{Binding State}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
-                    </DockPanel>
-                    <TextBlock Style="{DynamicResource IfAny}" Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Needs}" TextWrapping="Wrap" Margin="0,8,0,0" />
-                    <Border x:Name="WatchPlace" Grid.Row="3" Height="{Binding ActualHeight, ElementName=Watch}" Margin="0,10,0,2" />
-                </Grid>
-            </Button>
-            <!-- Over the row, not in it: a button inside a button is not seen by a screen reader. -->
-            <Button x:Name="Watch" Content="{Binding Watch}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,16,14" />
-        </Grid>
+        <Button Style="{DynamicResource Row}" AutomationProperties.Name="{Binding Aloud}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.15*" />
+                    <ColumnDefinition Width="0.8*" />
+                    <ColumnDefinition Width="1.05*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                    <TextBlock Text="{Binding Below}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel x:Name="Strip" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
+                    <app:TapeLine Row="{Binding}" />
+                    <TextBlock Text="{Binding Length}" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
+                </StackPanel>
+                <DockPanel x:Name="State" Grid.Column="2" VerticalAlignment="Center">
+                    <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                    <TextBlock x:Name="Words" Text="{Binding State}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
+                </DockPanel>
+                <TextBlock Style="{DynamicResource IfAny}" Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Needs}" TextWrapping="Wrap" Margin="0,8,0,0" />
+            </Grid>
+        </Button>
         <DataTemplate.Triggers>
-            <DataTrigger Binding="{Binding Watch}" Value="">
-                <Setter TargetName="Watch" Property="Visibility" Value="Collapsed" />
-                <Setter TargetName="WatchPlace" Property="Visibility" Value="Collapsed" />
-            </DataTrigger>
             <DataTrigger Binding="{Binding Length}" Value="">
                 <Setter TargetName="Strip" Property="Visibility" Value="Collapsed" />
             </DataTrigger>

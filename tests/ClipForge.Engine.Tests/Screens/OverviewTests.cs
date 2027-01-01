@@ -203,7 +203,7 @@ public class OverviewTests
     }
 
     /// <summary>OVR-5: every row of its table; for the pictures too.</summary>
-    internal static IEnumerable<(string Name, ScreenState State, string Says, string Needs, bool Watch)> LastOnes()
+    internal static IEnumerable<(string Name, ScreenState State, string Says, string Needs)> LastOnes()
     {
         const string none = "От вас ничего не нужно", one = "«Повторить» соберёт только этот клип.", several = "«Повторить» соберёт только эти клипы.",
             camera = "Нажмите «Отметить камеру»: без отметки клипов не будет.";
@@ -213,42 +213,42 @@ public class OverviewTests
             Steps = [.. r.Steps.Select(s => s.Name != StepName.Render ? s : r.Steps.Count(o => o.Name == StepName.Render && o.Id <= s.Id) is var n && n <= failed ? s with { State = StepState.Failed, Reason = Error, Attempts = 3 }
                 : n <= failed + inWork ? s with { State = StepState.Queued } : s)],
         });
-        yield return ("done", Clips(0), "Готово: 10 клипов", none, true);
-        yield return ("one-failed", Clips(1), "Готово: 9 клипов, 1 не получился", one, true);
-        yield return ("two-failed", Clips(2), "Готово: 8 клипов, 2 не получились", several, true);
-        yield return ("five-failed", Clips(5), "Готово: 5 клипов, 5 не получились", several, true);
-        yield return ("nine-failed", Clips(9), "Готово: 1 клип, 9 не получились", several, true);
-        yield return ("all-failed", Clips(10), "Ошибка: клипы 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 не собрались", several, false);
-        yield return ("no-chat", One(StepName.Render, StepState.Done, with: r => r with { Chat = "none" }), "Готово: 10 клипов. Чат не скачался, клипы сделаны без него", none, true);
-        yield return ("no-moments", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "нет подходящих моментов" }), "Готово, подходящих моментов нет", none, false);
-        yield return ("no-speech", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "в записи нет речи" }), "Готово, речи в записи нет", none, false);
-        yield return ("error", One(StepName.Video, StepState.Failed, "TwitchDownloader (info): нет сети"), "Ошибка: видео не скачалось", "Проверьте интернет и нажмите «Повторить».", false);
-        yield return ("camera", One(StepName.Selection, StepState.WaitsForCamera), "Ждёт отметки камеры", camera, false);
-        yield return ("swear-words", One(StepName.Selection, StepState.WaitsForSwearWords), "Ждёт словаря брани", "Верните файл в папку данных и нажмите «Проверить ещё раз».", false);
+        yield return ("done", Clips(0), "Готово: 10 клипов", none);
+        yield return ("one-failed", Clips(1), "Готово: 9 клипов, 1 не получился", one);
+        yield return ("two-failed", Clips(2), "Готово: 8 клипов, 2 не получились", several);
+        yield return ("five-failed", Clips(5), "Готово: 5 клипов, 5 не получились", several);
+        yield return ("nine-failed", Clips(9), "Готово: 1 клип, 9 не получились", several);
+        yield return ("all-failed", Clips(10), "Ошибка: клипы 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 не собрались", several);
+        yield return ("no-chat", One(StepName.Render, StepState.Done, with: r => r with { Chat = "none" }), "Готово: 10 клипов. Чат не скачался, клипы сделаны без него", none);
+        yield return ("no-moments", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "нет подходящих моментов" }), "Готово, подходящих моментов нет", none);
+        yield return ("no-speech", One(StepName.Selection, StepState.Done, with: r => r with { NoClipsReason = "в записи нет речи" }), "Готово, речи в записи нет", none);
+        yield return ("error", One(StepName.Video, StepState.Failed, "TwitchDownloader (info): нет сети"), "Ошибка: видео не скачалось", "Проверьте интернет и нажмите «Повторить».");
+        yield return ("camera", One(StepName.Selection, StepState.WaitsForCamera), "Ждёт отметки камеры", camera);
+        yield return ("swear-words", One(StepName.Selection, StepState.WaitsForSwearWords), "Ждёт словаря брани", "Верните файл в папку данных и нажмите «Проверить ещё раз».");
         yield return ("restored", One(StepName.Speech, StepState.WaitsAfterRestore), "Ждёт вас после возврата к копии",
-            "Нажмите «Продолжить обработку». Не нужна — откройте запись и снимите её с обработки.", false);
-        yield return ("cancelled", One(StepName.Speech, StepState.Cancelled, with: Cancel), "Вы отменили обработку", none, false);
-        yield return ("cancelled-clips", One(StepName.Render, StepState.Cancelled, with: Cancel), "Вы отменили обработку, 9 клипов готовы", none, true);
+            "Нажмите «Продолжить обработку». Не нужна — откройте запись и снимите её с обработки.");
+        yield return ("cancelled", One(StepName.Speech, StepState.Cancelled, with: Cancel), "Вы отменили обработку", none);
+        yield return ("cancelled-clips", One(StepName.Render, StepState.Cancelled, with: Cancel), "Вы отменили обработку, 9 клипов готовы", none);
         yield return ("cancelled-no-video", One(StepName.Speech, StepState.Cancelled, with: r => Cancel(r) with { VideoDeleted = true }) is var s
-            ? s with { Recordings = s.Recordings with { Items = [s.Recordings.Items[0] with { VideoBytes = null }] } } : null!, "Отменено: видео удалено", none, false);
-        yield return ("deleted", One(StepName.Video, StepState.Unavailable, "запись удалена"), "Недоступна: удалена на Twitch", none, false);
-        yield return ("not-for-all", One(StepName.Video, StepState.Unavailable, "запись только для подписчиков"), "Недоступна: открыта не всем", none, false);
-        yield return ("still-live", One(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), "Недоступна: стрим ещё идёт", "Когда стрим закончится, нажмите «Проверить ещё раз».", false);
-        yield return ("not-given", One(StepName.Video, StepState.Unavailable, Gone), "Недоступна: Twitch не отдал запись. Она удалена, закрыта или у Twitch сбой; можно повторить", "Можно попробовать ещё раз: нажмите «Повторить».", false);
+            ? s with { Recordings = s.Recordings with { Items = [s.Recordings.Items[0] with { VideoBytes = null }] } } : null!, "Отменено: видео удалено", none);
+        yield return ("deleted", One(StepName.Video, StepState.Unavailable, "запись удалена"), "Недоступна: удалена на Twitch", none);
+        yield return ("not-for-all", One(StepName.Video, StepState.Unavailable, "запись только для подписчиков"), "Недоступна: открыта не всем", none);
+        yield return ("still-live", One(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), "Недоступна: стрим ещё идёт", "Когда стрим закончится, нажмите «Проверить ещё раз».");
+        yield return ("not-given", One(StepName.Video, StepState.Unavailable, Gone), "Недоступна: Twitch не отдал запись. Она удалена, закрыта или у Twitch сбой; можно повторить", "Можно попробовать ещё раз: нажмите «Повторить».");
         yield return ("file-left", One(StepName.Render, StepState.Done, with: r => r with { VideoDeleted = true }), "Готово: 10 клипов. Видео удалено, но файл остался",
-            "Откройте запись и нажмите «Удалить файл ещё раз».", true);
-        yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Нажмите «Проверить ещё раз». Не нужна — нажмите «Не обрабатывать эту запись».", false);
-        yield return ("live", Streams(Stream(StreamState.Live)), "Стрим идёт, запись появится после него", none, false);
-        yield return ("waits", Streams(Stream(StreamState.WaitsForRecording)), "Стрим закончился, ждём запись", none, false);
-        yield return ("back-to-waiting", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.WaitsForRecording, recording: Id) }), "Стрим закончился, ждём запись", none, false);
-        yield return ("skipped", Streams(Stream(StreamState.Skipped)), "Пропущена: короче 10 минут", none, false);
-        yield return ("no-recording", Streams(Stream(StreamState.NoRecording)), "Записи нет: Twitch не выложил её за час", none, false);
+            "Откройте запись и нажмите «Удалить файл ещё раз».");
+        yield return ("not-ready", Streams(Stream(StreamState.NotReady)), "Запись не готова: Twitch не закончил её за сутки", "Нажмите «Проверить ещё раз». Не нужна — нажмите «Не обрабатывать эту запись».");
+        yield return ("live", Streams(Stream(StreamState.Live)), "Стрим идёт, запись появится после него", none);
+        yield return ("waits", Streams(Stream(StreamState.WaitsForRecording)), "Стрим закончился, ждём запись", none);
+        yield return ("back-to-waiting", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.WaitsForRecording, recording: Id) }), "Стрим закончился, ждём запись", none);
+        yield return ("skipped", Streams(Stream(StreamState.Skipped)), "Пропущена: короче 10 минут", none);
+        yield return ("no-recording", Streams(Stream(StreamState.NoRecording)), "Записи нет: Twitch не выложил её за час", none);
 
         // The going one: the card, there is no button on it.
-        yield return ("going", One(StepName.Speech, StepState.Running), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", none, false);
-        yield return ("going-clips", State(Item(StepName.Render, StepState.Running, others: 3)), "Собираются клипы: 3 из 10", none, false);
-        yield return ("going-camera", State(Item(StepName.Speech, StepState.Running) with { NoCamera = true }), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", camera, false);
-        yield return ("going-paused", One(StepName.Speech, StepState.Queued) with { Paused = true }, "На паузе, шаг «Распознать речь»", "Обработка продолжится, когда вы снимете паузу.", false);
+        yield return ("going", One(StepName.Speech, StepState.Running), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", none);
+        yield return ("going-clips", State(Item(StepName.Render, StepState.Running, others: 3)), "Собираются клипы: 3 из 10", none);
+        yield return ("going-camera", State(Item(StepName.Speech, StepState.Running) with { NoCamera = true }), "Распознаётся речь: 2 ч 30 мин из 4 ч 12 мин", camera);
+        yield return ("going-paused", One(StepName.Speech, StepState.Queued) with { Paused = true }, "На паузе, шаг «Распознать речь»", "Обработка продолжится, когда вы снимете паузу.");
 
         static RecordingRow Cancel(RecordingRow row) => row with { Steps = [.. row.Steps.Select(s => s.State == StepState.Done ? s : s with { State = StepState.Cancelled })] };
     }
@@ -256,11 +256,11 @@ public class OverviewTests
     [TestMethod]
     public void Ovr5_TheLastOneSaysWhetherAnythingIsNeeded()
     {
-        foreach (var (name, state, says, needs, watch) in LastOnes())
+        foreach (var (name, state, says, needs) in LastOnes())
         {
             var now = Overview.From(state);
             var row = now.Now?.Row ?? now.Past[0];
-            Assert.AreEqual((says, needs, watch ? "Смотреть клипы" : "", name.StartsWith("going")), (row.State, row.Needs, row.Watch, now.Now is not null), name);
+            Assert.AreEqual((says, needs, name.StartsWith("going")), (row.State, row.Needs, now.Now is not null), name);
             Assert.EndsWith($". {says}. {needs}", row.Aloud);
             if (now.Affairs.Count > 0)
                 Assert.AreNotEqual("От вас ничего не нужно", row.Needs, name);
@@ -272,8 +272,19 @@ public class OverviewTests
         var several = Overview.From(State([.. Enumerable.Range(1, 3).Select(n => Numbered(n, Item(StepName.Render, StepState.Failed, Error, 3))), Numbered(4, Item(StepName.Video, StepState.Queued))]));
         Assert.AreEqual(("1000000003", "Готово: 9 клипов, 1 не получился"), (several.Past[0].Id, several.Past[0].State));
         foreach (var row in several.Past.Skip(1).Concat(several.Queue).Concat(several.Affairs[0].About))
-            Assert.AreEqual(("", ""), (row.Needs, row.Watch));
+            Assert.AreEqual("", row.Needs);
         Assert.AreEqual("Ошибка: клип 4 не собрался, остальные готовы", several.Past[1].State);
+    }
+
+    /// <summary>INB-9: one button for all the recordings, also without channels; none when nobody waits.</summary>
+    [TestMethod]
+    public void Inb9_HowManyClipsWait()
+    {
+        var full = ClipsPageTests.Full();
+        Assert.AreEqual("Разобрать клипы: 9", Overview.From(full).Waiting);
+        var noChannels = Overview.From(full with { Channels = new([]) });
+        Assert.AreEqual((true, "Разобрать клипы: 9"), (noChannels.NoChannels, noChannels.Waiting));
+        Assert.AreEqual("", Overview.From(ClipsPageTests.State(ClipsPageTests.Recording(1, "Вечер", "a", full.Recordings.At, ClipsPageTests.Clip(1, ClipState.Unchecked), ClipsPageTests.Clip(2, ClipState.Checking), ClipsPageTests.Clip(3, ClipState.Accepted)))).Waiting);
     }
 
     /// <summary>OVR-4, DB-8: before the press it is seen what is downloaded again, and that the deleted ones come back.</summary>
