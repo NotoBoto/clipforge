@@ -33,13 +33,14 @@ public sealed record CheckedClip(Guid Id, string? Sha256);
 /// <summary>The clips one part looks at, and the way back for its answers.</summary>
 public sealed class CheckRun
 {
+    private readonly bool isMade;
     private readonly CheckPart part;
     private readonly string version;
     private readonly HashSet<Guid> left;
 
-    internal CheckRun(StepJob job, CheckPart part, string version, IReadOnlyList<Guid> clips)
+    internal CheckRun(StepJob job, bool isMade, CheckPart part, string version, IReadOnlyList<Guid> clips)
     {
-        (Job, this.part, this.version, left) = (job, part, version, [.. clips]);
+        (Job, this.isMade, this.part, this.version, left) = (job, isMade, part, version, [.. clips]);
         Clips = [.. clips.Select(c => new CheckedClip(c, ClipStates.Find(job.Database.Connection, c).Sha256))];
     }
 
@@ -88,6 +89,8 @@ public sealed class CheckRun
     /// </summary>
     internal Task<StepResult?> NotMade()
     {
+        if (isMade)
+            throw new InvalidOperationException($"{part} is made: what fails in it is an error, not a doubt"); // CHK-6
         foreach (var clip in Clips)
             Save(clip, [new(part, FindingCategory.NotChecked, FindingKind.Doubt)]);
         return Task.FromResult<StepResult?>(null);

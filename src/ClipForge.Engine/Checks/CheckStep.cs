@@ -1,5 +1,6 @@
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Llm;
+using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 using Microsoft.Data.Sqlite;
@@ -33,13 +34,14 @@ public sealed class CheckStep : IStep
         if (Name == StepName.CheckFile)
             CompareFiles(job, cancel);
         StepResult? error = null;
-        foreach (var check in checks)
+        // CHK-6: the part our own process died in goes last, or a clip that always kills it would leave the other part without a single try.
+        foreach (var check in checks.OrderBy(c => ClipChecks.HasBegun(job.Database.Connection, job.Recording, c.Part)).ToList())
         {
             var version = check.Version(job.Folder);
             var clips = ClipChecks.Lacking(job.Database.Connection, job.Recording, check.Part, version);
             if (clips.Count == 0)
                 continue;
-            var run = new CheckRun(job, check.Part, version, clips);
+            var run = new CheckRun(job, check.IsMade, check.Part, version, clips);
             var end = await TryAsync(check, run, cancel) ?? (run.HasLeft ? new StepResult.Failed("проверка ответила не о всех клипах") : null);
             if (end is StepResult.Error or StepResult.Failed) // CHK-2, CHK-6: one part is not in the way of the other
                 error = error is StepResult.Failed ? error : end; // what an attempt may help with is attempted
@@ -59,6 +61,10 @@ public sealed class CheckStep : IStep
         catch (ModelStoppedException e)
         {
             return e.Result;
+        }
+        catch (ProgramFailedException e) // GPU-4: closed by the guard of the card is not an attempt
+        {
+            return StepResult.Of(e.Result);
         }
         catch (SettingsException e)
         {
