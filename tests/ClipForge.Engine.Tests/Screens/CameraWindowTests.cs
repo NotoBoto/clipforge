@@ -173,6 +173,7 @@ public partial class WindowTests
                 NothingIsCut(window);
                 await AnswerAsync(desk, screen, "Отметить баннеры");
                 Look("banners");
+                Click(Thumb(4)); // one list with other scenes: the longest words
                 Draw(screen, 700, 100, 1500, 240);
                 Draw(screen, 700, 500, 1300, 600);
                 await Until(() => screen.Banners.Items.Count == 2);

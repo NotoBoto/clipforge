@@ -661,15 +661,18 @@ public sealed class CameraPage
     private string WhereBlurred()
     {
         var alike = Scenes.Where(s => Draft.Key(s) == Draft.Key(Now)).ToList();
-        return (List.Waits ? "Эти места отмечены раньше, проверьте их здесь. " : "")
-            + (List.Places.Count > 0 ? "Проверьте, что баннер закрыт целиком и другие не пропущены. " : "Видите баннер — обведите его мышью. ")
+        var isShared = alike.Count > 1;
+        return (List.Waits ? "Эти места отмечены раньше. " : "")
+            + (List.Places.Count > 0 ? "Проверьте, что все баннеры на этой сцене закрыты целиком. " : "Видите баннер — обведите его мышью. ")
+            + (isShared ? "Все отмеченные места размываются" : "Места действуют") + " на всех сценах"
             + (Now.Answer switch
             {
-                CameraAnswer.Right => $"Места действуют на всех сценах, где окошко стоит здесь же{(alike.Count > 1 ? $": {Numbers(alike)}" : "")}.",
-                CameraAnswer.Face when Draft.Camera.Kind != CameraKind.None => "Места действуют на всех сценах, где лицо на весь кадр.",
-                _ => "Места действуют на всех сценах без окошка.",
+                CameraAnswer.Right => $", где окошко стоит здесь же{(isShared ? $": {Numbers(alike)}" : "")}.",
+                CameraAnswer.Face when Draft.Camera.Kind != CameraKind.None => ", где лицо на весь кадр.",
+                _ => " без окошка.",
             })
-            + (Now.IsGuessed ? " Если здесь это не так, возьмите другой кадр этой сцены." : "");
+            + (Now.IsGuessed ? " Если здесь это не так, возьмите другой кадр этой сцены." : "")
+            + (isShared && List.Places.Count > 0 ? " Баннер здесь в другом месте? Отмеченное не двигайте, обведите ещё одно место." : "");
     }
 
     private static string Count(int n) => Russian.Count(n, "место", "места", "мест");

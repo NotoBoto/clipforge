@@ -329,7 +329,7 @@ public class CameraWindowsTests
         Assert.AreEqual("Так будут выглядеть клипы. Изменения подействуют на записи, в которых выбор моментов ещё не начался.", page.UnderHeading);
         Press(CameraButton.Banners);
         Assert.AreEqual("Сцена 1 из 4. Есть ли здесь баннеры?", page.Title);
-        Assert.AreEqual("Видите баннер — обведите его мышью. Места действуют на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);
+        Assert.AreEqual("Видите баннер — обведите его мышью. Все отмеченные места размываются на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);
         Assert.AreEqual("Баннеров нет, дальше, Закончить с баннерами", string.Join(", ", page.Buttons.Select(b => b.Text)));
         Draw(Ad);
         Assert.AreEqual("Верно, размывать", page.Buttons[0].Text);
@@ -350,6 +350,49 @@ public class CameraWindowsTests
         Assert.AreEqual("Размытие будет не везде", Notes);
         CollectionAssert.AreEqual(new[] { "Баннеры: размыто 1 место", "Баннеры: размыто 1 место", "Баннеров нет", "Баннеры не отмечены" }, page.Cards.Select(c => c.Banners).ToArray());
         Assert.IsTrue(Save());
+    }
+
+    /// <summary>CAM-9: one list for several scenes, and the banner is in another place on one of them.</summary>
+    [TestMethod]
+    [DataRow(CameraButton.Right, "screen_cam0", ", где окошко стоит здесь же: 1 и 2.")]
+    [DataRow(CameraButton.NoWindow, "screen", " без окошка.")]
+    [DataRow(CameraButton.Face, "face", ", где лицо на весь кадр.")]
+    public void Cam9_ABannerInAnotherPlaceOnASceneWithTheSameList(CameraButton answer, string list, string where)
+    {
+        page = Make(Few(2));
+        foreach (var scene in new[] { 1, 2 })
+            if (answer == CameraButton.Right)
+                Mark(scene, A);
+            else
+                Answer(answer, scene);
+        Blur(1, Ad);
+        Press(CameraButton.Banners);
+        page.Open(At(2));
+        Assert.AreEqual(("Сцена 2 из 2. Размыть эти места?", $"Проверьте, что все баннеры на этой сцене закрыты целиком. Все отмеченные места размываются на всех сценах{where} Баннер здесь в другом месте? Отмеченное не двигайте, обведите ещё одно место."), (page.Title, page.Below));
+        var beside = Ad with { X = Ad.X + Ad.Width + 2 };
+        Draw(beside);
+        Assert.HasCount(2, page.Examples.Single().Blurred);
+        Press(CameraButton.BlurRight);
+        Assert.IsTrue(Save());
+        var saved = CameraDraft.Parse(page.Draft.ToSave(null).ToJson());
+        CollectionAssert.AreEqual(new[] { Ad, beside }, saved.Blurred![list].ToArray());
+    }
+
+    [TestMethod]
+    public void Cam9_OneSceneWithItsOwnList()
+    {
+        page = Make(Few(3));
+        Mark(1, A);
+        Answer(CameraButton.NoWindow, 2);
+        Answer(CameraButton.Face, 3);
+        foreach (var (scene, where) in new[] { (1, ", где окошко стоит здесь же."), (2, " без окошка."), (3, ", где лицо на весь кадр.") })
+        {
+            Blur(scene, Ad);
+            Press(CameraButton.Banners);
+            page.Open(At(scene));
+            Assert.AreEqual($"Проверьте, что все баннеры на этой сцене закрыты целиком. Места действуют на всех сценах{where}", page.Below);
+            Press(CameraButton.EndBanners);
+        }
     }
 
     [TestMethod]
