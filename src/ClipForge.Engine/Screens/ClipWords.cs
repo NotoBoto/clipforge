@@ -83,5 +83,5 @@ public static class ClipWords
     private static string Span(Finding finding) => $"{Time(finding.From)}–{Time(finding.To)}";
 
     /// <summary>0:12 from the beginning of the clip.</summary>
-    private static string Time(double? seconds) => seconds is { } s ? $"{(int)s / 60}:{(int)s % 60:00}" : throw new ArgumentNullException(nameof(seconds));
+    internal static string Time(double? seconds) => seconds is { } s ? $"{(int)s / 60}:{(int)s % 60:00}" : throw new ArgumentNullException(nameof(seconds));
 }

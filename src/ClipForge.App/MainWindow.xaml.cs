@@ -25,7 +25,32 @@ internal interface IScreen
     bool IsAsking => false;
 }
 
-internal sealed record MenuItem(Section Section, string Name, Geometry Icon);
+/// <summary>Not a record: the list keeps its items by their hash, and the number changes.</summary>
+internal sealed class MenuItem(Section section, string name, Geometry icon) : INotifyPropertyChanged
+{
+    public Section Section => section;
+    public string Name => name;
+    public Geometry Icon => icon;
+
+    private string count = "";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>INB-1: how many clips wait; empty: none, or it is another section.</summary>
+    public string Count
+    {
+        get => count;
+        set
+        {
+            if (count == value)
+                return;
+            count = value;
+            PropertyChanged?.Invoke(this, new(null));
+        }
+    }
+
+    public string Aloud => Count == "" ? Name : $"{Name}, ждут вас: {Count}";
+}
 
 /// <summary>UI-12: a place in the history.</summary>
 /// <param name="Section">What is chosen in the menu there.</param>
@@ -51,6 +76,7 @@ internal partial class MainWindow : Window
     private Stop? here;
     private readonly Dictionary<string, ChannelDraft> drafts = []; // by our id of the channel
     private readonly NewChannelDraft adding = new();
+    private readonly ClipsMemory clips = new();
 
     /// <summary>UI-12: WPF gives these commands Backspace and Alt with arrows too; one Backspace too many in a number would leave the screen.</summary>
     static MainWindow()
@@ -127,6 +153,12 @@ internal partial class MainWindow : Window
     /// <summary>CHN-1: what was typed; the answer is the name of the new channel (null: nothing changed) and what to say.</summary>
     public Func<string, Task<(string? Name, string Words)>> AddChannel { get; init; } = _ => Task.FromResult<(string?, string)>((null, ""));
 
+    /// <summary>INB-2: a new one for every opening of the screen of clips.</summary>
+    public Func<ClipPlayer> Player { get; init; } = () => new WindowsClipPlayer();
+
+    /// <summary>INB-4: counts the time in which a press does not.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
 
@@ -164,7 +196,7 @@ internal partial class MainWindow : Window
             session.Shown();
     }));
 
-    private void StartExplorer(string arguments)
+    internal void StartExplorer(string arguments)
     {
         try
         {
@@ -177,7 +209,9 @@ internal partial class MainWindow : Window
     }
 
     /// <summary>A button of any screen or of the tray.</summary>
-    public async void Press(ScreenAction action, string recording = "")
+    public async void Press(ScreenAction action, string recording = "") => await PressAsync(action, recording);
+
+    internal async Task PressAsync(ScreenAction action, string recording)
     {
         if (action == ScreenAction.OpenData)
             StartExplorer($"\"{Data}\"");
@@ -225,7 +259,7 @@ internal partial class MainWindow : Window
             Seen(state);
             if (busy)
                 return;
-            last = state;
+            Keep(state);
             if (IsVisible && !IsBusy) // may have begun to type meanwhile
                 (Place.Content as IScreen)?.Show(state);
         }
@@ -235,6 +269,15 @@ internal partial class MainWindow : Window
         }
     }
 
+    /// <summary>What was read last.</summary>
+    internal ScreenState? Last => last;
+
+    private void Keep(ScreenState state)
+    {
+        last = state;
+        ItemOf(Section.Clips).Count = ClipsPage.CountWaiting(state) is > 0 and var n ? $"{n}" : "";
+    }
+
     /// <summary>UI-8: saves what was typed into a field (null: a switch) and shows the screen as it is now.</summary>
     public async Task<Saved?> SaveAsync(TextBox? field, Func<Database, Saved> change)
     {
@@ -242,9 +285,9 @@ internal partial class MainWindow : Window
         try
         {
             var saved = await Task.Run(() => Change(change));
-            last = await Task.Run(read);
+            Keep(await Task.Run(read));
             if (!IsBusy || field is { IsFocused: true }) // the hands may already be in another field
-                (Place.Content as IScreen)?.Show(last);
+                (Place.Content as IScreen)?.Show(last!);
             return saved;
         }
         finally
@@ -298,7 +341,7 @@ internal partial class MainWindow : Window
 
     /// <summary>CHN-5: the place of the donations.</summary>
     /// <param name="channel">Our id.</param>
-    internal void OpenDonation(string channel) => Go(new(Section.Channels, () =>
+    internal void OpenDonation(string channel, Section from = Section.Channels) => Go(new(from, () =>
         last!.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it && ChannelPage.Newest(last, it.Channel.Name) is { } recording
             ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannelOf(channel) } : null));
 
@@ -307,12 +350,18 @@ internal partial class MainWindow : Window
     /// <summary>The section of an opened recording is still chosen in the menu: choosing it again leads back.</summary>
     private void OnSectionAgain(object sender, InputEventArgs e)
     {
-        if (Place.Content is RecordingScreen or CameraScreen or ChannelScreen or DonationScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
+        if (Place.Content is RecordingScreen or CameraScreen or ChannelScreen or DonationScreen or ClipsScreen { IsFirst: false } && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
             OpenSection();
     }
 
     private void OpenSection()
     {
+        if (Sections.SelectedItem is MenuItem { Section: Section.Clips })
+        {
+            OpenClips();
+            return;
+        }
+
         if (Sections.SelectedItem is MenuItem item)
             Go(new(item.Section, () => item.Section switch
             {
@@ -324,10 +373,16 @@ internal partial class MainWindow : Window
             }));
     }
 
+    /// <summary>INB-1.</summary>
+    /// <param name="list">Null: where there is something to do.</param>
+    /// <param name="clip">Opened from that list.</param>
+    internal void OpenClips(ClipList? list = null, Guid? clip = null) =>
+        Go(new(Section.Clips, () => new ClipsScreen(new(Clock, clips, list, clip), clips, Player(), isFirst: list is null)));
+
     private MenuItem ItemOf(Section section) => Sections.Items.Cast<MenuItem>().Single(i => i.Section == section);
 
     /// <param name="from">Stays chosen in the menu.</param>
-    private void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, StartExplorer)
+    internal void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, StartExplorer)
     {
         Press = action => Press(action, id),
         DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
@@ -413,8 +468,9 @@ internal partial class MainWindow : Window
     private async void Put(Stop stop, UserControl screen)
     {
         here = stop;
+        (Place.Content as ClipsScreen)?.Leave();
         Place.Content = screen;
-        Foot.Content = (screen as CameraScreen)?.Foot;
+        Foot.Content = (screen as CameraScreen)?.Foot ?? (object?)(screen as ClipsScreen)?.Foot;
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();

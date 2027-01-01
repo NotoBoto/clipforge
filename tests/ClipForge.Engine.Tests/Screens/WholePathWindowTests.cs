@@ -85,7 +85,7 @@ public partial class WindowTests
             await PassUntil(() => bench.Step(StepName.Selection).State == StepState.WaitsForCamera);
 
             // One sound; the click on the icon leads to the overview.
-            window.Sections.SelectedIndex = 2;
+            window.Sections.SelectedIndex = 3;
             await window.RefreshAsync();
             await PassUntil(() => tray.Icon.Text == "ClipForge: Отметьте камеру: channel_one");
             for (var i = 0; i < 3; i++)
@@ -245,13 +245,13 @@ public partial class WindowTests
         (Keyboard.FocusedElement as UIElement)?.MoveFocus(new(FocusNavigationDirection.Next));
         Assert.IsTrue(Keyboard.FocusedElement is FrameworkElement { IsVisible: true } next && Below(window).Contains(next));
         Walk<RecordingScreen>("recording");
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         await Until(() => Buttons(window).Any(b => b.DataContext is ChannelRow));
         Walk<ChannelsScreen>("channels");
         window.OpenChannel("primer_studio");
         window.UpdateLayout();
         Walk<ChannelScreen>("channel");
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         await window.RefreshAsync();
         window.UpdateLayout();
         Walk<SettingsScreen>("settings");

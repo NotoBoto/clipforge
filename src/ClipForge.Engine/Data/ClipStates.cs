@@ -30,19 +30,23 @@ public static class ClipStates
 
     private static readonly StepName[] Checks = [.. Enum.GetValues<StepName>().Where(s => s.IsCheck())];
 
-    public static StoredClip Find(SqliteConnection connection, Guid clip) => connection.Query(
+    public static StoredClip Find(SqliteConnection connection, Guid clip) =>
+        Read(connection, "id = $id", ("$id", clip.ToString())).SingleOrDefault() ?? throw new RefusedException("такого клипа нет");
+
+    /// <summary>All of them, for the screens.</summary>
+    internal static List<StoredClip> Read(SqliteConnection connection, string where = "1", params (string, object?)[] values) => connection.Query(
         $"""
         SELECT recording_id, state, sha256, nullif(safety, '{NotChecked}'), decided_from, marks, edit IS NOT NULL, file_deleted_at IS NOT NULL,
             EXISTS (SELECT 1 FROM steps s WHERE s.clip_id = clips.id AND s.name = 'Render' AND s.state = 'Done'),
             EXISTS (SELECT 1 FROM steps s WHERE s.clip_id = clips.id AND s.name IN ('Layout', 'Render') AND s.state = 'Failed'),
-            json_object('first', first_score, 'second', score)
-        FROM clips WHERE id = $id
+            json_object('first', first_score, 'second', score), id
+        FROM clips WHERE {where}
         """,
-        r => new StoredClip(clip, r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
+        r => new StoredClip(r.GetGuid(11), r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
             r.Text(3) is { } verdict ? JsonSerializer.Deserialize<Verdict>(verdict, ClipChecks.Json) : null,
             r.Text(4) is { } from ? Enum.Parse<ClipState>(from) : null, JsonSerializer.Deserialize<List<ClipMark>>(r.GetString(5), ClipChecks.Json)!,
             r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10)),
-        ("$id", clip.ToString())).SingleOrDefault() ?? throw new RefusedException("такого клипа нет");
+        values);
 
     /// <summary>The render is done; called in the transaction of its mark.</summary>
     public static void Rendered(SqliteTransaction transaction, TimeProvider clock, Guid clip, string sha256)

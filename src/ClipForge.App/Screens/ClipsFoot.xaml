@@ -1,0 +1,58 @@
+<UserControl x:Class="ClipForge.App.Screens.ClipsFoot"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False">
+    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0" MinHeight="64">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Padding" Value="28,10,28,2" />
+                <Style.Triggers>
+                    <Trigger Property="app:Columns.IsNarrow" Value="True">
+                        <Setter Property="Padding" Value="16,8,16,0" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <DockPanel LastChildFill="False">
+            <WrapPanel x:Name="Words" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite">
+                <WrapPanel.Style>
+                    <Style TargetType="WrapPanel">
+                        <Setter Property="DockPanel.Dock" Value="Right" />
+                        <Style.Triggers>
+                            <Trigger Property="app:Columns.IsNarrow" Value="True">
+                                <Setter Property="DockPanel.Dock" Value="Top" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </WrapPanel.Style>
+                <TextBlock x:Name="Said" Style="{DynamicResource IfAny}" VerticalAlignment="Center" Margin="0,0,14,8" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="Decided" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="336" VerticalAlignment="Center" Margin="0,0,14,8" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="Undo" Margin="0,0,14,8" AutomationProperties.Name="Отменить" AutomationProperties.AcceleratorKey="Ctrl+Z">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Отменить" />
+                        <ContentControl Style="{DynamicResource KeyCap}" Content="Ctrl+Z" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Camera" Style="{DynamicResource Link}" Margin="0,0,0,8" />
+                <TextBlock x:Name="NoCamera" Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="0,0,0,8" />
+            </WrapPanel>
+            <WrapPanel DockPanel.Dock="Left">
+                <Button x:Name="No" Style="{DynamicResource Decline}" Margin="0,0,10,8" AutomationProperties.Name="Отклонить" AutomationProperties.AcceleratorKey="←">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Отклонить" />
+                        <ContentControl Style="{DynamicResource KeyCap}" Content="←" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Yes" Style="{DynamicResource Accept}" Margin="0,0,10,8" AutomationProperties.Name="Принять" AutomationProperties.AcceleratorKey="→">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Принять" />
+                        <ContentControl Style="{DynamicResource KeyCap}" Content="→" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Return" Content="Вернуть" MinHeight="44" Margin="0,0,14,8" />
+                <Button x:Name="Folder" Style="{DynamicResource Link}" Content="Показать в папке" Margin="0,0,0,8" />
+            </WrapPanel>
+        </DockPanel>
+    </Border>
+</UserControl>
