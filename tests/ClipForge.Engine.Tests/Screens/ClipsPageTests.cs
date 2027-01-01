@@ -38,8 +38,12 @@ public class ClipsPageTests
         var id = $"200000000{n}";
         return done with
         {
-            Row = done.Row with { Id = id, Steps = [.. done.Row.Steps.Where(s => s.Clip is null), .. clips.Select(c => new StepRow(c.Id.GetHashCode(), id, c.Id, StepName.Render,
-                c.Stored!.State == ClipState.Making ? StepState.Queued : StepState.Done, 0, 0, 0, null, false, null, false))] },
+            Row = done.Row with
+            {
+                Id = id,
+                Steps = [.. done.Row.Steps.Where(s => s.Clip is null), .. clips.Select(c => new StepRow(c.Id.GetHashCode(), id, c.Id, StepName.Render,
+                c.Stored!.State == ClipState.Making ? StepState.Queued : StepState.Done, 0, 0, 0, null, false, null, false))]
+            },
             ChannelId = channel,
             Channel = channel,
             Title = title,

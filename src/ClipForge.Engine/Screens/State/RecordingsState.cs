@@ -85,7 +85,7 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
         var clips = connection.Query("SELECT recording_id, id, start_s, end_s, score, reason, caption FROM clips ORDER BY rowid",
             r => (Recording: r.GetString(0), Clip: new ClipItem(r.GetGuid(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetString(5), r.GetString(6),
                 folder.Clip(r.GetGuid(1)) is var file && File.Exists(file) ? file : null)
-                { Stored = stored[r.GetGuid(1)], CheckError = errors.GetValueOrDefault(r.GetGuid(1)) })).ToLookup(c => c.Recording, c => c.Clip);
+            { Stored = stored[r.GetGuid(1)], CheckError = errors.GetValueOrDefault(r.GetGuid(1)) })).ToLookup(c => c.Recording, c => c.Clip);
         var channels = connection.Query("SELECT id, name FROM channels", r => (r.GetString(0), r.GetString(1))).ToDictionary();
         var streams = WatchedStream.Read(connection).ConvertAll(s => new StreamItem(s with { StartedAt = Local(s.StartedAt) }, channels[s.ChannelId]));
         return new(connection.Query(
