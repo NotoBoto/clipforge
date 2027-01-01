@@ -3,6 +3,7 @@
                     xmlns:app="clr-namespace:ClipForge.App">
     <!-- The icons of the design, on a field of 16 x 16. -->
     <Geometry x:Key="IconOverview">M2.5 7.5 L8 3 L13.5 7.5 V13 H2.5 Z</Geometry>
+    <Geometry x:Key="IconClips">M4 2 H12 V14 H4 Z M7 6 L10 8 L7 10 Z</Geometry>
     <Geometry x:Key="IconChannels">M2.5 4 H13.5 V11 H7.5 L5 13.5 V11 H2.5 Z</Geometry>
     <Geometry x:Key="IconSettings">M8 5.7 A2.3 2.3 0 1 0 8 10.3 A2.3 2.3 0 0 0 8 5.7 Z M8 1.8 V3.8 M8 12.2 V14.2 M1.8 8 H3.8 M12.2 8 H14.2 M3.6 3.6 L5 5 M11 11 L12.4 12.4 M12.4 3.6 L11 5 M5 11 L3.6 12.4</Geometry>
     <Geometry x:Key="IconWaits">M8 2 A6 6 0 1 0 8 14 A6 6 0 0 0 8 2 Z M8 5 V8.2 L10 9.5</Geometry>
@@ -13,6 +14,15 @@
     <Geometry x:Key="IconDone">M3 8.5 L6.2 11.7 L13 4.8</Geometry>
     <Geometry x:Key="IconNothing">M4 8 H12</Geometry>
     <Geometry x:Key="IconLive">M8 5.5 A2.5 2.5 0 1 0 8 10.5 A2.5 2.5 0 0 0 8 5.5 M3.5 3.5 A6.4 6.4 0 0 0 3.5 12.5 M12.5 3.5 A6.4 6.4 0 0 1 12.5 12.5</Geometry>
+
+    <Geometry x:Key="IconDoubt">M8 2 A6 6 0 1 0 8 14 A6 6 0 0 0 8 2 Z M6.2 6.4 A1.8 1.8 0 1 1 9.2 7.8 C8.5 8.4 8 8.7 8 9.5 M8 11.4 V11.5</Geometry>
+    <Geometry x:Key="IconMusic">M6 12 V4 L12 2.5 V10.5 M6 12 A1.7 1.7 0 1 1 2.6 12 A1.7 1.7 0 0 1 6 12 Z M12 10.5 A1.7 1.7 0 1 1 8.6 10.5 A1.7 1.7 0 0 1 12 10.5 Z</Geometry>
+    <Geometry x:Key="IconPlay">M5 3 L13 8 L5 13 Z</Geometry>
+    <Geometry x:Key="IconPause">M5.5 3.5 V12.5 M10.5 3.5 V12.5</Geometry>
+    <Geometry x:Key="IconAgain">M13 8 A5 5 0 1 1 11.5 4.4 M13 2.5 V5.5 H10</Geometry>
+    <Geometry x:Key="IconUp">M4 10 L8 6 L12 10</Geometry>
+    <Geometry x:Key="IconDown">M4 6 L8 10 L12 6</Geometry>
+    <Geometry x:Key="IconBack">M10 3 L5 8 L10 13</Geometry>
 
     <Style x:Key="Focus">
         <Setter Property="Control.Template">
@@ -97,6 +107,24 @@
             <DataTrigger Binding="{Binding Mark}" Value="Done">
                 <Setter Property="Tag" Value="{DynamicResource IconDone}" />
                 <Setter Property="Foreground" Value="{DynamicResource Ok}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Doubt">
+                <Setter Property="Tag" Value="{DynamicResource IconDoubt}" />
+                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Declined">
+                <Setter Property="Tag" Value="{DynamicResource IconError}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Broken">
+                <Setter Property="Tag" Value="{DynamicResource IconNeedsYou}" />
+                <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Music">
+                <Setter Property="Tag" Value="{DynamicResource IconMusic}" />
+                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="NoMusic">
+                <Setter Property="Tag" Value="{DynamicResource IconMusic}" />
             </DataTrigger>
             <DataTrigger Binding="{Binding Mark}" Value="Live">
                 <Setter Property="Tag" Value="{DynamicResource IconLive}" />
@@ -451,4 +479,173 @@
             </DataTrigger>
         </DataTemplate.Triggers>
     </DataTemplate>
+
+    <!-- The screen of clips. A key next to the words of a button. -->
+    <Style x:Key="KeyCap" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Margin" Value="8,0,0,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Border BorderBrush="{TemplateBinding Foreground}" BorderThickness="1" CornerRadius="4" Padding="5,0">
+                        <TextBlock Text="{TemplateBinding Content}" FontSize="{DynamicResource F12}" FontWeight="Normal" TextWrapping="NoWrap" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="Decline" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="MinWidth" Value="140" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
+    </Style>
+    <Style x:Key="Accept" TargetType="Button" BasedOn="{StaticResource Decline}">
+        <Setter Property="Background" Value="{DynamicResource Ok}" />
+        <Setter Property="Foreground" Value="{DynamicResource Surface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Ok}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Ok}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Ink}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- One of the lists; Tag: it is the one that is open. -->
+    <Style x:Key="Tab" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Padding" Value="12,5" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Hover}" />
+                <Setter Property="Foreground" Value="{DynamicResource OnHover}" />
+            </Trigger>
+            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Now">
+                <Setter Property="Background" Value="{DynamicResource Surface}" />
+                <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Edge}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="AutomationProperties.ItemStatus" Value="Открыт" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- A mark of a clip. "Enter" presses it: the space is the pause (INB-5). -->
+    <Style x:Key="Chip" TargetType="ToggleButton">
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Margin" Value="0,0,6,6" />
+        <Setter Property="Background" Value="{DynamicResource Surface}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Edge}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+        <Setter Property="KeyboardNavigation.AcceptsReturn" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border CornerRadius="16" BorderThickness="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" Padding="12,4">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{TemplateBinding Content}" />
+                            <ContentControl Style="{DynamicResource KeyCap}" Content="{TemplateBinding Tag}" Margin="5,0,0,0" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Ink}" />
+                <Setter Property="Foreground" Value="{DynamicResource Surface}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- A small button with an icon: Tag. -->
+    <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Padding" Value="10,2" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <Viewbox Width="{DynamicResource IconSize}">
+                            <Path Style="{DynamicResource Icon}" Data="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </Viewbox>
+                        <TextBlock x:Name="Words" Text="{Binding}" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding}" Value="">
+                            <Setter TargetName="Words" Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The one of Windows is light in the dark theme. Tag: the value is not the ordinary one. -->
+    <Style TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border x:Name="Back" Background="Transparent" Padding="10,4">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource OnHover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Background" Value="{DynamicResource Surface}" />
+        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Edge}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <Border CornerRadius="6" BorderThickness="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" Padding="8,2" IsHitTestVisible="False">
+                            <DockPanel>
+                                <Viewbox DockPanel.Dock="Right" Width="12" Margin="6,0,0,0">
+                                    <Path Style="{DynamicResource Icon}" Data="{DynamicResource IconDown}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
+                                </Viewbox>
+                                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+                            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ItemsPresenter />
+                            </Border>
+                        </Popup>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Changed">
+                <Setter Property="Background" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
 </ResourceDictionary>

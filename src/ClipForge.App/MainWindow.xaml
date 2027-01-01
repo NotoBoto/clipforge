@@ -46,7 +46,7 @@
                     <Style TargetType="ListBoxItem">
                         <EventSetter Event="PreviewMouseLeftButtonUp" Handler="OnSectionAgain" />
                         <EventSetter Event="KeyDown" Handler="OnSectionAgain" />
-                        <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Aloud}" />
                         <Setter Property="FocusVisualStyle" Value="{DynamicResource Focus}" />
                         <Setter Property="Foreground" Value="{DynamicResource Ink}" />
                         <Setter Property="Template">
@@ -54,12 +54,13 @@
                                 <ControlTemplate TargetType="ListBoxItem">
                                     <Border x:Name="Back" Background="Transparent" CornerRadius="6" MinHeight="36">
                                         <Border x:Name="Line" BorderBrush="Transparent" BorderThickness="3,0,0,0" CornerRadius="6" Padding="7,4,10,4">
-                                            <StackPanel Orientation="Horizontal">
+                                            <DockPanel LastChildFill="False">
                                                 <Viewbox Width="{DynamicResource IconSize}" Margin="0,0,10,0">
                                                     <Path Style="{DynamicResource Icon}" Data="{Binding Icon}" />
                                                 </Viewbox>
                                                 <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                                            </StackPanel>
+                                                <TextBlock x:Name="Count" DockPanel.Dock="Right" Style="{DynamicResource IfAny}" Text="{Binding Count}" FontSize="{DynamicResource F12}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                            </DockPanel>
                                         </Border>
                                     </Border>
                                     <ControlTemplate.Triggers>

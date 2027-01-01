@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Screens;
+using Words = ClipForge.Engine.Screens.PublishBlock;
 
 namespace ClipForge.App.Screens.Settings;
 
@@ -38,10 +39,11 @@ internal partial class PublishStreamer : UserControl
     {
         if (isFilling || Choice.SelectedItem is not AccountChoice to)
             return;
-        Choice.IsDropDownOpen = false; // now, or it would take the focus back later
+        Choice.IsDropDownOpen = false; // now, or it would take the focus from the question later
+        Choice.Focus();
         if (shown!.Waiting == 0)
         {
-            await Save(PublishBlock.Choose(shown, to));
+            await Save(Words.Choose(shown, to));
             return;
         }
 
@@ -58,7 +60,7 @@ internal partial class PublishStreamer : UserControl
     {
         var to = asked!;
         Close();
-        await Save(PublishBlock.Choose(shown!, to));
+        await Save(Words.Choose(shown!, to));
     }
 
     private void OnKeep(object sender, RoutedEventArgs e)

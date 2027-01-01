@@ -53,7 +53,9 @@ public static class Releases
     public const string SameMoment = "Этот момент уже ушёл или ждёт очереди в другом клипе",
         TooLong = "Текст длиннее 2200 знаков. Сократите свой текст в настройках",
         TooOld = "Вышел срок годности: клип слишком долго ждал в очереди",
-        AlreadyGone = "Клип уже отправлен в TikTok";
+        AlreadyGone = "Клип уже отправлен в TikTok",
+        NoAccount = "У этого стримера не выбран аккаунт TikTok",
+        IsOff = "Публикация в аккаунт TikTok этого стримера выключена";
 
     private const string Columns =
         "id, clip_id, recording_id, channel_id, start_s, end_s, account, state, step, sent_at, changed_at, post_id, asked_at, sha256, text, url, reason";
@@ -63,31 +65,40 @@ public static class Releases
         Read(connection, "clip_id = $clip ORDER BY state = 'NotOut', rowid DESC LIMIT 1", ("$clip", clip.ToString())).SingleOrDefault();
 
     /// <summary>QUE-1: in the order they were accepted in.</summary>
-    public static List<Release> Queue(SqliteConnection connection) => Read(connection, "state = 'Queued' ORDER BY asked_at, rowid");
+    /// <param name="account">Null: of all accounts.</param>
+    public static List<Release> Queue(SqliteConnection connection, string? account = null) =>
+        Read(connection, "state = 'Queued' AND account = ifnull($account, account) ORDER BY asked_at, rowid", ("$account", account));
 
-    /// <summary>QUE-4: when the first one of the queue goes; null: nothing waits or publishing is off.</summary>
-    public static DateTimeOffset? NextAt(Database database) => NextAt(database, database.Clock.GetUtcNow());
+    /// <summary>QUE-4: when the first one of the queue of the account goes; null: nothing waits or publishing there is off.</summary>
+    public static DateTimeOffset? NextAt(Database database, string account) => NextAt(database, account, database.Clock.GetUtcNow());
 
-    internal static DateTimeOffset? NextAt(Database database, DateTimeOffset now)
+    internal static DateTimeOffset? NextAt(Database database, string account, DateTimeOffset now)
     {
-        var settings = PublishSettings.Read(database.Connection);
-        if (settings is not { On: true, Stopped: null } || Queue(database.Connection).FirstOrDefault() is not { } first)
+        var settings = PublishSettings.Read(database.Connection, account);
+        if (settings is not { On: true, Stopped: null } || PublishCommon.Read(database.Connection).Stopped is not null || Queue(database.Connection, account).FirstOrDefault() is not { } first)
             return null;
-        var gone = Read(database.Connection, "step > 0 AND state <> 'NotOut'").Select(r => (r.SentAt ?? r.ChangedAt, r.ChangedAt)).ToList();
+        var gone = Read(database.Connection, "account = $account AND step > 0 AND state <> 'NotOut'", ("$account", account)).Select(r => (r.SentAt ?? r.ChangedAt, r.ChangedAt)).ToList();
         return Schedule.Next(settings, gone, first.AskedAt + BeforeFirst is var ready && ready > now ? ready : now, database.Clock.LocalTimeZone);
     }
 
-    /// <summary>TEXT-3: what goes out with the clip if it is accepted now; null: accepting does not publish.</summary>
-    internal static string? TextOf(SqliteConnection connection, Guid clip) =>
-        PublishSettings.Read(connection) is { On: true } settings && !IsGone(Of(connection, clip))
-            ? settings.Text(connection.Scalar<string>("SELECT caption FROM clips WHERE id = $id", ("$id", clip.ToString())) ?? "")
-            : null;
+    /// <summary>ACC-1, TEXT-3: where and with what text the clip goes if it is accepted now, or why it does not; all null: it has gone.</summary>
+    internal static (string? Account, string? Text, string? WhyNot) PlanOf(SqliteConnection connection, Guid clip)
+    {
+        if (IsGone(Of(connection, clip)))
+            return default;
+        var (account, caption) = connection.Query(
+            "SELECT h.account, c.caption FROM clips c JOIN recordings r ON r.id = c.recording_id JOIN channels h ON h.id = r.channel_id WHERE c.id = $id",
+            r => (r.Text(0), r.Text(1)), ("$id", clip.ToString())).Single();
+        return account is null ? (null, null, NoAccount)
+            : PublishSettings.Read(connection, account) is { On: true } settings ? (account, settings.Text(caption ?? ""), null)
+            : (null, null, IsOff);
+    }
 
     /// <summary>QUE-1: in the transaction of «Принять». What cannot go is kept with the reason.</summary>
     internal static void Accepted(SqliteTransaction transaction, TimeProvider clock, Guid clip)
     {
-        if (TextOf(transaction.Connection!, clip) is { } text)
-            Add(transaction, clock, clip, text, Actor.Program);
+        if (PlanOf(transaction.Connection!, clip) is ({ } account, { } text, _))
+            Add(transaction, clock, clip, account, text, Actor.Program);
     }
 
     /// <summary>QUE-2, «Опубликовать» at an accepted clip: one accepted before publishing was on, taken out of the queue, or known not to have gone.</summary>
@@ -99,9 +110,11 @@ public static class Releases
             throw new RefusedException(AlreadyGone);
         if (there is { State: ReleaseState.Queued })
             throw new RefusedException("Клип уже в очереди");
-        if (clip is not { State: ClipState.Accepted, HasEdit: false, FileDeleted: false } || clip.Sha256 != shown.Sha256 || clip.TextToPublish != shown.TextToPublish)
+        if (clip is not { State: ClipState.Accepted, HasEdit: false, FileDeleted: false } || clip.Sha256 != shown.Sha256 || (clip.TextToPublish, clip.AccountToPublish) != (shown.TextToPublish, shown.AccountToPublish))
             throw new RefusedException("клип или его текст изменились; посмотрите на него ещё раз");
-        if (Add(transaction, database.Clock, shown.Id, clip.TextToPublish ?? throw new RefusedException("Публикация выключена"), Actor.User) is { } problem)
+        if (clip.WhyNotPublished is { } why)
+            throw new RefusedException(why);
+        if (Add(transaction, database.Clock, shown.Id, clip.AccountToPublish!, clip.TextToPublish!, Actor.User) is { } problem)
             throw new RefusedException(problem);
     });
 
@@ -126,7 +139,7 @@ public static class Releases
     internal static void Weed(SqliteTransaction transaction, TimeProvider clock)
     {
         var now = clock.GetUtcNow();
-        var oldest = now - TimeSpan.FromDays(PublishSettings.Read(transaction.Connection!).ShelfDays);
+        var oldest = now - TimeSpan.FromDays(PublishCommon.Read(transaction.Connection!).ShelfDays);
         foreach (var row in Queue(transaction.Connection!))
             if ((IsSameMoment(transaction.Connection!, row) ? SameMoment : row.AskedAt <= oldest ? TooOld : null) is { } reason)
                 Save(transaction, clock, row with { State = ReleaseState.NotOut, ChangedAt = now, Reason = reason });
@@ -149,10 +162,8 @@ public static class Releases
     internal static void Restored(SqliteTransaction transaction, TimeProvider clock)
     {
         Clear(transaction, clock, "возврат к копии базы");
-        Stop(transaction.Connection!, "База вернулась к копии. Проверьте настройки публикации");
+        PublishSettings.Stop(transaction.Connection!, null, "База вернулась к копии. Проверьте настройки публикации");
     }
-
-    internal static void Stop(SqliteConnection connection, string reason) => connection.Execute("UPDATE settings SET publish_stopped = $reason", ("$reason", reason));
 
     internal static List<Release> Read(SqliteConnection connection, string where, params (string, object?)[] values) => connection.Query(
         $"SELECT {Columns} FROM releases WHERE {where}",
@@ -198,10 +209,9 @@ public static class Releases
             ("$recording", row.Recording), ("$clip", row.Clip.ToString()), ("$start", row.Start), ("$end", row.End)).Count > 0;
 
     /// <returns>Null: it is in the queue.</returns>
-    private static string? Add(SqliteTransaction transaction, TimeProvider clock, Guid clip, string text, Actor actor)
+    private static string? Add(SqliteTransaction transaction, TimeProvider clock, Guid clip, string account, string text, Actor actor)
     {
         var connection = transaction.Connection!;
-        var account = PublishSettings.Read(connection).Account!; // it cannot be on without one
         var row = connection.Query(
             "SELECT c.recording_id, r.channel_id, c.start_s, c.end_s, c.sha256 FROM clips c JOIN recordings r ON r.id = c.recording_id WHERE c.id = $id",
             r => new Release(Guid.NewGuid(), clip, r.GetString(0), r.GetString(1), r.GetDouble(2), r.GetDouble(3), account, ReleaseState.Queued, 0, null, clock.GetUtcNow(), null)
@@ -215,9 +225,15 @@ public static class Releases
         if (problem is not null)
             row = row with { State = ReleaseState.NotOut, Reason = problem };
         connection.Execute("DELETE FROM releases WHERE clip_id = $clip AND step = 0", ("$clip", clip.ToString())); // a former reason; nothing went with it
-        Put(transaction, row);
-        Note(transaction, clock, row, JournalEvent.ReleaseAsked, problem ?? "поставлен в очередь на публикацию", actor);
+        Ask(transaction, clock, row, problem ?? "поставлен в очередь на публикацию", actor);
         return problem;
+    }
+
+    /// <summary>A new row with its row of the journal.</summary>
+    internal static void Ask(SqliteTransaction transaction, TimeProvider clock, Release row, string reason, Actor actor)
+    {
+        Put(transaction, row);
+        Note(transaction, clock, row, JournalEvent.ReleaseAsked, reason, actor);
     }
 
     private static void Note(SqliteTransaction transaction, TimeProvider clock, Release row, JournalEvent what, string reason, Actor actor)

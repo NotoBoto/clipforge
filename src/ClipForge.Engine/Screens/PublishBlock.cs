@@ -23,9 +23,10 @@ public sealed record StreamerRow(string Id, string Name, string? Account, int Wa
 /// <param name="Name">The same, or what to call it without a name.</param>
 /// <param name="Resume">The button; empty: this account is not stopped.</param>
 /// <param name="AsksConsent">PSET-1: nobody has agreed yet.</param>
+/// <param name="Whose">Whose clips go there.</param>
 /// <param name="Switch">Under «Публиковать»: what is going on, or why it cannot be turned on.</param>
 public sealed record AccountCard(string Id, string? To, string Name, Mark Mark, string Title, string Below, PublishSettings Settings, string Resume, bool AsksConsent, bool CanAgree,
-    string Switch, bool CanSwitch)
+    string Switch, bool CanSwitch, string Whose)
 {
     public bool CanResume => To is not null;
     public string SwitchTitle => $"Публиковать в {Name}";
@@ -87,13 +88,13 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             : "";
         var (isAsking, streamers) = (state.Common.AgreedAt is null && !settings.On, state.Streamers.Where(s => s.Account == settings.Account).Select(s => s.Name).ToList());
         var (mark, title, below) = State(state, account, isLost, missing, paused, streamers.Count > 0);
-        below += streamers.Count switch { 0 => " Стример не выбран.", 1 => $" Стример: {streamers[0]}.", _ => $" Стримеры: {string.Join(", ", streamers)}." };
-        return new(settings.Account, to, name, mark, title, below.TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
+        var whose = streamers.Count switch { 0 => "стример не выбран", 1 => $"стример {streamers[0]}", _ => $"стримеры {string.Join(", ", streamers)}" };
+        return new(settings.Account, to, name, mark, title, $"{below} {char.ToUpper(whose[0])}{whose[1..]}.".TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
             settings.On ? "Принятые клипы выходят сами, сразу и видимыми всем. Если выключить, очередь остановится, но не сотрётся."
                 : missing != "" ? $"Включить нельзя. {missing}"
                 : isAsking && !isAgreed ? "Чтобы включить, отметьте согласие."
                 : "Принятые клипы будут выходить сами, сразу и видимыми всем. Принятые раньше сами не уйдут" + (account.Waiting == 0 ? "." : $", но начнут выходить те, что уже в очереди: {Russian.Clips(account.Waiting)}."),
-            settings.On || (missing == "" && (!isAsking || isAgreed)));
+            settings.On || (missing == "" && (!isAsking || isAgreed)), whose);
     }
 
     /// <summary>Of one account.</summary>
@@ -122,7 +123,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     private static (Mark, string Title, string Below) State(PublishState state, List<AccountCard> cards, List<AccountCard> on, bool paused)
     {
         if (state.Common.Stopped is { } reason) // ONCE-6: the accounts and the limits before "Продолжить"
-            return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {Limits(c.Settings)}.").Prepend($"{reason.TrimEnd('.')}."))
+            return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {c.Whose}, {Limits(c.Settings)}.").Prepend($"{reason.TrimEnd('.')}."))
                 + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : "нет ключа Zernio")}." : ""));
         if (!state.HasKey)
             return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", "Начните с ключа Zernio.") : (Mark.Error, "Клипы не уходят: нет ключа Zernio", "Вставьте ключ ниже.");
@@ -134,7 +135,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             return (Mark.NeedsYou, "Клипы сейчас не уходят", $"{problem.TrimEnd('.')}. Программа попробует снова сама.");
         if (on.FindAll(c => c.Settings.Stopped is not null) is { Count: > 0 } stopped)
             return (Mark.NeedsYou, $"Ждёт вас: {Names(stopped)}", "Причина и «Продолжить» — ниже, у аккаунта.");
-        return paused ? (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.") : (Mark.Done, "Публикация включена", $"{Names(on)}.");
+        return paused ? (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.") : (Mark.Done, "Публикация включена", $"Принятые клипы выходят в {Names(on)}.");
     }
 
     /// <summary>PSET-1: of the account whose name the user has read.</summary>

@@ -153,7 +153,7 @@ public partial class WindowTests
                     },
                 };
                 window.Show();
-                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 3;
                 await Until(() => asked.Count == 1);
                 foreach (var (name, now) in new (string, KeyState?)[]
                 {
@@ -215,7 +215,7 @@ public partial class WindowTests
                     Change = change => session.Change(d => fails ? throw new IOException() : change(d)),
                 };
                 window.Show();
-                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 3;
                 var block = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength;
                 var input = block.Field.Input;
                 await Until(() => input.Text == "180");
@@ -251,7 +251,7 @@ public partial class WindowTests
                 window.Sections.SelectedIndex = 0;
                 window.Undo.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 await Until(() => bench.Look(d => CommonSettings.Read(d.Connection)).MaxLength == 30);
-                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 3;
                 await Until(() => ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input.Text == "30");
                 Assert.AreEqual(0, bench.Look(d => d.Connection.Query("SELECT count(*) FROM journal WHERE event = 'MaxLengthChanged' AND details LIKE '%:70%'", r => r.GetInt32(0))).Single());
                 window.MayClose = true;
@@ -330,7 +330,7 @@ public partial class WindowTests
             },
         };
         window.Show();
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
         await Until(() => input.Text == "180");
 
@@ -595,7 +595,7 @@ public partial class WindowTests
         state = new(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Running)));
         await Until(() => !Buttons(window).Any(IsLog)); // the refresh of every second
         Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Click(((App.Screens.SettingsScreen)window.Place.Content).Folders.OpenLogs);
         Assert.AreEqual((3, $"\"{data.Root}\""), (opened.Count, opened[^1]));
         window.MayClose = true;
@@ -639,7 +639,7 @@ public partial class WindowTests
         Fails(() => Click(Buttons(window).First(b => b.Content is "Показать в папке")));
         Fails(() => window.Press(ScreenAction.OpenData));
         Fails(() => window.Press(ScreenAction.OpenLogs));
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         var settings = (App.Screens.SettingsScreen)window.Place.Content;
         Fails(() => Click(settings.Folders.OpenFolder));
         Fails(() => Click(settings.Folders.OpenLogs));
@@ -961,7 +961,7 @@ public partial class WindowTests
         var window = Make(() => State());
         window.Show();
         window.UpdateLayout();
-        CollectionAssert.AreEqual(new[] { "Обзор", "Каналы", "Настройки" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
+        CollectionAssert.AreEqual(new[] { "Обзор", "Клипы", "Каналы", "Настройки" }, window.Sections.Items.Cast<App.MenuItem>().Select(i => i.Name).ToList());
         window.MayClose = true;
         window.Close();
         return Task.CompletedTask;
@@ -1248,7 +1248,7 @@ public partial class WindowTests
         var few = Rows();
         Click(Buttons(window).Single(b => b.Content is string words && words.StartsWith("Показать")));
         Assert.IsGreaterThanOrEqualTo(10, Rows());
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Back(window);
         await window.RefreshAsync();
         Assert.IsLessThan(10, few);
@@ -1265,7 +1265,7 @@ public partial class WindowTests
     {
         var window = Make(() => State() with { ClipLength = new(180, []) });
         window.Show();
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         var screen = (App.Screens.SettingsScreen)window.Place.Content;
         var input = screen.ClipLength.Field.Input;
         await Until(() => input.Text == "180");
@@ -1296,7 +1296,7 @@ public partial class WindowTests
         await Until(() => Buttons(window).Any(b => b.Content is "Подробнее"));
         Click(Buttons(window).Single(b => b.Content is "Подробнее"));
         Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Back(window);
         Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content); // while it is there
         Forward(window);
@@ -1330,19 +1330,19 @@ public partial class WindowTests
         Forward(window);
         Assert.AreEqual("Recording, 0", Now());
 
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Back(window);
         Assert.AreEqual("Recording, 0", Now()); // the section in the menu too, and the choice made by "back" is not a new way
         Back(window);
         Forward(window);
         Forward(window);
-        Assert.AreEqual("Settings, 2", Now());
+        Assert.AreEqual("Settings, 3", Now());
 
         Back(window); // a new way forgets "forward"
         Back(window);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Forward(window);
-        Assert.AreEqual("Settings, 2", Now());
+        Assert.AreEqual("Settings, 3", Now());
         Back(window);
         Assert.AreEqual("Overview, 0", Now());
         Back(window);
@@ -1365,7 +1365,7 @@ public partial class WindowTests
 
         // The recording between the two screens is gone: it is passed by.
         Forward(window);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         Back(window);
         Back(window);
         state = state with { Recordings = state.Recordings with { Items = [] } };
@@ -1375,7 +1375,7 @@ public partial class WindowTests
             return !Buttons(window).Any(b => b.DataContext is OverviewRow);
         });
         Forward(window);
-        Assert.AreEqual("Settings, 2", Now());
+        Assert.AreEqual("Settings, 3", Now());
         Back(window);
         Assert.AreEqual("Overview, 0", Now());
         window.MayClose = true;
@@ -1403,7 +1403,7 @@ public partial class WindowTests
         var window = Make(() => State());
         window.Show();
         for (var i = 1; i < 6; i++) // in turns: two steps would lead to the same section
-            window.Sections.SelectedIndex = i % 2;
+            window.Sections.SelectedIndex = i % 2 * 2;
         await window.RefreshAsync();
         var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
         window.Sections.Focus();
@@ -1413,11 +1413,11 @@ public partial class WindowTests
         Assert.AreEqual(0, window.Sections.SelectedIndex);
         Send(0x020B, 2 << 16, 0);
         Send(0x020C, 2 << 16, 0);
-        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        Assert.AreEqual(2, window.Sections.SelectedIndex);
         Send(0x0319, handle, 1 << 16); // WM_APPCOMMAND, APPCOMMAND_BROWSER_BACKWARD: a key or the program of the mouse
         Assert.AreEqual(0, window.Sections.SelectedIndex);
         Send(0x0319, handle, 2 << 16);
-        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        Assert.AreEqual(2, window.Sections.SelectedIndex);
 
         // Posted, so that the character follows as from a keyboard: the menu would search by it.
         foreach (var focus in new[] { (UIElement)window.Sections.ItemContainerGenerator.ContainerFromIndex(1), window.Sections })
@@ -1425,7 +1425,7 @@ public partial class WindowTests
             focus.Focus();
             PostMessage(handle, 0x0100, 0x08, 0); // WM_KEYDOWN, VK_BACK
             await Task.Delay(300);
-            Assert.AreEqual(1, window.Sections.SelectedIndex);
+            Assert.AreEqual(2, window.Sections.SelectedIndex);
         }
 
         Assert.AreEqual((0, 0), (NavigationCommands.BrowseBack.InputGestures.Count, NavigationCommands.BrowseForward.InputGestures.Count)); // Shift+Backspace is "forward" in WPF
@@ -1456,7 +1456,7 @@ public partial class WindowTests
             Change = session.Change,
         };
         window.Show();
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         var input = ((App.Screens.SettingsScreen)window.Place.Content).ClipLength.Field.Input;
         await Until(() => input.Text == "180");
         window.UpdateLayout();
@@ -1536,6 +1536,7 @@ public partial class WindowTests
     private static void OnWindowThread(Func<Task> test)
     {
         Exception? error = null;
+        var over = new TaskCompletionSource();
         var thread = new Thread(() =>
         {
             var dispatcher = Dispatcher.CurrentDispatcher;
@@ -1556,10 +1557,13 @@ public partial class WindowTests
                 }
             });
             Dispatcher.Run();
+            over.SetResult();
+            Thread.Sleep(Timeout.Infinite); // a window thread that ends can crash the process: dotnet/wpf#11785; to remove when it is fixed
         });
+        thread.IsBackground = true; // it does not hold the exit
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        over.Task.Wait();
         if (error is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }

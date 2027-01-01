@@ -7,12 +7,10 @@
     <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,8">
         <StackPanel>
             <DockPanel>
-                <!-- No search by letters: a letter would change the account of a closed list. -->
-                <ComboBox x:Name="Choice" IsTextSearchEnabled="False" MinHeight="36" SelectionChanged="OnChoice" PreviewKeyDown="OnChoiceKey" PreviewMouseWheel="OnWheel">
-                    <ComboBox.Style>
-                        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                <Border>
+                    <Border.Style>
+                        <Style TargetType="Border">
                             <Setter Property="DockPanel.Dock" Value="Right" />
-                            <Setter Property="MinWidth" Value="260" />
                             <Setter Property="Margin" Value="20,0,0,0" />
                             <Style.Triggers>
                                 <Trigger Property="app:Columns.IsNarrow" Value="True">
@@ -21,8 +19,10 @@
                                 </Trigger>
                             </Style.Triggers>
                         </Style>
-                    </ComboBox.Style>
-                </ComboBox>
+                    </Border.Style>
+                    <!-- No search by letters: a letter would change the account of a closed list. -->
+                    <ComboBox x:Name="Choice" IsTextSearchEnabled="False" MinHeight="36" MinWidth="260" SelectionChanged="OnChoice" PreviewKeyDown="OnChoiceKey" PreviewMouseWheel="OnWheel" />
+                </Border>
                 <TextBlock x:Name="Streamer" FontWeight="SemiBold" VerticalAlignment="Center" />
             </DockPanel>
             <Border x:Name="Question" Background="{DynamicResource BadSoft}" CornerRadius="8" Padding="18,16" Margin="0,10,0,0" Visibility="Collapsed">

@@ -13,6 +13,9 @@ internal sealed class ZernioException(int? status, string? code = null, TimeSpan
     /// <summary>For the user.</summary>
     public string Short => $"{status} {code}".TrimEnd();
 
+    /// <summary>By the documentation: the free plan of the service has no room. Never seen live.</summary>
+    public bool IsAboutThePlan => status == 402 || code is "usage_limit_reached" or "profile_over_limit" or "platform_account_limit";
+
     public int? Status => status;
     public string? Code => code;
 
@@ -32,7 +35,8 @@ public sealed record TikTokAccount(string Id, string Name);
 /// <summary>The calls checked live in docs/stage01/16_zernio.md and 17_zernio_direct.md. One call — one attempt.</summary>
 internal sealed partial class Zernio(HttpClient http, ZernioAddress address, string key) : IRecipient
 {
-    public const string MorePages = "more_pages";
+    public const string MorePages = "more_pages",
+        Plan = "Не хватает тарифа Zernio: на бесплатном — до двух аккаунтов TikTok. Программа сама ничего не оплачивает";
     private const string NotJson = "not_json";
 
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30), UploadLimit = TimeSpan.FromMinutes(10);
@@ -114,8 +118,8 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
             var stops = e.Status is 401 or 402 or 403 or 404 or 429;
             // What is not JSON was not said by the service itself. 409: the same was sent already, or is being sent.
             return (stops || e.Status is 400 or 422) && e.Code != NotJson
-                ? new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Short})", Stops: stops, Wait: e.Wait)
-                : new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Short}), неясно, вышел ли клип", Stops: stops, Wait: e.Wait);
+                ? new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Short})" + (e.IsAboutThePlan ? $". {Plan}" : ""), Stops: stops, StopsAll: e.Status is 401 or 402, Wait: e.Wait)
+                : new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Short}), неясно, вышел ли клип", Stops: stops, StopsAll: e.Status is 401 or 402, Wait: e.Wait);
         }
 
         return Text(answer, "id") is { } post && Plain().IsMatch(post)
