@@ -47,7 +47,7 @@ public sealed class Database : IDisposable
             var database = new Database(folder, clock, connection);
             if (!isNew && version < migrations.Count)
                 Backup.Make(database, $"{Backup.Upgrade}-v{version}");
-            Migrate(connection, migrations);
+            Migrate(connection, clock, migrations);
             return database;
         }
         catch (Exception e)
@@ -165,12 +165,12 @@ public sealed class Database : IDisposable
 
     internal static long Version(SqliteConnection connection) => connection.Scalar<long>("PRAGMA user_version");
 
-    internal static void Migrate(SqliteConnection connection, IReadOnlyList<string> migrations)
+    internal static void Migrate(SqliteConnection connection, TimeProvider clock, IReadOnlyList<string> migrations)
     {
         for (var version = (int)Version(connection); version < migrations.Count; version++)
         {
             using var transaction = connection.BeginTransaction();
-            connection.Execute(migrations[version]);
+            connection.Execute(migrations[version], ("$now", Stamp(clock)));
             connection.Execute($"PRAGMA application_id={BaseMark}");
             connection.Execute($"PRAGMA user_version={version + 1}");
             transaction.Commit();

@@ -23,7 +23,8 @@ public sealed class RenderStep : IStep
         {
             await new FfmpegClipRenderer(folder.Setting("ffmpeg"), folder.Setting("ffprobe"), job.Log)
                 .RenderAsync(folder.Video(job.Recording), sheet, subtitles, ReadyFile.Part(clip), cancel);
-            return new StepResult.Done();
+            var sha256 = ClipStates.Sha256(ReadyFile.Part(clip)) ?? throw new FileNotFoundException("no clip after the render");
+            return new StepResult.Done(transaction => ClipStates.Rendered(transaction, job.Database.Clock, job.Clip, sha256)); // CLIP-3
         }
         catch (ProgramFailedException e)
         {

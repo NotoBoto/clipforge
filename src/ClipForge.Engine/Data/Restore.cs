@@ -76,17 +76,21 @@ public static class Restore
             if (Database.Version(connection) > Database.Migrations.Count)
                 throw new RefusedException("копия новее программы; обновите программу");
             connection.Execute("PRAGMA journal_mode=DELETE");
-            Database.Migrate(connection, Database.Migrations);
+            Database.Migrate(connection, clock, Database.Migrations);
 
             using var transaction = connection.BeginTransaction();
             connection.Execute($"PRAGMA application_id={Database.BaseMark}");
             // The copy does not know what was done after it: files under the ready names are strangers now (FILE-2).
             connection.Execute("UPDATE steps SET begun = 0");
+            // EDT-6: a pending edit is cancelled first, or it would make a finished recording wait.
+            connection.Execute("UPDATE steps SET state = 'Done' WHERE name IN ('Layout', 'Render') AND clip_id IN (SELECT id FROM clips WHERE edit IS NOT NULL)");
+            connection.Execute("UPDATE clips SET edit = NULL");
             connection.Execute(
                 """
                 UPDATE steps SET state = $state, reason = 'возврат к копии базы'
                 WHERE state NOT IN ('Done', 'Cancelled') AND recording_id IN (SELECT id FROM unfinished_recordings)
                 """, ("$state", nameof(StepState.WaitsAfterRestore)));
+            ClipStates.Restored(transaction, clock);
             // WIN-8: nor what was deleted or cancelled after it, so a recording found from the former bound must not download itself.
             connection.Execute("UPDATE channels SET after_restore = 1");
             connection.Execute("UPDATE streams SET after_restore = 1 WHERE state IN ('Live', 'WaitsForRecording', 'NoRecording', 'Skipped')");

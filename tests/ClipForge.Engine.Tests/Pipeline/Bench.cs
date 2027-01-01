@@ -78,6 +78,12 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
                 [TestFolder.Clip(1) with { Caption = Bait, Reason = Bait }, TestFolder.Clip(2, 500) with { FirstReason = Bait }], TestFolder.Settings);
         }
 
+        if (name == StepName.Render)
+        {
+            var sha256 = ClipStates.Sha256(ReadyFile.Part(job.Folder.Clip(job.Clip)))!;
+            return new StepResult.Done(t => ClipStates.Rendered(t, job.Database.Clock, job.Clip, sha256));
+        }
+
         return new StepResult.Done(name == StepName.Chat
             ? _ => job.Database.Connection.Execute("UPDATE recordings SET chat = 'yes' WHERE id = $id", ("$id", job.Recording))
             : null);

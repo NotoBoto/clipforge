@@ -97,7 +97,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
 
         string? Wait(RecordingItem item) => RecordingWords.Of(all, item, state.Paused).Boxes.Select(b => Waits.GetValueOrDefault(b.Title)).FirstOrDefault(h => h is not null);
 
-        bool AnyWaits(StepState why) => all.Items.Any(i => i.Row.Next().Any(s => s.State == why && !s.ClipDeleted));
+        bool AnyWaits(StepState why) => all.Items.Any(i => i.Row.Next().Any(s => s.State == why && s.Counts));
 
         // The first that is true.
         (string, string) Say()
@@ -166,7 +166,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
     private static OverviewRow Last(ScreenState state, RecordingItem item)
     {
         var (row, ready) = (Row(state, item), RecordingWords.Ready(item));
-        var failed = item.Row.Steps.Where(s => s is { Clip: not null, State: StepState.Failed, ClipDeleted: false }).DistinctBy(s => s.Clip).Count();
+        var failed = item.Row.Steps.Where(s => s is { Clip: not null, State: StepState.Failed, Counts: true }).DistinctBy(s => s.Clip).Count();
         return row with
         {
             State = ready > 0 && failed > 0 ? $"Готово: {Russian.Clips(ready)}, {Russian.Count(failed, "не получился", "не получились", "не получились")}" + (item.VideoLeft ? ". Видео удалено, но файл остался" : "")
@@ -188,7 +188,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
 
     /// <summary>In the queue, also when one clip has failed and others are still to be made, and not back to waiting for its recording (WATCH-2).</summary>
     internal static bool IsTaken(RecordingItem item) => item.Stream is null or { State: StreamState.Queued } && (item.Row.State == RecordingState.InQueue
-        || item.Row.Next().Any(s => s is { ClipDeleted: false, State: StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit }));
+        || item.Row.Next().Any(s => s is { Counts: true, State: StepState.Queued or StepState.WaitsForGpu or StepState.WaitsForSpace or StepState.WaitsForLimit }));
 
     private static NowRow Going(ScreenState state, RecordingItem item)
     {
