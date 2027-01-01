@@ -19,7 +19,7 @@ CREATE TABLE checks (
     sha256   TEXT,                              -- of the MP4 it is about; NULL: there was no file
     version  TEXT NOT NULL,                     -- rules, request, model, dictionaries
     findings TEXT NOT NULL CHECK (json_valid(findings)),
-    error    TEXT,                              -- CHK-6; set: this is not an answer yet
+    error    TEXT,                              -- CHK-6; set: this is not an answer yet; empty: the part has begun with the clip
     PRIMARY KEY (clip_id, part)
 ) STRICT;
 
@@ -32,10 +32,11 @@ ALTER TABLE settings ADD COLUMN updated_at TEXT;                                
 ALTER TABLE settings ADD COLUMN clip_speed REAL NOT NULL DEFAULT 1 CHECK (clip_speed IN (1, 1.25, 1.5, 1.75, 2, 2.5, 3)); -- INB-5
 UPDATE settings SET updated_at = $now;
 
--- STEP-11: steps of a clip the user declined hold nothing, unless it is being rebuilt.
+-- STEP-11: steps of a clip the user declined hold nothing, unless it is being rebuilt. Nor do the checks: after a return to a copy they go on by themselves (DB-8).
 DROP VIEW unfinished_recordings;
 CREATE VIEW unfinished_recordings AS
 SELECT id FROM recordings r
 WHERE no_clips_reason IS NULL
   AND EXISTS (SELECT 1 FROM steps s WHERE s.recording_id = r.id AND s.state NOT IN ('Done', 'Cancelled')
+    AND s.name NOT IN ('CheckFile', 'CheckTranscript', 'CheckFrames', 'CheckWords')
     AND NOT EXISTS (SELECT 1 FROM clips c WHERE c.id = s.clip_id AND c.state = 'Declined' AND c.edit IS NULL));

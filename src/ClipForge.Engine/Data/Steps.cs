@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace ClipForge.Engine.Data;
 
 /// <summary>STEP-1. The names are stored in the base: a used one is never renamed.</summary>
-public enum StepName { Video, Chat, Speech, AlertWindows, AlertTexts, Selection, Layout, Render }
+public enum StepName { Video, Chat, Speech, AlertWindows, AlertTexts, Selection, Layout, Render, CheckFile, CheckTranscript, CheckFrames, CheckWords }
 
 /// <summary>STEP-2. The names are stored in the base: a used one is never renamed. WaitsForClipLook is taken too: older bases have it (LAY-7).</summary>
 public enum StepState
@@ -24,6 +24,21 @@ public enum StepState
 
 public static class Steps
 {
+    /// <summary>CHK-1: the steps of the check, common for the clips of a recording. For SQL.</summary>
+    internal const string AreChecks = "name IN ('CheckFile', 'CheckTranscript', 'CheckFrames', 'CheckWords')";
+
+    public static bool IsCheck(this StepName name) => name >= StepName.CheckFile;
+
+    /// <summary>CHK-1: where the part is checked.</summary>
+    public static StepName Step(this CheckPart part) => part switch
+    {
+        CheckPart.File => StepName.CheckFile,
+        CheckPart.Subtitles => StepName.CheckTranscript,
+        CheckPart.Frames => StepName.CheckFrames,
+        CheckPart.Speech or CheckPart.Donations => StepName.CheckWords,
+        _ => throw new ArgumentOutOfRangeException(nameof(part)), // the music: 4.6
+    };
+
     /// <summary>
     /// Records that the step begins (an attempt is counted before the launch), after everything a stranger left under
     /// its ready names is put aside: later it could not be told from the step's own (FILE-2).
@@ -66,6 +81,21 @@ public static class Steps
             transaction.Connection!.Execute(
                 "INSERT INTO steps (recording_id, clip_id, name, state) VALUES ($recording, $clip, $name, $state)",
                 ("$recording", recording), ("$clip", clip), ("$name", name.ToString()), ("$state", nameof(StepState.Queued)));
+    }
+
+    /// <summary>
+    /// CHK-5: these steps of the check are in the queue with new attempts. The going one is not touched, but its attempts are counted anew
+    /// too: its end looks at what is left.
+    /// </summary>
+    internal static void QueueChecks(SqliteConnection connection, string recording, IEnumerable<StepName> names)
+    {
+        foreach (var name in names.Distinct().Order())
+            connection.Execute(
+                """
+                INSERT INTO steps (recording_id, name, state) VALUES ($recording, $name, 'Queued')
+                ON CONFLICT DO UPDATE SET attempts = 0, gpu_stops = 0, space_stops = 0,
+                    reason = iif(state = 'Running', reason, NULL), finished_at = iif(state = 'Running', finished_at, NULL), state = iif(state = 'Running', state, 'Queued')
+                """, ("$recording", recording), ("$name", name.ToString()));
     }
 
     private static void Update(SqliteConnection connection, long step, string set, params (string, object?)[] values)

@@ -87,9 +87,9 @@ public static class Restore
             connection.Execute("UPDATE clips SET edit = NULL");
             // CLIP-2: steps of a declined clip stay as they are, or its failure would be lost.
             connection.Execute(
-                """
+                $"""
                 UPDATE steps SET state = $state, reason = 'возврат к копии базы'
-                WHERE state NOT IN ('Done', 'Cancelled') AND recording_id IN (SELECT id FROM unfinished_recordings)
+                WHERE state NOT IN ('Done', 'Cancelled') AND NOT {Steps.AreChecks} AND recording_id IN (SELECT id FROM unfinished_recordings)
                     AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND clips.state = 'Declined')
                 """, ("$state", nameof(StepState.WaitsAfterRestore)));
             ClipStates.Restored(transaction, clock, folder);

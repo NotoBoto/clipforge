@@ -162,7 +162,7 @@ public class RecordingPageTests
                 {
                     var item = Item(step, state);
                     Assert.AreNotEqual("", RecordingWords.Of(State(item), item, paused).Line, $"{step} {state}");
-                    Assert.HasCount(state == StepState.Unavailable ? 0 : 7, RecordingPage.Of(new ScreenState(State(item), Paused: paused), Id)!.Steps);
+                    Assert.HasCount(state == StepState.Unavailable ? 0 : 8, RecordingPage.Of(new ScreenState(State(item), Paused: paused), Id)!.Steps);
                 }
 
         foreach (var state in Enum.GetValues<StreamState>())
@@ -237,8 +237,8 @@ public class RecordingPageTests
     public void Rec3_EveryReasonOfTheEngineHasWords()
     {
         var engine = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "..", "src", "ClipForge.Engine"));
-        var written = new Regex(""""(?:new (?:StepResult\.)?(?:Failed|Error)\(|new (?:Settings|Refused)Exception\(|GiveUp\(\w+, |RefusedException Unclear\(\) => new\(|Stopped\("\w+", [\w.]+, |NoQuality = )\$?"([^"]*[а-яё][^"]*)"""");
-        var reasons = new[] { @"Pipeline\Work", @"Pipeline\IStep.cs", @"Pipeline\Loop.cs", "Llm", @"Sources", "Channels", @"Data\DataFolder.cs" }.Select(p => Path.Combine(engine, p))
+        var written = new Regex(""""(?:new (?:StepResult\.)?(?:Failed|Error)\(|new (?:Settings|Refused)Exception\(|GiveUp\(\w+, |Save\(clip, \[\], |"", \[\], |RefusedException Unclear\(\) => new\(|Stopped\("\w+", [\w.]+, |NoQuality = )\$?"([^"]*[а-яё][^"]*)"""");
+        var reasons = new[] { @"Pipeline\Work", @"Pipeline\IStep.cs", @"Pipeline\Loop.cs", "Checks", "Llm", @"Sources", "Channels", @"Data\DataFolder.cs" }.Select(p => Path.Combine(engine, p))
             .SelectMany(p => File.Exists(p) ? [p] : Directory.GetFiles(p, "*.cs"))
             .SelectMany(f => written.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
             .Where(r => r is not ("номер записи должен состоять из цифр" or "такого канала нет; сначала channel set")).ToList(); // only when a recording is added

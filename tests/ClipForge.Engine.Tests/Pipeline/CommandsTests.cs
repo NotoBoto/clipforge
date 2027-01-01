@@ -218,7 +218,7 @@ public sealed class CommandsTests : IDisposable
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.AreEqual(RecordingState.Finished, bench.Row().State);
-        CollectionAssert.AreEqual(new[] { (Bench.First, StepName.Render), (Bench.First, StepName.Render) }, bench.Started);
+        CollectionAssert.AreEqual(new[] { StepName.Render, StepName.Render }.Concat(Bench.CheckSteps).ToList(), bench.Started.ConvertAll(s => s.Step));
         CollectionAssert.IsSubsetOf(new[] { "RecordingCancelled", "RecordingRequeued" }, bench.Look(TestFolder.Events));
 
         List<string> Files() => [.. Directory.EnumerateFiles(bench.Folder.Data.Recordings, "*", SearchOption.AllDirectories)];
@@ -269,7 +269,7 @@ public sealed class CommandsTests : IDisposable
 
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        CollectionAssert.AreEqual(new[] { (Bench.First, StepName.Layout), (Bench.First, StepName.Render) }, bench.Started); // one clip, not two
+        CollectionAssert.AreEqual(new[] { StepName.Layout, StepName.Render }.Concat(Bench.CheckSteps).ToList(), bench.Started.ConvertAll(s => s.Step)); // one clip, not two
         Assert.AreEqual(RecordingState.Finished, bench.Row().State);
         Assert.Contains($"запись {Bench.First}: закончена", (await bench.DoAsync("status")).Output);
         Assert.AreEqual(1, (await bench.DoAsync($"retry {Bench.First}")).Code);

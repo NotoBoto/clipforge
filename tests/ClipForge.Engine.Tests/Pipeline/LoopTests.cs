@@ -26,6 +26,7 @@ public sealed class LoopTests : IDisposable
         {
             StepName.Video, StepName.Chat, StepName.Speech, StepName.AlertWindows, StepName.AlertTexts, StepName.Selection,
             StepName.Layout, StepName.Render, StepName.Layout, StepName.Render,
+            StepName.CheckFile, StepName.CheckTranscript, StepName.CheckFrames, StepName.CheckWords,
         }, bench.Started.ConvertAll(s => s.Step));
         Assert.AreEqual(1, (await bench.DoAsync($"retry {Bench.First}")).Code, "nothing to repeat");
         Assert.HasCount(1, Backup.Copies(bench.Folder.Data));
@@ -81,7 +82,8 @@ public sealed class LoopTests : IDisposable
     }
 
     public static IEnumerable<object[]> EveryStep => Enum.GetValues<StepName>().SelectMany(name => new object[][] { [name, "work"], [name, "save"] })
-        .Append([StepName.AlertWindows, "between"]); // its two ready files
+        .Append([StepName.AlertWindows, "between"]) // its two ready files
+        .Concat(Bench.CheckSteps.Select(name => new object[] { name, "clip" })); // CHK-5: one clip is answered about, the other is begun
 
     /// <summary>The real process is killed while the step works and after its files are renamed, before the mark in the base.</summary>
     [TestMethod]
@@ -121,6 +123,18 @@ public sealed class LoopTests : IDisposable
             {
                 File.WriteAllText(marker, "");
                 Thread.Sleep(Timeout.Infinite);
+            }
+
+            if (where == "clip")
+            {
+                var clips = 0;
+                bench.OnClip = (_, part, _) =>
+                {
+                    if (part.Step() == name && clips++ == 1)
+                        Hang();
+                    return null;
+                };
+                return null;
             }
 
             if (where == "between")
@@ -688,7 +702,7 @@ public sealed class LoopTests : IDisposable
         var status = (await bench.DoAsync("status")).Output;
         Assert.Contains("файлов, которых база не знает: 1", status);
         Assert.Contains(Path.GetFileName(aside), status);
-        Assert.Contains("проверку безопасности не проходил", status); // SAFE-1
+        Assert.Contains("готов, ждёт вас", status); // UPD-3
     }
 
     /// <summary>The recording is gone, so there is nothing to compare the file with: it stays, and no attempt is spent.</summary>

@@ -19,13 +19,10 @@ public sealed record DeletionQuestion(string Recording, string Size, string Titl
         if (item.VideoLeft) // REC-5: nothing tells a leftover from a file the user has put there
             return new(row.Id, size, $"Удалить оставшийся файл {name}", "Видео уже отмечено удалённым, но файл на его месте есть. Он удалится мимо корзины, вернуть его нельзя. "
                 + "Если вы положили его сюда сами, он тоже пропадёт. Готовые клипы, расшифровка и чат останутся.");
-        var end = row.State switch // DEL-5
-        {
-            RecordingState.NoClips or RecordingState.Finished => "",
-            RecordingState.Cancelled => " Вернуть её в очередь будет нельзя.",
-            _ when row.Has(StepState.Running) => " Идущий шаг остановится, обработка этой записи прекратится.",
-            _ => " Обработка этой записи прекратится.",
-        };
+        var end = !row.CanCancel // DEL-5; the checks go on (KEEP-7)
+            ? row.NoClipsReason is null && row.Has(StepState.Cancelled) ? " Вернуть её в очередь будет нельзя." : ""
+            : row.Steps.Any(s => s.State == StepState.Running && !s.Name.IsCheck()) ? " Идущий шаг остановится, обработка этой записи прекратится."
+            : " Обработка этой записи прекратится.";
         return new(row.Id, size, $"Удалить {name}",
             "Файл удалится мимо корзины, вернуть его нельзя. Заново он не скачается, а клипы этой записи нельзя будет перемонтировать."
             + end + " Готовые клипы, расшифровка и чат останутся.");

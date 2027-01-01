@@ -193,7 +193,7 @@ public sealed class DeletionTests : IDisposable
         var (code, output) = await bench.DoAsync($"{command} --yes");
         Assert.AreEqual(0, code);
         Assert.Contains("файла уже нет", output);
-        Assert.Contains(kind == "video" ? "  видео удалено" : "балл 90, удалён, проверку безопасности не проходил", (await bench.DoAsync("status")).Output);
+        Assert.Contains(kind == "video" ? "  видео удалено" : "балл 90, удалён", (await bench.DoAsync("status")).Output);
         Assert.AreEqual(1, Events("VideoDeleted") + Events("ClipDeleted"));
     }
 
@@ -223,10 +223,10 @@ public sealed class DeletionTests : IDisposable
         Assert.Contains($"не будет доделано: {unfinished}", shown);
         Assert.AreEqual(0, (await bench.DoAsync($"{command} --yes")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        Assert.IsEmpty(bench.Started);
+        CollectionAssert.AreEqual(at == StepName.Render ? Bench.CheckSteps : [], bench.Started.ConvertAll(s => s.Step)); // KEEP-7: the ready clip is checked
         CollectionAssert.AreEqual(files.Where(f => f != file).ToList(), Files()); // the ready clip too
         Assert.AreEqual(RecordingState.Cancelled, bench.Row().State);
-        CollectionAssert.AreEqual(done, bench.Row().Steps.Where(s => s.State == StepState.Done).Select(s => s.Id).ToList());
+        CollectionAssert.AreEqual(done, bench.Row().Steps.Where(s => s.State == StepState.Done && !s.Name.IsCheck()).Select(s => s.Id).ToList());
         Assert.IsTrue(bench.Row().Steps.Where(s => s.State != StepState.Done).All(s => s is { State: StepState.Cancelled, Reason: "видео удалено" }));
     }
 
@@ -243,7 +243,7 @@ public sealed class DeletionTests : IDisposable
         Assert.AreEqual(0, (await bench.DoAsync($"{command} --yes")).Code);
         Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
-        CollectionAssert.AreEqual(new[] { (Bench.First, StepName.Render) }, bench.Started);
+        CollectionAssert.AreEqual(new[] { StepName.Render }.Concat(Bench.CheckSteps).ToList(), bench.Started.ConvertAll(s => s.Step));
         Assert.AreEqual(Clips()[1], Path.GetFileNameWithoutExtension(Directory.GetFiles(bench.Folder.Data.Clips).Single()));
     }
 

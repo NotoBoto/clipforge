@@ -44,7 +44,11 @@ public sealed record Finding(CheckPart Part, FindingCategory Category, FindingKi
 /// <summary>What one part says about one file. It keeps everything it found, allowed swearing too.</summary>
 /// <param name="Version">Its rules, request, model and dictionaries: an answer of another version is asked again (CHK-5).</param>
 /// <param name="Error">CHK-6: it did not work out, so this is not an answer yet; what was found is kept.</param>
-public sealed record PartAnswer(CheckPart Part, string? Sha256, string Version, IReadOnlyList<Finding> Findings, string? Error = null);
+public sealed record PartAnswer(CheckPart Part, string? Sha256, string Version, IReadOnlyList<Finding> Findings, string? Error = null)
+{
+    /// <summary>CHK-5: about this very file and by the present version.</summary>
+    public bool IsGood(string? sha256, string? version) => Error is null && Sha256 == sha256 && Version == version;
+}
 
 /// <summary>The result of the check (CHK-3).</summary>
 /// <param name="State">Refused, Doubt or Waiting.</param>
@@ -63,7 +67,7 @@ public sealed record Verdict(ClipState State, IReadOnlyList<Finding> Reasons, IR
     /// <param name="versions">The present version of every part.</param>
     public static Verdict? Of(IEnumerable<PartAnswer> answers, string? sha256, IReadOnlyDictionary<CheckPart, string> versions, Swearing swearing)
     {
-        var good = answers.Where(a => a.Error is null && a.Sha256 == sha256 && a.Version == versions.GetValueOrDefault(a.Part)).ToDictionary(a => a.Part);
+        var good = answers.Where(a => a.IsGood(sha256, versions.GetValueOrDefault(a.Part))).ToDictionary(a => a.Part);
         if (good.TryGetValue(CheckPart.File, out var file) && file.Findings.Any(IsNoFile))
             return new(ClipState.Refused, [.. file.Findings.Where(IsNoFile)], [], swearing);
         if (sha256 is null || !Required.All(good.ContainsKey)) // without a file there is no other result
@@ -106,8 +110,32 @@ public static class ClipChecks
         ("$clip", clip.ToString()), ("$part", answer.Part.ToString()), ("$sha", answer.Sha256), ("$version", answer.Version),
         ("$findings", JsonSerializer.Serialize(answer.Findings, Json)), ("$error", answer.Error)) > 0;
 
+    /// <summary>CHK-6: the part begins with this clip. A process that dies on it leaves the mark, and next time the clip is the last.</summary>
+    internal static void Begin(SqliteTransaction transaction, Guid clip, CheckPart part, string? sha256, string version) =>
+        Save(transaction, clip, new(part, sha256, version, [], Begun));
+
+    /// <summary>In the column of the error: the part has begun with the clip and has not answered. Only the order of the clips needs it.</summary>
+    private const string Begun = "";
+
+    /// <summary>CHK-5: the clips the part has to look at: no good answer and no error. Those a process died on are the last.</summary>
+    internal static List<Guid> Lacking(SqliteConnection connection, string recording, CheckPart part, string version) =>
+        [.. InChecking(connection, recording).Where(c => Lacks(connection, c, part, version))
+            .OrderBy(c => connection.Scalar<long?>($"SELECT rowid FROM checks WHERE clip_id = $clip AND part = $part AND error = '{Begun}'", ("$clip", c.ToString()), ("$part", part.ToString())) ?? 0)];
+
+    internal static bool Lacks(SqliteConnection connection, Guid clip, CheckPart part, string version)
+    {
+        var sha256 = connection.Scalar<string>("SELECT sha256 FROM clips WHERE id = $id", ("$id", clip.ToString()));
+        return Read(connection, clip).Find(a => a.Part == part) is not { } answer || (answer.Error is null && !answer.IsGood(sha256, version));
+    }
+
+    internal static List<Guid> InChecking(SqliteConnection connection, string recording) => connection.Query(
+        $"SELECT id FROM clips WHERE recording_id = $id AND {AreInChecking} ORDER BY rowid", r => r.GetGuid(0), ("$id", recording));
+
+    /// <summary>A clip the check waits for; for SQL over the clips.</summary>
+    internal const string AreInChecking = "clips.state = 'Checking' AND file_deleted_at IS NULL AND edit IS NULL";
+
     public static List<PartAnswer> Read(SqliteConnection connection, Guid clip) => connection.Query(
-        "SELECT part, sha256, version, findings, error FROM checks WHERE clip_id = $clip ORDER BY rowid",
+        $"SELECT part, sha256, version, findings, error FROM checks WHERE clip_id = $clip AND error IS NOT '{Begun}' ORDER BY rowid",
         r => new PartAnswer(Enum.Parse<CheckPart>(r.GetString(0)), r.Text(1), r.GetString(2),
             JsonSerializer.Deserialize<List<Finding>>(r.GetString(3), Json)!, r.Text(4)), ("$clip", clip.ToString()));
 }

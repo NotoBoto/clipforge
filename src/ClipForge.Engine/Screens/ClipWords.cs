@@ -22,7 +22,7 @@ public static class ClipWords
         _ => throw new ArgumentOutOfRangeException(nameof(state)),
     };
 
-    /// <summary>A reason or a note. Holds the phrase itself: for the screen only (LOG-2).</summary>
+    /// <summary>A reason or a note. With the phrase it is for the screen only (LOG-2); `status` takes the phrase away first.</summary>
     public static string Of(Finding finding) => (finding.Category, finding.Part, finding.Kind) switch
     {
         (FindingCategory.FileMissing, _, _) => "Файла клипа нет",
@@ -44,10 +44,10 @@ public static class ClipWords
         (FindingCategory.Music, _, _) => $"В клипе есть музыка, с {Time(finding.From)}",
         (FindingCategory.MusicNotChecked, _, _) => "Музыка не проверялась",
         (FindingCategory.Swearing or FindingCategory.Slur or FindingCategory.Rudeness, _, FindingKind.Refusal) =>
-            $"Брань в {(finding.Part == CheckPart.Donations ? "донате на экране" : "речи")}, {Time(finding.From)}: «{finding.Phrase}» — {Topic(finding.Category).There}",
-        (_, CheckPart.Donations, _) => $"В донате на экране, {Time(finding.From)}: «{finding.Phrase}». Похоже на {Topic(finding.Category).Like}",
+            $"Брань в {(finding.Part == CheckPart.Donations ? "донате на экране" : "речи")}, {Time(finding.From)}{Phrase(finding)} — {Topic(finding.Category).There}",
+        (_, CheckPart.Donations, _) => $"В донате на экране, {Time(finding.From)}{Phrase(finding)}. Похоже на {Topic(finding.Category).Like}",
         (_, _, FindingKind.Doubt) => $"Сомнение: программе показалось, что в речи есть {Topic(finding.Category).There}, но точной фразы в речи не нашлось. Послушайте сами",
-        _ => $"Опасная фраза в речи, {Time(finding.From)}: «{finding.Phrase}». Похоже на {Topic(finding.Category).Like}",
+        _ => $"Опасная фраза в речи, {Time(finding.From)}{Phrase(finding)}. Похоже на {Topic(finding.Category).Like}",
     };
 
     /// <summary>SAFE-3: «похоже на …», «в речи есть …».</summary>
@@ -67,6 +67,8 @@ public static class ClipWords
         FindingCategory.OtherTopic => ("другую запрещённую тему", "другая запрещённая тема"),
         _ => throw new ArgumentOutOfRangeException(nameof(category)),
     };
+
+    private static string Phrase(Finding finding) => finding.Phrase is null ? "" : $": «{finding.Phrase}»";
 
     private static string Span(Finding finding) => $"{Time(finding.From)}–{Time(finding.To)}";
 
