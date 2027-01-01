@@ -12,14 +12,18 @@ internal interface IRecipient
     Task<Outcome> LookAsync(string post, CancellationToken cancel);
 
     /// <summary>Asks not to send what still waits. What has begun may go out all the same.</summary>
-    Task CancelAsync(string post, CancellationToken cancel);
+    /// <returns>False: the service refused to.</returns>
+    Task<bool> CancelAsync(string post, CancellationToken cancel);
 }
 
 /// <param name="Body">What will be sent, as it was checked.</param>
 /// <param name="Refusal">The service will not take this clip; null: it will.</param>
-internal sealed record Prepared(byte[] Body, string? Refusal);
+/// <param name="Warning">The service would take it, but something may go not as asked: the user decides (SEND-2).</param>
+internal sealed record Prepared(byte[] Body, string? Refusal, string? Warning = null);
 
 internal enum Progress { Going, Out, NotOut, Unknown, Postponed }
 
 /// <param name="Reason">For the user.</param>
-internal sealed record Outcome(Progress Progress, string? Post = null, string? Url = null, string? Reason = null);
+/// <param name="Stops">The refusal is about the account or the key, not about this clip: the next one would be refused too.</param>
+/// <param name="Wait">How long the service asked to wait.</param>
+internal sealed record Outcome(Progress Progress, string? Post = null, string? Url = null, string? Reason = null, bool Stops = false, TimeSpan? Wait = null);

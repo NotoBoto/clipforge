@@ -102,6 +102,7 @@ public class PublisherTests
     [DataRow(202, "не JSON", ReleaseState.Unknown)]
     [DataRow(302, "", ReleaseState.Unknown)]
     [DataRow(408, "{}", ReleaseState.Unknown)]
+    [DataRow(400, "<html>", ReleaseState.Unknown)]
     [DataRow(409, """{"error": {"code": "duplicate_content"}}""", ReleaseState.Unknown)]
     [DataRow(400, """{"error": {"code": "invalid"}}""", ReleaseState.NotOut)]
     [DataRow(429, """{"error": {"code": "rate_limited"}}""", ReleaseState.NotOut)]
@@ -116,11 +117,65 @@ public class PublisherTests
         Assert.HasCount(1, bench.Service.Posts);
 
         bench.Service.Instead.Clear();
+        if (status == 429)
+            await publisher.AllowAsync();
         if (then == ReleaseState.Unknown)
             await publisher.ResolveAsync(bench.Of(0)!.Id, isOut: false);
         Releases.Ask(bench.Base, bench.Shown(0));
         await bench.StepAsync(Gap, publisher);
         Assert.HasCount(2, bench.Service.Posts.Select(p => p.Once).Distinct());
+    }
+
+    /// <summary>Rule 3: a refusal about the account would meet every clip, so the queue waits for the user whole.</summary>
+    [TestMethod]
+    [DataRow(401, ReleaseState.NotOut)]
+    [DataRow(402, ReleaseState.NotOut)]
+    [DataRow(403, ReleaseState.NotOut)]
+    [DataRow(404, ReleaseState.NotOut)]
+    [DataRow(429, ReleaseState.NotOut)]
+    [DataRow(403, ReleaseState.Unknown, "<html>")]
+    public async Task Once5_ARefusalAboutTheAccountStopsTheQueue(int status, ReleaseState then, string body = "{}")
+    {
+        bench.Service.Instead["POST posts"] = (status, body);
+        bench.Service.RetryAfter = "36000";
+        bench.Accept(0);
+        bench.Accept(1);
+        var publisher = await bench.StepAsync(Soon);
+        await bench.StepAsync(Gap, publisher);
+        Assert.Contains(status.ToString(System.Globalization.CultureInfo.InvariantCulture), (await bench.StepAsync(Gap)).Problem!); // after a new start too
+        Assert.HasCount(1, bench.Service.Posts);
+        Assert.AreEqual((then, ReleaseState.Queued), (bench.Of(0)!.State, bench.Of(1)!.State));
+
+        bench.Service.Instead.Clear();
+        await publisher.AllowAsync();
+        await bench.StepAsync(Soon, publisher);
+        Assert.HasCount(1, bench.Service.Posts); // the service asked to wait for longer
+        bench.Set(s => s with { ToHour = 24 });
+        await bench.StepAsync(TimeSpan.FromHours(6), publisher);
+        Assert.HasCount(2, bench.Service.Posts);
+    }
+
+    /// <summary>Stopped by the service, the program still sees that the file is lost: then the queue is emptied as ever.</summary>
+    [TestMethod]
+    public async Task Once6_ALostFileIsNotHiddenByAnotherStop()
+    {
+        bench.Service.Instead["POST posts"] = (402, "{}");
+        bench.Accept(0);
+        bench.Accept(1);
+        var publisher = await bench.StepAsync(Soon);
+        File.Delete(bench.FilePath);
+        await bench.StepAsync(Soon, publisher);
+        Assert.Contains("пропал", publisher.Problem!);
+        Assert.IsNull(bench.Of(1));
+    }
+
+    [TestMethod]
+    public async Task Once5_AWarningInTheAnswerIsShown()
+    {
+        bench.Service.Instead["POST posts"] = (202, """{"id": "post1", "warnings": [{"code": "daily_cap"}], "platforms": [{"status": "pending"}]}""");
+        bench.Accept(0);
+        await bench.StepAsync(Soon);
+        Assert.AreEqual((ReleaseState.Sent, "Сервис принял клип с предупреждением (daily_cap)"), (bench.Of(0)!.State, bench.Of(0)!.Reason));
     }
 
     [TestMethod]
@@ -165,6 +220,54 @@ public class PublisherTests
         Assert.HasCount(1, bench.Service.Calls.Where(c => c.Call == "DELETE posts/post1"));
     }
 
+    /// <summary>TIME-4, rule 7: what has not come out by the end of the hours must not come out after it, whatever fails meanwhile.</summary>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("the upload of another clip")]
+    [DataRow("the looks")]
+    [DataRow("the file is held by another program")]
+    public async Task Time4_NothingStaysWithTheServiceAfterTheHours(string failure)
+    {
+        bench.Service.Leg = """{"status": "uploading"}""";
+        bench.Set(s => s with { GapMinutes = 1 });
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(TimeSpan.FromHours(9) + TimeSpan.FromMinutes(42)); // 21:42
+        var sent = bench.Folder.Clock.Time;
+        if (failure == "the looks")
+            bench.Service.Instead["GET posts/post1"] = (500, "{}");
+        if (failure == "the upload of another clip")
+        {
+            bench.Service.Instead["POST media/uploads"] = (429, "{}");
+            bench.Service.RetryAfter = "36000";
+            bench.Accept(1);
+            await bench.StepAsync(TimeSpan.FromMinutes(2), publisher);
+            Assert.IsNotNull(publisher.Problem);
+        }
+
+        bench.Folder.Clock.Time = sent + TimeSpan.FromMinutes(15);
+        await bench.StepAsync(TimeSpan.Zero, publisher);
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
+        using (failure.StartsWith("the file", StringComparison.Ordinal) ? File.Open(bench.FilePath, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+            await bench.StepAsync(TimeSpan.FromMinutes(1), publisher);
+        Assert.AreEqual(ReleaseState.Unknown, bench.Of(0)!.State);
+        Assert.HasCount(1, bench.Service.Calls.Where(c => c.Call == "DELETE posts/post1"));
+    }
+
+    /// <summary>It came out long ago, only the look failed: the service refuses to cancel it, and the next look tells.</summary>
+    [TestMethod]
+    public async Task Time4_ALateOneThatCannotBeCancelledIsLookedAtAgain()
+    {
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        bench.Service.Instead["GET posts/post1"] = (500, "{}");
+        bench.Service.Instead["DELETE posts/post1"] = (400, FakeZernio.Error("invalid_resource_state"));
+        await bench.StepAsync(Gap, publisher);
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
+        bench.Service.Instead.Clear();
+        await bench.StepAsync(Soon, publisher);
+        Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
+    }
+
     [TestMethod]
     public async Task Once6_AfterAReturnToACopyNothingGoesTillTheUserSaysAndTheSentOneNever()
     {
@@ -198,7 +301,7 @@ public class PublisherTests
     [TestMethod]
     public async Task Once7_TheSameMomentInAnotherClipStays()
     {
-        Move(129);
+        Move(1, 129);
         bench.Accept(0);
         bench.Accept(1);
         Assert.AreEqual((ReleaseState.NotOut, Releases.SameMoment), (bench.Of(1)!.State, bench.Of(1)!.Reason));
@@ -206,11 +309,75 @@ public class PublisherTests
         await bench.StepAsync(Gap, publisher);
         Assert.HasCount(1, bench.Service.Posts);
         Assert.AreEqual(Releases.SameMoment, Assert.ThrowsExactly<RefusedException>(() => Releases.Ask(bench.Base, bench.Shown(1))).Message);
-        Move(130); // only touches it
+        Move(1, 130); // only touches it
         Releases.Ask(bench.Base, bench.Shown(1));
-
-        void Move(int start) => bench.Base.Connection.Execute("UPDATE clips SET start_s = $start WHERE id = $id", ("$start", start), ("$id", bench.Clips[1].ToString()));
     }
+
+    /// <summary>ONCE-7: the base learns of what went only from the file, after the same moment was accepted in another clip.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Once7_TheSameMomentAcceptedAfterAReturnToACopyStays(bool isAllowedFirst)
+    {
+        Move(1, 120);
+        var copy = Backup.Make(bench.Base, Backup.Daily);
+        bench.Accept(0);
+        await bench.StepAsync(Soon, await bench.StepAsync(Soon));
+        bench.Restore(copy);
+        bench.Base.Connection.Execute("UPDATE clips SET state = 'Waiting'");
+        bench.Accept(1);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(1)!.State); // nothing is known yet
+        var publisher = bench.Start();
+        if (!isAllowedFirst)
+            await bench.StepAsync(Soon, publisher);
+        await publisher.AllowAsync();
+        for (var i = 0; i < 3; i++)
+            await bench.StepAsync(Gap, publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+        Assert.AreEqual((ReleaseState.NotOut, Releases.SameMoment), (bench.Of(1)!.State, bench.Of(1)!.Reason));
+    }
+
+    /// <summary>ARCHITECTURE, "a clip does not go twice", 6: compared at the start even while publishing is off.</summary>
+    [TestMethod]
+    public async Task Once4_TheFileIsComparedWhilePublishingIsOff()
+    {
+        var copy = Backup.Make(bench.Base, Backup.Daily);
+        bench.Accept(0);
+        await bench.StepAsync(Soon, await bench.StepAsync(Soon));
+        bench.Restore(copy);
+        bench.Set(s => s with { On = false });
+        await bench.StepAsync(Soon);
+        Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
+    }
+
+    /// <summary>The line "it did not go" of the first sending is damaged, the second one went, the base is from before both or between them.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Once4_ALostRefusalBeforeASecondSendingDoesNotBlockTheWayOut(bool isBetween)
+    {
+        var copy = Backup.Make(bench.Base, Backup.Daily);
+        bench.Service.Instead["POST posts"] = (500, "{}");
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        if (isBetween)
+            copy = Backup.Make(bench.Base, Backup.Upgrade);
+        await publisher.ResolveAsync(bench.Of(0)!.Id, isOut: false);
+        bench.Service.Instead.Clear();
+        Releases.Ask(bench.Base, bench.Shown(0));
+        await bench.StepAsync(Gap, publisher);
+        await bench.StepAsync(Soon, publisher);
+        var second = bench.Of(0)!.Id;
+        File.WriteAllLines(bench.FilePath, bench.Lines.Select(l => l.Contains("NotOut", StringComparison.Ordinal) ? "x" + l : l));
+        bench.Restore(copy);
+        await publisher.AllowAsync();
+        await bench.StepAsync(Gap, publisher);
+        Assert.AreEqual((second, ReleaseState.Out), (bench.Of(0)!.Id, bench.Of(0)!.State));
+        Assert.IsNull(publisher.Problem);
+        Assert.HasCount(2, bench.Service.Posts);
+    }
+
+    private void Move(int clip, int start) => bench.Base.Connection.Execute("UPDATE clips SET start_s = $start WHERE id = $id", ("$start", start), ("$id", bench.Clips[clip].ToString()));
 
     /// <summary>ONCE-4.</summary>
     [TestMethod]
@@ -353,6 +520,8 @@ public class PublisherTests
     [DataRow("off")]
     [DataRow("paused")]
     [DataRow("another file")]
+    [DataRow("the key deleted")]
+    [DataRow("the same moment went")]
     [DataRow("the hours ended")]
     public async Task Que5_TakenBackDuringTheUpload(string why)
     {
@@ -365,6 +534,13 @@ public class PublisherTests
                 case "returned": ClipStates.Return(bench.Base, bench.Clips[0]); break;
                 case "off": bench.Set(s => s with { On = false }); break;
                 case "paused": bench.Paused = true; break;
+                case "the key deleted": File.Delete(bench.SecretFile); break;
+                case "the same moment went":
+                    Move(1, 120);
+                    bench.Base.Connection.Execute("INSERT INTO releases SELECT 'x', $clip, recording_id, channel_id, 120, 150, NULL, NULL, account, 'Unknown', 0, asked_at, NULL, changed_at, NULL, NULL, NULL FROM releases",
+                        ("$clip", bench.Clips[1].ToString()));
+                    bench.Base.Connection.Execute("UPDATE releases SET id = $id WHERE id = 'x'", ("$id", Guid.NewGuid().ToString()));
+                    break;
                 case "another file":
                     File.WriteAllText(bench.Folder.Data.Clip(bench.Clips[0]), "другой");
                     ClipStates.CompareFile(bench.Base, bench.Clips[0]);
@@ -411,8 +587,10 @@ public class PublisherTests
     [DataRow("POST media/uploads/u1/complete", 404, "{}", 15)]
     [DataRow("POST posts/validations", 429, "{}", 5)]
     [DataRow("POST posts/validations", 200, "{}", 15)]
-    [DataRow("POST posts/validations", 200, """{"valid": true, "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": false}}]}""", 15)]
-    [DataRow("POST posts/validations", 200, """{"valid": true, "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": true, "reason": "Draft (Creator Inbox)"}}]}""", 15)]
+    [DataRow("POST posts/validations", 200, """{"valid": true, "issues": [], "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": false, "reason": "x"}}]}""", 15)]
+    [DataRow("POST posts/validations", 200, """{"valid": true, "issues": [], "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": true, "reason": "Draft (Creator Inbox)"}}]}""", 15)]
+    [DataRow("POST posts/validations", 200, """{"valid": true, "issues": [], "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": true}}]}""", 15)]
+    [DataRow("POST posts/validations", 200, """{"valid": true, "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": true, "reason": "Account can publish now."}}]}""", 15)]
     public async Task Send2_AFailureBeforeTheSendingIsRepeatedAfterAPause(string call, int status, string body, int minutes)
     {
         bench.Service.Instead[call] = (status, body);
@@ -428,6 +606,101 @@ public class PublisherTests
         await bench.StepAsync(TimeSpan.FromSeconds(1), publisher);
         Assert.HasCount(1, bench.Service.Posts);
         Assert.IsNull(publisher.Problem);
+    }
+
+    /// <summary>A warning: the clip stays in the queue and nothing goes until the user says so.</summary>
+    [TestMethod]
+    public async Task Send2_AWarningOfTheCheckStopsAndIsShown()
+    {
+        bench.Service.Instead["POST posts/validations"] = (200, """{"valid": true, "issues": [{"severity": "warning", "code": "daily_cap", "message": "имя"}], "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": true, "reason": "Account can publish now."}}]}""");
+        bench.Accept(0);
+        bench.Accept(1);
+        var publisher = await bench.StepAsync(Soon);
+        await bench.StepAsync(Gap, publisher);
+        Assert.Contains("daily_cap", publisher.Problem!);
+        Assert.DoesNotContain("имя", publisher.Problem!);
+        Assert.IsEmpty(bench.Service.Posts);
+        Assert.HasCount(1, bench.Service.Calls.Where(c => c.Call == "PUT storage"));
+        Assert.AreEqual((ReleaseState.Queued, ReleaseState.Queued), (bench.Of(0)!.State, bench.Of(1)!.State));
+        bench.Service.Instead.Clear();
+        await publisher.AllowAsync();
+        await bench.StepAsync(Soon, publisher);
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
+    }
+
+    [TestMethod]
+    [DataRow("POST media/uploads", 400)]
+    [DataRow("PUT storage", 413)]
+    [DataRow("POST posts/validations", 422)]
+    public async Task Send2_AClipTheServiceCannotTakeDoesNotHoldTheQueue(string call, int status)
+    {
+        bench.Service.Instead[call] = (status, FakeZernio.Error("bad_file"));
+        bench.Accept(0);
+        bench.Accept(1);
+        var publisher = await bench.StepAsync(Soon);
+        Assert.AreEqual(ReleaseState.NotOut, bench.Of(0)!.State);
+        Assert.Contains($"{status}", bench.Of(0)!.Reason!);
+        bench.Service.Instead.Clear();
+        await bench.StepAsync(Soon, publisher);
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(1)!.State);
+    }
+
+    /// <summary>The upload may take ten minutes: the buttons do not wait for it.</summary>
+    [TestMethod]
+    public async Task Send2_TheButtonsWorkDuringTheUpload()
+    {
+        bench.Accept(0);
+        Publisher publisher = null!;
+        var isDone = false;
+        publisher = bench.Start(point =>
+        {
+            if (point == "prepared")
+                isDone = publisher.AllowAsync().Wait(TimeSpan.FromSeconds(20));
+        });
+        await bench.StepAsync(Soon, publisher);
+        Assert.IsTrue(isDone);
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
+    /// <summary>PSET-6.</summary>
+    [TestMethod]
+    [DataRow(7)]
+    [DataRow(2)]
+    public async Task Pset6_AClipThatWaitedTooLongDoesNotGo(int days)
+    {
+        bench.Set(s => s with { ShelfDays = days });
+        bench.Accept(0);
+        bench.Paused = true;
+        var publisher = await bench.StepAsync(TimeSpan.FromDays(days) - TimeSpan.FromMinutes(1));
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
+        bench.Paused = false;
+        await bench.StepAsync(TimeSpan.FromMinutes(1), publisher);
+        Assert.AreEqual((ReleaseState.NotOut, Releases.TooOld), (bench.Of(0)!.State, bench.Of(0)!.Reason));
+        Assert.IsEmpty(bench.Service.Calls);
+        Releases.Ask(bench.Base, bench.Shown(0));
+        await bench.StepAsync(Soon, publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
+    /// <summary>Rule 7: .NET remembers the zone of Windows until it is told to forget it.</summary>
+    [TestMethod]
+    public async Task Time1_TheZoneOfThePcIsReadAnew()
+    {
+        var before = TimeZoneInfo.Local;
+        await bench.StepAsync(Soon);
+        Assert.AreNotSame(before, TimeZoneInfo.Local);
+    }
+
+    /// <summary>TEXT-2: with no caption and no own text the clip goes all the same; the screen tells it from "goes nowhere" (null).</summary>
+    [TestMethod]
+    public async Task Text2_AClipWithNoTextGoesWithAnEmptyOne()
+    {
+        bench.Base.Connection.Execute("UPDATE clips SET caption = ''");
+        Assert.AreEqual("", bench.Shown(0).TextToPublish);
+        bench.Accept(0);
+        await bench.StepAsync(Soon);
+        using var sent = JsonDocument.Parse(bench.Service.Posts.Single().Body);
+        Assert.AreEqual("", sent.RootElement.GetProperty("content").GetString());
     }
 
     [TestMethod]
@@ -449,7 +722,7 @@ public class PublisherTests
         bench.Accept(0);
         var publisher = await bench.StepAsync(Soon);
         bench.Service.Instead["GET posts/post1"] = (0, "");
-        await bench.StepAsync(Gap, publisher);
+        await bench.StepAsync(Soon, publisher);
         Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
         bench.Service.Instead.Clear();
         bench.Service.Leg = """{"status": "published", "platformPostUrl": null}""";
@@ -488,6 +761,12 @@ public class PublisherTests
         Assert.IsEmpty(bench.Service.Calls.Where(c => c.Call == "POST profiles"));
         bench.Service.Instead["GET profiles"] = (200, """{"data": []}""");
         Assert.IsEmpty(await publisher.AccountsAsync());
+        bench.Service.Instead["GET profiles"] = (200, """{"data": [], "pagination": {"hasMore": true}}""");
+        await Assert.ThrowsExactlyAsync<RefusedException>(() => publisher.ConnectAsync()); // not a second profile
+        bench.Service.Instead.Clear();
+        bench.Service.Instead["GET accounts"] = (200, """{"data": [], "pagination": {"hasMore": true}}""");
+        await Assert.ThrowsExactlyAsync<RefusedException>(() => publisher.AccountsAsync());
+        bench.Service.Instead["GET profiles"] = (200, """{"data": []}""");
         await publisher.ConnectAsync();
         using var made = JsonDocument.Parse(bench.Service.Calls.Single(c => c.Call == "POST profiles").Body);
         Assert.AreEqual("none", made.RootElement.GetProperty("contentRetention").GetString());

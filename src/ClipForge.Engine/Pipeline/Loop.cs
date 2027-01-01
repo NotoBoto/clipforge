@@ -1,5 +1,6 @@
 using System.Globalization;
 using ClipForge.Engine.Channels;
+using ClipForge.Engine.Checks;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Processes;
@@ -196,7 +197,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private async Task TryAsync(StepRow row, CancellationToken cancel)
     {
         var step = around.Steps.Single(s => s.Name == row.Name);
-        var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : Reserve);
+        var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : ReserveOf(row));
         // DISK-1. A size that is not known yet counts as nothing; a file that may be there already is looked at by the step first (FILE-2).
         if (row.Name == StepName.Video && (needs.ContainsKey(row.Id) || !File.Exists(Folder.Video(row.Recording)))
             && RecordingsLimit.Reached(database, (needed - StepJob.DownloadReserve) / 2) is { } full)
@@ -249,6 +250,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }, cancel);
     }
 
+    /// <summary>CHK-4: the check makes almost nothing, and only checked clips can be decided about to free the disk.</summary>
+    private static long ReserveOf(StepRow row) => row.Name.IsCheck() ? Least : Reserve;
+
     private async Task StartAsync(IStep step, StepRow row, StepJob job, CancellationToken cancel)
     {
         StepResult result;
@@ -277,6 +281,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 return;
             }
 
+            // CHK-5: a clip may have come back after the row was read, and then these are new attempts.
+            if (row.Name.IsCheck())
+                row = row with { Attempts = database.Connection.Scalar<long>("SELECT attempts FROM steps WHERE id = $id", ("$id", row.Id)) - 1 };
             Say(row, "начат");
             (result, var full) = await WatchAsync(step, job, cancel);
             if (result is StepResult.Done done)
@@ -322,6 +329,10 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         // Before anything is written: the leftovers may be all that fills the disk.
         var free = around.FreeBytes(Folder.Root);
         CleanUp(row);
+
+        // CHK-5: a clip that came back meanwhile has given the step new attempts.
+        if (row.Name.IsCheck() && database.Connection.Scalar<long>("SELECT attempts FROM steps WHERE id = $id", ("$id", row.Id)) == 0)
+            row = row with { Attempts = 0 };
 
         // The selection has already saved its clips and then was stopped or failed: a repeat would make them again (DB-4).
         if (IsDone(row))
@@ -413,6 +424,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             save?.Invoke(transaction);
             if (!IsDone(row)) // the selection marks itself
                 Steps.Complete(transaction, around.Clock, row.Id);
+            if (row.Name.IsCheck())
+                ClipStates.ConcludeAll(transaction, around.Clock, row.Recording, CheckStep.Versions(around.Steps, Folder));
             if (row.Name == StepName.Speech && new FileInfo(Folder.Transcript(row.Recording)) is { Exists: true }
                 && File.ReadLines(Folder.Transcript(row.Recording)).All(string.IsNullOrWhiteSpace))
                 SelectionResult.FinishWithoutClips(transaction, around.Clock, row.Recording, "в записи нет речи"); // ASR-4
@@ -447,15 +460,16 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                     Set(row, StepState.Unavailable, reason, row.Attempts, ended: true);
                 break;
             case StepResult.NoSwearWords no:
-                // CH-5: the selection has not begun, so what is changed in the profile during the wait still counts.
-                database.Write(_ => { database.Connection.Execute("UPDATE recordings SET profile_selection = NULL WHERE id = $id", ("$id", row.Recording)); });
+                // CH-5: the selection has not begun, so what is changed in the profile during the wait still counts. After it the profile stays.
+                if (row.Name == StepName.Selection)
+                    database.Write(_ => { database.Connection.Execute("UPDATE recordings SET profile_selection = NULL WHERE id = $id", ("$id", row.Recording)); });
                 Set(row, StepState.WaitsForSwearWords, no.Reason, row.Attempts);
                 break;
             case StepResult.CardStopped { Reason: var reason }:
                 Stopped("gpu_stops", StepState.WaitsForGpu, $"остановлен: {reason}");
                 break;
             case StepResult.DiskFull:
-                Stopped("space_stops", StepState.WaitsForSpace, $"место кончилось посреди шага: {NoSpace(free, Reserve)}");
+                Stopped("space_stops", StepState.WaitsForSpace, $"место кончилось посреди шага: {NoSpace(free, ReserveOf(row))}");
                 break;
         }
 
@@ -512,9 +526,11 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     // The buttons write from another thread: a step they changed after the row was read is left as they made it. Only the loop writes
     // 'Running', so that one is its own. A deleted video is not downloaded again (DEL-4), and a lost file of a recording is not made
     // again once it was cancelled and nothing reads it.
-    private const string AsRead = """
+    // KEEP-7: the check does not read the video.
+    private const string AsRead = $"""
         id = $id AND (state = 'Running' OR attempts = $was_attempts AND iif(state = 'WaitsForClipLook', 'Queued', state) = $was)
-        AND NOT EXISTS (SELECT 1 FROM recordings WHERE id = recording_id AND video_deleted_at IS NOT NULL)
+        AND ({Steps.AreChecks}
+            OR NOT EXISTS (SELECT 1 FROM recordings WHERE id = recording_id AND video_deleted_at IS NOT NULL))
         AND (state <> 'Done' OR EXISTS (SELECT 1 FROM steps other WHERE other.recording_id = steps.recording_id
             AND other.state NOT IN ('Done', 'Failed', 'Unavailable', 'Cancelled')))
         """;
@@ -527,6 +543,12 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private void Set(StepRow row, StepState state, string? reason, long attempts, bool ended = false, bool newRound = false,
         bool silent = false)
     {
+        if (state == StepState.Failed && row.Name.IsCheck())
+        {
+            FailCheck(row, reason!, attempts);
+            return;
+        }
+
         var changed = database.Write(_ => database.Connection.Execute(
             $"""
             UPDATE steps SET state = $state, reason = $reason, attempts = $attempts, finished_at = $at, round = iif($new, 0, round)
@@ -536,6 +558,22 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 ("$new", newRound), .. Read(row)]));
         if (changed > 0 && !silent)
             Say(row, reason is null ? Words.Of(state) : $"{Words.Of(state)}: {reason}");
+    }
+
+    /// <summary>CHK-6: no more attempts, but it is the clips that have the error, so those with all their answers and the other parts go on.</summary>
+    private void FailCheck(StepRow row, string reason, long attempts)
+    {
+        if (database.Write(transaction =>
+        {
+            if (!IsAsRead(row))
+                return false;
+            ((CheckStep)around.Steps.Single(s => s.Name == row.Name)).Fail(transaction, Folder, row.Recording, reason);
+            database.Connection.Execute("UPDATE steps SET attempts = $attempts WHERE id = $id", ("$attempts", attempts), ("$id", row.Id)); // the screens say how many
+            Steps.Complete(transaction, around.Clock, row.Id);
+            ClipStates.ConcludeAll(transaction, around.Clock, row.Recording, CheckStep.Versions(around.Steps, Folder));
+            return true;
+        }))
+            Say(row, $"{Words.Of(StepState.Failed)}: {reason}");
     }
 
     private void Say(StepRow row, string what)
@@ -583,6 +621,6 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         string.Create(CultureInfo.InvariantCulture, $"свободно {(double)free / GiB:0.#} ГиБ, нужно {(double)needed / GiB:0.#} ГиБ");
 
     // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL, SQLITE_FULL
-    private static bool IsDiskFull(Exception e) => e is IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) }
+    internal static bool IsDiskFull(Exception e) => e is IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) }
         or SqliteException { SqliteErrorCode: 13 };
 }

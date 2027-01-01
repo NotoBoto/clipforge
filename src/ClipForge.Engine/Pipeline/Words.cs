@@ -20,6 +20,10 @@ internal static class Words
         StepName.Selection => "отбор",
         StepName.Layout => "раскладка",
         StepName.Render => "монтаж",
+        StepName.CheckFile => "проверка файла",
+        StepName.CheckTranscript => "вторая расшифровка",
+        StepName.CheckFrames => "проверка кадров",
+        StepName.CheckWords => "проверка слов",
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 

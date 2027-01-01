@@ -25,12 +25,16 @@ public sealed record Said(Mark Mark, string Line, string Title = "", string Text
 /// <param name="Can">Everything that can be done.</param>
 public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> Boxes, ScreenAction Can)
 {
+    /// <summary>CHK-6: the end of the title.</summary>
+    internal const string NotChecked = ": проверка не закончилась";
+
     private static readonly Mark[] Worst = [Mark.Error, Mark.NeedsYou, Mark.Works, Mark.Held, Mark.Waits, Mark.Done, Mark.Nothing];
 
     public static RecordingWords Of(RecordingsState state, RecordingItem item, bool paused = false)
     {
         var row = item.Row;
         var going = row.State is not (RecordingState.NoClips or RecordingState.Cancelled or RecordingState.Finished);
+        var cancel = row.CanCancel ? ScreenAction.DoNotProcess : ScreenAction.None; // WIN-3; only the checks are left: KEEP-7
         List<Said> said = row.State switch
         {
             RecordingState.NoClips when row.NoClipsReason == "в записи нет речи" => // ASR-4
@@ -47,7 +51,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
             said = [Of(state, item.Stream), .. said.Where(s => s.Mark is Mark.Error or Mark.NeedsYou)];
         var line = string.Join(". ", said.Select(s => s.Line));
         if (going && said.FindLastIndex(s => s.Title != "") is >= 0 and var last) // WIN-3; no box: the screen shows it alone
-            said[last] = said[last] with { Can = said[last].Can | ScreenAction.DoNotProcess };
+            said[last] = said[last] with { Can = said[last].Can | cancel };
         if (going && paused)
             said.Insert(0, state.IsGoing ? new(Mark.Held, "", "Останавливаем", "Идущий шаг ещё не закрылся. Пока включена пауза, новые шаги не начнутся.", ScreenAction.Resume)
                 : new(Mark.Held, "", "Пауза", "Пока она включена, записи не обрабатываются.", ScreenAction.Resume));
@@ -62,7 +66,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
                 ScreenAction.DeleteAgain));
         }
 
-        return Of(line, said, going ? ScreenAction.DoNotProcess : ScreenAction.None); // WIN-3
+        return Of(line, said, cancel);
     }
 
     /// <summary>A stream whose recording is not in the queue.</summary>
@@ -163,15 +167,21 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
     internal static long? Download(RecordingItem item) => item.LengthS is { } length ? new RecordingInfo(default, length, null).Bytes : null;
 
     /// <summary>The errors of the recording; clips that failed for one reason say it together, without the reason's own title (REC-3).</summary>
-    internal static List<Said> Failed(RecordingItem item)
+    /// <param name="only">Of these steps.</param>
+    internal static List<Said> Failed(RecordingItem item, IReadOnlyList<StepRow>? only = null)
     {
         var numbers = item.Row.Steps.Where(s => s.Clip is not null).Select(s => s.Clip).Distinct().ToList();
-        return [.. item.Row.Steps.Where(s => s.State == StepState.Failed && s.Counts).GroupBy(Errors.Of, s => s).Select(g =>
+        return [.. (only ?? [.. item.Row.Steps, .. item.Row.CheckErrors]).Where(s => s.State == StepState.Failed && s.Counts).GroupBy(Errors.Of, s => s).Select(g =>
         {
             var (cause, clips) = (g.Key, g.Select(s => s.Clip).Distinct().ToList());
             var title = cause.Title;
             var tip = cause.Tip;
-            if (title is null)
+            if (title is null && g.First().Name.IsCheck()) // CHK-6
+            {
+                title = (clips.Count == 1 ? "Клип " : "Клипы ") + string.Join(", ", clips.Select(c => numbers.IndexOf(c) + 1)) + NotChecked;
+                tip = clips.Count == 1 ? "«Повторить» проверит только этот клип." : "«Повторить» проверит только эти клипы.";
+            }
+            else if (title is null)
             {
                 var (one, ready) = (clips.Count == 1, Ready(item));
                 title = (one ? "Клип " : "Клипы ") + string.Join(", ", clips.Select(c => numbers.IndexOf(c) + 1)) + (one ? " не собрался" : " не собрались")
