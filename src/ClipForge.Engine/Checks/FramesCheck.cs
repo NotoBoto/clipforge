@@ -8,7 +8,9 @@ public sealed class FramesCheck : ICheck
 {
     public CheckPart Part => CheckPart.Frames;
 
-    public string Version(DataFolder folder) => "0";
+    public bool IsMade => false;
+
+    public string Version(DataFolder folder) => "0"; // another one when it is made
 
     public Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel) => run.NotMade();
 }

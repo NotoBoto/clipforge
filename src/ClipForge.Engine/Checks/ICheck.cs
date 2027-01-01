@@ -10,6 +10,9 @@ public interface ICheck
 {
     CheckPart Part { get; }
 
+    /// <summary>False only until the part is written: see <see cref="CheckRun.NotMade"/>.</summary>
+    bool IsMade => true;
+
     /// <summary>CHK-5: rules, request, model, dictionaries. Changed: the former answers are asked again. Asked often and never fails: a file that is missing is a version too.</summary>
     string Version(DataFolder folder);
 
@@ -30,13 +33,14 @@ public sealed record CheckedClip(Guid Id, string? Sha256);
 /// <summary>The clips one part looks at, and the way back for its answers.</summary>
 public sealed class CheckRun
 {
+    private readonly bool isMade;
     private readonly CheckPart part;
     private readonly string version;
     private readonly HashSet<Guid> left;
 
-    internal CheckRun(StepJob job, CheckPart part, string version, IReadOnlyList<Guid> clips)
+    internal CheckRun(StepJob job, bool isMade, CheckPart part, string version, IReadOnlyList<Guid> clips)
     {
-        (Job, this.part, this.version, left) = (job, part, version, [.. clips]);
+        (Job, this.isMade, this.part, this.version, left) = (job, isMade, part, version, [.. clips]);
         Clips = [.. clips.Select(c => new CheckedClip(c, ClipStates.Find(job.Database.Connection, c).Sha256))];
     }
 
@@ -79,11 +83,16 @@ public sealed class CheckRun
         }
     }
 
-    /// <summary>A part that is still to be written: neither "clean" nor silence, for that would queue the step for ever (CHK-5).</summary>
+    /// <summary>
+    /// A part this build does not have: a doubt, so the clip goes to the user and never out without him (CHK-3, CLIP-4). The only place that
+    /// gives it: it is gone together with the last part that is not made.
+    /// </summary>
     internal Task<StepResult?> NotMade()
     {
+        if (isMade)
+            throw new InvalidOperationException($"{part} is made: what fails in it is an error, not a doubt"); // CHK-6
         foreach (var clip in Clips)
-            Save(clip, [], "Эта проверка ещё не сделана");
+            Save(clip, [new(part, FindingCategory.NotChecked, FindingKind.Doubt)]);
         return Task.FromResult<StepResult?>(null);
     }
 }
