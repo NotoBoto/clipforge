@@ -37,6 +37,7 @@ public sealed record DataFolder(string Root)
     public string AlertFrames(string id) => Path.Combine(Recording(id), "alerts");
     public string Answers(string id) => Path.Combine(Recording(id), "answers.jsonl");
     public string Sheet(string id, Guid clip) => Path.Combine(Recording(id), "sheets", $"{clip}.json");
+    public string SecondTranscript(string id, Guid clip) => Path.Combine(Recording(id), "second", $"{clip}.json");
     public string Subtitles(string id, Guid clip) => Path.Combine(Recording(id), "subs", $"{clip}.ass");
 
     /// <summary>A path to a program or a model from settings.json; nothing else is kept there.</summary>

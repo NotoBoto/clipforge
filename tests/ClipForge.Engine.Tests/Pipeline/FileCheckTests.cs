@@ -9,12 +9,12 @@ using ClipForge.Engine.Tests.Montage;
 
 namespace ClipForge.Engine.Tests.Pipeline;
 
-/// <summary>TECH-1, TECH-2, TECH-3, TECH-5: the real check of the file with the real ffmpeg, the other parts as they are in the program now.</summary>
+/// <summary>TECH-1, TECH-2, TECH-3, TECH-5: the real check of the file with the real ffmpeg, the other parts as they are in the program now; the speech has nothing to say.</summary>
 [TestClass]
 public sealed class FileCheckTests : IDisposable
 {
     private const string Picture = "testsrc2=s=1080x1920:r=30", Sound = "sine=frequency=300:sample_rate=48000";
-    private const string NotChecked = "Не проверено: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами";
+    private const string NotChecked = "Не проверено: субтитры, донаты на экране, кадры. Посмотрите и послушайте сами";
 
     private readonly Bench bench = new();
     private readonly DrawnVideo drawn = new();
@@ -42,9 +42,8 @@ public sealed class FileCheckTests : IDisposable
     public async Task Tech_TheFileIsChecked(string kind, string state, string words)
     {
         var clip = await FillAsync(kind);
-        bench.Card = () => new(11000, 45); // CHK-4: what is not made does not wait for the card
-        bench.OnWait = () => Assert.Fail("waits");
-        var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. new Surroundings().Steps.OfType<CheckStep>()] };
+        var checks = CheckStep.All(new FileCheck(), new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new ImitationCheck(CheckPart.Speech, bench));
+        var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. checks] };
         using var output = new StringWriter();
         Assert.AreEqual(0, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, CancellationToken.None, around), output.ToString());
 

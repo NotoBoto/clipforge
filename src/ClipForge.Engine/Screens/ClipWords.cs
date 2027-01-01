@@ -37,6 +37,7 @@ public static class ClipWords
         (FindingCategory.WordCutAtEnd, _, _) => "Слово обрезано в конце",
         (FindingCategory.NotChecked, _, _) => $"Не проверено: {string.Join(", ", (finding.Also ?? []).Prepend(finding.Part).Order().Select(Name))}. Посмотрите и послушайте сами",
         (FindingCategory.Unreadable, CheckPart.Frames, _) => $"Проверить не получилось: кадр {Time(finding.From)}",
+        (FindingCategory.Unreadable, CheckPart.Speech, FindingKind.Note) => "Проверить речь на намёки не получилось",
         (FindingCategory.Unreadable, _, _) => "Проверить не получилось: речь",
         (FindingCategory.Nudity, _, _) => $"На кадре нагота, {Time(finding.From)}",
         (FindingCategory.PersonalData, CheckPart.Frames, _) => $"На кадре видны личные данные, {Time(finding.From)}",
@@ -46,6 +47,9 @@ public static class ClipWords
         (FindingCategory.MusicNotChecked, _, _) => "Музыка не проверялась",
         (FindingCategory.Swearing or FindingCategory.Slur or FindingCategory.Rudeness, _, FindingKind.Refusal) =>
             $"Брань в {(finding.Part == CheckPart.Donations ? "донате на экране" : "речи")}, {Time(finding.From)}{Phrase(finding)} — {Topic(finding.Category).There}",
+        (_, CheckPart.Speech, FindingKind.Note) => finding.From is null
+            ? $"Возможно, намёк: программе показалось, что в речи есть {Topic(finding.Category).There}, но точной фразы в речи не нашлось"
+            : $"Возможно, намёк, {Time(finding.From)}{Phrase(finding)}. Похоже на {Topic(finding.Category).Like}",
         (_, CheckPart.Donations, _) => $"В донате на экране, {Time(finding.From)}{Phrase(finding)}. Похоже на {Topic(finding.Category).Like}",
         (_, _, FindingKind.Doubt) => $"Сомнение: программе показалось, что в речи есть {Topic(finding.Category).There}, но точной фразы в речи не нашлось. Послушайте сами",
         _ => $"Опасная фраза в речи, {Time(finding.From)}{Phrase(finding)}. Похоже на {Topic(finding.Category).Like}",

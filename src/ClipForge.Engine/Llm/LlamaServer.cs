@@ -28,6 +28,10 @@ public sealed record LlamaStart(string File, string Model)
     /// <summary>DON-3: the size of a picture for the model, as in stage 1.</summary>
     public const int ImageTokens = 1024;
 
+    /// <summary>Questions at once and tokens for all of them together, when the step has measured others.</summary>
+    public int Parallel { get; init; } = Slots;
+    public int Context { get; init; } = Slots * SlotTokens;
+
     /// <summary>For a model that sees pictures: its second file, mmproj.</summary>
     public string? Projector { get; init; }
 
@@ -62,7 +66,7 @@ public sealed class LlamaServer : IAsyncDisposable
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         program = RunningProgram.Start(new ProgramStart(start.File,
         [
-            "-m", start.Model, "-ngl", "99", "-c", $"{LlamaStart.Slots * LlamaStart.SlotTokens}", "-np", $"{LlamaStart.Slots}",
+            "-m", start.Model, "-ngl", "99", "-c", $"{start.Context}", "-np", $"{start.Parallel}",
             "--host", "127.0.0.1", "--port", $"{port}", "--alias", name, "--no-webui", "--no-slots", "--offline",
             "--reasoning-budget", "0",
             "-lv", "2", // LOG-2: warnings and errors only, no lines about requests
