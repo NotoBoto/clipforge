@@ -27,7 +27,7 @@ public static class Steps
     /// <summary>CHK-1: the steps of the check, common for the clips of a recording. For SQL.</summary>
     internal const string AreChecks = "name IN ('CheckFile', 'CheckTranscript', 'CheckFrames', 'CheckWords')";
 
-    public static bool IsCheck(this StepName name) => name >= StepName.CheckFile;
+    public static bool IsCheck(this StepName name) => name is >= StepName.CheckFile and <= StepName.CheckWords;
 
     /// <summary>CHK-1: where the part is checked.</summary>
     public static StepName Step(this CheckPart part) => part switch

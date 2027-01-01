@@ -52,7 +52,9 @@ public sealed class CheckStepsTests : IDisposable
     {
         await bench.FillAsync(recordings: [Bench.First, Bench.Second]);
         Guid? broken = null;
-        bench.Behaviors[StepName.Render] = (job, _, _) => Task.FromResult<StepResult?>(job.Recording == Bench.Second && (broken ??= job.Clip) == job.Clip ? new StepResult.Error("нарочно") : null);
+        bench.Behaviors[StepName.Render] = (job, start, _) => Task.FromResult<StepResult?>(
+            job.Recording == Bench.Second && (broken ??= job.Clip) == job.Clip ? new StepResult.Error("нарочно")
+            : job.Recording == Bench.First && start == 2 ? new StepResult.Failed("нарочно") : null); // the pause before its second attempt is not for the check
         await RunAsync(1);
         CollectionAssert.AreEqual(Parts.Select(p => (Bench.First, p)).Concat(Parts.Select(p => (Bench.Second, p))).ToList(), bench.Launched);
         CollectionAssert.AreEqual(Parts.SelectMany(p => Ids().Concat(Ids(Bench.Second).Skip(1)).Select(c => (p, c))).Order().ToList(), bench.Asked.Order().ToList());
@@ -332,6 +334,19 @@ public sealed class CheckStepsTests : IDisposable
         Assert.AreEqual("Waiting Waiting", States());
     }
 
+    /// <summary>STEP-2: the wait for the dictionary. Unlike before the selection, the profile the clips were made with stays.</summary>
+    [TestMethod]
+    public async Task Step2_TheCheckWaitsForTheDictionary()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.CheckWords] = (_, start, _) => Task.FromResult<StepResult?>(start == 1 ? new StepResult.NoSwearWords("файла нет") : null);
+        await RunAsync(3);
+        Assert.AreEqual((StepState.WaitsForSwearWords, RecordingState.WaitsForUser), (bench.Step(StepName.CheckWords).State, bench.Row().State));
+        Assert.AreEqual(0L, bench.Look(d => TestFolder.Count(d, "recordings WHERE profile_selection IS NULL")));
+        await RunAsync();
+        Assert.AreEqual("Waiting Waiting", States());
+    }
+
     /// <summary>CLIP-3, UPD-1: a clip from before the update gets its hash; a file somebody holds is a failure of this clip.</summary>
     [TestMethod]
     public async Task Clip3_TheFileIsComparedAtTheBeginning()
@@ -354,6 +369,46 @@ public sealed class CheckStepsTests : IDisposable
         await RunAsync();
         Assert.AreEqual("Waiting Waiting", States());
         Assert.AreEqual(ClipStates.Sha256(bench.Folder.Data.Clip(Ids()[0])), Clip(Ids()[0]).Sha256);
+    }
+
+    /// <summary>CLIP-3: the steps are done with a failure at the clip, and its file is another one now.</summary>
+    [TestMethod]
+    public async Task Clip3_AnotherFileOfAClipWithAFailureIsCheckedAnew()
+    {
+        await bench.FillAsync();
+        bench.Finds = (_, clip) => clip == Ids()[0] ? throw new InvalidOperationException() : [];
+        await RunAsync(1);
+        bench.Finds = null;
+        File.WriteAllText(bench.Folder.Data.Clip(Ids()[0]), "другой");
+        Change(d => ClipStates.CompareFile(d, Ids()[0]));
+        await RunAsync();
+        Assert.AreEqual("Waiting Waiting", States());
+    }
+
+    /// <summary>DB-8: an unfinished recording waits with its checks; cancelled, it has its ready clip checked.</summary>
+    [TestMethod]
+    public async Task Db8_ChecksOfAnUnfinishedRecordingAfterAReturnToACopy()
+    {
+        await bench.FillAsync();
+        using var stop = new CancellationTokenSource();
+        bench.Behaviors[StepName.Render] = async (_, start, _) =>
+        {
+            if (start == 2)
+                await stop.CancelAsync();
+            stop.Token.ThrowIfCancellationRequested();
+            return null;
+        };
+        Assert.AreEqual(4, (await bench.DoAsync("run", stop.Token)).Code);
+        bench.Behaviors.Clear();
+        string copy;
+        using (var database = bench.Folder.Open())
+            copy = Backup.Make(database, Backup.Daily);
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        await RunAsync(3);
+        Assert.AreEqual("Checking Making", States());
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+        await RunAsync();
+        Assert.AreEqual("Waiting Making", States());
     }
 
     /// <summary>KEEP-7: without the video the check begins, goes on after a crash and after a failure, and after a return to a copy.</summary>
