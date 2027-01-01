@@ -138,7 +138,7 @@ jobs:
       - name: Tests
         # Finding no tests at all is a failure, not a success.
         # If the process of the tests crashes, --blame-crash names the tests that were running, and createdump writes a dump.
-        # It could not once, so cdb also reads the stacks of the process itself: it is there until createdump ends.
+        # On the crash of a window thread createdump fails, so cdb also reads the stacks of the process itself: it is there until createdump ends.
         run: |
           Start-ThreadJob {
             while (-not ($crashed = (Get-Process createdump -ErrorAction Ignore).Parent.Id)) { Start-Sleep -Milliseconds 200 }
