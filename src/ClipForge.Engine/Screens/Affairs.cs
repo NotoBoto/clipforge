@@ -149,8 +149,8 @@ internal static class Affairs
         }
     }
 
-    /// <summary>Every unfinished recording can be cancelled (WIN-3); for the block it is an answer only when the recording is not ready.</summary>
-    private static Said Own(Said said) => said.Title == NotReady ? said : said with { Can = said.Can & ~ScreenAction.DoNotProcess };
+    /// <summary>Every unfinished recording can be cancelled (WIN-3); for the block it is an answer only when the recording is not ready. The log is opened from the recording (REC-3).</summary>
+    private static Said Own(Said said) => said.Title == NotReady ? said : said with { Can = said.Can & ~(ScreenAction.DoNotProcess | ScreenAction.OpenLogs) };
 
     /// <summary>OVR-5: what the user has to do about the recording.</summary>
     /// <param name="going">Only the going one goes on after a pause: one deleted on Twitch does not.</param>

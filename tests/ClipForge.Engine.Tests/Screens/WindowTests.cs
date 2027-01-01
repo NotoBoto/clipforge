@@ -567,6 +567,105 @@ public partial class WindowTests
         void Press(Key key) => screen.Keep.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = UIElement.KeyDownEvent });
     });
 
+    /// <summary>REC-3: the log is opened from an error, by the keyboard too, as from the settings (SET-7); there is no such button without an error.</summary>
+    [TestMethod]
+    public void Rec3_TheLogIsOpenedFromAnError() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        var data = bench.Folder.Data;
+        Directory.CreateDirectory(data.Logs);
+        List<string> opened = [];
+        var state = new ScreenState(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3)));
+        var window = new MainWindow(() => state, Palette.Light) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -5000, ShowActivated = false, ShowInTaskbar = false, Explorer = opened.Add, Data = data.Root };
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.Content is "Подробнее"));
+        Assert.IsFalse(Buttons(window).Any(IsLog), "only on the screen of the recording");
+        Click(Buttons(window).Single(b => b.Content is "Подробнее"));
+        await Until(() => window.Place.Content is App.Screens.RecordingScreen);
+        CollectionAssert.AreEqual(new[] { "Повторить", "Открыть технический журнал", "Не обрабатывать эту запись" },
+            Buttons(window).Where(b => b.DataContext is ActionButton).Select(b => b.Content).ToList());
+
+        var log = Buttons(window).Single(IsLog);
+        Assert.IsTrue(log.Focus());
+        log.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+        Directory.Delete(data.Logs, recursive: true);
+        Click(log);
+        CollectionAssert.AreEqual(new[] { $"\"{data.Logs}\"", $"\"{data.Root}\"" }, opened);
+
+        state = new(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Running)));
+        await Until(() => !Buttons(window).Any(IsLog)); // the refresh of every second
+        Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
+        window.Sections.SelectedIndex = 2;
+        Click(((App.Screens.SettingsScreen)window.Place.Content).Folders.OpenLogs);
+        Assert.AreEqual((3, $"\"{data.Root}\""), (opened.Count, opened[^1]));
+        window.MayClose = true;
+        window.Close();
+
+        static bool IsLog(System.Windows.Controls.Primitives.ButtonBase button) => button.Content is "Открыть технический журнал";
+    });
+
+    /// <summary>UI-10: Windows could not start Explorer; every button that needs it says so, and the program stays.</summary>
+    [TestMethod]
+    public void Ui10_ExplorerDoesNotStart() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        await bench.DoAsync("run");
+        var secrets = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "keys")).FullName;
+        var (state, tries, checks) = (new ScreenState(bench.Look(RecordingsState.Read)) { Key = OverviewTests.NoKey with { Path = secrets } }, 0, 0);
+        var window = new MainWindow(() => state, Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Data = bench.Folder.Data.Root,
+            CheckKey = pressed =>
+            {
+                checks += pressed ? 1 : 0;
+                return Task.CompletedTask;
+            },
+            Explorer = _ =>
+            {
+                tries++;
+                throw new System.ComponentModel.Win32Exception(2);
+            },
+        };
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
+        Click(Buttons(window).First(b => b.DataContext is OverviewRow));
+        await Until(() => Buttons(window).Any(b => b.Content is "Смотреть"));
+        Fails(() => Click(Buttons(window).First(b => b.Content is "Смотреть")));
+        Fails(() => Click(Buttons(window).First(b => b.Content is "Показать в папке")));
+        Fails(() => window.Press(ScreenAction.OpenData));
+        Fails(() => window.Press(ScreenAction.OpenLogs));
+        window.Sections.SelectedIndex = 2;
+        var settings = (App.Screens.SettingsScreen)window.Place.Content;
+        Fails(() => Click(settings.Folders.OpenFolder));
+        Fails(() => Click(settings.Folders.OpenLogs));
+        Fails(() => Click(settings.Twitch.OpenFolder));
+        Assert.AreEqual(0, checks);
+        Directory.Delete(secrets);
+        var before = tries;
+        Click(settings.Twitch.OpenFolder); // SET-6: the folder has gone, the block looks again
+        await Until(() => checks == 1);
+        Assert.AreEqual(before, tries);
+        state = Overviews().Single(o => o.Name == "delete-key").State;
+        window.Sections.SelectedIndex = 0;
+        await Until(() => Buttons(window).Any(b => b.Content is "Открыть папку"));
+        Fails(() => Click(Buttons(window).Single(b => b.Content is "Открыть папку")));
+        window.MayClose = true;
+        window.Close();
+
+        void Fails(Action press)
+        {
+            window.Say(null);
+            var was = tries;
+            press();
+            Assert.AreEqual((was + 1, true, "Не открыто: Windows не смогла запустить Проводник."), (tries, window.Said.IsVisible, window.SaidWords.Text));
+        }
+    });
+
     /// <summary>The same button twice is one press; another one is not lost, and does not hide what the first has said.</summary>
     [TestMethod]
     public void Win2_APauseDuringACancelIsNotLost() => OnWindowThread(async () =>

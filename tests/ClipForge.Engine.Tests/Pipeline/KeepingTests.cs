@@ -103,9 +103,8 @@ public sealed partial class KeepingTests : IDisposable
         var bindings = Sources("*.xaml").SelectMany(s => s.Text.Split('\n')).Where(l => l.Contains("ClipFile")).Select(l => l.Trim()).ToArray();
         CollectionAssert.AreEqual(new[] { "<DataTrigger Binding=\"{Binding ClipFile}\" Value=\"{x:Null}\">" }, bindings);
 
-        // The other start opens the folder of the secrets (SET-6).
-        CollectionAssert.AreEquivalent(new[] { "TwitchBlock.xaml.cs" }, sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal)
-            && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
+        // The window starts nothing else.
+        Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
             new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
@@ -122,7 +121,21 @@ public sealed partial class KeepingTests : IDisposable
                         explorer($"{how}\"{file}\"");
                 }
             """],
-        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""", "new RecordingScreen(id, Explorer)"],
+        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""",
+            "new RecordingScreen(id, StartExplorer)",
+            """
+                private void StartExplorer(string arguments)
+                {
+                    try
+                    {
+                        Explorer(arguments);
+                    }
+                    catch (Win32Exception) // UI-10: a step may be going, so the program stays
+                    {
+                        Say("Не открыто: Windows не смогла запустить Проводник.");
+                    }
+                }
+            """],
     };
 
     private static List<(string Name, string Text)> Sources(string kind = "*.cs")

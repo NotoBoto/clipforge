@@ -17,6 +17,9 @@ public sealed record DataFolder(string Root)
     /// <summary>CAM-13: frames for the screen of the camera, each for a moment; not in tmp\, which is cleared before every step.</summary>
     public string Frames => Path.Combine(Root, "frames");
     public string Logs => Path.Combine(Root, "logs");
+
+    /// <summary>SET-7, REC-3: the log of today and those of the steps are files of this folder; without it Explorer would open some other one.</summary>
+    public string LogsToOpen => Directory.Exists(Logs) ? Logs : Root;
     public string Clips => Path.Combine(Root, "clips");
     public string Recordings => Path.Combine(Root, "recordings");
 

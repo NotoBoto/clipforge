@@ -180,7 +180,7 @@ public sealed record RecordingWords(string Line, Mark Mark, IReadOnlyList<Said> 
             }
             else if (g.First() is { Name: not StepName.Video })
                 tip += " Готовые шаги не повторятся.";
-            return new Said(Mark.Error, $"Ошибка: {char.ToLowerInvariant(title[0])}{title[1..]}", title, $"{cause.Why}\n{tip}".TrimStart(), cause.Can);
+            return new Said(Mark.Error, $"Ошибка: {char.ToLowerInvariant(title[0])}{title[1..]}", title, $"{cause.Why}\n{tip}".TrimStart(), cause.Can | ScreenAction.OpenLogs);
         })];
     }
 
