@@ -7,7 +7,14 @@ namespace ClipForge.Engine.Screens.State;
 
 /// <summary>A clip whose place in the stream is known; whether it is made says its step.</summary>
 /// <param name="ClipFile">The full path; null: not on the disk.</param>
-public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? ClipFile);
+public sealed record ClipItem(Guid Id, double Start, double End, double Score, string Reason, string Caption, string? ClipFile)
+{
+    /// <summary>CLIP-1; null only in a state invented for a test.</summary>
+    public StoredClip? Stored { get; init; }
+
+    /// <summary>CHK-6: why the check has not ended.</summary>
+    public string? CheckError { get; init; }
+}
 
 /// <param name="ChannelId">Ours; the name may change (WATCH-7).</param>
 /// <param name="StartedAt">When the stream began; null: not asked yet.</param>
@@ -73,9 +80,12 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
         var (connection, folder, zone) = (database.Connection, database.Folder, database.Clock.LocalTimeZone);
         var rows = Queue.Read(database).ToDictionary(r => r.Id);
         // shortcut: looks at every file each second; past some thousands of clips look only at those of the opened recording.
+        var stored = ClipStates.Read(connection).ToDictionary(c => c.Id);
+        var errors = connection.Query("SELECT clip_id, min(error) FROM checks WHERE error IS NOT NULL GROUP BY clip_id", r => (r.GetGuid(0), r.GetString(1))).ToDictionary();
         var clips = connection.Query("SELECT recording_id, id, start_s, end_s, score, reason, caption FROM clips ORDER BY rowid",
             r => (Recording: r.GetString(0), Clip: new ClipItem(r.GetGuid(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetString(5), r.GetString(6),
-                folder.Clip(r.GetGuid(1)) is var file && File.Exists(file) ? file : null))).ToLookup(c => c.Recording, c => c.Clip);
+                folder.Clip(r.GetGuid(1)) is var file && File.Exists(file) ? file : null)
+                { Stored = stored[r.GetGuid(1)], CheckError = errors.GetValueOrDefault(r.GetGuid(1)) })).ToLookup(c => c.Recording, c => c.Clip);
         var channels = connection.Query("SELECT id, name FROM channels", r => (r.GetString(0), r.GetString(1))).ToDictionary();
         var streams = WatchedStream.Read(connection).ConvertAll(s => new StreamItem(s with { StartedAt = Local(s.StartedAt) }, channels[s.ChannelId]));
         return new(connection.Query(
