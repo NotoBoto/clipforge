@@ -103,8 +103,8 @@ public sealed class ClipStatesInQueueTests : IDisposable
         Assert.AreEqual(restored ? 0L : 1L, bench.Look(d => TestFolder.Count(d, "clips WHERE sha256 IS NOT NULL")));
         Assert.IsTrue(bench.Look(d => d.Connection.Query("SELECT updated_at FROM settings", r => r.GetDateTimeOffset(0))).Single() is var at
             && at <= updated && updated - at < TimeSpan.FromHours(1));
-        Assert.AreEqual("Allowed 1 1 7 ", bench.Look(d => d.Connection.Scalar<string>(
-            "SELECT concat_ws(' ', swearing, delete_videos, delete_declined, declined_days, ifnull(deletion_answer, '')) FROM settings")));
+        Assert.AreEqual("Allowed 1 1 7 1.0 ", bench.Look(d => d.Connection.Scalar<string>(
+            "SELECT concat_ws(' ', swearing, delete_videos, delete_declined, declined_days, clip_speed, ifnull(deletion_answer, '')) FROM settings")));
         Assert.AreEqual(RecordingState.Cancelled, bench.Row(Cancelled).State);
 
         List<string> Ids()
@@ -113,6 +113,16 @@ public sealed class ClipStatesInQueueTests : IDisposable
             return connection.Query("SELECT id || reason || score || video_path FROM clips ORDER BY rowid", r => r.GetString(0));
         }
     }
+
+    /// <summary>INB-5.</summary>
+    [TestMethod]
+    public void Upd2_TheSpeedOfAClipIsOneOfItsSteps() => Change(d =>
+    {
+        foreach (var speed in new[] { 1.25, 1.5, 1.75, 2, 2.5, 3, 1 })
+            d.Connection.Execute("UPDATE settings SET clip_speed = $speed", ("$speed", speed));
+        foreach (var speed in new object?[] { 0, 0.5, 1.1, 4, null })
+            Assert.ThrowsExactly<SqliteException>(() => d.Connection.Execute("UPDATE settings SET clip_speed = $speed", ("$speed", speed)), $"{speed}");
+    });
 
     [TestMethod]
     public void Upd2_AFailureInsideTheUpdateKeepsTheBaseOfStage3()

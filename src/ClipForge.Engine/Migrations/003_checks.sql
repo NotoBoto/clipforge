@@ -29,6 +29,7 @@ ALTER TABLE settings ADD COLUMN delete_declined INTEGER NOT NULL DEFAULT 1 CHECK
 ALTER TABLE settings ADD COLUMN declined_days INTEGER NOT NULL DEFAULT 7 CHECK (declined_days BETWEEN 1 AND 365);         -- QSET-3
 ALTER TABLE settings ADD COLUMN deletion_answer TEXT CHECK (deletion_answer IN ('yes', 'no'));             -- KEEP-5; NULL: not asked yet, nothing is deleted
 ALTER TABLE settings ADD COLUMN updated_at TEXT;                                                           -- UPD-1: terms count only what happened later
+ALTER TABLE settings ADD COLUMN clip_speed REAL NOT NULL DEFAULT 1 CHECK (clip_speed IN (1, 1.25, 1.5, 1.75, 2, 2.5, 3)); -- INB-5
 UPDATE settings SET updated_at = $now;
 
 -- STEP-11: steps of a clip the user declined hold nothing, unless it is being rebuilt.
