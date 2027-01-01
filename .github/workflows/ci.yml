@@ -136,8 +136,16 @@ jobs:
           echo "Exit codes: Python tests $tests, C# format $format"
           [ "$tests" = 0 ] && [ "$format" = 0 ]
       - name: Tests
-        # Finding no tests at all is a failure, not a success.
-        run: dotnet test ClipForge.slnx --no-build -- RunConfiguration.TreatNoTestsAsError=true
+        # Finding no tests at all is a failure, not a success. If the process of the tests crashes, --blame-crash names
+        # the tests that were running and leaves a dump for the next step.
+        run: dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Stacks of a crash
+        if: failure()
+        # cdb and its SOS are in the image; no symbols are downloaded. The dump is never uploaded: the repository is public.
+        run: |
+          foreach ($dump in Get-ChildItem "$env:RUNNER_TEMP\test-results" -Recurse -Filter *.dmp -ErrorAction Ignore) {
+            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "$env:RUNNER_TEMP" -c ".lastevent; kn 100; !clrstack; ~*kn 60; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
+          }
       - name: Self-test of the format check
         shell: bash
         run: sh tools/test/format_check_test.sh
