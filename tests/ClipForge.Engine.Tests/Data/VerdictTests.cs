@@ -187,6 +187,6 @@ public class VerdictTests
         var answers = Answers("A").Select(a => found.TryGetValue(a.Part, out var finding) ? a with { Findings = [finding] } : a);
         var verdict = Verdict.Of(answers, "A", Versions, Swearing.NoSwearing)!;
         CollectionAssert.AreEqual(new[] { FindingCategory.TooQuiet, FindingCategory.NotChecked }, verdict.Reasons.Select(r => r.Category).ToList());
-        Assert.AreEqual("Не проверено: речь, кадры. Посмотрите и послушайте сами", Engine.Screens.ClipWords.Of(verdict.Reasons[1]));
+        Assert.AreEqual("Не проверено: личные данные в речи, кадры. Посмотрите и послушайте сами", Engine.Screens.ClipWords.Of(verdict.Reasons[1]));
     }
 }

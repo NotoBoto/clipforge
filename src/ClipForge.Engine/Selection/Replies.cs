@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ClipForge.Engine.Data;
 
 namespace ClipForge.Engine.Selection;
 
@@ -46,6 +47,39 @@ public static partial class Replies
         Parse(reply) is { } o && o.TryGetProperty("caption", out var caption) && caption.ValueKind == JsonValueKind.String
             ? Text(o, "caption").Trim([.. " .\"«»“”„"])
             : null;
+
+    /// <summary>SAFE-4, either question about the speech: every danger with its quote; "none" is not one.</summary>
+    public static List<(FindingCategory Category, string Quote)>? Dangers(string reply)
+    {
+        if (Parse(reply) is not { } o || !o.TryGetProperty("findings", out var findings) || findings.ValueKind != JsonValueKind.Array)
+            return null;
+        var read = new List<(FindingCategory, string)>();
+        foreach (var finding in findings.EnumerateArray())
+        {
+            if (finding.ValueKind != JsonValueKind.Object || !finding.TryGetProperty("quote", out var quote) || quote.ValueKind != JsonValueKind.String)
+                return null;
+            FindingCategory? category = Text(finding, "category") switch
+            {
+                "none" => null,
+                "slur" => FindingCategory.Hate,
+                "personal" => FindingCategory.PersonalData,
+                "violence" => FindingCategory.Threat,
+                "self_harm" => FindingCategory.SelfHarm,
+                "drugs" => FindingCategory.Drugs,
+                "gambling" => FindingCategory.Betting,
+                "sexual" => FindingCategory.Sexual,
+                "extremism" => FindingCategory.Extremism,
+                "other" => FindingCategory.OtherTopic,
+                _ => FindingCategory.Unreadable,
+            };
+            if (category == FindingCategory.Unreadable)
+                return null;
+            if (category is { } danger)
+                read.Add((danger, Text(finding, "quote")));
+        }
+
+        return read;
+    }
 
     /// <summary>The JSON object of a reply: reasoning blocks, code fences and chatter around it are dropped.</summary>
     private static JsonElement? Parse(string reply)

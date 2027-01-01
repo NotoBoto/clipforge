@@ -27,6 +27,8 @@ public sealed class Answers : IDisposable
     private readonly StepJob job;
     private readonly StepName step;
     private readonly string model;
+    private readonly (int Slots, int Tokens) window;
+    private readonly bool isOnce;
     private readonly Func<Question, double, long, CancellationToken, Task<string>> ask;
     private readonly Dictionary<string, List<Row>> known;
     private readonly Dictionary<string, (int Asked, int Bad)> counts = [];
@@ -39,9 +41,13 @@ public sealed class Answers : IDisposable
         string? Step = null, string? By = null);
 
     /// <param name="step">Whose questions they are; it and the file of the model are parts of the key.</param>
-    public Answers(StepJob job, StepName step, string model, Func<Question, double, long, CancellationToken, Task<string>> ask)
+    /// <param name="window">Questions at once and tokens for each, when not those of the selection: a part of the key too.</param>
+    /// <param name="isOnce">An unreadable answer stays one: a new round does not ask again with another temperature.</param>
+    public Answers(StepJob job, StepName step, string model, Func<Question, double, long, CancellationToken, Task<string>> ask,
+        (int Slots, int Tokens)? window = null, bool isOnce = false)
     {
         (this.job, this.step, this.model, this.ask) = (job, step, Path.GetFileName(model), ask);
+        (this.window, this.isOnce) = (window ?? (LlamaStart.Slots, LlamaStart.SlotTokens), isOnce);
         var path = job.Folder.Answers(job.Recording);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var rows = Read(path);
@@ -67,7 +73,7 @@ public sealed class Answers : IDisposable
             var rows = known.GetValueOrDefault(key, []);
             if (rows.Find(r => r.Readable) is { } good)
                 return Counted(kind, good.Reply);
-            if (rows.Exists(r => r.Round == job.Round))
+            if (rows.Exists(r => isOnce || r.Round == job.Round))
                 return Counted(kind, null);
             before = rows.Count;
         }
@@ -142,7 +148,7 @@ public sealed class Answers : IDisposable
     private string Key(Question question) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object[]
     {
         step.ToString(), question.System, question.User, question.Schema, question.MaxTokens, model,
-        LlamaStart.Slots, LlamaStart.SlotTokens,
+        window.Slots, window.Tokens,
     })));
 
     /// <summary>Lines of another kind and a torn one are passed over.</summary>
