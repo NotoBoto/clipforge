@@ -406,6 +406,7 @@ public partial class WindowTests
             var opened = (DonationScreen)window.Place.Content;
             await Until(() => opened.Keep.IsEnabled);
             window.UpdateLayout();
+            EverythingHasAName(window, "donation"); // UI-7
             return opened;
         }
     });

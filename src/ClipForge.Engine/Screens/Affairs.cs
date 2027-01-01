@@ -50,6 +50,8 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
 
     /// <summary>The second button; empty: there is nothing to look at.</summary>
     public string More => About.Count switch { 0 => "", 1 => "Подробнее", _ => IsOpen ? "Свернуть" : "Показать" };
+
+    public override string ToString() => Title;
 }
 
 /// <summary>OVR-4: every affair, in the order they are shown.</summary>

@@ -224,4 +224,24 @@ public partial class WindowTests
         player.Load();
         Assert.IsTrue(player.IsLoadCompleted);
     }
+
+    /// <summary>NOTE-4: nobody waits for the sound, and one that does not work out is only silence.</summary>
+    [TestMethod]
+    public void Note4_TheWindowDoesNotWaitAndWithoutADeviceItIsQuiet()
+    {
+        using ManualResetEventSlim begun = new(), end = new();
+        App.Sound.Play(() =>
+        {
+            begun.Set();
+            end.Wait(TimeSpan.FromSeconds(30));
+            throw new InvalidOperationException("there is no device");
+        });
+        Assert.IsTrue(begun.Wait(TimeSpan.FromSeconds(30))); // it sounds, and we are here already
+        end.Set();
+        if (waveOutGetNumDevs() == 0) // as on CI; where there is a device nothing may sound
+            App.Sound.Player.PlaySync();
+    }
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern int waveOutGetNumDevs();
 }

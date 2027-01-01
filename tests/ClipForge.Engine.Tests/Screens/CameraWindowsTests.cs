@@ -287,6 +287,22 @@ public class CameraWindowsTests
     }
 
     [TestMethod]
+    public void Cam10_AWindowNextToARemovedOneIsWhole()
+    {
+        var next = A with { X = 120 }; // the other one is at 100
+        Mark(1, A);
+        Mark(2, next);
+        Press(CameraButton.Other);
+        Answer(CameraButton.NoWindow, 3, 4);
+        Blur(1, Ad);
+        Blur(2, Ad2);
+        Assert.AreEqual("screen_cam0 ad; screen_cam1 ad2", Blurred);
+        Answer(CameraButton.NoWindow, 1);
+        CollectionAssert.AreEqual(new[] { next }, Windows);
+        Assert.AreEqual((next, CameraAnswer.Right, "screen_cam0 ad2"), (page.Draft.Scenes[1].Place, page.Draft.Scenes[1].Answer, Blurred));
+    }
+
+    [TestMethod]
     public void Cam10_AFrameWithoutAnAnswerHasNoBanners()
     {
         page = Make(Few(2));

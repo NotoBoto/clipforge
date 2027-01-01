@@ -22,7 +22,10 @@ public enum ScreenAction
 }
 
 /// <param name="IsMain">The one that helps, among several.</param>
-public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain);
+public sealed record ActionButton(ScreenAction Action, string Text, bool IsMain)
+{
+    public override string ToString() => Text;
+}
 
 public static class ScreenActions
 {

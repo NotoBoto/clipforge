@@ -14,7 +14,7 @@
                 </Border>
                 <Button x:Name="Later" Style="{DynamicResource Link}" Content="Не сейчас" Click="OnLater" HorizontalAlignment="Left" VerticalAlignment="Center" />
             </DockPanel>
-            <ItemsControl x:Name="Buttons" Focusable="False">
+            <ItemsControl x:Name="Buttons" AutomationProperties.Name="Ответы" Focusable="False">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel />

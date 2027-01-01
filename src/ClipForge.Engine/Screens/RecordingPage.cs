@@ -18,11 +18,17 @@ public sealed record Tape(string Length, double Done, IReadOnlyList<TapeMark> Ma
 
 /// <summary>REC-6.</summary>
 /// <param name="ClipFile">Null: the file is not on the disk.</param>
-public sealed record ClipRow(string Title, string Below, string Why, string? ClipFile);
+public sealed record ClipRow(string Title, string Below, string Why, string? ClipFile)
+{
+    public override string ToString() => Title;
+}
 
 /// <param name="IsNow">What the recording has come to.</param>
 /// <param name="Aloud">For the screen reader: the icon says it to the others (UI-6).</param>
-public sealed record StepLine(string Name, string Note, Mark Mark, bool IsNow, bool IsLast, string Aloud);
+public sealed record StepLine(string Name, string Note, Mark Mark, bool IsNow, bool IsLast, string Aloud)
+{
+    public override string ToString() => Aloud;
+}
 
 /// <summary>The screen of one recording or of a stream without a recording yet (REC-1…REC-3, REC-6).</summary>
 /// <param name="Boxes">Only with the buttons that already work.</param>

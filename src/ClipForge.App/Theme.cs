@@ -14,15 +14,18 @@ internal static class Theme
 {
     private const string Personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-    public static bool IsTaskbarLight => Registry.GetValue(Personalize, "SystemUsesLightTheme", 0) is 1;
+    /// <summary>The registry; the tests give their own.</summary>
+    internal static Func<string, string, object, object?> Read { get; set; } = Registry.GetValue;
+
+    public static bool IsTaskbarLight => Read(Personalize, "SystemUsesLightTheme", 0) is 1;
 
     private static Palette Current => SystemParameters.HighContrast ? Palette.Contrast
-        : Registry.GetValue(Personalize, "AppsUseLightTheme", 1) is 0 ? Palette.Dark
+        : Read(Personalize, "AppsUseLightTheme", 1) is 0 ? Palette.Dark
         : Palette.Light;
 
     /// <summary>"Size of text" in the settings of Windows, 100–225 %; the scale of the display is applied by WPF itself.</summary>
     private static double TextScale =>
-        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Accessibility", "TextScaleFactor", 100) is int percent ? Math.Clamp(percent, 100, 225) / 100.0 : 1;
+        Read(@"HKEY_CURRENT_USER\Software\Microsoft\Accessibility", "TextScaleFactor", 100) is int percent ? Math.Clamp(percent, 100, 225) / 100.0 : 1;
 
     /// <summary>The window looks as Windows does, from now on and after every change.</summary>
     public static void Follow(Window window, Action<double>? onScale = null)

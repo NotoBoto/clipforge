@@ -20,7 +20,7 @@
                    Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         <ContentControl Style="{DynamicResource Marked}" Content="{Binding Live}" Margin="0,0,0,24" />
 
-        <ItemsControl x:Name="Boxes" Focusable="False">
+        <ItemsControl x:Name="Boxes" AutomationProperties.Name="Сообщения" Focusable="False">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <Border x:Name="Box" Background="{DynamicResource Surface}" CornerRadius="8" Padding="18,16" Margin="0,0,0,16">

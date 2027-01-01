@@ -323,6 +323,55 @@ public sealed class CameraDeskTests : IDisposable
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
     }
 
+    /// <summary>
+    /// CAM-13: the programs are given files of this computer and nothing of the video card; the kind is told while the card is busy and
+    /// during a pause. Without the video nothing is started at all, the downloader neither.
+    /// </summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task Cam13_NothingIsDownloadedAndNothingGoesOut()
+    {
+        await FillAsync();
+        var (root, asked) = (Data.Root, Path.Combine(Data.Root, "asked"));
+        string Program(string name, string how)
+        {
+            File.WriteAllText(Path.Combine(root, name), $"@echo {name} %*>>\"{asked}\"\r\n{how}\r\n");
+            return Path.Combine(root, name);
+        }
+
+        File.WriteAllText(Path.Combine(root, "settings.json"), JsonSerializer.Serialize(new
+        {
+            ffmpeg = Program("ffmpeg.cmd", "@ffmpeg %*"),
+            python = Program("python.cmd", $"@type %4>>\"{asked}\"\r\n@<nul set /p=face>\"%~dpn4.kind\""),
+            twitch_downloader = Program("downloader.cmd", "@exit 1"),
+        }));
+        var looks = 0;
+        bench.Card = () =>
+        {
+            looks++;
+            return null; // it does not even answer
+        };
+        await using var session = Open();
+        await session.Actions.DoAsync(ScreenAction.Pause);
+        looks = 0;
+        Camera camera = new(CameraKind.Places, [new(0, 0, 400, 300)]);
+        Assert.IsNotNull(await session.Cameras.TakeAsync(Bench.First, 1, TestContext.CancellationToken));
+        Assert.AreEqual("face", await session.Cameras.KindAsync(Bench.First, 1, camera, TestContext.CancellationToken));
+        Assert.AreEqual(0, looks);
+        var said = File.ReadAllText(asked);
+        Assert.HasCount(3, said.Split(".cmd ")[1..], said); // two frames and one kind
+        Assert.Contains($"-i {Data.Video(Bench.First)} ", said.Replace("\"", ""));
+        foreach (var word in new[] { "downloader.cmd", "://", "hwaccel", "cuda", "nvenc" })
+            Assert.DoesNotContain(word, said);
+
+        File.Delete(asked);
+        File.Delete(Data.Video(Bench.First));
+        var start = session.Cameras.Read("channel_one")!;
+        Assert.AreEqual((null, null), (start.Recording, start.New)); // no video: no frames, and it is not got again
+        Assert.IsFalse(File.Exists(asked));
+        Assert.IsFalse(File.Exists(Data.Video(Bench.First)));
+    }
+
     /// <summary>CAM-9, BAN-3: only the place is blurred, in the picture itself.</summary>
     [TestMethod]
     public async Task Cam9_TheExampleIsBlurredAsTheClip()

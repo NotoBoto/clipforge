@@ -624,6 +624,24 @@ public sealed partial class WatchingTests
         Assert.IsNull(await Last());
     }
 
+    /// <summary>A program is started for every question.</summary>
+    [TestMethod]
+    public async Task Watch4_NoMoreThanTenAreAskedAbout()
+    {
+        Watch();
+        for (var id = 101; id <= 111; id++)
+        {
+            Passed(id, Now.AddDays(id - 120));
+            if (id > 101)
+                closed[id] = new RecordingGoneException("только для подписчиков");
+        }
+
+        Assert.IsNull(await Last()); // the eleventh is open
+        CollectionAssert.AreEqual(Enumerable.Range(0, 10).Select(i => $"{111 - i}").ToList(), looked);
+        closed.Remove(102);
+        Assert.AreEqual("102", await Last()); // the tenth is still asked about
+    }
+
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, true)]

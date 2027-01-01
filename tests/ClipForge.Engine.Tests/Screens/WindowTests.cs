@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -107,6 +108,8 @@ public partial class WindowTests
                     if (Overview.From(now).Now is { } going) // one text: the step goes on where the words end
                         Assert.IsTrue(Below(window.Place).OfType<TextBlock>().Any(t => WordsOf(t) == $"{going.Row.State} · {going.Step}"), name);
                     NothingIsCut(window);
+                    if (palette == Palette.Light && textScale == 1)
+                        EverythingHasAName(window, name);
                     foreach (var button in Buttons(window))
                     {
                         Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, Place(button).Right, $"{name}: {button.Content}");
@@ -389,6 +392,8 @@ public partial class WindowTests
                     window.Place.Content = screen;
                     window.UpdateLayout();
                     NothingIsCut(window);
+                    if (palette == Palette.Light && textScale == 1)
+                        EverythingHasAName(window, name);
                     foreach (var box in look(state)!.Boxes)
                         Assert.IsTrue(Texts(screen).Any(t => t.Text == box.Text), name);
                     Assert.IsFalse(Texts(screen).Any(t => t.Text.Contains("ClipForge.Cli")), $"{name}: status has no command for some of them");
@@ -402,6 +407,8 @@ public partial class WindowTests
                     {
                         Click(screen.Ask);
                         window.UpdateLayout();
+                        if (palette == Palette.Light && textScale == 1)
+                            EverythingHasAName(window, $"{name}, the question");
                         NothingIsCut(window);
                         if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder && palette != Palette.Contrast)
                             Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"ask-{name}.png"));
@@ -943,6 +950,52 @@ public partial class WindowTests
         return Task.CompletedTask;
     });
 
+    /// <summary>The size of the text comes from Windows and changes without a restart; the registry here is invented.</summary>
+    [TestMethod]
+    public void Ui2_TheSizeOfTheTextIsThatOfWindows() => OnWindowThread(async () =>
+    {
+        object? percent = 150;
+        var read = Theme.Read;
+        Theme.Read = (key, name, other) => name == "TextScaleFactor" ? percent : read(key, name, other);
+        try
+        {
+            var window = new MainWindow(() => State())
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -5000,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+                Width = 1120,
+            };
+            window.Show();
+            window.UpdateLayout();
+            Assert.AreEqual((21.0, Dock.Top), Now()); // UI-3: with such a text the window is narrow
+            foreach (var (now, size, menu) in new (object?, double, Dock)[] { (100, 14, Dock.Left), (225, 31.5, Dock.Top), (null, 14, Dock.Left), (900, 31.5, Dock.Top) })
+            {
+                percent = now;
+                Microsoft.Win32.SystemEvents.InvokeOnEventsThread(() => EnumThreadWindows(GetCurrentThreadId(), (own, _) => SendMessage(own, 0x001A, 0, 0) is var _, 0)); // WM_SETTINGCHANGE, only to this process
+                await Until(() => Now() == (size, menu));
+            }
+
+            window.MayClose = true;
+            window.Close();
+
+            (double, Dock) Now() => ((double)window.FindResource("F14"), DockPanel.GetDock(window.MenuPlace));
+        }
+        finally
+        {
+            Theme.Read = read;
+        }
+    });
+
+    private delegate bool OfWindow(nint window, nint parameter);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread, OfWindow each, nint parameter);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
     [TestMethod]
     public void Ui10_AnErrorAtTheStartIsInTheLogAndNotOnTheScreen()
     {
@@ -1009,6 +1062,148 @@ public partial class WindowTests
             window.UpdateLayout();
             return Texts(window).Any(t => t.Text == $"Обрабатывается стрим {name}");
         }
+    });
+
+    /// <summary>The same while the mouse button is down, whatever it holds.</summary>
+    [TestMethod]
+    public void Ui7_NothingIsRedrawnUnderAHeldMouseButton() => OnWindowThread(async () =>
+    {
+        var channel = "first";
+        var window = Make(() => State(channel));
+        window.Show();
+        await Until(() => Shows("first"));
+        window.Timer.Stop(); // every look is asked for here
+        Mouse.Capture((IInputElement)window.Place.Content); // or WPF does not ask about the buttons: the mouse is elsewhere
+        Hold(true);
+        try
+        {
+            Assert.AreEqual(MouseButtonState.Pressed, Mouse.LeftButton);
+            channel = "second";
+            await window.RefreshAsync();
+            Assert.IsTrue(Shows("first"));
+            Hold(false);
+            await window.RefreshAsync();
+            Assert.IsTrue(Shows("second"));
+        }
+        finally
+        {
+            Hold(false);
+            Mouse.Capture(null);
+        }
+
+        window.MayClose = true;
+        window.Close();
+
+        bool Shows(string name)
+        {
+            window.UpdateLayout();
+            return Texts(window).Any(t => t.Text == $"Обрабатывается стрим {name}");
+        }
+
+        // What this thread knows of the keys; the real mouse and the other programs are not touched.
+        static void Hold(bool isDown)
+        {
+            var keys = new byte[256];
+            keys[1] = (byte)(isDown ? 0x80 : 0); // VK_LBUTTON
+            Assert.IsTrue(SetKeyboardState(keys));
+        }
+    });
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetKeyboardState(byte[] keys);
+
+    /// <summary>UI-7: everything a screen reader comes to has words of its own.</summary>
+    private static void EverythingHasAName(MainWindow window, string where)
+    {
+        window.UpdateLayout();
+        List<string> nameless = [];
+        Look(UIElementAutomationPeer.CreatePeerForElement(window));
+        Assert.IsEmpty(nameless, $"{where}: {string.Join("; ", nameless)}");
+
+        void Look(AutomationPeer peer)
+        {
+            if (peer.GetAutomationControlType() is AutomationControlType.ScrollBar or AutomationControlType.Thumb)
+                return; // parts of a control of Windows
+            if (peer is UIElementAutomationPeer { Owner.IsVisible: false })
+                return;
+            peer.ResetChildrenCache();
+            var isSilent = peer is TextBlockAutomationPeer { Owner: TextBlock { Text: "" } } || peer.GetAutomationControlType() is AutomationControlType.Pane or AutomationControlType.Custom && !peer.IsKeyboardFocusable(); // a place for the others, nothing of its own
+            if (peer.IsControlElement() && !isSilent && (peer.GetName() is var name && string.IsNullOrWhiteSpace(name) || name.Contains("ClipForge.") || name.Contains("System.") || name.Contains(" { "))) // a type or a record instead of words
+                nameless.Add($"{peer.GetAutomationControlType()} {peer.GetClassName()} {peer.GetAutomationId()} '{name}'");
+            foreach (var below in peer.GetChildren() ?? [])
+                Look(below);
+        }
+    }
+
+    /// <summary>UI-12: a screen is opened anew: what was unfolded is folded.</summary>
+    [TestMethod]
+    public void Ui12_TheListsAreFoldedAfterBack() => OnWindowThread(async () =>
+    {
+        var state = Overviews().Single(o => o.Name == "quiet").State;
+        var window = Make(() => state);
+        window.Show();
+        await Until(() => Rows() > 0);
+        var few = Rows();
+        Click(Buttons(window).Single(b => b.Content is string words && words.StartsWith("Показать")));
+        Assert.IsGreaterThanOrEqualTo(10, Rows());
+        window.Sections.SelectedIndex = 2;
+        Back(window);
+        await window.RefreshAsync();
+        Assert.IsLessThan(10, few);
+        Assert.AreEqual(few, Rows());
+        window.MayClose = true;
+        window.Close();
+
+        int Rows() => Buttons(window).Count(b => b.DataContext is OverviewRow);
+    });
+
+    /// <summary>UI-12: the menu of a field, opened by its key, holds the screen until it is closed.</summary>
+    [TestMethod]
+    public void Ui12_AnOpenMenuHoldsTheScreen() => OnWindowThread(async () =>
+    {
+        var window = Make(() => State() with { ClipLength = new(180, []) });
+        window.Show();
+        window.Sections.SelectedIndex = 2;
+        var screen = (App.Screens.SettingsScreen)window.Place.Content;
+        var input = screen.ClipLength.Field.Input;
+        await Until(() => input.Text == "180");
+        window.UpdateLayout();
+        input.Focus();
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        SendMessage(handle, 0x0100, 0x5D, 0); // WM_KEYDOWN, VK_APPS
+        SendMessage(handle, 0x0101, 0x5D, 0); // WM_KEYUP
+        await Until(() => Mouse.Captured is ContextMenu { IsOpen: true });
+        var menu = (ContextMenu)Mouse.Captured;
+        Back(window);
+        Assert.AreSame(screen, window.Place.Content);
+        menu.IsOpen = false;
+        await Until(() => Mouse.Captured is null);
+        Back(window);
+        Assert.IsInstanceOfType<App.Screens.OverviewScreen>(window.Place.Content);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>UI-12: a stream without a recording that is gone is passed by too.</summary>
+    [TestMethod]
+    public void Ui12_AGoneStreamIsPassedBy() => OnWindowThread(async () =>
+    {
+        var state = Overviews().Single(o => o.Name == "not-ready").State;
+        var window = Make(() => state);
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.Content is "Подробнее"));
+        Click(Buttons(window).Single(b => b.Content is "Подробнее"));
+        Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
+        window.Sections.SelectedIndex = 2;
+        Back(window);
+        Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content); // while it is there
+        Forward(window);
+        state = state with { Recordings = state.Recordings with { Streams = [] } };
+        await window.SaveAsync(null, _ => null!); // it is read anew, and not by the timer that has begun before
+        Back(window);
+        Assert.IsInstanceOfType<App.Screens.OverviewScreen>(window.Place.Content);
+        window.MayClose = true;
+        window.Close();
     });
 
     /// <summary>UI-12: the history, a question, a recording that is gone.</summary>

@@ -30,6 +30,9 @@ public sealed record OverviewRow(string? Recording, long Stream, string Title, s
 
     /// <summary>For the screen reader.</summary>
     public string Aloud => string.Join(", ", new[] { Title, Below, Length }.Where(s => s != "")) + $". {State}" + (Needs == "" ? "" : $". {Needs}");
+
+    /// <summary>A screen reader says this of an item of a list, and a record would say all its fields (UI-7). So in the other rows of the screens.</summary>
+    public override string ToString() => Aloud;
 }
 
 /// <summary>OVR-5: the recording that goes or waits to go on by itself.</summary>
