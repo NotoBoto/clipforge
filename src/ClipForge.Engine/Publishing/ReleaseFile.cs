@@ -34,7 +34,7 @@ internal sealed class ReleaseFile(DataFolder folder)
         var (rows, broken) = Read();
         var mine = Releases.Read(database.Connection, "step > 0 OR state = 'Queued'").ToDictionary(r => r.Id);
         var sent = mine.Values.Where(r => r.Step > 0).ToList();
-        var before = PublishSettings.Read(database.Connection).Stopped;
+        var before = PublishCommon.Read(database.Connection).Stopped;
         if (rows is null && sent.Count == 0 && before is null)
         {
             Write([]); // the first use
@@ -52,14 +52,15 @@ internal sealed class ReleaseFile(DataFolder folder)
             : before;
         database.Write(transaction =>
         {
-            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).OrderBy(r => r.SentAt).ToList() ?? [])
+            // In the order of the file and not of the clock of the PC, which may have been set back; what did not go first, so it holds nothing.
+            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).OrderBy(r => r.State != ReleaseState.NotOut).ToList() ?? [])
             {
                 // Of the same clip and still in the queue: the one that went takes its place.
                 Releases.Drop(transaction, database.Clock, row.Clip, "клип уже уходил: строка в releases.jsonl", Actor.Program);
                 var state = row.State;
                 // A clip is sent again only when the former sending is known not to have gone, so a line that said it was lost.
                 if (state != ReleaseState.NotOut && Releases.Of(database.Connection, row.Clip) is { State: not ReleaseState.NotOut } other && other.Id != row.Id)
-                    if (other.SentAt > row.SentAt)
+                    if (rows!.IndexOf(other.Id) > rows.IndexOf(row.Id))
                         state = ReleaseState.NotOut;
                     else
                         Releases.Save(transaction, database.Clock, other with { State = ReleaseState.NotOut, Reason = "не вышел: после этой отправки была новая" });
@@ -71,7 +72,7 @@ internal sealed class ReleaseFile(DataFolder folder)
             if (stopped is null || stopped == before)
                 return;
             Releases.Clear(transaction, database.Clock, stopped);
-            Releases.Stop(database.Connection, stopped);
+            PublishSettings.Stop(database.Connection, null, stopped);
         });
         if (stopped is null)
             foreach (var row in sent.Where(r => !rows!.TryGetValue(r.Id, out var there) || there.Step < r.Step))
@@ -96,12 +97,12 @@ internal sealed class ReleaseFile(DataFolder folder)
     }
 
     /// <summary>Null rows: there is no file. An end torn by a crash is cut off: the base has it, it is written first.</summary>
-    private (Dictionary<Guid, Release>? Rows, bool Broken) Read()
+    private (OrderedDictionary<Guid, Release>? Rows, bool Broken) Read()
     {
         if (!File.Exists(path))
             return (null, false);
         var bytes = File.ReadAllBytes(path);
-        Dictionary<Guid, Release> rows = [];
+        OrderedDictionary<Guid, Release> rows = [];
         var broken = false;
         for (var start = 0; start < bytes.Length;)
         {

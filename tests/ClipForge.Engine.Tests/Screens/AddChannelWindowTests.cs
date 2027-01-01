@@ -67,7 +67,7 @@ public partial class WindowTests
 
                 // The user leaves during the check, and the answer is a refusal: it is said, and it waits in the field with the name.
                 Click(block.Go);
-                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 3;
                 window.Say(null);
                 answer!.SetResult();
                 await Until(() => window.SaidWords.Text.StartsWith("Twitch не знает такого канала.", StringComparison.Ordinal));
@@ -86,13 +86,13 @@ public partial class WindowTests
                 window.Show();
                 await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "primer_studio" });
                 Assert.AreSame(((ChannelScreen)window.Place.Content).Heading, FocusManager.GetFocusedElement(window));
-                Assert.AreEqual(1, window.Sections.SelectedIndex);
+                Assert.AreEqual(2, window.Sections.SelectedIndex);
                 Look("added");
 
                 // The next one: in the list of the channels.
                 window.Sections.SelectedIndex = 0;
                 await Until(() => window.Place.Content is OverviewScreen { Rest.IsVisible: true, First.IsVisible: false });
-                window.Sections.SelectedIndex = 1;
+                window.Sections.SelectedIndex = 2;
                 await Until(() => Buttons(window).Any(b => b.DataContext is Engine.Screens.ChannelRow));
                 block = ((ChannelsScreen)window.Place.Content).New;
                 Assert.AreEqual("", block.Input.Text); // what is added does not stay in the field
@@ -106,8 +106,8 @@ public partial class WindowTests
                 // The user is back before the refusal.
                 block.Input.Text = typed;
                 Click(block.Go);
+                window.Sections.SelectedIndex = 3;
                 window.Sections.SelectedIndex = 2;
-                window.Sections.SelectedIndex = 1;
                 block = ((ChannelsScreen)window.Place.Content).New;
                 Assert.AreEqual((typed, true, false), (block.Input.Text, block.Input.IsReadOnly, block.Go.IsEnabled));
                 answer!.SetResult();
@@ -127,7 +127,7 @@ public partial class WindowTests
                 block.Input.Text = "lampovo_live";
                 Click(block.Go);
                 window.Sections.Focus();
-                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 3;
                 window.Say(null);
                 answer!.SetResult();
                 await Until(() => window.SaidWords.Text == "Канал добавлен.");

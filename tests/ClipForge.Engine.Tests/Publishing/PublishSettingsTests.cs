@@ -8,15 +8,18 @@ namespace ClipForge.Engine.Tests.Publishing;
 [TestClass]
 public class PublishSettingsTests
 {
-    private static readonly PublishSettings Default = new(true, "a1", 4, 120, 10, 22, "", "", null);
+    private static readonly PublishSettings Default = new("a1", true, 4, 120, 10, 22, "", "", null);
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(3), "test", "test");
 
     [TestMethod]
     public void Pset1_OffTillTheUserTurnsItOn()
     {
         using var bench = new PublishBench(isOn: false);
-        Assert.AreEqual(Default with { On = false, Account = null }, PublishSettings.Read(bench.Base.Connection));
-        Assert.ThrowsExactly<RefusedException>(() => bench.Set(s => s with { On = true })); // no account
+        Assert.AreEqual(Default with { On = false }, bench.Settings());
+        Assert.AreEqual((null, Releases.NoAccount), (bench.Shown(0).TextToPublish, bench.Shown(0).WhyNotPublished));
+        PublishSettings.Choose(bench.Base, bench.Channel, "a1");
+        Assert.AreEqual(Default with { On = false }, bench.Settings());
+        Assert.AreEqual((null, Releases.IsOff), (bench.Shown(0).TextToPublish, bench.Shown(0).WhyNotPublished));
         bench.Accept(0);
         Assert.IsNull(bench.Of(0));
     }
@@ -32,9 +35,36 @@ public class PublishSettingsTests
     public void Pset5_WrongNumbersAreNotSaved(int perDay, int gap, int from, int to)
     {
         using var bench = new PublishBench();
-        var before = PublishSettings.Read(bench.Base.Connection);
+        var before = bench.Settings();
         Assert.ThrowsExactly<RefusedException>(() => bench.Set(s => s with { PerDay = perDay, GapMinutes = gap, FromHour = from, ToHour = to }));
-        Assert.AreEqual(before, PublishSettings.Read(bench.Base.Connection));
+        Assert.AreEqual(before, bench.Settings());
+        Assert.ThrowsExactly<RefusedException>(() => PublishCommon.ChangeShelf(bench.Base, 91));
+        Assert.AreEqual(7, PublishCommon.Read(bench.Base.Connection).ShelfDays);
+    }
+
+    /// <summary>PSET-1: one consent for all, given by the first turning on and never asked again.</summary>
+    [TestMethod]
+    public void Pset1_TheConsentIsOneForAllAccounts()
+    {
+        using var bench = new PublishBench(isOn: false);
+        Assert.IsNull(PublishCommon.Read(bench.Base.Connection).AgreedAt);
+        bench.Set(s => s with { On = true });
+        var agreed = PublishCommon.Read(bench.Base.Connection).AgreedAt;
+        Assert.AreEqual(bench.Folder.Clock.Time, agreed);
+        bench.Folder.Clock.Time += TimeSpan.FromDays(1);
+        bench.Set(s => s with { On = true }, "a2");
+        Assert.AreEqual(agreed, PublishCommon.Read(bench.Base.Connection).AgreedAt);
+        Assert.AreEqual(1, bench.Base.Connection.Scalar<long>("SELECT count(*) FROM journal WHERE reason LIKE '%согласие%'"));
+    }
+
+    /// <summary>PSET-7: what is changed at one account does not touch another.</summary>
+    [TestMethod]
+    public void Pset7_EveryAccountHasItsOwnNumbers()
+    {
+        using var bench = new PublishBench();
+        bench.Set(s => s with { On = true, PerDay = 2, GapMinutes = 30, FromHour = 8, ToHour = 9, Before = "до", After = "после" }, "a2");
+        Assert.AreEqual(Default, bench.Settings());
+        Assert.AreEqual(new PublishSettings("a2", true, 2, 30, 8, 9, "до", "после", null), bench.Settings("a2"));
     }
 
     /// <summary>Times of day in UTC+3; "1." is the next day.</summary>

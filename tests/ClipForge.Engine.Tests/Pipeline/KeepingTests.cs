@@ -94,7 +94,7 @@ public sealed partial class KeepingTests : IDisposable
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
-    /// The screen of a recording (REC-6) is not in the list: only its lines in <see cref="OnTheScreen"/> may know the files. They look
+    /// The screens of a recording (REC-6) and of clips are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
     /// Publisher sends it out (docs/PUBLISH_SPEC.md): only an accepted clip, which PublisherTests hold.
@@ -151,10 +151,30 @@ public sealed partial class KeepingTests : IDisposable
                         explorer($"{how}\"{file}\"");
                 }
             """],
+        // The screen of clips (INB-2, REC-6): gives the path to the player of Windows and to explorer.exe.
+        ["ClipsPage.cs"] = ["Clip.ClipFile is not null && Stored.Verdict", ": clip.ClipFile is null ? ", "hasFile ? item.ClipFile : null,\n                hasFile", "entry.HasFile ? item.ClipFile : null,\n            CanWatch", "(next.Clip.Id, next.Clip.ClipFile!)",
+            "Find(last.Clip)", "Id == former?.Id && ClipFile == former.ClipFile"],
+        ["ClipPlayer.cs"] = [],
+        ["ClipsScreen.xaml.cs"] = [
+            "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null || !isOpened)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
+            """
+                    if (clip?.ClipFile is not { } file)
+                    {
+                        prepared = null;
+                        player.Close();
+                        return;
+                    }
+            """,
+            "player.Open(view!.Clip!.ClipFile!, 0, play: true);",
+            """
+                    if (File.Exists(file)) // otherwise Explorer would open some other folder; the row will say so in a second
+                        Window.StartExplorer($"/select,\"{file}\"");
+                }
+            """],
         ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""",
             "new RecordingScreen(id, StartExplorer)",
             """
-                private void StartExplorer(string arguments)
+                internal void StartExplorer(string arguments)
                 {
                     try
                     {
@@ -182,9 +202,9 @@ public sealed partial class KeepingTests : IDisposable
     [GeneratedRegex(@"UPDATE\s+clips\s+SET\b[^;""]*?\b(state|safety)\s*=|INSERT\s+INTO\s+clips\b[^;""]*?\b(state|safety)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SetsTheCheck();
 
-    // Whatever the variable is called, but for the lists of clips: `profile.Clips` and `found.Clips` of SelectionStep; those of the screen — <see cref="ClipsOfTheScreen"/>, only in its files.
+    // Whatever the variable is called, but for the lists of clips: `profile.Clips` and `found.Clips` of SelectionStep, and the section of the menu; those of the screen — <see cref="ClipsOfTheScreen"/>, only in its files.
     // shortcut: `x.Clip` kept in a variable instead of being called or passed is not seen; the reviewer looks at that.
-    [GeneratedRegex(@"\.Clip\(|\([\w.]+\.Clip\)|([Ff]older|[Dd]ata)\.Clip\b|(?<!\b(profile|found))\.Clips\b(?!\()|(?<!name=""|string\? )\bClipFile\b|\bvideo_path\b|[\\/]clips[\\/""]|Combine\([^;]*""clips""")]
+    [GeneratedRegex(@"\.Clip\(|\([\w.]+\.Clip\)|([Ff]older|[Dd]ata)\.Clip\b|(?<!\b(profile|found|Section))\.Clips\b(?!\()|(?<!name=""|string\? )\bClipFile\b|\bvideo_path\b|[\\/]clips[\\/""]|Combine\([^;]*""clips""")]
     private static partial Regex KnowsClipFiles();
 
     [GeneratedRegex(@"\b(item|now)\.Clips\b")]

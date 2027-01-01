@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text.Json;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
@@ -26,8 +28,10 @@ public sealed class Publisher : IDisposable
     private readonly HttpClient http;
     private readonly ReleaseFile file;
     private readonly SemaphoreSlim one = new(1); // guards the file and the sending, but not the upload
-    private DateTimeOffset sendsFrom, looksFrom; // rule 3: after a failure
-    private string? whyNotSent;
+    private readonly ConcurrentDictionary<string, (DateTimeOffset From, string Why)> held = []; // rule 3, by account: after a failure
+    private readonly ConcurrentDictionary<string, string> problems = []; // by account
+    private readonly ConcurrentDictionary<string, bool> refused = []; // SEND-2, the accounts whose last clip the service did not take
+    private readonly Dictionary<string, Task> sending = []; // by account; only the loop touches it
     private volatile string? problem;
 
     internal Publisher(DataFolder folder, Surroundings around, TechLog log, Func<bool> isPaused)
@@ -41,8 +45,11 @@ public sealed class Publisher : IDisposable
     /// <summary>The tests break the work there.</summary>
     internal Action<string> OnPoint { get; init; } = _ => { };
 
-    /// <summary>What stands in the way now, for the user; null: nothing.</summary>
+    /// <summary>What stands in the way of every account now, for the user; null: nothing.</summary>
     public string? Problem => problem;
+
+    /// <summary>What stands in the way of this account only.</summary>
+    public string? ProblemOf(string account) => problems.GetValueOrDefault(account);
 
     public bool HasKey => Key is not null;
 
@@ -61,7 +68,10 @@ public sealed class Publisher : IDisposable
         await AloneAsync(_ =>
         {
             ZernioKey.Save(secrets, key);
-            (problem, sendsFrom, looksFrom) = (null, default, default);
+            // What the service asked to wait for is in the base and stays (rule 3).
+            problem = null;
+            held.Clear();
+            problems.Clear();
             return Task.CompletedTask;
         });
     }
@@ -77,20 +87,35 @@ public sealed class Publisher : IDisposable
     public Task<Uri> ConnectAsync(CancellationToken cancel = default) =>
         AskAsync(async z => await z.LinkAsync(await z.ProfileAsync(cancel) ?? await z.NewProfileAsync(cancel), cancel));
 
-    /// <summary>KEY-2: to choose from; the chosen one is <see cref="PublishSettings.Account"/>. Only of a profile that keeps nothing.</summary>
+    /// <summary>KEY-2: to choose from; for a channel — <see cref="PublishSettings.Choose"/>. Only of a profile that keeps nothing.</summary>
     public Task<List<TikTokAccount>> AccountsAsync(CancellationToken cancel = default) =>
         AskAsync(async z => await z.ProfileAsync(cancel) is { } profile ? await z.AccountsAsync(profile, cancel) : []);
 
     /// <summary>ONCE-6: the user has seen the account, the limits and the hours, and lets the sending go on.</summary>
-    public Task AllowAsync() => AloneAsync(database =>
+    /// <param name="account">Null: what stops all of them (<see cref="PublishCommon.Stopped"/>); an account stopped by itself stays so.</param>
+    public Task AllowAsync(string? account = null) => AloneAsync(database =>
     {
-        file.Renew(database);
+        if (account is null)
+            file.Renew(database);
         database.Write(transaction =>
         {
-            database.Connection.Execute("UPDATE settings SET publish_stopped = NULL");
-            Journal.Write(transaction, around.Clock, new JournalEntry(Actor.User, JournalEvent.PublishingAllowed, "отправка в TikTok снова разрешена пользователем"));
+            PublishSettings.Stop(database.Connection, account, null);
+            Journal.Write(transaction, around.Clock, new JournalEntry(Actor.User, JournalEvent.PublishingAllowed, "отправка в TikTok снова разрешена пользователем")
+            {
+                Details = JsonSerializer.Serialize(new { account }, Journal.Json),
+            });
         });
-        problem = null;
+        if (account is null)
+        {
+            problem = null;
+            refused.Clear();
+        }
+        else
+        {
+            problems.TryRemove(account, out _);
+            refused.TryRemove(account, out _);
+        }
+
         return Task.CompletedTask;
     });
 
@@ -113,11 +138,18 @@ public sealed class Publisher : IDisposable
             {
                 try
                 {
-                    await StepAsync(stop);
+                    await BeginAsync(stop);
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested)
                 {
                     log.Write("the publishing", e);
+                }
+
+                foreach (var (account, work) in sending.Where(s => s.Value.IsCompleted).ToList())
+                {
+                    sending.Remove(account);
+                    if (work.Exception is { } e && !stop.IsCancellationRequested)
+                        log.Write("the sending", e.InnerException!);
                 }
 
                 await around.Wait(Look, stop);
@@ -126,19 +158,34 @@ public sealed class Publisher : IDisposable
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
         }
+        finally
+        {
+            await Task.WhenAll(sending.Values).ContinueWith(_ => { }, TaskScheduler.Default); // SEND-4: a call that has begun is waited for
+        }
     }
 
-    /// <summary>Looks at what was sent, then sends at most one clip. Called by one loop only.</summary>
+    /// <summary>The tests: one look and the sendings it has begun.</summary>
     internal async Task StepAsync(CancellationToken stop)
+    {
+        await BeginAsync(stop);
+        await Task.WhenAll(sending.Values);
+    }
+
+    /// <summary>Looks at what was sent, then begins to send at most one clip to every account: they wait neither for each other nor for the looks. Called by one loop only.</summary>
+    private async Task BeginAsync(CancellationToken stop)
     {
         TimeZoneInfo.ClearCachedData(); // rule 7: the zone of Windows as it is now, not as it was at the start
         string? said = null;
-        (Release Row, string Key)? next = null;
+        Dictionary<string, string> met = []; // by account
+        List<(Release Row, string Key)> next = [];
         await AloneAsync(async database =>
         {
             try
             {
                 said = file.Agree(database); // while publishing is off too: the user may accept the same moment meanwhile
+                // Nothing is being sent now: a former run was cut off in the middle. Only after the file is read: it may know the outcome.
+                foreach (var row in Releases.Read(database.Connection, "state = 'Sending'"))
+                    Save(database, row with { State = ReleaseState.Unknown, ChangedAt = around.Clock.GetUtcNow(), Reason = "Программа закрылась во время отправки, неясно, вышел ли клип" });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -147,15 +194,16 @@ public sealed class Publisher : IDisposable
                 said = Words(new(null, FileFailed));
             }
 
-            // Nothing is being sent now: a former run was cut off in the middle.
-            foreach (var row in Releases.Read(database.Connection, "state = 'Sending'"))
-                Save(database, row with { State = ReleaseState.Unknown, ChangedAt = around.Clock.GetUtcNow(), Reason = "Программа закрылась во время отправки, неясно, вышел ли клип" });
             database.Write(t => Releases.Weed(t, around.Clock));
-
+            var now = around.Clock.GetUtcNow();
+            var accounts = PublishSettings.All(database.Connection);
+            foreach (var account in accounts)
+                if (account.Stopped is { } why)
+                    met[account.Account] = why;
             var asked = Releases.Read(database.Connection, "state = 'Sent' OR state = 'Out' AND url IS NULL AND post_id IS NOT NULL AND changed_at > $since",
-                ("$since", Database.Stamp(around.Clock.GetUtcNow() - Patience)));
-            var mayGo = said is null && !isPaused() && Releases.NextAt(database) <= around.Clock.GetUtcNow();
-            if (asked.Count == 0 && !mayGo)
+                ("$since", Database.Stamp(now - Patience)));
+            var ready = said is null && !isPaused() ? accounts.Select(a => a.Account).Where(a => Releases.NextAt(database, a) <= now).ToList() : [];
+            if (asked.Count == 0 && ready.Count == 0)
                 return;
             if (Key is not { } key)
             {
@@ -168,47 +216,73 @@ public sealed class Publisher : IDisposable
             foreach (var row in asked)
                 try
                 {
-                    if (around.Clock.GetUtcNow() >= looksFrom)
+                    if (!(WaitOf(database, row.Account, "look_after") > around.Clock.GetUtcNow()))
                         await LookAsync(database, zernio, row, stop);
                 }
                 catch (ZernioException e)
                 {
                     var words = Words(e);
-                    if (problem != words) // not every minute
+                    if (ProblemOf(row.Account) != words) // not every minute
                         log.Write(e.Message); // only the status and the code
-                    said ??= words;
+                    met.TryAdd(row.Account, words);
                     if (e.Status == 429)
-                        (looksFrom, sendsFrom, whyNotSent) = (around.Clock.GetUtcNow() + (e.Wait ?? Look), around.Clock.GetUtcNow() + (e.Wait ?? Look), words);
+                        KeepWait(database, row.Account, e.Wait ?? Look, isLook: true);
                 }
 
-            if (!mayGo || around.Clock.GetUtcNow() < sendsFrom)
-                return;
-            var first = Releases.Queue(database.Connection)[0];
-            if (IsStillGood(database.Connection, first))
-                next = (first, key);
-            else
-                database.Write(t => Releases.Drop(t, around.Clock, first.Clip, "клип изменился или удалён", Actor.Program));
+            foreach (var account in ready)
+            {
+                now = around.Clock.GetUtcNow();
+                if (sending.TryGetValue(account, out var work) && !work.IsCompleted)
+                    continue;
+                if (WaitOf(database, account, "send_after") > now)
+                    met.TryAdd(account, AskedToWait);
+                else if (held.TryGetValue(account, out var hold) && hold.From > now)
+                    met.TryAdd(account, hold.Why);
+                else if (Releases.Queue(database.Connection, account).FirstOrDefault() is not { } first)
+                    continue;
+                else if (IsStillGood(database.Connection, first))
+                    next.Add((first, key));
+                else
+                    database.Write(t => Releases.Drop(t, around.Clock, first.Clip, "клип изменился или удалён", Actor.Program));
+            }
         });
 
-        try
-        {
-            if (next is ({ } row, { } key))
-                said = await SendAsync(row, key, stop) ?? said;
-        }
-        catch (ZernioException e)
-        {
-            log.Write(e.Message);
-            sendsFrom = around.Clock.GetUtcNow() + (e.Status == 429 ? e.Wait ?? Look : AfterFailure);
-            whyNotSent = Words(e);
-        }
-
-        problem = said ?? (around.Clock.GetUtcNow() < sendsFrom ? whyNotSent : null);
+        problem = said;
+        foreach (var account in problems.Keys.Except(met.Keys))
+            problems.TryRemove(account, out _);
+        foreach (var (account, words) in met)
+            problems[account] = words;
+        foreach (var (row, key) in next)
+            sending[row.Account] = SendOneAsync(row, key, stop);
     }
 
     public void Dispose() => http.Dispose();
 
-    /// <returns>Why publishing is stopped now; null: it is not.</returns>
-    private async Task<string?> SendAsync(Release row, string key, CancellationToken stop)
+    private async Task SendOneAsync(Release row, string key, CancellationToken stop)
+    {
+        try
+        {
+            await SendAsync(row, key, stop);
+        }
+        catch (ZernioException e)
+        {
+            log.Write(e.Message);
+            if (e.Code == FileFailed)
+                problem = Words(e);
+            else
+                problems[row.Account] = Words(e);
+            if (e.Status == 429)
+                await AloneAsync(database =>
+                {
+                    KeepWait(database, row.Account, e.Wait ?? Look);
+                    return Task.CompletedTask;
+                });
+            else
+                held[row.Account] = (around.Clock.GetUtcNow() + AfterFailure, Words(e));
+        }
+    }
+
+    private async Task SendAsync(Release row, string key, CancellationToken stop)
     {
         IRecipient to = new Zernio(http, around.Zernio, key);
         Prepared prepared;
@@ -219,7 +293,7 @@ public sealed class Publisher : IDisposable
             {
                 // CLIP-3: another file is checked and accepted anew, and leaves the queue
                 await AloneAsync(database => Task.FromResult(ClipStates.CompareFile(database, row.Clip)));
-                return null;
+                return;
             }
 
             video.Position = 0;
@@ -235,17 +309,20 @@ public sealed class Publisher : IDisposable
         }
 
         OnPoint("prepared");
-        string? stopped = null;
         await AloneAsync(async database =>
         {
             var now = around.Clock.GetUtcNow();
             if (prepared.Refusal is { } refusal)
             {
-                database.Write(t =>
+                if (database.Write(t =>
                 {
-                    if (Releases.Of(database.Connection, row.Clip)?.Id == row.Id) // not taken back meanwhile
+                    if (Releases.Of(database.Connection, row.Clip)?.Id != row.Id) // taken back meanwhile
+                        return false;
+                    if (!refused.ContainsKey(row.Account))
                         Releases.Save(t, around.Clock, row with { State = ReleaseState.NotOut, ChangedAt = now, Reason = refusal });
-                });
+                    return true;
+                }) && !refused.TryAdd(row.Account, true))
+                    database.Write(_ => Stop(database, row.Account, $"{Refused} второй раз подряд. {refusal}"));
                 return;
             }
 
@@ -255,11 +332,11 @@ public sealed class Publisher : IDisposable
             if (isPaused() || Key != key || !database.Write(t =>
             {
                 Releases.Weed(t, around.Clock);
-                if (Releases.Queue(database.Connection).FirstOrDefault()?.Id != row.Id || !IsStillGood(database.Connection, row) || !(Releases.NextAt(database, now) <= now))
+                if (Releases.Queue(database.Connection, row.Account).FirstOrDefault()?.Id != row.Id || !IsStillGood(database.Connection, row) || !(Releases.NextAt(database, row.Account, now) <= now))
                     return false;
                 if (prepared.Warning is { } warning)
                 {
-                    Releases.Stop(database.Connection, stopped = $"{Refused}: проверка предупредила ({warning}). Клип не отправлен и стоит в очереди");
+                    Stop(database, row.Account, $"{Refused}: проверка предупредила ({warning}). Клип не отправлен и стоит в очереди");
                     return false;
                 }
 
@@ -283,20 +360,45 @@ public sealed class Publisher : IDisposable
             var outcome = await to.SendAsync(row.Id, prepared);
             OnPoint("sent");
             Apply(database, sending, outcome);
-            if (!outcome.Stops)
-                return;
-            // Rule 3, ONCE-5: the next clip would be refused too, so the queue waits for the user.
-            database.Write(_ => Releases.Stop(database.Connection, stopped = $"{Refused}. {outcome.Reason}"));
             if (outcome.Wait is { } wait)
-                (sendsFrom, whyNotSent) = (now + wait, "Zernio просит подождать");
+                KeepWait(database, row.Account, wait);
+            // Rule 3, ONCE-5: the next clip would be refused too, so the queue waits for the user.
+            if (outcome.Stops)
+                database.Write(_ => Stop(database, outcome.StopsAll ? null : row.Account, $"{Refused}. {outcome.Reason}"));
+            else if (outcome.Progress is Progress.NotOut && !refused.TryAdd(row.Account, true))
+                database.Write(t =>
+                {
+                    Stop(database, row.Account, $"{Refused} второй раз подряд. {outcome.Reason}");
+                    if (Releases.Of(database.Connection, row.Clip)?.Id == row.Id && IsStillGood(database.Connection, row)) // it is known not to have gone
+                        Releases.Ask(t, around.Clock, row with { Id = Guid.NewGuid() }, "снова в очереди: причина не в этом клипе", Actor.Program);
+                });
+            else if (outcome.Progress is not (Progress.NotOut or Progress.Unknown))
+                refused.TryRemove(row.Account, out _);
         });
-        return stopped;
     }
+
+    /// <param name="account">Null: all of them.</param>
+    private void Stop(Database database, string? account, string reason)
+    {
+        PublishSettings.Stop(database.Connection, account, reason);
+        if (account is null)
+            problem = reason;
+        else
+            problems[account] = reason;
+    }
+
+    /// <summary>Rule 3: in the base, so neither a new start nor a new key forgets it. The looks wait only when a look was answered so (TIME-4).</summary>
+    private void KeepWait(Database database, string account, TimeSpan wait, bool isLook = false) => database.Write(_ => database.Connection.Execute(
+        $"UPDATE accounts SET send_after = max(ifnull(send_after, ''), $until){(isLook ? ", look_after = $until" : "")} WHERE id = $id",
+        ("$until", Database.Stamp(around.Clock.GetUtcNow() + wait)), ("$id", account)));
+
+    private static DateTimeOffset? WaitOf(Database database, string account, string column) =>
+        database.Connection.Query($"SELECT {column} FROM accounts WHERE id = $id", r => r.Time(0), ("$id", account)).SingleOrDefault();
 
     private async Task LookAsync(Database database, IRecipient at, Release row, CancellationToken stop)
     {
         var isLate = row.State == ReleaseState.Sent
-            && Schedule.IsLate(PublishSettings.Read(database.Connection), row.SentAt ?? row.ChangedAt, around.Clock.GetUtcNow(), around.Clock.LocalTimeZone);
+            && Schedule.IsLate(PublishSettings.Read(database.Connection, row.Account), row.SentAt ?? row.ChangedAt, around.Clock.GetUtcNow(), around.Clock.LocalTimeZone);
         Outcome outcome;
         ZernioException? silence = null;
         try
@@ -356,10 +458,13 @@ public sealed class Publisher : IDisposable
         database.Write(t => Releases.Save(t, around.Clock, row, actor));
     }
 
-    /// <summary>Rule 5: the user has accepted this very clip and this very file, and nothing has changed since.</summary>
+    /// <summary>Rule 5, ACC-2: the user has accepted this very clip and this very file, its channel still has this account, and nothing has changed since.</summary>
     private static bool IsStillGood(SqliteConnection connection, Release row) =>
-        connection.Scalar<long>("SELECT count(*) FROM clips WHERE id = $id AND state = 'Accepted' AND sha256 = $sha AND edit IS NULL AND file_deleted_at IS NULL",
-            ("$id", row.Clip.ToString()), ("$sha", row.Sha256)) == 1;
+        connection.Scalar<long>(
+            """
+            SELECT count(*) FROM clips c JOIN recordings r ON r.id = c.recording_id JOIN channels h ON h.id = r.channel_id
+            WHERE c.id = $id AND c.state = 'Accepted' AND c.sha256 = $sha AND c.edit IS NULL AND c.file_deleted_at IS NULL AND h.account = $account
+            """, ("$id", row.Clip.ToString()), ("$sha", row.Sha256), ("$account", row.Account)) == 1;
 
     private FileStream? Open(Guid clip)
     {
@@ -400,7 +505,7 @@ public sealed class Publisher : IDisposable
         }
     }
 
-    private const string FileFailed = "file";
+    private const string FileFailed = "file", AskedToWait = "Zernio просит подождать";
 
     private static string Words(ZernioException e) => e switch
     {
@@ -409,7 +514,8 @@ public sealed class Publisher : IDisposable
         { Code: "cannot_publish_now" } => "TikTok сейчас не принимает клипы",
         { Status: null } => "Нет связи с Zernio",
         { Status: 401 } => "Zernio не принял ключ. Вставьте новый ключ в настройках",
-        { Status: 429 } => "Zernio просит подождать",
+        { IsAboutThePlan: true } => $"{Zernio.Plan} ({e.Short})",
+        { Status: 429 } => AskedToWait,
         _ => $"Zernio ответил ошибкой ({e.Short})",
     };
 }

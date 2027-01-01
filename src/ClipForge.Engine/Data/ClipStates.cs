@@ -22,7 +22,15 @@ public sealed record StoredClip(Guid Id, string Recording, ClipState State, stri
     IReadOnlyList<ClipMark> Marks, bool HasEdit, bool FileDeleted, bool HasRendered, bool HasFailed, string Scores)
 {
     /// <summary>TEXT-3: «Принять» sends the clip to TikTok with exactly this text, seen by everyone; null: accepting sends it nowhere.</summary>
-    public string? TextToPublish { get; init; }
+    public string? TextToPublish => Plan.Text;
+
+    /// <summary>The account of its channel, the id at Zernio; null: as above.</summary>
+    public string? AccountToPublish => Plan.Account;
+
+    /// <summary>QUE-2: why accepting sends it nowhere; null: it does, or the clip has gone already.</summary>
+    public string? WhyNotPublished => Plan.WhyNot;
+
+    internal (string? Account, string? Text, string? WhyNot) Plan { get; init; }
 }
 
 /// <summary>
@@ -35,22 +43,23 @@ public static class ClipStates
 
     private static readonly StepName[] Checks = [.. Enum.GetValues<StepName>().Where(s => s.IsCheck())];
 
-    public static StoredClip Find(SqliteConnection connection, Guid clip) => connection.Query(
+    public static StoredClip Find(SqliteConnection connection, Guid clip) =>
+        Read(connection, "id = $id", ("$id", clip.ToString())).SingleOrDefault() ?? throw new RefusedException("такого клипа нет");
+
+    /// <summary>All of them, for the screens.</summary>
+    internal static List<StoredClip> Read(SqliteConnection connection, string where = "1", params (string, object?)[] values) => connection.Query(
         $"""
         SELECT recording_id, state, sha256, nullif(safety, '{NotChecked}'), decided_from, marks, edit IS NOT NULL, file_deleted_at IS NOT NULL,
             EXISTS (SELECT 1 FROM steps s WHERE s.clip_id = clips.id AND s.name = 'Render' AND s.state = 'Done'),
             EXISTS (SELECT 1 FROM steps s WHERE s.clip_id = clips.id AND s.name IN ('Layout', 'Render') AND s.state = 'Failed'),
-            json_object('first', first_score, 'second', score)
-        FROM clips WHERE id = $id
+            json_object('first', first_score, 'second', score), id
+        FROM clips WHERE {where}
         """,
-        r => new StoredClip(clip, r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
+        r => new StoredClip(r.GetGuid(11), r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
             r.Text(3) is { } verdict ? JsonSerializer.Deserialize<Verdict>(verdict, ClipChecks.Json) : null,
             r.Text(4) is { } from ? Enum.Parse<ClipState>(from) : null, JsonSerializer.Deserialize<List<ClipMark>>(r.GetString(5), ClipChecks.Json)!,
-            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10))
-        {
-            TextToPublish = Releases.TextOf(connection, clip),
-        },
-        ("$id", clip.ToString())).SingleOrDefault() ?? throw new RefusedException("такого клипа нет");
+            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10)) { Plan = Releases.PlanOf(connection, r.GetGuid(11)) },
+        values);
 
     /// <summary>The render is done; called in the transaction of its mark.</summary>
     public static void Rendered(SqliteTransaction transaction, TimeProvider clock, Guid clip, string sha256)
@@ -119,8 +128,8 @@ public static class ClipStates
             // In Checking there is no result to see yet, and its hash may be counted meanwhile.
             if (row.State != shown.State || (row.State != ClipState.Checking && row.Sha256 != shown.Sha256) || Text(row.Verdict) != Text(shown.Verdict))
                 throw Changed();
-            if (to == ClipState.Accepted && row.TextToPublish != shown.TextToPublish)
-                throw new RefusedException("изменилась публикация или её текст; посмотрите на клип ещё раз");
+            if (to == ClipState.Accepted && (row.TextToPublish, row.AccountToPublish) != (shown.TextToPublish, shown.AccountToPublish))
+                throw new RefusedException("изменилась публикация, её текст или аккаунт; посмотрите на клип ещё раз");
             if (to == ClipState.Accepted && row.Verdict is { HasNoFile: true })
                 throw new RefusedException("файла клипа нет или он повреждён, принять нечего");
             Move(transaction, database.Clock, row, to, what, reason, Actor.User, new { shown = shown.State, marks, verdict = row.Verdict });
