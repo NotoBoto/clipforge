@@ -88,7 +88,8 @@ public static class Queue
             """,
             r => new StepRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), Enum.Parse<StepName>(r.GetString(3)),
                 Enum.Parse<StepState>(r.GetString(4)), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.IsDBNull(8) ? null : r.GetString(8),
-                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10), r.GetInt64(11) != 0) { ClipDeclined = r.GetBoolean(12) },
+                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10), r.GetInt64(11) != 0)
+            { ClipDeclined = r.GetBoolean(12) },
             ("$recording", recording)).ToLookup(s => s.Recording);
         return database.Connection.Query(
             """
