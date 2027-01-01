@@ -381,6 +381,12 @@ public partial class WindowTests
         await window.RefreshAsync();
         camera = await OpenCamera();
         await UndoUnderTheCamera("Здесь окошка нет", answered: 2);
+        // It would write over what is drawn after it was offered.
+        Click(camera.GiveUp);
+        await Until(() => window.Undo.IsVisible && camera.Work.IsVisible && !camera.GiveUp.IsVisible);
+        Draw(camera, 45, 705, 515, 1035);
+        Assert.IsFalse(window.Undo.IsVisible);
+        await Until(() => One(bench).Draft is not null);
         bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
         Click(camera.Foot.Later);
         window.Say(null);
@@ -424,6 +430,13 @@ public partial class WindowTests
         Click(window.Undo);
         await Until(() => !donation.Remove.IsVisible);
         Assert.IsNull(Area());
+        Draw(donation.Frame, 700, 300, 1500, 540);
+        Click(donation.Keep);
+        await Until(() => window.Place.Content is ChannelScreen { DonationButton.Content: "Изменить место" } && window.Undo.IsVisible);
+        donation = await OpenDonation();
+        Assert.IsTrue(window.Undo.IsVisible);
+        Click(donation.Remove);
+        Assert.IsFalse(window.Undo.IsVisible);
         window.MayClose = true;
         window.Close();
 
@@ -483,11 +496,13 @@ public partial class WindowTests
         await Until(() => camera.Work.IsVisible || camera.MessageText.Text == CameraMessage.Failed.Text);
         Assert.IsTrue(camera.Work.IsVisible, camera.MessageTitle.Text);
         await RenameAsync("channel_three"); // while it is open
+        Assert.AreEqual("channel_three", camera.Channel.Content);
         bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
         Click(camera.Foot.Later);
         await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "channel_three" });
         Click(((ChannelScreen)window.Place.Content).DonationButton);
         await RenameAsync("channel_four");
+        Assert.AreEqual("channel_four", ((DonationScreen)window.Place.Content).Channel.Content);
         Click(((DonationScreen)window.Place.Content).Channel);
         await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "channel_four" });
         window.MayClose = true;

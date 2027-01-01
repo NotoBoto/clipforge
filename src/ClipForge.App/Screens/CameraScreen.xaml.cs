@@ -40,17 +40,19 @@ internal partial class CameraScreen : UserControl, IScreen
     private bool isDrawing, isTaking, isAsking, isBlurring;
 
     /// <param name="channel">Our id.</param>
-    public CameraScreen(CameraDesk desk, string channel, string name, bool onlyBanners = false)
+    public CameraScreen(CameraDesk desk, string channel, bool onlyBanners = false)
     {
         (this.desk, this.channel, this.onlyBanners) = (desk, channel, onlyBanners);
         InitializeComponent();
         Foot = new() { Press = OnPress, Save = OnSave, Leave = () => Leave() };
-        Channel.Content = name;
         Thumbs.ItemsSource = thumbs;
         Frame.Changed = isDone =>
         {
             if (isDone)
+            {
+                DropUndo();
                 Draw(keep: true);
+            }
             else if (page is not null)
                 Frame.Show(page); // other words and buttons take another room, and the picture would move under the hand
         };
@@ -65,6 +67,8 @@ internal partial class CameraScreen : UserControl, IScreen
     /// <summary>The frames do not change by themselves; only the video can go away.</summary>
     public void Show(ScreenState state)
     {
+        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it)
+            Channel.Content = it.Channel.Name; // WATCH-7
         if (page is not null && state.Recordings.Items.Any(i => i.Row.Id == page.Draft.Recording && i.Row.VideoDeleted))
             Tell(CameraMessage.Gone);
     }
@@ -316,6 +320,13 @@ internal partial class CameraScreen : UserControl, IScreen
         return border;
     }
 
+    /// <summary>Before the change is drawn and kept. Not for what the program finds itself.</summary>
+    private void DropUndo()
+    {
+        if (page is { } now && !ReferenceEquals(now.Draft, kept ?? opened))
+            window?.DropUndo();
+    }
+
     private async void Keep(CameraDraft draft)
     {
         kept = draft;
@@ -344,6 +355,7 @@ internal partial class CameraScreen : UserControl, IScreen
         if (page is not { IsHeld: false } now)
             return;
         var words = now.Press(button);
+        DropUndo();
         if (button is CameraButton.Fix or CameraButton.AddFrame)
         {
             Draw(keep: true);
@@ -401,12 +413,14 @@ internal partial class CameraScreen : UserControl, IScreen
     private void OnKind(object sender, RoutedEventArgs e)
     {
         page!.SetKind(sender == NoCamera ? CameraKind.None : CameraKind.NoWindow);
+        DropUndo();
         Draw(keep: true);
     }
 
     private void OnRemoveWindow(object sender, RoutedEventArgs e)
     {
         page!.RemoveWindow(((CameraNote)((FrameworkElement)sender).DataContext).Window!.Value);
+        DropUndo();
         Draw(keep: true);
         Heading.Focus();
     }
@@ -451,6 +465,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private void Change(Action<CameraPage> change)
     {
         change(page!);
+        DropUndo();
         Draw(keep: true);
         Frame.Focus(); // the link may be gone
     }

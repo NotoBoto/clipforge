@@ -251,6 +251,13 @@ internal partial class MainWindow : Window
             silence.Start();
     }
 
+    /// <summary>"Отменить" would write over what the user has just done; the words without it stay.</summary>
+    public void DropUndo()
+    {
+        if (undo is not null)
+            Say(null);
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
@@ -271,7 +278,7 @@ internal partial class MainWindow : Window
     /// <param name="channel">Our id: the name may change while this place is in the history (WATCH-7).</param>
     /// <param name="onlyBanners">CHN-4: "Отметить баннеры".</param>
     internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false, Section from = Section.Overview) =>
-        Go(new(from, () => new CameraScreen(desk, channel, last?.Profiles.FirstOrDefault(p => p.Channel.Id == channel)?.Channel.Name ?? "", onlyBanners) { Leave = () => OpenChannelOf(channel) }));
+        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannelOf(channel) }));
 
     /// <summary>CHN-5: the place of the donations.</summary>
     /// <param name="channel">Our id.</param>

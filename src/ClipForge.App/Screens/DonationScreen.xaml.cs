@@ -23,7 +23,6 @@ internal partial class DonationScreen : UserControl, IScreen
     {
         (this.desk, this.channel, this.recording, place) = (desk, channel, recording, channel.Profile.DonationArea);
         InitializeComponent();
-        Channel.Content = channel.Channel.Name;
         Under.Text = ChannelPage.UnderDonations(recording, desk.Clock.GetLocalNow());
         Frame.Changed = _ => Draw();
         Frame.Say = words => window?.Say(words);
@@ -53,7 +52,10 @@ internal partial class DonationScreen : UserControl, IScreen
     /// <summary>UI-9: "Отменить" of the former marking may come to this screen as it was opened again.</summary>
     public void Show(ScreenState state)
     {
-        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel.Channel.Id) is not { } now || now.Profile.DonationArea == channel.Profile.DonationArea)
+        if (state.Profiles.FirstOrDefault(p => p.Channel.Id == channel.Channel.Id) is not { } now)
+            return;
+        Channel.Content = now.Channel.Name; // WATCH-7
+        if (now.Profile.DonationArea == channel.Profile.DonationArea)
             return;
         (channel, place) = (now, now.Profile.DonationArea);
         if (page is not null)
@@ -93,7 +95,9 @@ internal partial class DonationScreen : UserControl, IScreen
 
     private void Draw()
     {
-        place = page!.Now.Place;
+        if (page!.Now.Place != place)
+            window!.DropUndo();
+        place = page.Now.Place;
         Frame.Show(page);
         ShowLinks();
     }

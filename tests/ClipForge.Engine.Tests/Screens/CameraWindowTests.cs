@@ -485,7 +485,7 @@ public partial class WindowTests
         void Python(string lines) => File.WriteAllText(Path.Combine(root, "python.cmd"), lines);
     });
 
-    /// <summary>WIN-6, CHN-4: the kind of a frame, or a marking given up before and taken back, comes while "Сохранить" is at work.</summary>
+    /// <summary>WIN-6, CHN-4: the kind of a frame comes while "Сохранить" is at work; a marking given up before cannot be taken back over the new answers.</summary>
     [TestMethod]
     [DataRow("waits")] // for its turn
     [DataRow("writes")]
@@ -525,7 +525,7 @@ public partial class WindowTests
         }
         Click(screen.Foot.Keep);
         if (when == "undo")
-            Click(window.Undo);
+            Assert.IsFalse(window.Undo.IsVisible);
         File.WriteAllText(Path.Combine(root, "go"), "");
         var start = desk.Read(bench.Channel)!;
         await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
@@ -535,7 +535,7 @@ public partial class WindowTests
             desk.One.Release();
         await Until(() => window.Place.Content is ChannelsScreen);
         await desk.One.WaitAsync(); // whatever was still to be written
-        Assert.AreEqual((1L, when == "undo" ? 1L : 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
+        Assert.AreEqual((1L, 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
         window.MayClose = true;
         window.Close();
     });
