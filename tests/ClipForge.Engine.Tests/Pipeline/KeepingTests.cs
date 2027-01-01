@@ -97,11 +97,12 @@ public sealed partial class KeepingTests : IDisposable
     /// The screens of a recording (REC-6) and of clips are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
+    /// Publisher sends it out (docs/PUBLISH_SPEC.md): only an accepted clip, which PublisherTests hold.
     /// ICheck only names the clips a part looks at (`run.Clips`), not their files.
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
-    public void Safe2_ClipsGoNowhere()
+    public void Safe2_ClipsGoOutOnlyThroughThePublisher()
     {
         foreach (var code in new[] { "File.Copy(folder.Clip(clip), to)", "clips.Select(folder.Clip)", "clips.Select(x.Clip)",
             "Func<Guid, string> path = data.Clip;", "Directory.GetFiles(x.Clips)", "var from = job.Folder.Clips;", "Path.Combine(root, \"clips\", name)", "root + @\"\\clips\\\"", "root + \"/clips/\"",
@@ -129,8 +130,14 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs" });
-        Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs", "Publisher.cs" });
+        // The only way out: the folder Publishing, and the places that lead to it. Only one line of it publishes.
+        CollectionAssert.AreEquivalent(new[]
+        {
+            "PublishSettings.cs", "Schedule.cs", "Releases.cs", "ReleaseFile.cs", "ZernioKey.cs", "IRecipient.cs", "Zernio.cs", "Publisher.cs",
+            "ClipStates.cs", "Journal.cs", "Restore.cs", "Session.cs", "Surroundings.cs",
+        }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
+        CollectionAssert.AreEqual(new[] { "Publisher.cs" }, Sources().Where(s => s.Text.Contains("to.SendAsync(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
     }
 
     private static readonly Dictionary<string, string[]> OnTheScreen = new()
