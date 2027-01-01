@@ -3,6 +3,7 @@ using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Llm;
 using ClipForge.Engine.Pipeline.Work;
+using ClipForge.Engine.Screens;
 
 namespace ClipForge.Engine.Pipeline;
 
@@ -58,19 +59,19 @@ internal static class Status
     }
 
     private static List<string> Clips(Database database, RecordingRow recording) => database.Connection.Query(
-        "SELECT id, start_s, end_s, score, safety, file_deleted_at IS NOT NULL FROM clips WHERE recording_id = $id ORDER BY rowid",
+        "SELECT id, start_s, end_s, score, safety, state, file_deleted_at IS NOT NULL FROM clips WHERE recording_id = $id ORDER BY rowid",
         r =>
         {
             var bounds = $"{Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}";
             var score = r.GetDouble(3).ToString("0.#", CultureInfo.InvariantCulture);
             var render = recording.Steps.Single(s => s.Name == StepName.Render && s.Clip == r.GetGuid(0));
             var file = database.Folder.Clip(r.GetGuid(0));
-            var state = r.GetInt64(5) != 0 ? "удалён" + Leftover(render, file, $"delete clip {r.GetString(0)}")
+            var state = r.GetInt64(6) != 0 ? "удалён" + Leftover(render, file, $"delete clip {r.GetString(0)}")
                 : render.State != StepState.Done ? "не готов"
                 : File.Exists(file) ? "готов"
                 : "был готов, но файла нет"; // deleted by hand, or after the copy that was restored (DB-8)
-            // SAFE-1: stage 2 has no check, so there is no other value to show.
-            var safety = r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : "";
+            // UPD-3: the result or the decision; the reason is not here yet (4.4а).
+            var safety = r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : $", {ClipWords.Of(Enum.Parse<ClipState>(r.GetString(5))).ToLowerInvariant()}";
             return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {state}{safety}";
         }, ("$id", recording.Id));
 

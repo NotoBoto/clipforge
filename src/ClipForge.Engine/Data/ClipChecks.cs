@@ -66,7 +66,7 @@ public sealed record Verdict(ClipState State, IReadOnlyList<Finding> Reasons, IR
         var good = answers.Where(a => a.Error is null && a.Sha256 == sha256 && a.Version == versions.GetValueOrDefault(a.Part)).ToDictionary(a => a.Part);
         if (good.TryGetValue(CheckPart.File, out var file) && file.Findings.Any(IsNoFile))
             return new(ClipState.Refused, [.. file.Findings.Where(IsNoFile)], [], swearing);
-        if (!Required.All(good.ContainsKey))
+        if (sha256 is null || !Required.All(good.ContainsKey)) // without a file there is no other result
             return null;
 
         var found = good.Values.SelectMany(a => a.Findings).Where(f => !IsAllowed(f.Category, swearing)).ToList();

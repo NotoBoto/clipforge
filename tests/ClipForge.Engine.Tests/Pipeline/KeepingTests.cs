@@ -67,15 +67,23 @@ public sealed partial class KeepingTests : IDisposable
         Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
     }
 
-    /// <summary>UPD-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it; the default is in the schema.</summary>
+    /// <summary>UPD-1, CLIP-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it and the state of a clip; the default is in the schema.</summary>
     [TestMethod]
     public void Safe1_OnlyTheResultOfTheCheckSaysItWasChecked()
     {
-        var lines = Sources().SelectMany(s => s.Text.Split('\n').Where(l => SetsSafety().IsMatch(l)).Select(l => (s.Name, Line: l))).ToList();
-        Assert.HasCount(2, lines);
-        Assert.IsTrue(lines.All(l => l.Name == "ClipStates.cs"));
-        Assert.ContainsSingle(l => l.Line.Contains("SET safety = $verdict ") && l.Line.Contains("JsonSerializer.Serialize(verdict,"), lines);
-        Assert.ContainsSingle(l => l.Line.Contains("SET safety = '{NotChecked}',"), lines);
+        foreach (var code in new[] { "UPDATE clips SET state = 'Waiting'", "UPDATE clips SET edit = NULL,\n    state\n = $state", "UPDATE clips\nSET safety\n= $x", "INSERT INTO clips (id, state) VALUES" })
+            Assert.MatchesRegex(SetsTheCheck(), code);
+        var found = Sources().Concat(Sources("*.sql")).SelectMany(s => SetsTheCheck().Matches(s.Text).Select(m => $"{s.Name}: {m.Value}")).ToArray();
+        CollectionAssert.AreEquivalent(new[]
+        {
+            "003_checks.sql: UPDATE clips SET state =",
+            "ClipStates.cs: UPDATE clips SET state =", // Move, by the table of CLIP-2
+            "ClipStates.cs: UPDATE clips SET safety =", // Conclude
+            "ClipStates.cs: UPDATE clips SET safety =", // Forget
+        }, found);
+        var states = Sources().Single(s => s.Name == "ClipStates.cs").Text;
+        Assert.Contains("SET safety = $verdict WHERE id = $id\", (\"$verdict\", JsonSerializer.Serialize(verdict,", states);
+        Assert.Contains("SET safety = '{NotChecked}',", states);
     }
 
     /// <summary>
@@ -153,12 +161,12 @@ public sealed partial class KeepingTests : IDisposable
             root = root.Parent!;
         var files = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), kind, SearchOption.AllDirectories)
             .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\")).Select(f => (Path.GetFileName(f), File.ReadAllText(f).ReplaceLineEndings("\n"))).ToList();
-        Assert.IsGreaterThan(10, files.Count);
+        Assert.IsGreaterThan(2, files.Count);
         return files;
     }
 
-    [GeneratedRegex(@"\bsafety\s*=\s*['$]|INSERT INTO clips[^)]*\bsafety\b")]
-    private static partial Regex SetsSafety();
+    [GeneratedRegex(@"UPDATE\s+clips\s+SET\b[^;""]*?\b(state|safety)\s*=|INSERT\s+INTO\s+clips\b[^;""]*?\b(state|safety)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SetsTheCheck();
 
     // Whatever the variable is called, but for the lists of clips: `profile.Clips` and `found.Clips` of SelectionStep; those of the screen — <see cref="ClipsOfTheScreen"/>, only in its files.
     // shortcut: `x.Clip` kept in a variable instead of being called or passed is not seen; the reviewer looks at that.

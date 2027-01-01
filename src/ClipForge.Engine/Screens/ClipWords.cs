@@ -43,8 +43,10 @@ public static class ClipWords
         (FindingCategory.DonationsNotChecked, _, _) => "Донаты на экране не проверялись: не отмечено их место",
         (FindingCategory.Music, _, _) => $"В клипе есть музыка, с {Time(finding.From)}",
         (FindingCategory.MusicNotChecked, _, _) => "Музыка не проверялась",
+        (FindingCategory.Swearing or FindingCategory.Slur or FindingCategory.Rudeness, _, FindingKind.Refusal) =>
+            $"Брань в {(finding.Part == CheckPart.Donations ? "донате на экране" : "речи")}, {Time(finding.From)}: «{finding.Phrase}» — {Topic(finding.Category).There}",
         (_, CheckPart.Donations, _) => $"В донате на экране, {Time(finding.From)}: «{finding.Phrase}». Похоже на {Topic(finding.Category).Like}",
-        (_, _, FindingKind.Doubt) => $"Сомнение: программе показалось, что в речи есть {Topic(finding.Category).There}, но фразу она не назвала. Послушайте сами",
+        (_, _, FindingKind.Doubt) => $"Сомнение: программе показалось, что в речи есть {Topic(finding.Category).There}, но точной фразы в речи не нашлось. Послушайте сами",
         _ => $"Опасная фраза в речи, {Time(finding.From)}: «{finding.Phrase}». Похоже на {Topic(finding.Category).Like}",
     };
 
@@ -58,9 +60,9 @@ public static class ClipWords
         FindingCategory.PersonalData => ("личные данные", "личные данные"),
         FindingCategory.Threat => ("угрозу", "угроза"),
         FindingCategory.SelfHarm => ("призыв навредить себе", "призыв навредить себе"),
-        FindingCategory.Drugs => ("рекламу наркотиков", "реклама наркотиков"),
+        FindingCategory.Drugs => ("призыв употреблять или купить наркотики", "призыв употреблять или купить наркотики"),
         FindingCategory.Betting => ("рекламу ставок", "реклама ставок"),
-        FindingCategory.Sexual => ("сексуальное", "сексуальное"),
+        FindingCategory.Sexual => ("сексуальное содержание", "сексуальное содержание"),
         FindingCategory.Extremism => ("экстремизм", "экстремизм"),
         FindingCategory.OtherTopic => ("другую запрещённую тему", "другая запрещённая тема"),
         _ => throw new ArgumentOutOfRangeException(nameof(category)),

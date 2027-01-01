@@ -65,7 +65,8 @@ public static class ClipStates
         if (row.State != ClipState.Checking || row.HasEdit || row.FileDeleted)
             return false;
         var swearing = Enum.Parse<Swearing>(connection.Scalar<string>("SELECT swearing FROM settings")!);
-        if (Verdict.Of(ClipChecks.Read(connection, clip), row.Sha256, versions, swearing) is not { } verdict)
+        var answers = ClipChecks.Read(connection, clip);
+        if (Verdict.Of(answers, row.Sha256, versions, swearing) is not { } verdict)
             return false;
 
         Move(transaction, clock, row, verdict.State, JournalEvent.ClipChecked, verdict.State switch
@@ -73,36 +74,39 @@ public static class ClipStates
             ClipState.Refused => "не прошёл проверку",
             ClipState.Doubt => "сомнение",
             _ => "проверки пройдены",
-        }, details: new { verdict, sha256 = row.Sha256, versions });
+        }, details: new { verdict, sha256 = row.Sha256, versions, answers }); // what the strictness allows is in the answers only
         connection.Execute("UPDATE clips SET safety = $verdict WHERE id = $id", ("$verdict", JsonSerializer.Serialize(verdict, ClipChecks.Json)), ("$id", clip.ToString()));
         return true;
     }
 
     /// <summary>«Принять». The file is compared first (CLIP-3): another one is checked anew and not accepted.</summary>
-    /// <param name="shown">The state the user saw the clip in.</param>
-    public static void Accept(Database database, Guid clip, ClipState shown, params IReadOnlyList<ClipMark> marks)
+    /// <param name="shown">The clip as the user saw it: another file or another result is not decided about.</param>
+    public static void Accept(Database database, StoredClip shown, params IReadOnlyList<ClipMark> marks)
     {
-        if (!CompareFile(database, clip))
+        if (!CompareFile(database, shown.Id))
             throw new RefusedException("файл клипа изменился, клип проверится заново");
-        Decide(database, clip, shown, ClipState.Accepted, JournalEvent.ClipAccepted, "принят пользователем", marks);
+        Decide(database, shown, ClipState.Accepted, JournalEvent.ClipAccepted, "принят пользователем", marks);
     }
 
     /// <summary>«Отклонить».</summary>
     /// <inheritdoc cref="Accept"/>
-    public static void Decline(Database database, Guid clip, ClipState shown, params IReadOnlyList<ClipMark> marks) =>
-        Decide(database, clip, shown, ClipState.Declined, JournalEvent.ClipDeclined, "отклонён пользователем", marks);
+    public static void Decline(Database database, StoredClip shown, params IReadOnlyList<ClipMark> marks) =>
+        Decide(database, shown, ClipState.Declined, JournalEvent.ClipDeclined, "отклонён пользователем", marks);
 
-    private static void Decide(Database database, Guid clip, ClipState shown, ClipState to, JournalEvent what, string reason, IReadOnlyList<ClipMark> marks) =>
+    private static void Decide(Database database, StoredClip shown, ClipState to, JournalEvent what, string reason, IReadOnlyList<ClipMark> marks) =>
         database.Write(transaction =>
         {
-            var row = Find(database.Connection, clip);
-            if (row.State != shown)
+            var row = Find(database.Connection, shown.Id);
+            // In Checking there is no result to see yet, and its hash may be counted meanwhile.
+            if (row.State != shown.State || (row.State != ClipState.Checking && row.Sha256 != shown.Sha256) || Text(row.Verdict) != Text(shown.Verdict))
                 throw Changed();
             if (to == ClipState.Accepted && row.Verdict is { HasNoFile: true })
                 throw new RefusedException("файла клипа нет или он повреждён, принять нечего");
-            Move(transaction, database.Clock, row, to, what, reason, Actor.User, new { shown, marks, verdict = row.Verdict });
+            Move(transaction, database.Clock, row, to, what, reason, Actor.User, new { shown = shown.State, marks, verdict = row.Verdict });
             database.Connection.Execute("UPDATE clips SET decided_from = $from, term_from = $now, marks = $marks WHERE id = $id",
-                ("$from", shown.ToString()), ("$now", database.Now()), ("$marks", JsonSerializer.Serialize(marks, ClipChecks.Json)), ("$id", clip.ToString()));
+                ("$from", shown.State.ToString()), ("$now", database.Now()), ("$marks", JsonSerializer.Serialize(marks, ClipChecks.Json)), ("$id", shown.Id.ToString()));
+
+            static string Text(Verdict? verdict) => JsonSerializer.Serialize(verdict, ClipChecks.Json);
         });
 
     /// <summary>«Отменить»: the former state with its former result; the marks stay to be seen. Every answer came meanwhile — the result is given at once.</summary>
@@ -115,12 +119,11 @@ public static class ClipStates
         Conclude(transaction, database.Clock, clip, versions);
     });
 
-    /// <summary>«Вернуть»: the check goes anew; a clip that never had its MP4 is to be made, if there is a video to make it from.</summary>
+    /// <summary>«Вернуть»: the check goes anew; a clip that never had its MP4 is to be made, with its former failure, if there is a video to make it from.</summary>
     public static void Return(Database database, Guid clip) => database.Write(transaction =>
     {
         var row = Find(database.Connection, clip);
-        if (!row.HasRendered && (!File.Exists(database.Folder.Video(row.Recording))
-            || database.Connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", row.Recording)) is not null))
+        if (!row.HasRendered && !HasVideo(database.Connection, database.Folder, row.Recording))
             throw new RefusedException("вернуть нельзя: клип не был собран, а видео записи нет");
         Move(transaction, database.Clock, row, row.HasRendered ? ClipState.Checking : ClipState.Making, JournalEvent.ClipReturned, "возвращён пользователем", Actor.User, new { was = row.State });
         Forget(database.Connection, clip);
@@ -146,21 +149,28 @@ public static class ClipStates
             return false;
         });
 
-        static bool IsCompared(StoredClip row) => row is { HasEdit: false, FileDeleted: false, State: not (ClipState.Making or ClipState.Unchecked) };
+        // A clip declined before its hash was ever counted has nothing to compare with. One without a hash but with a result had no file.
+        static bool IsCompared(StoredClip row) => row is { HasEdit: false, FileDeleted: false, State: not (ClipState.Making or ClipState.Unchecked) }
+            and not { State: ClipState.Declined, Sha256: null, Verdict: null };
     }
 
-    /// <summary>DB-8: the user decides again about every clip; pending edits are gone, and so is the consent to deletions (KEEP-5).</summary>
-    internal static void Restored(SqliteTransaction transaction, TimeProvider clock)
+    /// <summary>DB-8: the user decides again about every clip; pending edits are gone, and so is the consent to deletions (KEEP-5). A declined clip with neither an MP4 nor a video stays declined.</summary>
+    internal static void Restored(SqliteTransaction transaction, TimeProvider clock, DataFolder folder)
     {
         var connection = transaction.Connection!;
         connection.Execute("UPDATE settings SET deletion_answer = NULL");
         foreach (var clip in Ids(connection, "state NOT IN ('Making', 'Unchecked') AND file_deleted_at IS NULL"))
         {
             var row = Find(connection, clip);
+            if (!row.HasRendered && !HasVideo(connection, folder, row.Recording))
+                continue;
             Move(transaction, clock, row, row.HasRendered ? ClipState.Checking : ClipState.Making, JournalEvent.ClipCheckedAnew, "возврат к копии базы", Actor.User, new { was = row.State });
             Forget(connection, clip);
         }
     }
+
+    private static bool HasVideo(SqliteConnection connection, DataFolder folder, string recording) => File.Exists(folder.Video(recording))
+        && connection.Scalar<string>("SELECT video_deleted_at FROM recordings WHERE id = $id", ("$id", recording)) is null;
 
     /// <summary>Null: there is no file.</summary>
     internal static string? Sha256(string path)

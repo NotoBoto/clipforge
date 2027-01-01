@@ -167,8 +167,8 @@ public sealed class ClipStatesInQueueTests : IDisposable
                     VerdictTests.Answers(ClipStates.Find(d.Connection, clip).Sha256).ForEach(a => ClipChecks.Save(t, clip, a));
                     ClipStates.Conclude(t, d.Clock, clip, VerdictTests.Versions);
                 });
-            ClipStates.Accept(d, accepted, ClipState.Waiting);
-            ClipStates.Accept(d, deleted, ClipState.Waiting);
+            ClipStates.Accept(d, ClipStates.Find(d.Connection, accepted));
+            ClipStates.Accept(d, ClipStates.Find(d.Connection, deleted));
             d.Connection.Execute("UPDATE settings SET deletion_answer = 'yes'");
             d.Connection.Execute("UPDATE clips SET edit = '{}' WHERE id = $id", ("$id", edited.ToString()));
             d.Connection.Execute("UPDATE steps SET state = 'Queued' WHERE clip_id = $id", ("$id", edited.ToString()));
@@ -207,7 +207,7 @@ public sealed class ClipStatesInQueueTests : IDisposable
         Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
         Assert.AreEqual(1L, Unfinished());
 
-        Change(d => ClipStates.Decline(d, failed!.Value, ClipState.Making));
+        Change(d => ClipStates.Decline(d, ClipStates.Find(d.Connection, failed!.Value)));
         Assert.AreEqual((RecordingState.Finished, 0L), (bench.Row().State, Unfinished()));
         Assert.IsEmpty(bench.Row().Next());
         Assert.IsEmpty(bench.Look(d => RecordingWords.Failed(RecordingsState.Read(d).Items.Single()))); // nor on the screens
@@ -237,5 +237,89 @@ public sealed class ClipStatesInQueueTests : IDisposable
         Assert.AreEqual("Checking Checking", States(Bench.First));
 
         long Unfinished() => bench.Look(d => TestFolder.Count(d, "unfinished_recordings"));
+    }
+
+    /// <summary>One clip could not be laid out and is declined, the other could not be rendered.</summary>
+    private async Task<Guid> DeclineNextToAnUnfinishedAsync()
+    {
+        await bench.FillAsync();
+        Guid? failed = null;
+        bench.Behaviors[StepName.Layout] = (job, _, _) => Task.FromResult<StepResult?>((failed ??= job.Clip) == job.Clip ? new StepResult.Error("нарочно") : null);
+        bench.Behaviors[StepName.Render] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.Error("другая"));
+        Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
+        bench.Behaviors.Clear();
+        Change(d => ClipStates.Decline(d, ClipStates.Find(d.Connection, failed!.Value)));
+        return failed!.Value;
+    }
+
+    private string StepsOf(Guid clip) => string.Join(' ', bench.Row().Steps.Where(s => s.Clip == clip).Select(s => $"{s.State} {s.Reason}".Trim()));
+
+    /// <summary>CLIP-2: commands about the recording leave the failure for "undo".</summary>
+    [TestMethod]
+    [DataRow("retry")]
+    [DataRow("cancel")]
+    public async Task Clip2_ACommandAboutTheRecordingLeavesADeclinedClipAlone(string command)
+    {
+        var declined = await DeclineNextToAnUnfinishedAsync();
+        Assert.AreEqual(0, (await bench.DoAsync($"{command} {Bench.First}")).Code);
+        Assert.AreEqual("Failed нарочно Queued", StepsOf(declined));
+        Assert.AreEqual(command == "retry" ? RecordingState.InQueue : RecordingState.Cancelled, bench.Row().State);
+    }
+
+    /// <summary>CLIP-2: its undone render reads the video, but will never begin.</summary>
+    [TestMethod]
+    public async Task Clip2_ADeclinedClipMissesNoFile()
+    {
+        await DeclineNextToAnUnfinishedAsync();
+        await bench.DoAsync($"retry {Bench.First}");
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        File.Delete(Data.Video(Bench.First));
+        Assert.DoesNotContain("не хватает файла", (await bench.DoAsync("status")).Output);
+    }
+
+    /// <summary>DB-8 next to unfinished steps of the recording: the failure is not turned into "waits after the return".</summary>
+    [TestMethod]
+    [DataRow("video")]
+    [DataRow("no file")]
+    [DataRow("deleted")]
+    public async Task Db8_ADeclinedClipWithAFailureKeepsIt(string video)
+    {
+        var declined = await DeclineNextToAnUnfinishedAsync();
+        if (video == "deleted")
+            Change(d => d.Connection.Execute("UPDATE recordings SET video_deleted_at = 'x'"));
+        string copy;
+        using (var database = bench.Folder.Open())
+            copy = Backup.Make(database, Backup.Daily);
+        if (video == "no file")
+            File.Delete(Data.Video(Bench.First));
+
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        Assert.AreEqual("Failed нарочно Queued", StepsOf(declined));
+        Assert.AreEqual(video == "video" ? (ClipState.Making, null) : (ClipState.Declined, (ClipState?)ClipState.Making), (Clips()[declined].State, Clips()[declined].DecidedFrom));
+        bench.Started.Clear();
+        await bench.DoAsync("run");
+        Assert.IsEmpty(bench.Started); // the recording still waits for the user
+        if (video != "video")
+            return;
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code);
+        Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual("Checking Checking", States(Bench.First));
+    }
+
+    /// <summary>UPD-3: a clip with a result is not just "ready".</summary>
+    [TestMethod]
+    public async Task Upd3_StatusSaysTheResult()
+    {
+        await bench.FillAsync();
+        await bench.DoAsync("run");
+        Change(d => d.Write(t =>
+        {
+            var clip = Clips().First();
+            VerdictTests.Answers(clip.Value.Sha256, new Finding(CheckPart.Speech, FindingCategory.Threat, FindingKind.Refusal, 1, Phrase: "секрет")).ForEach(a => ClipChecks.Save(t, clip.Key, a));
+            Assert.IsTrue(ClipStates.Conclude(t, d.Clock, clip.Key, VerdictTests.Versions));
+        }));
+        var said = (await bench.DoAsync("status")).Output;
+        Assert.Contains(" готов, не прошёл проверку", said);
+        Assert.DoesNotContain("секрет", said);
     }
 }

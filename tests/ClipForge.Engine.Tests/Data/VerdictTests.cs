@@ -74,6 +74,9 @@ public class VerdictTests
     }
 
     [TestMethod]
+    public void Chk3_AnswersAboutNoFileAreNotACheck() => Assert.IsNull(Verdict.Of(Answers(null), null, Versions, Swearing.Allowed));
+
+    [TestMethod]
     [DataRow(Swearing.Allowed, "")]
     [DataRow(Swearing.NoSwearing, "Swearing Slur")]
     [DataRow(Swearing.NoRudeness, "Swearing Slur Rudeness")]
@@ -117,9 +120,42 @@ public class VerdictTests
             $"{ClipWords.Of(ClipState.Checking)}, {ClipWords.Of(ClipState.Checking, isGoing: true)}, {ClipWords.Of(ClipState.Checking, true, "почему")}");
 
         foreach (var part in new[] { CheckPart.Speech, CheckPart.Donations })
-            foreach (var category in Enum.GetValues<FindingCategory>())
-                Assert.IsNotEmpty(ClipWords.Of(new Finding(part, category, FindingKind.Refusal, 1, 2, "слово")));
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ClipWords.Of(Refusal with { Category = (FindingCategory)99 }));
+            foreach (var kind in Enum.GetValues<FindingKind>())
+            {
+                foreach (var category in Enum.GetValues<FindingCategory>())
+                    Assert.IsNotEmpty(ClipWords.Of(new Finding(part, category, kind, 1, 2, "слово")));
+                Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ClipWords.Of(new Finding(part, (FindingCategory)99, kind, 1, 2, "слово")));
+            }
+    }
+
+    /// <summary>SAFE-5: what is found in the speech; a category that is not here fails.</summary>
+    [TestMethod]
+    public void Safe5_EveryCategoryOfTheSpeechHasItsWords()
+    {
+        foreach (var category in Enum.GetValues<FindingCategory>().Where(c => c is >= FindingCategory.Swearing and < FindingCategory.Nudity))
+        {
+            var (refusal, doubt) = category switch
+            {
+                FindingCategory.Swearing => ("мат", null),
+                FindingCategory.Slur => ("грубое название группы людей", null),
+                FindingCategory.Rudeness => ("грубое слово", null),
+                FindingCategory.Hate => ("травлю по признаку", "травля по признаку"),
+                FindingCategory.PersonalData => ("личные данные", "личные данные"),
+                FindingCategory.Threat => ("угрозу", "угроза"),
+                FindingCategory.SelfHarm => ("призыв навредить себе", "призыв навредить себе"),
+                FindingCategory.Drugs => ("призыв употреблять или купить наркотики", "призыв употреблять или купить наркотики"),
+                FindingCategory.Betting => ("рекламу ставок", "реклама ставок"),
+                FindingCategory.Sexual => ("сексуальное содержание", "сексуальное содержание"),
+                FindingCategory.Extremism => ("экстремизм", "экстремизм"),
+                FindingCategory.OtherTopic => ("другую запрещённую тему", (string?)"другая запрещённая тема"),
+                _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
+            };
+            var found = new Finding(CheckPart.Speech, category, FindingKind.Refusal, 12, Phrase: "…");
+            Assert.AreEqual(doubt is null ? $"Брань в речи, 0:12: «…» — {refusal}" : $"Опасная фраза в речи, 0:12: «…». Похоже на {refusal}", ClipWords.Of(found));
+            if (doubt is not null) // swearing is found by the dictionary only, and that is never a doubt
+                Assert.AreEqual($"Сомнение: программе показалось, что в речи есть {doubt}, но точной фразы в речи не нашлось. Послушайте сами",
+                    ClipWords.Of(found with { Kind = FindingKind.Doubt, Phrase = null }));
+        }
     }
 
     [TestMethod]
@@ -127,7 +163,8 @@ public class VerdictTests
     [DataRow(CheckPart.Speech, FindingCategory.Hate, FindingKind.Refusal, "Опасная фраза в речи, 0:12: «…». Похоже на травлю по признаку")]
     [DataRow(CheckPart.Speech, FindingCategory.OtherTopic, FindingKind.Refusal, "Опасная фраза в речи, 0:12: «…». Похоже на другую запрещённую тему")]
     [DataRow(CheckPart.Speech, FindingCategory.Hate, FindingKind.Doubt,
-        "Сомнение: программе показалось, что в речи есть травля по признаку, но фразу она не назвала. Послушайте сами")]
+        "Сомнение: программе показалось, что в речи есть травля по признаку, но точной фразы в речи не нашлось. Послушайте сами")]
+    [DataRow(CheckPart.Donations, FindingCategory.Swearing, FindingKind.Refusal, "Брань в донате на экране, 0:12: «…» — мат")]
     [DataRow(CheckPart.Speech, FindingCategory.Unreadable, FindingKind.Doubt, "Проверить не получилось: речь")]
     [DataRow(CheckPart.Frames, FindingCategory.Unreadable, FindingKind.Doubt, "Проверить не получилось: кадр 0:12")]
     [DataRow(CheckPart.Frames, FindingCategory.PersonalData, FindingKind.Refusal, "На кадре видны личные данные, 0:12")]
