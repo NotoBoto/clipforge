@@ -89,6 +89,7 @@ public sealed class SpeechCheckTests : IDisposable
         };
     }
 
+    public TestContext TestContext { get; set; } = null!;
     private DataFolder Data => bench.Folder.Data;
     private string Settings => Path.Combine(Data.Root, "settings.json");
     private int Starts => File.Exists(Path.Combine(stubs, "starts")) ? File.ReadAllText(Path.Combine(stubs, "starts")).Length : 0;
@@ -324,6 +325,29 @@ public sealed class SpeechCheckTests : IDisposable
             var (quote, text) = (one[0].GetString()!, one[1].GetString()!);
             Assert.AreEqual(one[2].GetBoolean(), new SpokenText([new(0, 1, text)]).Find(quote) is not null, $"«{quote}» in «{text}»");
         }
+    }
+
+    /// <summary>
+    /// The real models, only by hand: CLIPFORGE_LIVE_COPY is a COPY of a data folder whose recordings are all finished and have clips from before
+    /// the check. Everything found is in the base of the copy; here are the states and the kinds only (LOG-2).
+    /// </summary>
+    [TestMethod]
+    public async Task Live_ClipsOfACopy()
+    {
+        if (DataFolder.Given(Environment.GetEnvironmentVariable("CLIPFORGE_LIVE_COPY")) is not { } copy)
+            return;
+        var clock = Stopwatch.StartNew();
+        using (var database = Database.Open(copy, TimeProvider.System))
+            foreach (var recording in database.Connection.Query("SELECT id FROM recordings", r => r.GetString(0)))
+                ClipStates.AskCheck(database, recording);
+        using var output = new StringWriter();
+        var code = await Commands.RunAsync(["run"], copy.Root, output, CancellationToken.None);
+        using var read = Database.OpenToRead(copy, TimeProvider.System)!;
+        foreach (var clip in read.Connection.Query("SELECT id FROM clips WHERE state IN ('Checking', 'Doubt', 'Refused')", r => r.GetGuid(0)))
+            TestContext.WriteLine($"{ClipStates.Find(read.Connection, clip).State}: " + string.Join(", ", ClipChecks.Read(read.Connection, clip)
+                .Where(a => a.Part == CheckPart.Speech).SelectMany(a => a.Findings.Select(f => $"{f.Kind} {f.Category}").Append(a.Error ?? "ответ есть"))));
+        TestContext.WriteLine($"{clock.Elapsed.TotalSeconds:0} s, code {code}");
+        Assert.AreEqual(0, code);
     }
 
     [TestMethod]
