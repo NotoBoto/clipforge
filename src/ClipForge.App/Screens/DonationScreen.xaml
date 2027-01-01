@@ -1,0 +1,26 @@
+<UserControl x:Class="ClipForge.App.Screens.DonationScreen"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False">
+    <StackPanel>
+        <app:ChannelLink x:Name="Channel" Style="{DynamicResource Link}" Click="OnLeave" HorizontalAlignment="Left" />
+        <TextBlock Style="{DynamicResource Heading1}" Text="Где появляются донаты" Margin="0,4,0,0" />
+        <TextBlock x:Name="Under" Style="{DynamicResource Quiet}" Margin="0,4,0,16" />
+        <app:FrameView x:Name="Frame" HorizontalAlignment="Left" FocusVisualStyle="{DynamicResource Focus}" AutomationProperties.Name="Кадр из записи"
+                       AutomationProperties.HelpText="Стрелки двигают рамку, Shift и стрелки меняют размер, Delete убирает" />
+        <WrapPanel x:Name="Links" Margin="0,8,0,4" MinHeight="28">
+            <Button x:Name="ReturnMine" Style="{DynamicResource Link}" Content="Вернуть мою рамку" Click="OnReturnMine" Margin="0,0,20,0" />
+            <Button x:Name="Remove" Style="{DynamicResource Link}" Content="Убрать рамку" Click="OnRemove" />
+        </WrapPanel>
+        <TextBlock x:Name="Wrong" Foreground="{DynamicResource Warn}" Text="Этот кадр не получился. Сдвиньте ползунок." Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock x:Name="Where" Margin="0,8,0,4" />
+        <Slider x:Name="Seek" ValueChanged="OnSeek" SmallChange="5" LargeChange="60" AutomationProperties.LabeledBy="{Binding ElementName=Where}" />
+        <TextBlock Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,12,0,16"
+                   Text="Рамку можно двигать и тянуть за углы и стороны. С клавиатуры: стрелки двигают, Shift и стрелки меняют размер. Щёлкните по стороне, и стрелки будут двигать только её, по одной точке." />
+        <WrapPanel>
+            <Button x:Name="Keep" Style="{DynamicResource Main}" Content="Сохранить" Click="OnSave" Margin="0,0,20,0" />
+            <Button Style="{DynamicResource Link}" Content="Не сейчас" Click="OnLeave" VerticalAlignment="Center" />
+        </WrapPanel>
+    </StackPanel>
+</UserControl>

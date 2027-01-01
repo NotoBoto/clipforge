@@ -12,6 +12,7 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
+using ClipForge.Engine.Twitch;
 
 namespace ClipForge.App;
 
@@ -47,6 +48,7 @@ internal partial class MainWindow : Window
     private ScreenState? last;
     private readonly Stack<Stop> back = [], forward = [];
     private Stop? here;
+    private readonly Dictionary<string, ChannelDraft> drafts = []; // by our id of the channel
 
     /// <summary>UI-12: WPF gives these commands Backspace and Alt with arrows too; one Backspace too many in a number would leave the screen.</summary>
     static MainWindow()
@@ -104,6 +106,9 @@ internal partial class MainWindow : Window
 
     /// <summary>SET-4.</summary>
     public Action PlaySound { get; init; } = () => { };
+
+    /// <summary>WATCH-4, WATCH-5; null: Twitch is not asked.</summary>
+    public HandDesk? Hand { get; init; }
 
     /// <summary>The data folder, for the button that opens it.</summary>
     public string Data { get; init; } = "";
@@ -165,7 +170,7 @@ internal partial class MainWindow : Window
         else if (action == ScreenAction.MarkCamera)
             OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).Channel);
         else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
-            Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings);
+            Sections.SelectedItem = ItemOf(Section.Settings);
         else
             await ActAsync((action, recording), () => Do(action, recording));
     }
@@ -263,15 +268,21 @@ internal partial class MainWindow : Window
 
     /// <summary>CAM-1.</summary>
     /// <param name="onlyBanners">CHN-4: "Отметить баннеры", the button comes with the screen of a channel (3.11).</param>
-    internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false) =>
-        Go(new(Section.Overview, () => new CameraScreen(desk, channel, onlyBanners) { Leave = OpenSection }));
+    internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false, Section from = Section.Overview) =>
+        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannel(channel) }));
+
+    /// <summary>CHN-5: the place of the donations.</summary>
+    /// <param name="channel">Our id.</param>
+    internal void OpenDonation(string channel) => Go(new(Section.Channels, () =>
+        last!.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } it && ChannelPage.Newest(last, it.Channel.Name) is { } recording
+            ? new DonationScreen(Cameras!, it, recording) { Leave = () => OpenChannel(it.Channel.Name) } : null));
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e) => OpenSection();
 
     /// <summary>The section of an opened recording is still chosen in the menu: choosing it again leads back.</summary>
     private void OnSectionAgain(object sender, InputEventArgs e)
     {
-        if (Place.Content is RecordingScreen or CameraScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
+        if (Place.Content is RecordingScreen or CameraScreen or ChannelScreen or DonationScreen && e is MouseEventArgs or KeyEventArgs { Key: Key.Enter or Key.Space })
             OpenSection();
     }
 
@@ -280,15 +291,63 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Go(new(item.Section, () => item.Section switch
             {
-                Section.Overview => new OverviewScreen((id, atClips) => Go(new(Section.Overview, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, Explorer)
-                {
-                    Press = action => Press(action, id),
-                    DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
-                }, atClips)), folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
-                Section.Channels => new ChannelsScreen(),
+                Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => Explorer($"\"{folder}\""),
+                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel),
+                Section.Channels => new ChannelsScreen(OpenChannel),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
                 _ => throw new InvalidOperationException(),
             }));
+    }
+
+    private MenuItem ItemOf(Section section) => Sections.Items.Cast<MenuItem>().Single(i => i.Section == section);
+
+    /// <param name="from">Stays chosen in the menu.</param>
+    private void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, Explorer)
+    {
+        Press = action => Press(action, id),
+        DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
+        OpenChannel = OpenChannel,
+    }, atClips));
+
+    /// <param name="name">Null, or no longer there, as after a change of the name at Twitch: the list of all of them.</param>
+    internal void OpenChannel(string? name)
+    {
+        if (last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id is { } id)
+            Go(new(Section.Channels, () => ChannelPage.Of(last!, id, new()) is null ? null
+                : new ChannelScreen(id, drafts.TryGetValue(id, out var draft) ? draft : drafts[id] = new(), Hand, (recording, atClips) => OpenRecording(Section.Channels, recording, atClips), OpenSection)));
+        else
+        {
+            Choose(Section.Channels);
+            OpenSection();
+        }
+    }
+
+    /// <summary>CHN-1, CHN-3: the screen of a channel that has just been added; what was read before does not know it.</summary>
+    public async Task OpenNewAsync(string name)
+    {
+        var from = Place.Content;
+        await one.WaitAsync();
+        try
+        {
+            last = await Task.Run(read);
+        }
+        finally
+        {
+            one.Release();
+        }
+
+        if (MayClose || Place.Content != from)
+            return;
+        OpenChannel(name);
+        FocusManager.SetFocusedElement(this, (Place.Content as ChannelScreen)?.Heading); // not Focus(): the window may be in the tray
+    }
+
+    /// <summary>Without opening it.</summary>
+    private void Choose(Section section)
+    {
+        Sections.SelectionChanged -= OnSectionChanged;
+        Sections.SelectedItem = ItemOf(section);
+        Sections.SelectionChanged += OnSectionChanged;
     }
 
     /// <summary>Every way to another screen except "back" and "forward".</summary>
@@ -299,6 +358,7 @@ internal partial class MainWindow : Window
         if (here is not null)
             back.Push(here);
         forward.Clear();
+        Choose(stop.Section);
         Put(stop, screen);
     }
 
@@ -315,9 +375,7 @@ internal partial class MainWindow : Window
             if (stop.Make() is { } screen)
             {
                 to.Push(here!);
-                Sections.SelectionChanged -= OnSectionChanged;
-                Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == stop.Section);
-                Sections.SelectionChanged += OnSectionChanged;
+                Choose(stop.Section);
                 (Sections.ItemContainerGenerator.ContainerFromItem(Sections.SelectedItem) as UIElement)?.Focus(); // as by the menu: a field is left while it is still in the window (UI-8)
                 Put(stop, screen);
                 return;

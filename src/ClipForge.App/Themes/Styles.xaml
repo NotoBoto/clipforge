@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:app="clr-namespace:ClipForge.App">
     <!-- The icons of the design, on a field of 16 x 16. -->
     <Geometry x:Key="IconOverview">M2.5 7.5 L8 3 L13.5 7.5 V13 H2.5 Z</Geometry>
     <Geometry x:Key="IconChannels">M2.5 4 H13.5 V11 H7.5 L5 13.5 V11 H2.5 Z</Geometry>
@@ -96,6 +97,10 @@
             <DataTrigger Binding="{Binding Mark}" Value="Done">
                 <Setter Property="Tag" Value="{DynamicResource IconDone}" />
                 <Setter Property="Foreground" Value="{DynamicResource Ok}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mark}" Value="Live">
+                <Setter Property="Tag" Value="{DynamicResource IconLive}" />
+                <Setter Property="Foreground" Value="{DynamicResource Accent}" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -347,4 +352,73 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+
+    <!-- MarkedWords: the icon and the words of one colour. -->
+    <Style x:Key="Marked" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <DockPanel>
+                        <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                        <TextBlock Text="{Binding Text}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
+                    </DockPanel>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A recording in a list (OverviewRow). What a press means decides the list: it gets the click of both buttons. -->
+    <DataTemplate x:Key="RowOfList">
+        <Grid>
+            <Button Style="{DynamicResource Row}" AutomationProperties.Name="{Binding Aloud}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.15*" />
+                        <ColumnDefinition Width="0.8*" />
+                        <ColumnDefinition Width="1.05*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                        <TextBlock Text="{Binding Below}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel x:Name="Strip" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
+                        <app:TapeLine Row="{Binding}" />
+                        <TextBlock Text="{Binding Length}" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
+                    </StackPanel>
+                    <DockPanel x:Name="State" Grid.Column="2" VerticalAlignment="Center">
+                        <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                        <TextBlock x:Name="Words" Text="{Binding State}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
+                    </DockPanel>
+                    <TextBlock Style="{DynamicResource IfAny}" Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Needs}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                    <Border x:Name="WatchPlace" Grid.Row="3" Height="{Binding ActualHeight, ElementName=Watch}" Margin="0,10,0,2" />
+                </Grid>
+            </Button>
+            <!-- Over the row, not in it: a button inside a button is not seen by a screen reader. -->
+            <Button x:Name="Watch" Content="{Binding Watch}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,16,14" />
+        </Grid>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Watch}" Value="">
+                <Setter TargetName="Watch" Property="Visibility" Value="Collapsed" />
+                <Setter TargetName="WatchPlace" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Length}" Value="">
+                <Setter TargetName="Strip" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter TargetName="State" Property="Grid.Column" Value="1" />
+                <Setter TargetName="State" Property="Grid.ColumnSpan" Value="2" />
+                <Setter TargetName="Strip" Property="Grid.Column" Value="0" />
+                <Setter TargetName="Strip" Property="Grid.ColumnSpan" Value="3" />
+                <Setter TargetName="Strip" Property="Grid.Row" Value="1" />
+                <Setter TargetName="Strip" Property="Margin" Value="0,6,0,0" />
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
 </ResourceDictionary>

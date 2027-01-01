@@ -4,7 +4,7 @@
              xmlns:app="clr-namespace:ClipForge.App"
              x:ClassModifier="internal" Focusable="False">
     <StackPanel>
-        <TextBlock x:Name="Channel" Style="{DynamicResource Quiet}" />
+        <app:ChannelLink x:Name="Channel" Style="{DynamicResource Link}" Click="OnChannel" HorizontalAlignment="Left" />
         <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="Где на экране стример" Margin="0,4,0,0" Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         <TextBlock x:Name="Under" Style="{DynamicResource Quiet}" Margin="0,4,0,0" />
 

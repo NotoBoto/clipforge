@@ -4,6 +4,13 @@ using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Screens.State;
 
+/// <summary>A channel as it is in the base: known at once, also without a key and before the first answer of Twitch.</summary>
+public sealed record ChannelProfile(WatchedChannel Channel, Profile Profile)
+{
+    internal static List<ChannelProfile> Read(SqliteConnection connection) =>
+        WatchedChannel.Read(connection).ConvertAll(c => new ChannelProfile(c, Engine.Channels.Channel.Read(connection, c.Id)));
+}
+
 /// <param name="Lost">WATCH-7: Twitch does not find the channel.</param>
 public sealed record ChannelItem(string Name, bool Watched, bool Live, bool Lost);
 

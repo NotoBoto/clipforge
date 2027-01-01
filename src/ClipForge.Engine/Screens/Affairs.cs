@@ -6,7 +6,7 @@ using ClipForge.Engine.Screens.State;
 namespace ClipForge.Engine.Screens;
 
 /// <summary>Where a button of an affair leads.</summary>
-public enum AffairButton { None, Settings, Folder }
+public enum AffairButton { None, Settings, Folder, Channel }
 
 /// <summary>OVR-3: one thing that waits for the user.</summary>
 /// <param name="Key">The same while it is the same affair, whatever its words are.</param>
@@ -32,12 +32,12 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
     public string CancelWords => Can.HasFlag(ScreenAction.DoNotProcess) && About.Count == 1 ? ScreenActions.Of(ScreenAction.DoNotProcess) : "";
 
     /// <summary>The words on <see cref="Button"/>; empty: there is none.</summary>
-    public string ButtonWords => Button switch { AffairButton.Settings => "Открыть настройки", AffairButton.Folder => "Открыть папку", _ => "" };
+    public string ButtonWords => Button switch { AffairButton.Settings => "Открыть настройки", AffairButton.Folder => "Открыть папку", AffairButton.Channel => Channel is null ? "Открыть каналы" : "Открыть канал", _ => "" };
 
     /// <summary>What <see cref="AffairButton.Folder"/> opens; null: the data folder.</summary>
     public string? Folder { get; init; }
 
-    /// <summary>Several channels wait for the camera: the one the button is about.</summary>
+    /// <summary>What <see cref="AffairButton.Channel"/> opens, or whose camera is marked; null: all of them, or the one of the recording.</summary>
     public string? Channel { get; init; }
 
     /// <summary>The recordings and streams it is about.</summary>
@@ -238,8 +238,8 @@ internal static class Affairs
         var lost = channels?.Items.Where(c => c is { Watched: true, Lost: true }).Select(c => c.Name).ToList() ?? [];
         return lost.Count > 2
             ? [new("lost", $"Twitch не находит {Russian.Count(lost.Count, "канал", "канала", "каналов")}",
-                $"{string.Join(", ", lost)}. Их могли переименовать или удалить. Новых стримов с них программа не увидит.", Mark.Error) { Matters = new(lost.Select(name => LostChannel + name)) }]
-            : lost.Select(name => new Affair(LostChannel + name, $"Twitch не находит канал {name}", Gone, Mark.Error));
+                $"{string.Join(", ", lost)}. Их могли переименовать или удалить. Новых стримов с них программа не увидит.", Mark.Error) { Matters = new(lost.Select(name => LostChannel + name)), Button = AffairButton.Channel }]
+            : lost.Select(name => new Affair(LostChannel + name, $"Twitch не находит канал {name}", Gone, Mark.Error) { Button = AffairButton.Channel, Channel = name });
     }
 
     private static IEnumerable<Affair> Limit(DiskState? disk) => !Overview.IsFull(disk) ? []

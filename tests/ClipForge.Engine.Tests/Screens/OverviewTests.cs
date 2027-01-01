@@ -134,7 +134,7 @@ public class OverviewTests
             ScreenAction.CheckAgain | ScreenAction.DoNotProcess, AffairButton.None, "Подробнее", Streams(Stream(StreamState.NotReady)), Streams(Stream(StreamState.NotReady, cancelled: true)));
         yield return ("Запись так и не готова: primer_studio", day + "Скачали дважды, оба раза она ещё менялась. Сама программа больше не проверяет.", Mark.NeedsYou, true,
             ScreenAction.CheckAgain | ScreenAction.DoNotProcess, AffairButton.None, "Подробнее", State(Item(StepName.Video, StepState.Queued) with { Stream = Stream(StreamState.NotReady, recording: Id, rejected: 2) }), queued);
-        yield return ("Twitch не находит канал severny_veter", "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Mark.Error, true, none, AffairButton.None, "",
+        yield return ("Twitch не находит канал severny_veter", "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Mark.Error, true, none, AffairButton.Channel, "",
             fine with { Channels = new([new("severny_veter", true, false, true)]) }, fine with { Channels = new([new("severny_veter", false, false, true)]) });
         yield return ("Мало места: 1 запись ждёт", "Нужно 5 ГБ, свободно 3. Программа проверяет место сама и продолжит, как только его хватит.", Mark.NeedsYou, true, ScreenAction.FreeSpace, AffairButton.None, "Подробнее",
             One(StepName.Speech, StepState.WaitsForSpace, "свободно 3 ГиБ, нужно 5 ГиБ"), One(StepName.Render, StepState.Done));

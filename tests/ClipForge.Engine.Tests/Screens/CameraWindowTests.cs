@@ -88,12 +88,14 @@ public partial class WindowTests
         return screen;
     }
 
-    private static void Draw(CameraScreen screen, int x1, int y1, int x2, int y2)
+    private static void Draw(CameraScreen screen, int x1, int y1, int x2, int y2) => Draw(screen.Frame, x1, y1, x2, y2);
+
+    private static void Draw(FrameView frame, int x1, int y1, int x2, int y2)
     {
-        var scale = screen.Frame.ActualWidth / Picture.Width;
-        screen.Frame.Down(new(x1 * scale, y1 * scale));
-        screen.Frame.Move(new(x2 * scale, y2 * scale));
-        screen.Frame.Up();
+        var scale = frame.ActualWidth / Picture.Width;
+        frame.Down(new(x1 * scale, y1 * scale));
+        frame.Move(new(x2 * scale, y2 * scale));
+        frame.Up();
     }
 
     private static Button Foot(CameraScreen screen, string text)
@@ -355,7 +357,7 @@ public partial class WindowTests
         await AnswerAsync(desk, screen, "Лицо и так на весь кадр");
 
         await AnswerAsync(desk, screen, "Не сейчас");
-        Assert.IsInstanceOfType<OverviewScreen>(window.Place.Content);
+        Assert.IsInstanceOfType<ChannelScreen>(window.Place.Content);
         Assert.IsNull(window.Foot.Content);
         Assert.AreEqual("Отметка не сохранена, но не потеряна: её можно продолжить", window.SaidWords.Text);
         NavigationCommands.BrowseBack.Execute(null, window); // UI-12
@@ -415,7 +417,7 @@ public partial class WindowTests
         Assert.AreEqual("Размытие будет не везде", ((CameraNote)screen.Notes.Items[0]!).Title);
         ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
         Click(screen.Foot.Keep);
-        await Until(() => window.Place.Content is OverviewScreen);
+        await Until(() => window.Place.Content is ChannelScreen);
         Assert.AreEqual("Отметка сохранена. Записи, которые её ждали, обрабатываются дальше.", window.SaidWords.Text);
         await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the work does not go on");
         var profile = Engine.Channels.Profile.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!);
@@ -513,7 +515,7 @@ public partial class WindowTests
             held.Connection.Execute("COMMIT");
         else
             desk.One.Release();
-        await Until(() => window.Place.Content is OverviewScreen);
+        await Until(() => window.Place.Content is ChannelsScreen);
         await desk.One.WaitAsync(); // whatever was still to be written
         Assert.AreEqual((1L, when == "undo" ? 1L : 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
         window.MayClose = true;
@@ -540,7 +542,7 @@ public partial class WindowTests
         Click(screen.NoWindow); // CAM-11
         ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
         Click(screen.Foot.Keep);
-        await Until(() => window.Place.Content is OverviewScreen);
+        await Until(() => window.Place.Content is ChannelsScreen); // the window here has no channels: as after a change of the name
         Assert.Contains("no_window", bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!);
         window.MayClose = true;
         window.Close();

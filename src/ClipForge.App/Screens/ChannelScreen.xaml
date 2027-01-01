@@ -1,4 +1,151 @@
-<!-- Not written yet and not shown: task 3.11. -->
 <UserControl x:Class="ClipForge.App.Screens.ChannelScreen"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             xmlns:screens="clr-namespace:ClipForge.App.Screens"
+             x:ClassModifier="internal" Focusable="False">
+    <UserControl.Resources>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="20,18" />
+            <Setter Property="Margin" Value="0,0,0,24" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <Button Style="{DynamicResource Link}" Content="Все каналы" Click="OnAll" HorizontalAlignment="Left" />
+        <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="{Binding Name}" Margin="0,4,0,4"
+                   Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
+        <ContentControl Style="{DynamicResource Marked}" Content="{Binding Live}" Margin="0,0,0,24" />
+
+        <ItemsControl x:Name="Boxes" Focusable="False">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border x:Name="Box" Background="{DynamicResource Surface}" CornerRadius="8" Padding="18,16" Margin="0,0,0,16">
+                        <DockPanel>
+                            <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Left" Margin="0,0,10,0" />
+                            <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                                <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Text}" TextWrapping="Wrap" />
+                                <WrapPanel Margin="0,4,0,0">
+                                    <Button Style="{DynamicResource IfWords}" Content="{Binding AddWords}" Click="OnAll" Margin="0,8,8,0" />
+                                    <Button x:Name="Button" Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnBox" Margin="0,8,0,0" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Mark}" Value="NeedsYou">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource WarnSoft}" />
+                            <Setter TargetName="Button" Property="Style" Value="{DynamicResource Main}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Mark}" Value="Error">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource BadSoft}" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Border Style="{StaticResource Panel}" Margin="0,8,0,24">
+            <StackPanel>
+                <TextBlock Style="{DynamicResource Heading2}" Text="Камера" Margin="0,0,0,10" />
+                <ContentControl Style="{DynamicResource Marked}" Content="{Binding Camera}" />
+                <WrapPanel>
+                    <Button x:Name="CameraButton" Style="{DynamicResource IfWords}" Content="{Binding CameraButton}" Click="OnCamera" Margin="0,10,20,0" />
+                    <Button x:Name="GiveUp" Style="{DynamicResource IfWords}" Content="{Binding GiveUp}" Click="OnGiveUp" Margin="0,10,0,0" />
+                </WrapPanel>
+                <StackPanel Margin="0,14,0,0">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Banners}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Text="Баннеры" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Banners}" Margin="0,2,0,0" />
+                    <Button x:Name="BannerButton" Style="{DynamicResource IfWords}" Content="{Binding BannerButton}" Click="OnBanners" HorizontalAlignment="Left" Margin="0,10,0,0" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Panel}">
+            <StackPanel>
+                <TextBlock Style="{DynamicResource Heading2}" Text="Клипы" Margin="0,0,0,4" />
+                <TextBlock Style="{DynamicResource Quiet}" Text="Всё на этом экране сохраняется само, как только вы выходите из поля. Изменения подействуют на записи, в которых выбор моментов ещё не начался. Готовые клипы не меняются." />
+                <screens:NumberField x:Name="MinLength" Title="Клип не короче, секунд" Hint="Обычно 20. Самая большая длина задаётся в настройках" Margin="0,14,0,0" />
+                <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Near}" Foreground="{DynamicResource Warn}" Margin="0,6,0,0" />
+                <screens:NumberField x:Name="Clips" Title="Сколько клипов делать из записи" Hint="Берутся лучшие по оценке программы" Margin="0,14,0,0" />
+                <TextBlock Text="{Binding Language}" Margin="0,14,0,0" />
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Panel}">
+            <StackPanel Grid.IsSharedSizeScope="True">
+                <TextBlock Style="{DynamicResource Heading2}" Text="Ники, слова и донаты" Margin="0,0,0,10" />
+                <TextBlock Text="Как писать слова в субтитрах" FontWeight="SemiBold" />
+                <TextBlock Style="{DynamicResource Quiet}" Text="Впишите, что программа слышит неправильно, и как надо. Строка работает, когда заполнены обе части." Margin="0,2,0,8" />
+                <Grid x:Name="WordsHead">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="Remove" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{DynamicResource Quiet}" Text="Слышит" />
+                    <TextBlock Style="{DynamicResource Quiet}" Text="Пишет" Grid.Column="1" />
+                </Grid>
+                <ItemsControl x:Name="WordRows" Focusable="False" AutomationProperties.Name="Как писать слова в субтитрах">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="0,4,0,4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition />
+                                        <ColumnDefinition />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Remove" />
+                                    </Grid.ColumnDefinitions>
+                                    <screens:NumberField x:Name="Heard" Title="Слышит" Lines="1" IsBare="True" Loaded="OnWordLoaded" Margin="0,0,8,0" />
+                                    <screens:NumberField x:Name="Written" Title="Пишет" Lines="1" IsBare="True" Loaded="OnWordLoaded" Grid.Column="1" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="Убрать" Click="OnRemoveWord" />
+                                </Grid>
+                                <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Hint}" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="AddWord" Content="Добавить слово" Click="OnAddWord" HorizontalAlignment="Left" Margin="0,6,0,0" />
+                <TextBlock Text="Окно донатов" FontWeight="SemiBold" Margin="0,18,0,0" />
+                <TextBlock Text="{Binding Donations}" Margin="0,2,0,0" />
+                <Button x:Name="DonationButton" Style="{DynamicResource IfWords}" Content="{Binding DonationButton}" Click="OnDonation" HorizontalAlignment="Left" Margin="0,10,0,0" />
+                <screens:NumberField x:Name="SelectionCard" Title="О канале, для выбора моментов" Hint="Можно оставить пустым" Lines="3" Margin="0,18,0,0" />
+                <screens:NumberField x:Name="CaptionCard" Title="О канале, для подписи к клипу" Hint="Пусто — возьмётся текст выше" Lines="2" Margin="0,18,0,0" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{DynamicResource Heading2}" Text="Записи канала" Margin="0,0,0,10" />
+        <TextBlock x:Name="NoRecords" Style="{DynamicResource Quiet}" Text="Записей ещё не было." />
+        <Border x:Name="RecordsBox" Style="{StaticResource Panel}" Padding="0" Margin="0">
+            <app:RowList x:Name="Records" Rows="{Binding Records}" ItemTemplate="{DynamicResource RowOfList}" Opened="OnOpened" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="Записи канала" />
+        </Border>
+        <Button x:Name="More" Style="{DynamicResource IfWords}" Content="{Binding More}" Click="OnMore" HorizontalAlignment="Left" Margin="0,10,0,0" />
+
+        <TextBlock Style="{DynamicResource Heading2}" Text="Взять другую запись" Margin="0,24,0,0" />
+        <TextBlock Style="{DynamicResource Quiet}" Text="Если программа пропустила стрим, а запись на Twitch есть." Margin="0,2,0,8" />
+        <TextBlock Text="Ссылка на запись" Margin="0,0,0,4" />
+        <DockPanel>
+            <Button x:Name="Process" DockPanel.Dock="Right" Content="Обработать" Click="OnLink" Margin="8,0,0,0" />
+            <TextBox x:Name="Link" AutomationProperties.Name="Ссылка на запись" TextChanged="OnLinkTyped" KeyDown="OnLinkKey" />
+        </DockPanel>
+        <ContentControl x:Name="Answer" Style="{DynamicResource Marked}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+
+        <StackPanel x:Name="WatchedPlace" Margin="0,24,0,0">
+            <Button x:Name="Unwatch" Style="{DynamicResource Link}" Content="Перестать следить за каналом" Click="OnUnwatch" HorizontalAlignment="Left" />
+            <TextBlock x:Name="WillFinish" Style="{DynamicResource Quiet}" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

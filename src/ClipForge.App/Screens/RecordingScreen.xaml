@@ -1,6 +1,7 @@
 <UserControl x:Class="ClipForge.App.Screens.RecordingScreen"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
              x:ClassModifier="internal" Focusable="False" KeyDown="OnKey">
     <UserControl.Resources>
         <DataTemplate x:Key="Action">
@@ -17,7 +18,7 @@
         </DataTemplate>
     </UserControl.Resources>
     <StackPanel>
-        <TextBlock Style="{DynamicResource Quiet}" Text="{Binding Channel}" />
+        <app:ChannelLink Style="{DynamicResource Link}" Content="{Binding Channel}" Click="OnChannel" HorizontalAlignment="Left" />
         <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="{Binding Title}" Margin="0,4,0,0"
                    Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         <TextBlock Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" Text="{Binding Below}" Margin="0,4,0,0" />

@@ -19,12 +19,15 @@ public sealed class NewChannelTests : IDisposable
 
     public void Dispose() => bench.Dispose();
 
-    private Session Open(FakeTwitch? twitch = null, bool? hasKey = true) => Session.Open(bench.Folder.Data.Root, bench.Around with
+    private Session Open(InventedTwitch? twitch = null, bool? hasKey = true)
     {
-        Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel),
-        Secrets = hasKey is null ? null : hasKey.Value ? FakeTwitch.Secrets(bench.Folder.Data.Root) : Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "empty")).FullName,
-        Network = () => twitch ?? new FakeTwitch(),
-    })!;
+        var around = (twitch ?? InventedTwitch.Some()).In(bench.Around, Path.Combine(bench.Folder.Data.Root, "keys"));
+        return Session.Open(bench.Folder.Data.Root, around with
+        {
+            Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel),
+            Secrets = hasKey is null ? null : hasKey.Value ? around.Secrets : Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "empty")).FullName,
+        })!;
+    }
 
     private List<WatchedChannel> Channels() => bench.Look(d => WatchedChannel.Read(d.Connection));
 
@@ -60,8 +63,8 @@ public sealed class NewChannelTests : IDisposable
     [DataRow("a&login=primer_studio", Wrong)]
     [DataRow("lampovo", Unknown)]
     [DataRow("https://www.twitch.tv/KOFE_I_KOD", There)]
-    [DataRow(FakeTwitch.NoConnection, "Нет связи с Twitch. Имя сохранено в поле, нажмите «Добавить» ещё раз, когда связь появится.")]
-    [DataRow(FakeTwitch.Failure, "Проверить канал не получилось. Имя сохранено в поле, нажмите «Добавить» ещё раз через минуту.")]
+    [DataRow(InventedTwitch.NoConnection, "Нет связи с Twitch. Имя сохранено в поле, нажмите «Добавить» ещё раз, когда связь появится.")]
+    [DataRow(InventedTwitch.Failure, "Проверить канал не получилось. Имя сохранено в поле, нажмите «Добавить» ещё раз через минуту.")]
     public async Task Chn1_EveryRefusalChangesNothing(string typed, string words)
     {
         await using var session = Open();
@@ -76,7 +79,7 @@ public sealed class NewChannelTests : IDisposable
     [DataRow(true, "Twitch не принял ключ, поэтому канал не проверить. Подробности — в настройках.")]
     public async Task Chn1_WithoutAKey(bool? hasKey, string words)
     {
-        await using var session = Open(new FakeTwitch { Answer = _ => FakeTwitch.Json(new { message = "invalid client secret" }, HttpStatusCode.Forbidden) }, hasKey);
+        await using var session = Open(new InventedTwitch { Answer = _ => new(HttpStatusCode.Forbidden) { Content = new StringContent("""{"message": "invalid client secret"}""") } }, hasKey);
         Assert.AreEqual((null, words), await session.AddChannelAsync("primer_studio"));
         Assert.IsEmpty(Channels());
         Assert.IsTrue(Overview.From(session.Read()).NoChannels);

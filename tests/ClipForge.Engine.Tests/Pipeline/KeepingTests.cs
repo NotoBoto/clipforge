@@ -75,7 +75,7 @@ public sealed partial class KeepingTests : IDisposable
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
     /// The screen of a recording (REC-6) is not in the list: only its lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
-    /// VideoStep is here for recordings.video_path, a column of the same name.
+    /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
     public void Safe2_ClipsGoNowhere()
@@ -107,7 +107,7 @@ public sealed partial class KeepingTests : IDisposable
         CollectionAssert.AreEquivalent(new[] { "TwitchBlock.xaml.cs" }, sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal)
             && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 

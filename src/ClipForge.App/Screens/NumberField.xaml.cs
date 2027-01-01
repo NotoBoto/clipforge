@@ -11,6 +11,7 @@ namespace ClipForge.App.Screens;
 internal partial class NumberField : UserControl
 {
     private string shown = "";
+    private bool isText;
 
     public NumberField() => InitializeComponent();
 
@@ -26,14 +27,33 @@ internal partial class NumberField : UserControl
         set => AutomationProperties.SetHelpText(Input, Below.Text = value);
     }
 
+    /// <summary>It is a text and not a number, under its title and as wide as the place. More than one: Enter begins a new line.</summary>
+    public int Lines
+    {
+        get => Input.MinLines;
+        set
+        {
+            isText = true;
+            (Place.Style, Input.Width, Input.HorizontalAlignment) = (null, double.NaN, HorizontalAlignment.Stretch);
+            Place.Margin = new(0, 6, 0, 0);
+            DockPanel.SetDock(Place, Dock.Bottom);
+            (Input.MinLines, Input.AcceptsReturn, Input.TextWrapping) = (value, value > 1, value > 1 ? TextWrapping.Wrap : TextWrapping.NoWrap);
+        }
+    }
+
+    /// <summary>The title is only for the screen reader: it is written above the column.</summary>
+    public bool IsBare { set => (Words.Visibility, Place.Margin) = value ? (Visibility.Collapsed, default) : (Visibility.Visible, Place.Margin); }
+
     /// <summary>Saves the text; the limits are those of the engine.</summary>
     public Func<Database, string, Saved>? Save { get; set; }
 
     /// <summary>What is typed and not saved yet stays.</summary>
-    public void Show(int value)
+    public void Show(int value) => Show($"{value}");
+
+    public void Show(string value)
     {
-        if ($"{value}" != shown)
-            Input.Text = shown = $"{value}";
+        if (value != shown)
+            Input.Text = shown = value;
     }
 
     private void OnLeft(object sender, KeyboardFocusChangedEventArgs e)
@@ -59,16 +79,22 @@ internal partial class NumberField : UserControl
     {
         window.Say(null); // its "Отменить" would take back this change too
         Input.IsReadOnly = true; // not disabled: the focus would be lost (UI-7)
+        var former = shown;
         var saved = await window.SaveAsync(Input, database => Save!(database, text));
-        Input.Text = shown = saved is null ? shown : $"{saved.Value}";
+        if (saved is null && isText && !isUndo)
+            Input.Text = text; // not lost: it is saved when the field is left again
+        else
+            Input.Text = shown = saved is null ? former : isText ? text : $"{saved.Value}";
         Input.IsReadOnly = false;
         if (saved is null)
             window.Say("Не сохранено: ошибка программы.");
-        else if (!isUndo || $"{saved.Value}" != text)
+        else if (isText && saved.Before is null) // nothing in the base has changed
+            return;
+        else if (!isUndo || Input.Text != text)
             window.Say(saved.Words, saved.Before is { } before ? () =>
             {
                 Input.Focus(); // the button is about to go
-                SaveAsync(window, $"{before}", isUndo: true);
+                SaveAsync(window, isText ? former : $"{before}", isUndo: true);
             }
             : null);
     }

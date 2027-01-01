@@ -22,12 +22,7 @@ public partial class WindowTests
             foreach (var textScale in new[] { 1, 1.5 })
             {
                 using var bench = new Bench();
-                await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with
-                {
-                    Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel),
-                    Secrets = FakeTwitch.Secrets(bench.Folder.Data.Root),
-                    Network = () => new FakeTwitch(),
-                })!;
+                await using var session = OpenWith(bench, InventedTwitch.Some());
                 TaskCompletionSource? answer = null;
                 var window = new MainWindow(session.Read, palette, textScale)
                 {
@@ -37,6 +32,7 @@ public partial class WindowTests
                     ShowInTaskbar = false,
                     Width = width,
                     Height = height,
+                    Hand = session.Hand,
                     AddChannel = async typed =>
                     {
                         await (answer = new()).Task;
@@ -77,10 +73,49 @@ public partial class WindowTests
                 answer!.SetResult();
                 await Until(() => window.SaidWords.Text == "Канал добавлен.");
                 window.Show();
-                await Until(() => screen.Rest.IsVisible && !block.IsVisible);
-                Assert.AreEqual(("", "Канал добавлен.", true), (block.Input.Text, window.SaidWords.Text, screen.Rest.IsVisible));
-                Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window));
+                await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "primer_studio" });
+                Assert.AreSame(((ChannelScreen)window.Place.Content).Heading, FocusManager.GetFocusedElement(window));
+                Assert.AreEqual(1, window.Sections.SelectedIndex);
                 Look("added");
+
+                // The next one: in the list of the channels.
+                window.Sections.SelectedIndex = 0;
+                await Until(() => window.Place.Content is OverviewScreen { Rest.IsVisible: true, First.IsVisible: false });
+                window.Sections.SelectedIndex = 1;
+                await Until(() => Buttons(window).Any(b => b.DataContext is Engine.Screens.ChannelRow));
+                block = ((ChannelsScreen)window.Place.Content).New;
+                Look("list");
+                block.Input.Text = "PRIMER_STUDIO";
+                Click(block.Go);
+                answer!.SetResult();
+                await Until(() => block.Error.IsVisible);
+                Assert.AreEqual("Этот канал уже добавлен.", block.Error.Text);
+                block.Input.Text = "twitch.tv/kofe_i_kod";
+                Click(block.Go);
+                answer!.SetResult();
+                await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "kofe_i_kod" });
+
+                // The user has gone to another screen: it is not taken away.
+                window.OpenChannel(null);
+                block = ((ChannelsScreen)window.Place.Content).New;
+                block.Input.Text = "lampovo_live";
+                Click(block.Go);
+                window.Sections.Focus();
+                window.Sections.SelectedIndex = 2;
+                window.Say(null);
+                answer!.SetResult();
+                await Until(() => window.SaidWords.Text == "Канал добавлен.");
+                Assert.IsInstanceOfType<SettingsScreen>(window.Place.Content);
+
+                // CHN-8: from a lost channel to the field.
+                using (var database = bench.Folder.Open())
+                    Engine.Data.Sql.Execute(database.Connection, "UPDATE channels SET gone = 1 WHERE name = 'primer_studio'");
+                await window.RefreshAsync();
+                window.OpenChannel("primer_studio");
+                await Until(() => Buttons(window).Any(b => b.Content is "Добавить под новым именем"));
+                Look("lost");
+                Click(Buttons(window).Single(b => b.Content is "Добавить под новым именем"));
+                Assert.IsInstanceOfType<ChannelsScreen>(window.Place.Content);
                 window.MayClose = true;
                 window.Close();
 

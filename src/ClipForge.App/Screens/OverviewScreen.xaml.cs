@@ -12,6 +12,7 @@ internal partial class OverviewScreen : UserControl, IScreen
     private readonly Action<string, bool> openRecording;
     private readonly Action<string> openFolder;
     private readonly Action openSettings;
+    private readonly Action<string?> openChannel;
     private readonly ObservableCollection<Affair> affairs = [];
     private readonly Action<ScreenAction, string> press;
     private OverviewOpen open = new();
@@ -19,13 +20,13 @@ internal partial class OverviewScreen : UserControl, IScreen
     private ScreenState? last;
 
     /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>; true: at its clips.</param>
+    /// <param name="openChannel">By the name; null: all of them.</param>
     /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
-    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press)
+    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel)
     {
-        (this.openRecording, this.openFolder, this.openSettings, this.press) = (openRecording, openFolder, openSettings, press);
+        (this.openRecording, this.openFolder, this.openSettings, this.press, this.openChannel) = (openRecording, openFolder, openSettings, press, openChannel);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
-        First.Added = _ => FocusManager.SetFocusedElement(Window.GetWindow(this), Heading); // the field is about to go; Focus() does nothing in the tray
         ShowPause();
     }
 
@@ -71,9 +72,7 @@ internal partial class OverviewScreen : UserControl, IScreen
 
     private void Open(OverviewRow row) => openRecording(row.Id, false);
 
-    private void OnRow(object sender, RoutedEventArgs e) => Open((OverviewRow)((FrameworkElement)sender).DataContext);
-
-    private void OnWatch(object sender, RoutedEventArgs e) => openRecording(((OverviewRow)((FrameworkElement)sender).DataContext).Recording!, true);
+    private void OnOpened(string id, bool atClips) => openRecording(id, atClips);
 
     private void OnNow(object sender, RoutedEventArgs e) => Open(((Overview)DataContext).Now!.Row);
 
@@ -113,6 +112,8 @@ internal partial class OverviewScreen : UserControl, IScreen
             openFolder(folder);
         else if (affair.Button == AffairButton.Folder)
             press(ScreenAction.OpenData, "");
+        else if (affair.Button == AffairButton.Channel)
+            openChannel(affair.Channel);
         else
             openSettings();
     }

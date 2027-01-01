@@ -172,8 +172,11 @@ public sealed class CameraPage
         Sides.Right => "Правая сторона",
         Sides.Top => "Верхняя сторона",
         Sides.Bottom => "Нижняя сторона",
-        _ => "Камера",
+        _ => Name,
     };
+
+    /// <summary>What is being marked; also the place of the donations (CHN-5).</summary>
+    public string Name { get; init; } = "Камера";
 
     public string Answered => Stage == CameraStage.Camera ? $"Отвечено: {Scenes.Count(s => s.Answer is not null)} из {Scenes.Count}" : "";
 

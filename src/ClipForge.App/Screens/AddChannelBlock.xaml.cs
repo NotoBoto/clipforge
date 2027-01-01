@@ -10,9 +10,6 @@ internal partial class AddChannelBlock : UserControl
 {
     public AddChannelBlock() => InitializeComponent();
 
-    /// <summary>The name of the new channel. Not called when the user has left the screen; takes the focus from the field (UI-7).</summary>
-    public Action<string> Added { get; set; } = _ => { };
-
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
@@ -36,9 +33,8 @@ internal partial class AddChannelBlock : UserControl
 
         Input.Clear();
         window.Say(words);
-        if (Window.GetWindow(this) is not null) // also when the window is in the tray
-            Added(name);
-        await window.RefreshAsync();
+        if (Window.GetWindow(this) is not null) // the user may have left the screen meanwhile
+            await window.OpenNewAsync(name);
     }
 
     private void Wait(bool on)

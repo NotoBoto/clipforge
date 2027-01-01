@@ -35,7 +35,7 @@ internal partial class CameraScreen : UserControl, IScreen
         (this.desk, this.channel, this.onlyBanners) = (desk, channel, onlyBanners);
         InitializeComponent();
         Foot = new() { Press = OnPress, Save = OnSave, Leave = () => Leave() };
-        Channel.Text = channel;
+        Channel.Content = channel;
         Thumbs.ItemsSource = thumbs;
         Frame.Changed = isDone =>
         {
@@ -371,6 +371,8 @@ internal partial class CameraScreen : UserControl, IScreen
             Leave();
         window?.Say("Отметка сохранена. Записи, которые её ждали, обрабатываются дальше.");
     }
+
+    private void OnChannel(object sender, RoutedEventArgs e) => Leave();
 
     private void OnThumb(object sender, RoutedEventArgs e) => Open(((CameraThumb)((FrameworkElement)sender).DataContext).At);
 
