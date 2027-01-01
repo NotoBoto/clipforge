@@ -311,8 +311,23 @@ public partial class WindowTests
             return new ScreenState(RecordingsState.Read(database));
         }
 
-        string Of() => string.Join(' ', Read().Recordings.Items.Single().Clips.Select(c => c.Stored!.State));
-        Base(d => d.Connection.Execute("UPDATE clips SET state = 'Unchecked', safety = 'not_checked'"));
+        string Of() => string.Join(' ', Read().Recordings.Items.SelectMany(i => i.Clips).Select(c => c.Stored!.State));
+        Base(d =>
+        {
+            Engine.Channels.Channel.AddRecording(d, "channel_one", "1000000002");
+            d.Connection.Execute(
+                """
+                CREATE TEMP TABLE one AS SELECT * FROM candidates LIMIT 1;
+                UPDATE one SET id = NULL, recording_id = '1000000002';
+                INSERT INTO candidates SELECT * FROM one;
+                DROP TABLE one;
+                CREATE TEMP TABLE one AS SELECT * FROM clips WHERE id = $first;
+                UPDATE one SET candidate_id = (SELECT max(id) FROM candidates), id = $id, recording_id = '1000000002';
+                INSERT INTO clips SELECT * FROM one;
+                DROP TABLE one;
+                UPDATE clips SET state = 'Unchecked', safety = 'not_checked';
+                """, ("$first", ids[0].ToString()), ("$id", Guid.NewGuid().ToString()));
+        });
         var (clock, player, asked) = (new ManualTime(), new DrawnPlayer(), 0);
         var window = MakeClips(Read, clock, player, change: what =>
         {
@@ -330,15 +345,21 @@ public partial class WindowTests
         await Until(() => check.Opacity < 1);
         Click(check);
         await Task.Delay(100);
-        Assert.AreEqual(("Unchecked Unchecked Unchecked", 0), (Of(), asked));
+        Assert.AreEqual(("Unchecked Unchecked Unchecked Unchecked", 0), (Of(), asked));
         clock.Add(ClipsPage.Hold);
         await Until(() => check.Opacity == 1);
         Click(check);
         Click(check);
-        await Until(() => Of() == "Checking Checking Checking" && Texts(window).Any(t => t.Text == "Программа доделает сама"));
+        await Until(() => Of() == "Checking Checking Checking Unchecked" && Texts(window).Any(t => t.Text == "Программа доделает сама"));
         Assert.AreEqual(1, asked);
-        Assert.IsFalse(Buttons(window).Any(b => b.Content is string words && words.StartsWith("Проверить")));
-        Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window));
+        var other = Buttons(window).Single(b => b.Content is string words && words.StartsWith("Проверить")); // the other recording is not asked about
+        Assert.AreEqual("Проверить клипы: 1", other.Content);
+        Assert.StartsWith("Проверить клипы: channel_one · ", System.Windows.Automation.AutomationProperties.GetName(other));
+        await Until(() => FocusManager.GetFocusedElement(window) == other);
+        clock.Add(ClipsPage.Hold);
+        await Until(() => other.Opacity == 1);
+        Click(other);
+        await Until(() => Of() == "Checking Checking Checking Checking" && FocusManager.GetFocusedElement(window) == screen.Heading);
 
         Base(d => d.Write(t =>
         {
