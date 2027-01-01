@@ -310,6 +310,7 @@ public class CameraWindowsTests
         Answer(CameraButton.NoWindow, 3);
         Answer(CameraButton.Face, 4);
         Assert.AreEqual((CameraStage.Sum, "Проверьте и сохраните", "Баннеры не отмечены"), (page.Stage, page.Heading, Notes));
+        Assert.AreEqual("Так будут выглядеть клипы. Изменения подействуют на записи, в которых выбор моментов ещё не начался.", page.UnderHeading);
         Press(CameraButton.Banners);
         Assert.AreEqual("Сцена 1 из 4. Есть ли здесь баннеры?", page.Title);
         Assert.AreEqual("Видите баннер — обведите его мышью. Места действуют на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);

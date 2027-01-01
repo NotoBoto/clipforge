@@ -236,7 +236,7 @@ public partial class WindowTests
         var window = Make(() => state, Palette.Dark, desk: desk);
         window.Show();
         await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
-        Walk("overview");
+        Walk<OverviewScreen>("overview");
         var row = Buttons(window).First(b => b.DataContext is OverviewRow { State: "Готово: 10 клипов" });
         row.Focus();
         Click(row);
@@ -244,37 +244,38 @@ public partial class WindowTests
         await Until(() => Keyboard.FocusedElement != row); // WPF looks for a new owner of the focus later
         (Keyboard.FocusedElement as UIElement)?.MoveFocus(new(FocusNavigationDirection.Next));
         Assert.IsTrue(Keyboard.FocusedElement is FrameworkElement { IsVisible: true } next && Below(window).Contains(next));
-        Walk("recording");
+        Walk<RecordingScreen>("recording");
         window.Sections.SelectedIndex = 1;
         await Until(() => Buttons(window).Any(b => b.DataContext is ChannelRow));
-        Walk("channels");
+        Walk<ChannelsScreen>("channels");
         window.OpenChannel("primer_studio");
         window.UpdateLayout();
-        Walk("channel");
+        Walk<ChannelScreen>("channel");
         window.Sections.SelectedIndex = 2;
         await window.RefreshAsync();
         window.UpdateLayout();
-        Walk("settings");
+        Walk<SettingsScreen>("settings");
 
         var camera = await OpenCameraAsync(window, desk);
         Draw(camera, 45, 705, 515, 1035);
         window.UpdateLayout();
-        Walk("camera");
+        Walk<CameraScreen>("camera");
         await AnswerAsync(desk, camera, "Верно");
         for (var i = 0; i < 7; i++)
             await AnswerAsync(desk, camera, "Здесь окошка нет");
         window.UpdateLayout();
-        Walk("the sum");
+        Walk<CameraScreen>("the sum");
         await AnswerAsync(desk, camera, "Отметить баннеры");
         Draw(camera, 700, 100, 1500, 240);
         await Until(() => camera.Banners.Items.Count == 1);
         window.UpdateLayout();
-        Walk("banners");
+        Walk<CameraScreen>("banners");
         window.MayClose = true;
         window.Close();
 
-        void Walk(string name)
+        void Walk<T>(string name)
         {
+            Assert.IsInstanceOfType<T>(window.Place.Content, name);
             var wanted = Below(window).OfType<FrameworkElement>().Where(e => e is ButtonBase and not RepeatButton or TextBox or Slider or FrameView && e is { IsVisible: true, IsEnabled: true }).ToList();
             HashSet<object> reached = [];
             ((UIElement)window.Sections.ItemContainerGenerator.ContainerFromIndex(window.Sections.SelectedIndex)).Focus();
