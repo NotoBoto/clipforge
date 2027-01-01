@@ -177,7 +177,7 @@ def run(_a) -> None:
     guard(OUT, "ask")
 
 
-def guard(out: Path, *cmd: str, script: str = __file__, sheet_sums=lambda: sheet_sums()) -> None:
+def guard(out: Path, *cmd: str, script: str = __file__, sheet_sums=lambda: sheet_sums(), max_sec: float = float("inf")) -> None:
     """A script (this one by default) with another command, under the watch over the video card."""
     out.mkdir(parents=True, exist_ok=True)
     sums = sheet_sums()
@@ -192,6 +192,8 @@ def guard(out: Path, *cmd: str, script: str = __file__, sheet_sums=lambda: sheet
             peak, hot = max(peak, mib), max(hot, c)
             if mib >= MAX_MIB or c >= MAX_C:
                 why = f"stopped: {mib} MiB, {c} C"
+            elif time.time() - t >= max_sec:  # whatever it is doing, a hung start of the server too
+                why = f"stopped: the {max_sec:.0f} s are over"
             time.sleep(0.2)
     finally:
         if p.poll() is None:  # with its child, the server; the journal is closed after every answer
