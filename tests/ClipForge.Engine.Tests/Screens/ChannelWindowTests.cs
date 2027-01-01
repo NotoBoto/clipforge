@@ -387,6 +387,9 @@ public partial class WindowTests
         Draw(camera, 45, 705, 515, 1035);
         Assert.IsFalse(window.Undo.IsVisible);
         await Until(() => One(bench).Draft is not null);
+        window.Say("Сохранено", () => { }); // of something else
+        Click(camera.Remove);
+        Assert.IsTrue(window.Undo.IsVisible);
         bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
         Click(camera.Foot.Later);
         window.Say(null);

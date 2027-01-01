@@ -44,6 +44,7 @@ internal partial class MainWindow : Window
     private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
     private Action? undo;
+    private object? undoOf;
     private object? acting; // the last press while it is at work
     private ScreenState? last;
     private readonly Stack<Stop> back = [], forward = [];
@@ -240,10 +241,11 @@ internal partial class MainWindow : Window
 
     /// <param name="words">Null: silence.</param>
     /// <param name="undo">Null: there is nothing to take back.</param>
-    public void Say(string? words, Action? undo = null)
+    /// <param name="of">What it would bring back, for <see cref="DropUndo"/>.</param>
+    public void Say(string? words, Action? undo = null, object? of = null)
     {
         silence.Stop();
-        this.undo = undo;
+        (this.undo, undoOf) = (undo, of);
         SaidWords.Text = words;
         Said.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
         Undo.Visibility = undo is null ? Visibility.Collapsed : Visibility.Visible;
@@ -251,10 +253,10 @@ internal partial class MainWindow : Window
             silence.Start();
     }
 
-    /// <summary>"Отменить" would write over what the user has just done; the words without it stay.</summary>
-    public void DropUndo()
+    /// <summary>"Отменить" would write over what the user has just done; that of anything else stays.</summary>
+    public void DropUndo(object of)
     {
-        if (undo is not null)
+        if (undo is not null && of.Equals(undoOf))
             Say(null);
     }
 

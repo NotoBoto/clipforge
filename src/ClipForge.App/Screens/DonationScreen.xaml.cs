@@ -96,7 +96,7 @@ internal partial class DonationScreen : UserControl, IScreen
     private void Draw()
     {
         if (page!.Now.Place != place)
-            window!.DropUndo();
+            window!.DropUndo((typeof(DonationScreen), channel.Channel.Id));
         place = page.Now.Place;
         Frame.Show(page);
         ShowLinks();
@@ -131,6 +131,6 @@ internal partial class DonationScreen : UserControl, IScreen
         if (IsLoaded)
             Leave();
         window.Say(area is null ? "Места доната больше нет" : "Место доната сохранено",
-            saved.Before is null ? null : async () => await window.SaveAsync(null, database => ChannelFields.DonationArea(database, id, former)));
+            saved.Before is null ? null : async () => await window.SaveAsync(null, database => ChannelFields.DonationArea(database, id, former)), (typeof(DonationScreen), id));
     }
 }

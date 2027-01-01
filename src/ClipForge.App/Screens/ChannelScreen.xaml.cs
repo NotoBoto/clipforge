@@ -143,7 +143,7 @@ internal partial class ChannelScreen : UserControl, IScreen
         if (last!.Profiles.Single(p => p.Channel.Id == channel).Channel.Draft is not { } draft)
             return;
         var isDone = await SaveAsync(null);
-        window.Say(isDone ? "Отметка отменена" : "Не сохранено: ошибка программы.", isDone ? async () => await SaveAsync(CameraDraft.Parse(draft)) : null);
+        window.Say(isDone ? "Отметка отменена" : "Не сохранено: ошибка программы.", isDone ? async () => await SaveAsync(CameraDraft.Parse(draft)) : null, (typeof(CameraScreen), channel));
 
         async Task<bool> SaveAsync(CameraDraft? what)
         {

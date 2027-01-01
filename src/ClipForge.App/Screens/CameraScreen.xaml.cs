@@ -324,7 +324,7 @@ internal partial class CameraScreen : UserControl, IScreen
     private void DropUndo()
     {
         if (page is { } now && !ReferenceEquals(now.Draft, kept ?? opened))
-            window?.DropUndo();
+            window?.DropUndo((typeof(CameraScreen), channel));
     }
 
     private async void Keep(CameraDraft draft)
@@ -486,6 +486,6 @@ internal partial class CameraScreen : UserControl, IScreen
         {
             await SaveAsync(former);
             await ReloadAsync(window, channel);
-        });
+        }, (typeof(CameraScreen), channel));
     }
 }
