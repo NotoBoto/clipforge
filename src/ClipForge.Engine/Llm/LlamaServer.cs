@@ -32,6 +32,9 @@ public sealed record LlamaStart(string File, string Model)
     public int Parallel { get; init; } = Slots;
     public int Context { get; init; } = Slots * SlotTokens;
 
+    /// <summary>How the server is told not to think; two ways, and a step keeps the one it has measured.</summary>
+    public IReadOnlyList<string> NoThinking { get; init; } = ["--reasoning-budget", "0"];
+
     /// <summary>For a model that sees pictures: its second file, mmproj.</summary>
     public string? Projector { get; init; }
 
@@ -68,7 +71,7 @@ public sealed class LlamaServer : IAsyncDisposable
         [
             "-m", start.Model, "-ngl", "99", "-c", $"{start.Context}", "-np", $"{start.Parallel}",
             "--host", "127.0.0.1", "--port", $"{port}", "--alias", name, "--no-webui", "--no-slots", "--offline",
-            "--reasoning-budget", "0",
+            .. start.NoThinking,
             "-lv", "2", // LOG-2: warnings and errors only, no lines about requests
             .. start.Projector is null ? Array.Empty<string>() : ["--mmproj", start.Projector, "--image-max-tokens", $"{LlamaStart.ImageTokens}"],
         ])

@@ -76,7 +76,7 @@ public static class ClipWords
     private static string Name(CheckPart part) => part switch
     {
         CheckPart.Subtitles => "субтитры",
-        CheckPart.Speech => "речь",
+        CheckPart.Speech => "личные данные в речи", // the model looks for them, the dictionary is not there until 4.5а
         CheckPart.Donations => "донаты на экране",
         CheckPart.Frames => "кадры",
         _ => throw new ArgumentOutOfRangeException(nameof(part)),
