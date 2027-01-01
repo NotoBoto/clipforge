@@ -141,10 +141,10 @@ jobs:
         run: dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" -- RunConfiguration.TreatNoTestsAsError=true
       - name: Stacks of a crash
         if: failure()
-        # cdb and its SOS are in the image; no symbols are downloaded. The dump is never uploaded: the repository is public.
+        # The message of the crash names the thread to look for (its second number). cdb and its SOS are in the image; no symbols are downloaded. The dump is never uploaded: the repository is public.
         run: |
           foreach ($dump in Get-ChildItem "$env:RUNNER_TEMP\test-results" -Recurse -Filter *.dmp -ErrorAction Ignore) {
-            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "$env:RUNNER_TEMP" -c ".lastevent; kn 100; !clrstack; ~*kn 60; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
+            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "$env:RUNNER_TEMP" -c "~*kn 100; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
           }
       - name: Self-test of the format check
         shell: bash
