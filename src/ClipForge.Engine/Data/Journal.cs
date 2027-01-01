@@ -34,6 +34,11 @@ public enum JournalEvent
     ClipDecisionUndone,
     ClipReturned,
     ClipCheckedAnew,
+    ReleaseAsked,
+    ReleaseWithdrawn,
+    ReleaseChanged,
+    PublishingChanged,
+    PublishingAllowed,
 }
 
 /// <summary>Scores, Settings and Details are JSON.</summary>

@@ -24,11 +24,14 @@ public sealed record Surroundings
         await either.CancelAsync();
     }
 
-    /// <summary>SET-6: the value of CLIPFORGE_SECRETS. Only the window gives it: nothing else asks Twitch with the key.</summary>
+    /// <summary>SET-6: the value of CLIPFORGE_SECRETS. Only the window gives it: nothing else asks Twitch with the key or publishes.</summary>
     public string? Secrets { get; init; }
 
-    /// <summary>What sends the requests to the API of Twitch.</summary>
+    /// <summary>What sends the requests to the API of Twitch and to Zernio.</summary>
     public Func<HttpMessageHandler> Network { get; init; } = Twitch.TwitchApi.Network;
+
+    /// <summary>Where the clips are published; the tests give a server of their own.</summary>
+    public Publishing.ZernioAddress Zernio { get; init; } = Publishing.ZernioAddress.Real;
 
     /// <summary>WATCH-4: asks about one recording outside of the queue.</summary>
     internal Func<Data.DataFolder, Logs.TechLog, Sources.IRecordingSource> Source { get; init; } = (folder, log) => new Sources.TwitchDownloader(folder, log);

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using ClipForge.Engine.Publishing;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Data;
@@ -18,7 +19,11 @@ public enum ClipMark { Boring, Start, End, Unclear, Framing, Subtitles, Dangerou
 /// <param name="HasFailed">It could not be laid out or rendered.</param>
 /// <param name="Scores">JSON, for the journal.</param>
 public sealed record StoredClip(Guid Id, string Recording, ClipState State, string? Sha256, Verdict? Verdict, ClipState? DecidedFrom,
-    IReadOnlyList<ClipMark> Marks, bool HasEdit, bool FileDeleted, bool HasRendered, bool HasFailed, string Scores);
+    IReadOnlyList<ClipMark> Marks, bool HasEdit, bool FileDeleted, bool HasRendered, bool HasFailed, string Scores)
+{
+    /// <summary>TEXT-3: «Принять» sends the clip to TikTok with exactly this text, seen by everyone; null: accepting sends it nowhere.</summary>
+    public string? TextToPublish { get; init; }
+}
 
 /// <summary>
 /// CLIP-2: every move of a clip from one state to another, each in one transaction with its row in the journal (CLIP-5).
@@ -39,7 +44,10 @@ public static class ClipStates
         r => new StoredClip(clip, r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
             r.Text(3) is { } verdict ? JsonSerializer.Deserialize<Verdict>(verdict, ClipChecks.Json) : null,
             r.Text(4) is { } from ? Enum.Parse<ClipState>(from) : null, JsonSerializer.Deserialize<List<ClipMark>>(r.GetString(5), ClipChecks.Json)!,
-            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10)),
+            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10))
+        {
+            TextToPublish = Releases.TextOf(connection, clip),
+        },
         ("$id", clip.ToString())).SingleOrDefault() ?? throw new RefusedException("такого клипа нет");
 
     /// <summary>The render is done; called in the transaction of its mark.</summary>
@@ -100,11 +108,15 @@ public static class ClipStates
             // In Checking there is no result to see yet, and its hash may be counted meanwhile.
             if (row.State != shown.State || (row.State != ClipState.Checking && row.Sha256 != shown.Sha256) || Text(row.Verdict) != Text(shown.Verdict))
                 throw Changed();
+            if (to == ClipState.Accepted && row.TextToPublish != shown.TextToPublish)
+                throw new RefusedException("изменилась публикация или её текст; посмотрите на клип ещё раз");
             if (to == ClipState.Accepted && row.Verdict is { HasNoFile: true })
                 throw new RefusedException("файла клипа нет или он повреждён, принять нечего");
             Move(transaction, database.Clock, row, to, what, reason, Actor.User, new { shown = shown.State, marks, verdict = row.Verdict });
             database.Connection.Execute("UPDATE clips SET decided_from = $from, term_from = $now, marks = $marks WHERE id = $id",
                 ("$from", shown.State.ToString()), ("$now", database.Now()), ("$marks", JsonSerializer.Serialize(marks, ClipChecks.Json)), ("$id", shown.Id.ToString()));
+            if (to == ClipState.Accepted)
+                Releases.Accepted(transaction, database.Clock, shown.Id);
 
             static string Text(Verdict? verdict) => JsonSerializer.Serialize(verdict, ClipChecks.Json);
         });
@@ -114,6 +126,7 @@ public static class ClipStates
     public static void Undo(Database database, Guid clip, IReadOnlyDictionary<CheckPart, string> versions) => database.Write(transaction =>
     {
         var row = Find(database.Connection, clip);
+        Releases.RefuseIfGone(database.Connection, clip);
         Move(transaction, database.Clock, row, row.DecidedFrom ?? throw Changed(), JournalEvent.ClipDecisionUndone, "решение отменено пользователем", Actor.User, new { was = row.State });
         database.Connection.Execute("UPDATE clips SET decided_from = NULL, term_from = NULL WHERE id = $id", ("$id", clip.ToString()));
         Conclude(transaction, database.Clock, clip, versions);
@@ -123,6 +136,7 @@ public static class ClipStates
     public static void Return(Database database, Guid clip) => database.Write(transaction =>
     {
         var row = Find(database.Connection, clip);
+        Releases.RefuseIfGone(database.Connection, clip);
         if (!row.HasRendered && !HasVideo(database.Connection, database.Folder, row.Recording))
             throw new RefusedException("вернуть нельзя: клип не был собран, а видео записи нет");
         Move(transaction, database.Clock, row, row.HasRendered ? ClipState.Checking : ClipState.Making, JournalEvent.ClipReturned, "возвращён пользователем", Actor.User, new { was = row.State });
@@ -205,6 +219,8 @@ public static class ClipStates
     {
         if (clip.HasEdit || clip.FileDeleted || !IsAllowed(what, clip))
             throw Changed();
+        if (clip.State == ClipState.Accepted)
+            Releases.Drop(transaction, clock, clip.Id, "клип больше не принят", actor);
         transaction.Connection!.Execute("UPDATE clips SET state = $to WHERE id = $id", ("$to", to.ToString()), ("$id", clip.Id.ToString()));
         Journal.Write(transaction, clock, new JournalEntry(actor, what, reason)
         {
