@@ -397,6 +397,26 @@ public class CameraPageTests
     }
 
     [TestMethod]
+    public void Cam14_TwoWindowsAndTwoWarnings()
+    {
+        var (all, second) = (CameraDraft.New("1", Length), new Rect(100, 100, 400, 300));
+        page = Make(all with { LastWindow = 2, Windows = [new(1, Window), new(2, second)], Scenes = [.. all.Scenes.Select((s, i) => s with { Answer = CameraAnswer.Right, Window = i % 2 + 1, Place = i % 2 == 0 ? Window : second })] });
+        Check(0);
+        CollectionAssert.AreEqual(new[] { "Сцены 1, 3, 5 и 7", "Сцены 2, 4, 6 и 8" }, page.Notes.Where(n => n.Title == CameraPage.Off).Select(n => n.Text.Split(':')[0]).ToArray());
+    }
+
+    /// <summary>CAM-7, CAM-14: the screen does not say that the frame is at the edge and that it is not.</summary>
+    [TestMethod]
+    public void Cam14_TheWordsOverThePictureAgree()
+    {
+        Pull(610, 410, 1090, 690);
+        Assert.AreEqual("Рамка подтянута к краю окошка.", page.Below);
+        Check(0);
+        Assert.IsTrue(page.IsNowOff);
+        Assert.AreEqual("Рамка подтянута к линии рядом.", page.Below);
+    }
+
+    [TestMethod]
     public void Cam14_WhereThereIsNothingToWarnAbout()
     {
         Pull(0, 0, 1920, 1080);

@@ -283,7 +283,7 @@ public sealed class CameraPage
             if (others.Count > 0)
                 notes.Add(new("Баннеры проверены не на всех сценах", $"{Numbers("Сцена", "Сцены", others)}: вы не проверили, все ли баннеры закрыты. Размоются только включённые места, остальная реклама будет видна в клипах.", true));
             foreach (var window in Draft.OnlyBanners ? [] : Draft.Windows.Where(w => w.IsFormer && !Draft.Of(w).Any()))
-                notes.Add(new("Окошко с прежней записи здесь не встретилось", $"Оно {Corner(window.Place)}. Оно сохранится вместе с баннерами. Оформление сменилось — уберите его.", false, window.Number));
+                notes.Add(new("Окошко с прежней записи здесь не встретилось", $"Оно {Corner(window.Place)}. Оно сохранится вместе с баннерами. Оформление сменилось — уберите его. Окошко на кадрах есть — значит, его рамка стояла неточно: обведите окошко заново.", false, window.Number));
             if (!Draft.OnlyBanners && Draft.Lists.Any(l => l.Value is { Waits: true, Last.Count: > 0 } && l.Key[0] != 'w' && Scenes.All(s => Draft.Key(s) != l.Key)))
                 notes.Add(new("Баннеры с прежней записи останутся", "Одного вида сцен на этих кадрах нет. Места на нём останутся, как были.", false));
             return new(notes);
@@ -770,7 +770,7 @@ public sealed class CameraPage
 
     private string Edges()
     {
-        List<string> words = Mine is null ? [] : ["Рамка подтянута к краю окошка."];
+        List<string> words = Mine is null ? [] : [IsNowOff ? "Рамка подтянута к линии рядом." : "Рамка подтянута к краю окошка."]; // CAM-14: of one length, they change late
         var names = Places.Each.Zip(["слева", "сверху", "справа", "снизу"]).Where(s => Missing.HasFlag(s.First)).Select(s => s.Second).ToList();
         if (names.Count > 0)
             words.Add($"Край окошка не найден: {string.Join(", ", names)}. Проверьте {(names.Count == 1 ? "эту сторону" : "эти стороны")}.");

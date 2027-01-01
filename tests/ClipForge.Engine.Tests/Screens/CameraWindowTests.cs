@@ -284,7 +284,12 @@ public partial class WindowTests
         Draw(screen, 45, 705, 515, 1035); // it goes to the edge
         for (var i = 0; i < 10; i++)
             Press(Key.Down);
+        window.UpdateLayout();
+        Assert.IsFalse(screen.Off.IsVisible);
+        var was = Pressed();
         await Until(() => screen.Off.IsVisible);
+        window.UpdateLayout();
+        CollectionAssert.AreEqual(was, Pressed()); // it comes late: nothing goes from under the mouse
         Shot("frame");
         for (var i = 0; i < 10; i++)
             Press(Key.Up);
@@ -304,6 +309,8 @@ public partial class WindowTests
         await Until(() => screen.Sum.IsVisible && screen.Notes.Items.Count > 0 && ((CameraNote)screen.Notes.Items[0]!).Title == CameraPage.Off);
         window.MayClose = true;
         window.Close();
+
+        List<Rect> Pressed() => [.. new FrameworkElement[] { screen.Frame, screen.Links, screen.Thumbs, screen.Seek, screen.GiveUp }.Select(e => e.TransformToAncestor(screen).TransformBounds(new Rect(e.RenderSize)))];
 
         void Press(Key key) => screen.Frame.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
 
