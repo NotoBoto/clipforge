@@ -198,7 +198,7 @@ internal static class Affairs
     private static string Check(string kind, RecordingItem item, StepRow step) => $"{kind} {item.Row.Id} {step.Id}";
 
     /// <summary>NOTE-1: a start of the program makes the step ask for this once more. Until it is done nobody knows whether the matter is gone.</summary>
-    internal static bool IsAskedAgain(string matter, RecordingsState state) => state.Items.Any(i => i.Row.Steps.Any(s => s.State is StepState.Queued or StepState.Running
+    internal static bool IsAskedAgain(string matter, RecordingsState state) => state.Items.Any(i => i.Row.Steps.Any(s => s.State is StepState.Queued or StepState.WaitsForGpu or StepState.Running
         && (matter == Check(Space, i, s) || matter == Check(Full, i, s) || matter == Check(SwearWords, i, s))));
 
     /// <summary>NOTE-1: the place and the limit are one for all the steps that wait for them.</summary>

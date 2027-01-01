@@ -166,6 +166,35 @@ public class AttentionTests
         ScreenState Seen(Session session) => session.Read() with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) };
     }
 
+    /// <summary>The same when the step has to wait for the card before it comes to the check.</summary>
+    [TestMethod]
+    public async Task Note1_ARestartWithABusyCardIsSilent()
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Selection] = (_, _, _) => Task.FromResult<StepResult?>(new StepResult.NoSwearWords("файла нет"));
+        await using (var first = Open())
+        {
+            await Waits(StepState.WaitsForSwearWords);
+            Assert.AreEqual(1, Next(Seen(first)));
+        }
+
+        Start();
+        bench.Card = () => new(9000, 45);
+        await using var second = Open();
+        await Waits(StepState.WaitsForGpu);
+        Assert.AreEqual(0, Next(Seen(second)));
+        bench.Card = () => new(900, 45);
+        bench.Folder.Clock.Time += TimeSpan.FromHours(1);
+        second.Wake();
+        await Waits(StepState.WaitsForSwearWords);
+        Assert.AreEqual(0, Next(Seen(second)));
+
+        Session Open() => Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        Task Waits(StepState state) => FakeStep.Until(() => bench.Step(StepName.Selection).State == state, $"{state}");
+        ScreenState Seen(Session session) => session.Read() with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) };
+    }
+
     /// <summary>The place is one for all, but a step that has it already does not hide another one that has not.</summary>
     [TestMethod]
     public void Note1_TheGoingStepDoesNotHideAnotherOne()
