@@ -16,7 +16,7 @@ public class ClipsPageTests
         Donation = new(CheckPart.Donations, FindingCategory.DonationNotRead, FindingKind.Doubt, 20),
         Speech = new(CheckPart.Speech, FindingCategory.Hate, FindingKind.Doubt), Cut = new(CheckPart.Subtitles, FindingCategory.WordCutAtEnd, FindingKind.Refusal, 43),
         Betting = new(CheckPart.Speech, FindingCategory.Betting, FindingKind.Refusal, 12, Phrase: "ставьте всё на красное, ссылка в описании"),
-        Frozen = new(CheckPart.File, FindingCategory.FrozenPicture, FindingKind.Refusal, 12, 30), Missing = new(CheckPart.File, FindingCategory.FileMissing, FindingKind.Refusal),
+        Frozen = new(CheckPart.File, FindingCategory.FrozenPicture, FindingKind.Note, 6, 34), Black = new(CheckPart.File, FindingCategory.BlackFrame, FindingKind.Refusal, 12, 30), Missing = new(CheckPart.File, FindingCategory.FileMissing, FindingKind.Refusal),
         Broken = Missing with { Category = FindingCategory.FileBroken };
 
     internal static Guid Id(int n) => new(n, 0, 0, new byte[8]);
@@ -66,7 +66,7 @@ public class ClipsPageTests
             Recording(3, "Лепим чашки", "primer_kanal_1", On(20, 17, 40), Clip(12, ClipState.Unchecked, 89, "Чашка без ручки", 30, 1900), Clip(13, ClipState.Unchecked, 82, "Глина победила", 44, 5200), Clip(14, ClipState.Unchecked, 77, "", 25, 8800)),
             Recording(2, "Чиним старый приёмник", "primer_kanal_2", On(29, 18, 0), Clip(1, ClipState.Waiting, 92, "Приёмник заговорил", 28, 3875), isJammed
                     ? Clip(2, ClipState.Checking, 81, "Ищем отвёртку", 34, 9020) with { CheckError = "распознавание речи остановилось, программа попробовала трижды" } : Clip(2, ClipState.Waiting, 81, "Ищем отвёртку", 34, 9020),
-                Clip(3, ClipState.Doubt, 79, "Ответ зрителю", 41, 6130, Donation), Clip(4, ClipState.Refused, 76, "Тишина в мастерской", 36, 11240, Frozen), Clip(15, ClipState.Accepted, 87, "Первый звук", 26, 2050), Clip(16, ClipState.Declined, 72, "Паяльник греется", 48, 1300)),
+                Clip(3, ClipState.Doubt, 79, "Ответ зрителю", 41, 6130, Donation), Clip(4, ClipState.Refused, 76, "Тишина в мастерской", 36, 11240, Black), Clip(15, ClipState.Accepted, 87, "Первый звук", 26, 2050), Clip(16, ClipState.Declined, 72, "Паяльник греется", 48, 1300)),
             Recording(1, "Вечер разговоров", "primer_kanal_1", On(31), Clip(5, ClipState.Waiting, 94, "Чай остыл", 31, 4325, Music, NoDonations), Clip(6, ClipState.Waiting, 88, "", 52, 8110, NoDonations),
                 Clip(7, ClipState.Doubt, 90, "Спор о занавесках", 38, 10480, Speech, NoDonations), Clip(8, ClipState.Refused, 86, "Совет напоследок", 45, 12900, Betting, Cut, NoDonations), Clip(9, ClipState.Refused, 70, "Вид из окна", 27, 14020, Missing)),
             Recording(4, "Рисуем карту города", "primer_kanal_1", On(31, 23, 10), Clip(10, ClipState.Checking, 91, "Река не на месте", 33, 2210), Clip(11, ClipState.Making, 84, "Мост в никуда", 29, 5740)));
@@ -416,7 +416,7 @@ public class ClipsPageTests
         Assert.AreEqual("Проверки пройдены", Of(1).Clip!.Notes.Single().Text);
         CollectionAssert.AreEqual(new[] { "В клипе есть музыка, с 0:05. Есть ли на неё права, программа не знает.", "Донаты на экране не проверялись: не отмечено их место. Отметить место. Подействует со следующей записи.", "Остальные проверки пройдены" },
             Of(5).Clip!.Notes.Select(n => n.Text + n.Link + n.After).ToArray());
-        var more = Change(state, 1, c => c with { Verdict = c.Verdict! with { Notes = [NoMusic, Frozen with { Kind = FindingKind.Note, From = 6, To = 34 }] } });
+        var more = Change(state, 1, c => c with { Verdict = c.Verdict! with { Notes = [NoMusic, Frozen] } });
         CollectionAssert.AreEqual(new[] { "Музыка не проверялась.", "Картинка долго не меняется, 0:06–0:34.", "Остальные проверки пройдены" }, Ready(more, 1).Look(more).Clip!.Notes.Select(n => n.Text).ToArray());
         Assert.AreEqual("×1 ×1,25 ×1,5 ×1,75 ×2 ×2,5 ×3", string.Join(' ', ClipsPage.Speeds.Select(ClipsPage.OfSpeed)));
         Assert.AreEqual((1.25, 1.0, 3.0, 2.5), (ClipsPage.Faster(1, 1), ClipsPage.Faster(1, -1), ClipsPage.Faster(3, 1), ClipsPage.Faster(3, -1)));
