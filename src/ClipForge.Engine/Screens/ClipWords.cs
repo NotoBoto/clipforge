@@ -28,6 +28,7 @@ public static class ClipWords
         (FindingCategory.FileMissing, _, _) => "Файла клипа нет",
         (FindingCategory.FileBroken, _, _) => "Файл клипа повреждён",
         (FindingCategory.BlackFrame, _, _) => $"Чёрный кадр, {Span(finding)}",
+        (FindingCategory.FrozenPicture, _, FindingKind.Note) => $"Картинка долго не меняется, {Span(finding)}",
         (FindingCategory.FrozenPicture, _, _) => $"Картинка застыла, {Span(finding)}",
         (FindingCategory.NoSound, _, _) => $"Нет звука, {Span(finding)}",
         (FindingCategory.TooQuiet, _, _) => "Почти не слышно",
@@ -73,5 +74,5 @@ public static class ClipWords
     private static string Span(Finding finding) => $"{Time(finding.From)}–{Time(finding.To)}";
 
     /// <summary>0:12 from the beginning of the clip.</summary>
-    private static string Time(double? seconds) => seconds is { } s ? $"{(int)s / 60}:{(int)s % 60:00}" : throw new ArgumentNullException(nameof(seconds));
+    internal static string Time(double? seconds) => seconds is { } s ? $"{(int)s / 60}:{(int)s % 60:00}" : throw new ArgumentNullException(nameof(seconds));
 }

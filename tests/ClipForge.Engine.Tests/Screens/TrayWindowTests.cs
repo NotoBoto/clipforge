@@ -41,7 +41,7 @@ public partial class WindowTests
         tray.Click();
         Assert.IsTrue(window.IsVisible);
         Assert.AreEqual(TimeSpan.FromSeconds(1), window.Timer.Interval);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         window.Hide();
         Assert.AreEqual((true, TimeSpan.FromSeconds(10)), (window.Timer.IsEnabled, window.Timer.Interval));
         tray.Click();
@@ -54,7 +54,7 @@ public partial class WindowTests
 
         state = OverviewTests.State();
         await Until(() => tray.Icon.Icon == quiet);
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         tray.Click(); // no affair: the window as it was
         Assert.IsInstanceOfType<App.Screens.SettingsScreen>(window.Place.Content);
 
@@ -189,7 +189,7 @@ public partial class WindowTests
             PlaySound = () => sounds++,
         };
         window.Show();
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         var block = ((App.Screens.SettingsScreen)window.Place.Content).Sound;
         await Until(() => block.Switch.IsChecked == true); // from the start
         Toggle();

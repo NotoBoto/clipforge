@@ -35,7 +35,8 @@ public sealed class ClipStatesInQueueTests : IDisposable
     private void FillStage3()
     {
         using var old = Database.Open(Data, bench.Folder.Clock, [.. Database.Migrations.Take(2)]);
-        Channel.Set(old, Profile.Parse(Bench.Profile));
+        old.Connection.Execute("INSERT INTO channels (id, name, profile) VALUES ($id, 'channel_one', $profile)", // not by Channel.Set: it reads the settings of today
+            ("$id", Guid.NewGuid().ToString()), ("$profile", Profile.Parse(Bench.Profile).ToJson()));
         foreach (var recording in new[] { Ready, NoClips, Half, Cancelled, Broken })
         {
             Channel.AddRecording(old, "channel_one", recording);
