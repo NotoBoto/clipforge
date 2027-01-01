@@ -61,6 +61,28 @@ public sealed class RunningProgramTests : IDisposable
         Assert.IsTrue(tree.All(process => process.WaitForExit(0))); // HasExited is true already while Windows takes it down
     }
 
+    /// <summary>A busy PC: the program has started its child before it got into its job, so the job does not know the child.</summary>
+    [TestMethod]
+    public async Task Run1_AChildStartedBeforeTheJobIsWaitedForToo()
+    {
+        using var cancel = new CancellationTokenSource();
+        Process[] tree = [];
+        var end = await RunningProgram.RunAsync(
+            step.Start("heavy") with
+            {
+                BeforeJob = () =>
+                {
+                    tree = step.TreeAsync().GetAwaiter().GetResult();
+                    Assert.IsTrue(tree.All(process => !process.SafeHandle.IsInvalid)); // opened now, as above
+                    cancel.Cancel();
+                },
+            },
+            log: null,
+            cancel.Token);
+        Assert.AreEqual(ProgramEnd.Cancelled, end.End);
+        Assert.IsTrue(tree.All(process => process.WaitForExit(0)));
+    }
+
     /// <summary>A child under a debugger that does not answer: closed, but Windows cannot take it down.</summary>
     [TestMethod]
     public async Task Run1_WhatDoesNotGoAwayEndsAtTheLimitAndIsInTheLog()
