@@ -72,8 +72,12 @@ public partial class WindowTests
                 block.Input.Text = "primer_studio";
                 Click(block.Go);
                 Assert.IsFalse(block.Error.IsVisible);
+                if (textScale == 1) // the window goes to the tray meanwhile
+                    window.Hide();
                 answer!.SetResult();
-                await Until(() => !block.IsVisible);
+                await Until(() => window.SaidWords.Text == "Канал добавлен.");
+                window.Show();
+                await Until(() => screen.Rest.IsVisible && !block.IsVisible);
                 Assert.AreEqual(("", "Канал добавлен.", true), (block.Input.Text, window.SaidWords.Text, screen.Rest.IsVisible));
                 Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window));
                 Look("added");

@@ -25,7 +25,7 @@ internal partial class OverviewScreen : UserControl, IScreen
         (this.openRecording, this.openFolder, this.openSettings, this.press) = (openRecording, openFolder, openSettings, press);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
-        First.Added = _ => Heading.Focus(); // the field is about to go
+        First.Added = _ => FocusManager.SetFocusedElement(Window.GetWindow(this), Heading); // the field is about to go; Focus() does nothing in the tray
         ShowPause();
     }
 

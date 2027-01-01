@@ -82,6 +82,16 @@ public sealed class NewChannelTests : IDisposable
         Assert.IsTrue(Overview.From(session.Read()).NoChannels);
     }
 
+    [TestMethod]
+    public async Task Chn1_AnErrorOfTheProgram()
+    {
+        await using var session = Open();
+        using (var database = bench.Folder.Open())
+            database.Connection.Execute("CREATE TRIGGER broken AFTER INSERT ON journal BEGIN SELECT RAISE(ABORT, 'x'); END");
+        Assert.AreEqual((null, "Канал не добавлен: ошибка программы. Подробности — в техническом журнале, папка logs."), await session.AddChannelAsync("primer_studio"));
+        Assert.IsEmpty(Channels());
+    }
+
     /// <summary>WATCH-7: renamed, and the program does not know it yet: two rows of one channel would take its streams twice.</summary>
     [TestMethod]
     public async Task Chn1_TheSameChannelUnderAnotherName()

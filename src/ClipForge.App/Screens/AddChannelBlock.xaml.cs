@@ -36,7 +36,7 @@ internal partial class AddChannelBlock : UserControl
 
         Input.Clear();
         window.Say(words);
-        if (IsVisible)
+        if (Window.GetWindow(this) is not null) // also when the window is in the tray
             Added(name);
         await window.RefreshAsync();
     }
