@@ -92,6 +92,7 @@ public static class Restore
                 WHERE state NOT IN ('Done', 'Cancelled') AND recording_id IN (SELECT id FROM unfinished_recordings)
                     AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND clips.state = 'Declined')
                 """, ("$state", nameof(StepState.WaitsAfterRestore)));
+            Publishing.Releases.Restored(transaction, clock);
             ClipStates.Restored(transaction, clock, folder);
             // WIN-8: nor what was deleted or cancelled after it, so a recording found from the former bound must not download itself.
             connection.Execute("UPDATE channels SET after_restore = 1");

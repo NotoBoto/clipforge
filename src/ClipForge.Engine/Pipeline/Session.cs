@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
+using ClipForge.Engine.Publishing;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Twitch;
@@ -44,12 +45,17 @@ public sealed class Session : IAsyncDisposable
         Hand = new HandDesk(new ByHand(folder, around, Twitch.GetAsync, around.Source(folder, log).AskAsync), around.Clock, log, () => Twitch.State, () => loop.Paused, loop.Wake, stop.Token);
         watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
         Twitch.OnAccepted = watching.Retry;
+        Publisher = new Publisher(folder, around, log, () => loop.Paused);
         // Without the folder of the secrets there is never a key: nothing to ask with.
-        watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask : Task.Run(() => watching.RunAsync(stop.Token)));
+        watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask
+            : Task.WhenAll(Task.Run(() => watching.RunAsync(stop.Token)), Task.Run(() => Publisher.RunAsync(stop.Token))));
     }
 
     public DataFolder Folder { get; }
     public TwitchLink Twitch { get; }
+
+    /// <summary>docs/PUBLISH_SPEC.md: the key, the account and the sending.</summary>
+    public Publisher Publisher { get; }
 
     /// <summary>What the buttons do.</summary>
     public Actions Actions { get; }
@@ -173,6 +179,7 @@ public sealed class Session : IAsyncDisposable
         await Actions.FinishAsync();
         await Hand.FinishAsync();
         Twitch.Dispose();
+        Publisher.Dispose();
         log.Dispose();
         database.Dispose();
         only.Dispose();
