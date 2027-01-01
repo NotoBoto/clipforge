@@ -72,11 +72,12 @@ internal sealed class FrameView : FrameworkElement
         canvas.DrawRectangle(Brushes.Black, null, new(RenderSize));
         if (image is not null)
             canvas.DrawImage(image, new(RenderSize));
+        List<Rect> tags = [];
         foreach (var box in page?.Boxes.OrderBy(b => b.IsNow) ?? Enumerable.Empty<CameraBox>())
-            Draw(canvas, box);
+            Draw(canvas, box, tags);
     }
 
-    private void Draw(DrawingContext canvas, CameraBox box)
+    private void Draw(DrawingContext canvas, CameraBox box, List<Rect> tags)
     {
         var place = box.Place;
         var at = new Rect(place.X * Scale, place.Y * Scale, place.Width * Scale, place.Height * Scale);
@@ -101,13 +102,26 @@ internal sealed class FrameView : FrameworkElement
                 if (box.IsNow && (x != 0.5 || y != 0.5))
                     canvas.DrawRectangle(Brushes.White, Thin, new(at.X + x * at.Width - Handle / 2, at.Y + y * at.Height - Handle / 2, Handle, Handle));
 
-        // Not over the face: above the frame, under it or, if there is no room, inside.
         var text = new FormattedText(box.Tag, CultureInfo.CurrentUICulture, FlowDirection, new("Segoe UI Semibold"), (double)FindResource("F12"), Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        var (width, height) = (text.Width + 12, text.Height + 4);
-        var top = at.Top - height - 8 >= 0 ? at.Top - height - 8 : at.Bottom + height + 8 <= ActualHeight ? at.Bottom + 8 : at.Top + 8;
-        var tag = new Rect(Math.Clamp(at.X + (top > at.Top && top < at.Bottom ? 10 : 0), 0, Math.Max(0, ActualWidth - width)), top, width, height);
+        var tag = TagOf(at, new(text.Width + 12, text.Height + 4), RenderSize, tags);
+        tags.Add(tag);
         canvas.DrawRectangle(box.IsBanner ? Blue : Yellow, Thin, tag);
         canvas.DrawText(text, new(tag.X + 6, tag.Y + 2));
+    }
+
+    /// <summary>Not over the face: above the frame, under it or, if there is no room, inside. And not over the tag of another frame, if it can be helped.</summary>
+    internal static Rect TagOf(Rect at, Size tag, Size room, IReadOnlyCollection<Rect> taken)
+    {
+        List<Rect> places = [];
+        if (at.Top - tag.Height - 8 >= 0)
+            places.Add(At(0, at.Top - tag.Height - 8));
+        if (at.Bottom + tag.Height + 8 <= room.Height)
+            places.Add(At(0, at.Bottom + 8));
+        places.Add(At(10, Math.Clamp(at.Top + 8, 0, Math.Max(0, room.Height - tag.Height))));
+        places.AddRange(taken.SelectMany(t => new[] { At(t.Right + 4 - at.X, places[0].Y), At(t.Left - tag.Width - 4 - at.X, places[0].Y) }).ToList()); // beside the other tag
+        return places.Find(p => !taken.Any(p.IntersectsWith)) is { Width: > 0 } free ? free : places[0];
+
+        Rect At(double right, double top) => new(new(Math.Clamp(at.X + right, 0, Math.Max(0, room.Width - tag.Width)), top), tag);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

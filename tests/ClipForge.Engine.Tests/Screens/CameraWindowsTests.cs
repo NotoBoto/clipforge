@@ -15,6 +15,7 @@ public class CameraWindowsTests
 
     private readonly ManualTime clock = new();
     private CameraPage page = null!;
+    private int actions; // of the user
 
     [TestInitialize]
     public void Begin() => page = Make(Few(4));
@@ -30,11 +31,13 @@ public class CameraWindowsTests
             clock.Add(TimeSpan.FromSeconds(0.9));
             Assert.Contains(button, page.Buttons.Select(b => b.Button), page.Title);
             page.Press(button);
+            actions++;
         }
     }
 
     private bool Save()
     {
+        actions++;
         clock.Add(TimeSpan.FromSeconds(0.9));
         return page.Save();
     }
@@ -43,6 +46,7 @@ public class CameraWindowsTests
 
     private void Draw(Rect place)
     {
+        actions++;
         page.Down(place.X, place.Y, 1);
         page.Move(place.X + place.Width, place.Y + place.Height);
         page.Up();
@@ -306,6 +310,7 @@ public class CameraWindowsTests
         Answer(CameraButton.NoWindow, 3);
         Answer(CameraButton.Face, 4);
         Assert.AreEqual((CameraStage.Sum, "Проверьте и сохраните", "Баннеры не отмечены"), (page.Stage, page.Heading, Notes));
+        Assert.AreEqual("Так будут выглядеть клипы. Изменения подействуют на записи, в которых выбор моментов ещё не начался.", page.UnderHeading);
         Press(CameraButton.Banners);
         Assert.AreEqual("Сцена 1 из 4. Есть ли здесь баннеры?", page.Title);
         Assert.AreEqual("Видите баннер — обведите его мышью. Места действуют на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);
@@ -555,5 +560,76 @@ public class CameraWindowsTests
         var saved = page.Draft.ToSave(former);
         Assert.AreEqual((former.Recording, 0, 2), (saved.Recording, saved.Scenes.Count, saved.Windows.Count)); // the marking of the camera is as it was
         CollectionAssert.AreEquivalent(new[] { "w1", "w2", "face", "screen" }, saved.Lists.Keys.ToArray());
+    }
+
+    /// <summary>
+    /// Section 10 of SCREENS_SPEC, four rows of the table: a scene is not there (N = 1), banners on four kinds, one more banner,
+    /// marked again by another recording.
+    /// </summary>
+    [TestMethod]
+    public void Acceptance_NoMoreActionsThanPromised()
+    {
+        // A scene is not there: 13 + N.
+        page = Make(CameraDraft.New("1", Length));
+        Draw(A);
+        Press([CameraButton.Right, .. Enumerable.Repeat(CameraButton.NoWindow, 6)]);
+        page.LookAt(1550); // the slider
+        actions++;
+        page.Found(1550, Empty);
+        Press(CameraButton.AddScene);
+        Draw(B);
+        Press(CameraButton.Right, CameraButton.NoWindow); // the new one and the eighth
+        Assert.AreEqual((true, 13 + 1), (Save(), actions));
+
+        // Banners on four kinds of scenes, one on each.
+        page = Make(CameraDraft.New("1", Length));
+        Draw(A);
+        Press(CameraButton.Right);
+        Draw(B);
+        Press([CameraButton.Right, CameraButton.Face, .. Enumerable.Repeat(CameraButton.NoWindow, 5)]);
+        actions = 0;
+        Press(CameraButton.Banners);
+        while (page.Stage == CameraStage.Banners)
+        {
+            Draw(Ad);
+            Press(CameraButton.BlurRight);
+        }
+
+        Assert.IsTrue(Save());
+        Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad", Blurred);
+        Assert.IsLessThanOrEqualTo(14, actions);
+
+        // One more banner.
+        actions = 0;
+        Press(CameraButton.Banners);
+        page.Open(At(2));
+        actions++;
+        Draw(Ad2);
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual((true, 5), (Save(), actions));
+        Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad ad2", Blurred);
+
+        // Marked again, one more for every kind without a former list: none, the screen at the end, the screen between the windows and the face.
+        string[] all = ["screen_cam0", "screen_cam1", "face"], windows = ["screen_cam0", "screen_cam1"];
+        foreach (var (kinds, lists, promised) in new[]
+        {
+            (new[] { "screen_cam0", "screen_cam1", "face", "face" }, all, 11 + 3),
+            (new[] { "screen_cam0", "screen_cam1", "face", null }, all, 11 + 3 + 1),
+            (new[] { "screen_cam0", null, "screen_cam1", "face" }, windows, 11 + 2 + 2),
+        })
+        {
+            var former = Marked with { Banners = Marked.Banners!.Where(b => lists.Contains(b.Key)).ToDictionary() };
+            page = Make(CameraDraft.Of(former, null, "2", Length, onlyBanners: false));
+            var told = Enumerable.Range(0, 8).Select(i => kinds[Math.Min(i, 3)]).ToArray();
+            foreach (var kind in told)
+                Tell(kind);
+            actions = 1; // "Изменить отметку"
+            Press([.. told.Select(k => k switch { null => CameraButton.NoWindow, "face" => CameraButton.Face, _ => CameraButton.Right })]);
+            Assert.IsFalse(Save()); // it leads to the former banners
+            while (page.Stage == CameraStage.Banners)
+                Press(page.Buttons[0].Button);
+            Assert.AreEqual((true, promised), (Save(), actions));
+            Assert.AreEqual((lists == all ? "face ad; " : "") + "screen_cam0 ad; screen_cam1 ad2", Blurred);
+        }
     }
 }

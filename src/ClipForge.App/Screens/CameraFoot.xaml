@@ -8,7 +8,7 @@
                 <!-- CAM-8: only here "Сохранить" may stand: none of the answers is ever under it. Hidden, not collapsed: the row is as high without it. -->
                 <Border x:Name="SavePlace" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
                     <Grid>
-                        <TextBlock x:Name="Answered" Style="{DynamicResource Quiet}" TextAlignment="Right" />
+                        <TextBlock x:Name="Answered" Style="{DynamicResource Quiet}" TextAlignment="Right" VerticalAlignment="Center" />
                         <Button x:Name="Keep" Style="{DynamicResource Main}" Content="Сохранить" Click="OnKeep" HorizontalAlignment="Right" Visibility="Hidden" />
                     </Grid>
                 </Border>
