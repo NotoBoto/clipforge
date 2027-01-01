@@ -9,7 +9,10 @@ public enum CameraButton { Right, Fix, NoWindow, Face, AddFrame, AddScene, Back,
 /// <summary>CAM-9, CAM-11: what the screen is about. Finish: "Закончить с баннерами" asks about every scene whose places were changed.</summary>
 public enum CameraStage { Camera, Banners, Finish, Sum }
 
-public sealed record CameraChoice(CameraButton Button, string Text, bool IsMain = false);
+public sealed record CameraChoice(CameraButton Button, string Text, bool IsMain = false)
+{
+    public override string ToString() => Text;
+}
 
 /// <summary>CAM-3: the words instead of the frames.</summary>
 public sealed record CameraMessage(string Title, string Text)
@@ -27,13 +30,19 @@ public sealed record CameraThumb(double At, string Name, string Word, Mark Mark,
 public sealed record CameraBox(Rect Place, string Tag, bool IsBanner, bool IsOn, bool IsNow);
 
 /// <summary>CAM-9: a banner in the list next to the picture.</summary>
-public sealed record BannerRow(int Index, string Name, bool IsOn);
+public sealed record BannerRow(int Index, string Name, bool IsOn)
+{
+    public override string ToString() => Name;
+}
 
 /// <summary>CAM-11: a scene as it will be in the clips.</summary>
 public sealed record CameraCard(double At, string Name, string Answer, string Banners);
 
 /// <param name="Window">The number of a former window that can be taken away.</param>
-public sealed record CameraNote(string Title, string Text, bool IsWarning, int? Window = null);
+public sealed record CameraNote(string Title, string Text, bool IsWarning, int? Window = null)
+{
+    public override string ToString() => Title;
+}
 
 /// <summary>CHN-4: a frame whose kind is to be told by the program.</summary>
 /// <param name="Windows">The numbers of the places of the camera; empty: only the kind itself is needed.</param>

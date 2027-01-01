@@ -56,6 +56,7 @@ public partial class WindowTests
                 Look("disk");
                 Click(Offers(screen)[0]);
                 Look("question");
+                EverythingHasAName(window, "the question about a video");
                 screen.Sound.BringIntoView();
                 Look("sound");
                 window.Scroll.ScrollToEnd();
@@ -195,6 +196,7 @@ public partial class WindowTests
         await Until(() => bench.Look(d => CommonSettings.Read(d.Connection)).LimitGb == 200);
 
         Assert.IsFalse(screen.Startup.Switch.IsChecked);
+        Assert.EndsWith("Если программа была закрыта, при запуске она найдёт стримы, которые прошли без неё, и поставит их в очередь", screen.Startup.Below.Text);
         Assert.IsEmpty(registry);
         Toggle();
         Assert.AreEqual((true, "\"x.exe\" --tray"), (screen.Startup.Switch.IsChecked, registry[Autostart.Run]));

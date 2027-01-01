@@ -15,6 +15,8 @@ public sealed record Said(Mark Mark, string Line, string Title = "", string Text
 {
     public IEnumerable<ActionButton> Buttons => Can.Each().Select(a => new ActionButton(a, ScreenActions.Of(a), Mark is Mark.Error or Mark.NeedsYou
         && a is ScreenAction.CheckAgain or ScreenAction.Continue or ScreenAction.Retry or ScreenAction.MarkCamera));
+
+    public override string ToString() => Title == "" ? Text : Title;
 }
 
 /// <summary>REC-1: the states of a recording and of a stream in words. No state or reason of the engine is without them.</summary>

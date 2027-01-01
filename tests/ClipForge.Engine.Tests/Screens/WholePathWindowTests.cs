@@ -288,6 +288,7 @@ public partial class WindowTests
 
             Assert.AreEqual("", string.Join("; ", wanted.Where(w => !reached.Contains(w)).Select(Said)), $"{name}: Tab does not come there");
             Assert.IsNotEmpty(wanted);
+            EverythingHasAName(window, name);
         }
 
         static string Said(FrameworkElement one) => $"{one.GetType().Name} {one.Name} {(one as ContentControl)?.Content}";

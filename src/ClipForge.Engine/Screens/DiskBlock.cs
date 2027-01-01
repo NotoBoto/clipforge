@@ -9,6 +9,8 @@ namespace ClipForge.Engine.Screens;
 public sealed record DiskRow(OverviewRow Row, DeletionQuestion Deletion, bool IsLeft, bool IsAsked)
 {
     public string Offer => IsLeft ? ScreenActions.Of(ScreenAction.DeleteAgain) : "Удалить видео";
+
+    public override string ToString() => Row.Aloud;
 }
 
 /// <summary>What the user has opened in the block.</summary>

@@ -12,6 +12,8 @@ public sealed class WordRow : INotifyPropertyChanged
     public string Heard { get; set; } = "";
     public string Written { get; set; } = "";
 
+    public override string ToString() => Heard == "" ? "Новое слово" : Heard;
+
     /// <summary>Why the line does nothing; empty: it works, or there is nothing in it.</summary>
     public string Hint
     {

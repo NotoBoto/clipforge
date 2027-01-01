@@ -33,7 +33,7 @@
             </DockPanel>
         </StackPanel>
 
-        <ItemsControl x:Name="Boxes" Focusable="False" Margin="0,24,0,0">
+        <ItemsControl x:Name="Boxes" AutomationProperties.Name="Сообщения" Focusable="False" Margin="0,24,0,0">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <Border x:Name="Box" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="18,16" Margin="0,0,0,16">
@@ -42,7 +42,7 @@
                             <StackPanel>
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
-                                <ItemsControl x:Name="Buttons" ItemsSource="{Binding Buttons}" ItemTemplate="{StaticResource Action}" Focusable="False" Margin="0,12,0,-8">
+                                <ItemsControl x:Name="Buttons" AutomationProperties.Name="Что можно сделать" ItemsSource="{Binding Buttons}" ItemTemplate="{StaticResource Action}" Focusable="False" Margin="0,12,0,-8">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <WrapPanel />

@@ -347,10 +347,13 @@ public partial class WindowTests
         await AnswerAsync(desk, screen, "Поправить");
         Assert.AreSame(screen.Frame, FocusManager.GetFocusedElement(window));
         Assert.IsFalse(window.Said.IsVisible && window.SaidWords.Text.Contains("Тяните")); // section 11, 1
-        var held = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, System.Windows.Input.Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-        typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(held, [true]);
-        Foot(screen, "Верно").RaiseEvent(held);
-        Assert.IsTrue(held.Handled); // CAM-8: a key held down
+        foreach (var key in new[] { System.Windows.Input.Key.Enter, System.Windows.Input.Key.Space })
+        {
+            var held = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(held, [true]);
+            Foot(screen, "Верно").RaiseEvent(held);
+            Assert.IsTrue(held.Handled, $"{key}"); // CAM-8: a key held down
+        }
 
         await AnswerAsync(desk, screen, "Верно");
         Assert.AreEqual(("Сцена 2 из 8. Есть ли здесь окошко с камерой?", "Отвечено: 1 из 8"), (screen.Question.Text, screen.Foot.Answered.Text));
@@ -422,9 +425,14 @@ public partial class WindowTests
 
         await AnswerAsync(desk, screen, "Отметить баннеры");
         Draw(screen, 700, 100, 1500, 240);
+        window.UpdateLayout();
+        Assert.IsTrue(screen.OffWords.IsVisible);
+        Assert.AreEqual("Выключенное место не размывается, но не пропадает.", screen.OffWords.Text); // CAM-9
         await AnswerAsync(desk, screen, "Верно, размывать");
         await AnswerAsync(desk, screen, "Закончить с баннерами");
         Assert.AreEqual("Размытие будет не везде", ((CameraNote)screen.Notes.Items[0]!).Title);
+        Assert.IsFalse(screen.KindPlace.IsVisible); // there is a window: nothing to ask
+        Assert.AreEqual("Показано 8 кадров, редкую сцену они могли пропустить. Окошко бывает в другом месте или другого размера? Добавьте эту сцену.", screen.Rare.Text);
         ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
         Click(screen.Foot.Keep);
         await Until(() => window.Place.Content is ChannelScreen);
@@ -549,7 +557,14 @@ public partial class WindowTests
         await Until(() => window.SaidWords.Text.StartsWith("Не сохранено", StringComparison.Ordinal));
         Assert.AreSame(screen, window.Place.Content);
         Change("DROP TRIGGER broken");
+        const string whole = "В клипах экран будет виден целиком, сверху и снизу размытый фон.";
+        Assert.AreEqual((true, false, whole), (screen.NoCamera.IsChecked, screen.NoWindow.IsChecked, screen.KindWords.Text));
         Click(screen.NoWindow); // CAM-11
+        Assert.AreEqual((false, true, "Лицо на весь кадр будет крупно, экран без лица — целиком, сверху и снизу размытый фон. Крупное лицо в чужом видео программа может принять за стримера."),
+            (screen.NoCamera.IsChecked, screen.NoWindow.IsChecked, screen.KindWords.Text));
+        Click(screen.NoCamera);
+        Assert.AreEqual(whole, screen.KindWords.Text);
+        Click(screen.NoWindow);
         ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
         Click(screen.Foot.Keep);
         await Until(() => window.Place.Content is ChannelsScreen); // the window here has no channels: as after a change of the name

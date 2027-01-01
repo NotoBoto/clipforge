@@ -14,6 +14,8 @@ public sealed record MarkedWords(string Text, Mark Mark);
 public sealed record ChannelRow(string Id, string Name, MarkedWords Live, MarkedWords Camera, string Day, MarkedWords Last)
 {
     public string Aloud => $"{Name}. {Live.Text}. {Camera.Text}. {(Day == "" ? "" : $"{Day}. ")}{Last.Text}";
+
+    public override string ToString() => Aloud;
 }
 
 public enum ChannelButton { None, Watch, Unwatch, Last }
@@ -24,6 +26,8 @@ public sealed record ChannelBox(string Title, string Text, Mark Mark, ChannelBut
 {
     /// <summary>CHN-8: the button to the field of CHN-1; empty: there is none.</summary>
     public string AddWords { get; init; } = "";
+
+    public override string ToString() => Title == "" ? Text : Title;
 }
 
 /// <summary>What the screen of a channel has opened or asked.</summary>

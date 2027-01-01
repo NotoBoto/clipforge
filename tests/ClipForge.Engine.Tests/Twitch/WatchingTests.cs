@@ -928,6 +928,75 @@ public sealed partial class WatchingTests : IDisposable
         CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());
     }
 
+    /// <summary>"Вернуть в очередь" while the stream still goes on: one recording, whole, and nothing is downloaded before its end.</summary>
+    [TestMethod]
+    [DataRow(false)] // cancelled before its recording was known
+    [DataRow(true)] // it was in the queue, and the stream is live again
+    public async Task Watch2_ReturnedDuringTheStream(bool inQueue)
+    {
+        if (inQueue)
+        {
+            await Stream();
+            Assert.AreEqual(0, (await bench.DoAsync($"cancel {Video}")).Code);
+            live[1] = 70000;
+            await Check();
+            Assert.AreEqual(0, (await bench.DoAsync($"retry {Video}")).Code);
+        }
+        else
+        {
+            Watch();
+            live[1] = 70000;
+            await Check();
+            Assert.IsTrue(Do(ScreenAction.DoNotProcess));
+            videos.Add((Video, 1, 70000, Hour));
+            await Check();
+            Assert.IsTrue(Do(ScreenAction.Requeue));
+        }
+
+        for (var i = 1; i <= 3; i++)
+        {
+            Length(Hour + (i * 60));
+            await Check();
+            States(StreamState.Live);
+            await Run();
+        }
+
+        live.Clear();
+        Length(2 * Hour);
+        await Check();
+        Length((2 * Hour) + 30);
+        await Check();
+        await Run();
+        States(StreamState.WaitsForRecording); // it still grows
+        Assert.AreEqual(0, bench.Count(StepName.Video, $"{Video}"));
+        await Check();
+        States(StreamState.Queued);
+        await Run();
+        await Check(3);
+        await Run();
+        States(StreamState.Queued);
+        CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());
+        Assert.AreEqual((1, RecordingState.Finished), (bench.Count(StepName.Video, $"{Video}"), bench.Row($"{Video}").State));
+    }
+
+    /// <summary>The rest of a cancelled stream has a recording of its own: the program does not take it, its link does.</summary>
+    [TestMethod]
+    public async Task Watch2_TheSecondRecordingOfACancelledStreamByItsLink()
+    {
+        await Stream();
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Video}")).Code);
+        videos.Add((Second, 1, 70000, Hour));
+        Closed(1);
+        await Check(3);
+        CollectionAssert.AreEqual(new[] { $"{Video}" }, InQueue());
+        Assert.AreEqual(PutResult.Queued, (await Put($"{Second}")).Result);
+        await Check(3);
+        await Run();
+        CollectionAssert.AreEqual(new[] { $"{Video}", $"{Second}" }, InQueue());
+        Assert.AreEqual((RecordingState.Cancelled, RecordingState.Finished), (bench.Row($"{Video}").State, bench.Row($"{Second}").State));
+        Assert.AreEqual((0, 1), (bench.Count(StepName.Video, $"{Video}"), bench.Count(StepName.Video, $"{Second}")));
+    }
+
     [TestMethod]
     public async Task Watch2_ARecordingPutByHandIsNotPutTwice()
     {

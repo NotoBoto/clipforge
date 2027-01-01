@@ -29,7 +29,7 @@
                     <TextBlock x:Name="KindWords" Style="{DynamicResource Quiet}" Margin="0,8,0,0" />
                 </StackPanel>
             </Border>
-            <ItemsControl x:Name="Notes" Focusable="False">
+            <ItemsControl x:Name="Notes" AutomationProperties.Name="На что посмотреть" Focusable="False">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <Border x:Name="Box" Background="{DynamicResource Sunken}" CornerRadius="8" Padding="18,16" Margin="0,0,0,12">
@@ -86,7 +86,7 @@
                             <Button Style="{DynamicResource Thumb}" DataContext="{Binding Thumb}" Tag="{Binding DataContext.Image, RelativeSource={RelativeSource AncestorType=ContentPresenter}}"
                                     Click="OnThumb" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Word}">
                                 <StackPanel>
-                                    <Image Source="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <Image AutomationProperties.Name="{Binding Name}" Source="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" RenderOptions.BitmapScalingMode="HighQuality" />
                                     <TextBlock Text="{Binding Name}" FontSize="{DynamicResource F12}" TextWrapping="Wrap" Margin="4,4,4,0" />
                                     <DockPanel Margin="4,0,4,4">
                                         <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Left" Margin="0,0,4,0" />
@@ -102,7 +102,7 @@
             </StackPanel>
             <StackPanel>
                 <StackPanel x:Name="BannerPlace" Margin="0,0,0,16">
-                    <ItemsControl x:Name="Banners" Focusable="False">
+                    <ItemsControl x:Name="Banners" AutomationProperties.Name="Места для размытия" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <WrapPanel>

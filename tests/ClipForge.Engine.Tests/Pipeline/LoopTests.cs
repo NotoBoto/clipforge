@@ -576,6 +576,22 @@ public sealed class LoopTests : IDisposable
         Assert.AreEqual(0, bench.Step(StepName.Selection).Attempts);
     }
 
+    /// <summary>REC-3: three stops for different reasons are one error, and the screen names the last of them.</summary>
+    [TestMethod]
+    [DataRow(0, "Не хватило видеопамяти")]
+    [DataRow(1, "Видеокарта не отвечала")]
+    [DataRow(2, "Видеокарта перегревалась")]
+    public async Task Rec3_Gpu4_TheLastOfThreeStopsIsShown(int last, string title)
+    {
+        string[] reasons = ["занято 11950 МиБ, нужно меньше 11900; 70 °C, нужно меньше 83", "видеокарта не отвечает", "занято 9000 МиБ, нужно меньше 11900; 84 °C, нужно меньше 83"];
+        await bench.FillAsync();
+        bench.Behaviors[StepName.Selection] = (_, start, _) => Task.FromResult<StepResult?>(new StepResult.CardStopped(reasons[(last + start) % 3]));
+        Assert.AreEqual(1, (await bench.DoAsync("run")).Code);
+        Assert.AreEqual(3, bench.Count(StepName.Selection));
+        var page = RecordingPage.Of(new ScreenState(bench.Look(RecordingsState.Read)), Bench.First)!;
+        Assert.AreEqual(title, page.Boxes.Single().Title);
+    }
+
     [TestMethod]
     public async Task Gpu4_RetryCountsTheStopsAnew()
     {

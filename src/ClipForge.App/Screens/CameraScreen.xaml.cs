@@ -10,7 +10,16 @@ using Place = ClipForge.Engine.Channels.Rect;
 
 namespace ClipForge.App.Screens;
 
-internal sealed record ThumbItem(CameraThumb Thumb, ImageSource Image);
+/// <param name="name">For the screen reader (UI-7).</param>
+internal sealed class CardBorder(string name) : Border
+{
+    public override string ToString() => name;
+}
+
+internal sealed record ThumbItem(CameraThumb Thumb, ImageSource Image)
+{
+    public override string ToString() => Thumb.Name;
+}
 
 /// <summary>CAM-1…CAM-12: the camera and the banners are marked by hand on the frames of a recording.</summary>
 internal partial class CameraScreen : UserControl, IScreen
@@ -295,7 +304,7 @@ internal partial class CameraScreen : UserControl, IScreen
         below.SetResourceReference(StyleProperty, "Quiet");
         var words = new StackPanel { Children = { new TextBlock { Text = card.Name, FontWeight = FontWeights.SemiBold }, new TextBlock { Text = card.Answer, Margin = new(0, 4, 0, 0) }, below, change } };
         DockPanel.SetDock(clip, Dock.Left);
-        var border = new Border { Tag = clip, BorderThickness = new(1), CornerRadius = new(8), Padding = new(10), Margin = new(0, 0, 12, 12), Child = new DockPanel { Children = { clip, words } } };
+        var border = new CardBorder(card.Name) { Tag = clip, BorderThickness = new(1), CornerRadius = new(8), Padding = new(10), Margin = new(0, 0, 12, 12), Child = new DockPanel { Children = { clip, words } } };
         border.SetResourceReference(WidthProperty, "CardWidth");
         border.SetResourceReference(BackgroundProperty, "Surface");
         border.SetResourceReference(BorderBrushProperty, "Line");

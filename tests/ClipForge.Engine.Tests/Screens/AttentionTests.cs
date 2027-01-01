@@ -232,6 +232,7 @@ public class AttentionTests
         Says(OverviewTests.State() with { Key = OverviewTests.Works with { Check = CheckResult.NoConnection } }, TrayForm.Waits, "ClipForge: Нет связи с Twitch");
         Says(going, TrayForm.Works, "ClipForge: Обрабатывается стрим primer_studio");
         Says(OverviewTests.State() with { Paused = true }, TrayForm.Paused, "ClipForge: Пауза: записи не обрабатываются");
+        Says(going with { Paused = true }, TrayForm.Paused, "ClipForge: Останавливаем: идущий шаг ещё не закрылся");
         Says(OverviewTests.State(NoCamera(1, "one")), TrayForm.NeedsYou, "ClipForge: Отметьте камеру: one");
         Says(OverviewTests.State(Failed(1), Failed(2)), TrayForm.NeedsYou, "ClipForge: Речь не распозналась: 2 записи");
         Says(going with { Key = OverviewTests.NoKey, Disk = going.Disk! with { Recordings = going.Disk.Limit }, Paused = true }, TrayForm.NeedsYou, "ClipForge: Нужно ваше внимание: 2 дела. Пауза");
