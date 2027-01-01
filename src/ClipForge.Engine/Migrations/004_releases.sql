@@ -2,7 +2,9 @@
 
 -- The TikTok accounts, each with its own limits. A row appears when an account is chosen or changed for the first time.
 CREATE TABLE accounts (
-    id          TEXT PRIMARY KEY NOT NULL CHECK (id <> ''),                         -- at Zernio, not a name
+    id          TEXT PRIMARY KEY NOT NULL CHECK (id <> ''),                         -- at Zernio; a new connection may give the same TikTok a new one
+    user_id     TEXT,                                                               -- ACC-7: of TikTok; NULL: the service did not say
+    user_name   TEXT,                                                               -- ACC-7: the login; NULL: the service was not asked yet
     publish     INTEGER NOT NULL DEFAULT 0 CHECK (publish IN (0, 1)),               -- PSET-1
     per_day     INTEGER NOT NULL DEFAULT 4 CHECK (per_day BETWEEN 1 AND 15),        -- PSET-2
     gap_min     INTEGER NOT NULL DEFAULT 120 CHECK (gap_min BETWEEN 1 AND 1440),    -- PSET-3
@@ -19,6 +21,8 @@ ALTER TABLE channels ADD COLUMN account TEXT REFERENCES accounts (id);          
 ALTER TABLE settings ADD COLUMN publish_shelf_days INTEGER NOT NULL DEFAULT 7 CHECK (publish_shelf_days BETWEEN 1 AND 90);  -- PSET-6
 ALTER TABLE settings ADD COLUMN publish_agreed_at TEXT;                                                        -- PSET-1, one consent for all
 ALTER TABLE settings ADD COLUMN publish_stopped TEXT;                                                          -- ONCE-6; set: nothing goes anywhere
+ALTER TABLE settings ADD COLUMN publish_send_after TEXT;                                                       -- as in accounts, for all of them
+ALTER TABLE settings ADD COLUMN publish_look_after TEXT;
 
 -- ONCE-1. No references: after a return to a copy a row comes from releases.jsonl and its clip may be unknown here.
 CREATE TABLE releases (

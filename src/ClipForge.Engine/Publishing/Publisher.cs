@@ -202,7 +202,7 @@ public sealed class Publisher : IDisposable
                     met[account.Account] = why;
             var asked = Releases.Read(database.Connection, "state = 'Sent' OR state = 'Out' AND url IS NULL AND post_id IS NOT NULL AND changed_at > $since",
                 ("$since", Database.Stamp(now - Patience)));
-            var ready = said is null && !isPaused() ? accounts.Select(a => a.Account).Where(a => Releases.NextAt(database, a) <= now).ToList() : [];
+            var ready = said is null && !isPaused() ? accounts.Select(a => a.Account).Where(a => Releases.NextAt(database, a, now) <= now).ToList() : [];
             if (asked.Count == 0 && ready.Count == 0)
                 return;
             if (Key is not { } key)
@@ -216,7 +216,7 @@ public sealed class Publisher : IDisposable
             foreach (var row in asked)
                 try
                 {
-                    if (!(WaitOf(database, row.Account, "look_after") > around.Clock.GetUtcNow()))
+                    if (!(PublishSettings.WaitOf(database.Connection, row.Account, isLook: true) > around.Clock.GetUtcNow()))
                         await LookAsync(database, zernio, row, stop);
                 }
                 catch (ZernioException e)
@@ -226,7 +226,7 @@ public sealed class Publisher : IDisposable
                         log.Write(e.Message); // only the status and the code
                     met.TryAdd(row.Account, words);
                     if (e.Status == 429)
-                        KeepWait(database, row.Account, e.Wait ?? Look, isLook: true);
+                        KeepWait(database, e.IsOfAccount ? row.Account : null, e.Wait ?? Zernio.WaitUnsaid, isLook: true);
                 }
 
             foreach (var account in ready)
@@ -234,7 +234,7 @@ public sealed class Publisher : IDisposable
                 now = around.Clock.GetUtcNow();
                 if (sending.TryGetValue(account, out var work) && !work.IsCompleted)
                     continue;
-                if (WaitOf(database, account, "send_after") > now)
+                if (PublishSettings.WaitOf(database.Connection, account) > now)
                     met.TryAdd(account, AskedToWait);
                 else if (held.TryGetValue(account, out var hold) && hold.From > now)
                     met.TryAdd(account, hold.Why);
@@ -274,7 +274,7 @@ public sealed class Publisher : IDisposable
             if (e.Status == 429)
                 await AloneAsync(database =>
                 {
-                    KeepWait(database, row.Account, e.Wait ?? Look);
+                    KeepWait(database, e.IsOfAccount ? row.Account : null, e.Wait ?? Zernio.WaitUnsaid);
                     return Task.CompletedTask;
                 });
             else
@@ -284,7 +284,7 @@ public sealed class Publisher : IDisposable
 
     private async Task SendAsync(Release row, string key, CancellationToken stop)
     {
-        IRecipient to = new Zernio(http, around.Zernio, key);
+        var to = new Zernio(http, around.Zernio, key);
         Prepared prepared;
         // The very bytes that were compared are sent, whatever happens to the name meanwhile.
         using (var video = Open(row.Clip))
@@ -296,6 +296,8 @@ public sealed class Publisher : IDisposable
                 return;
             }
 
+            if (!await RecogniseAsync(to, row, stop))
+                return;
             video.Position = 0;
             try
             {
@@ -329,7 +331,7 @@ public sealed class Publisher : IDisposable
             // ONCE-3: the base, the file, and only then the call.
             file.Agree(database);
             var sending = row with { State = ReleaseState.Sending, Step = 1, SentAt = now, ChangedAt = now };
-            if (isPaused() || Key != key || WaitOf(database, row.Account, "send_after") > now || !database.Write(t =>
+            if (stop.IsCancellationRequested || isPaused() || Key != key || PublishSettings.WaitOf(database.Connection, row.Account) > now || !database.Write(t =>
             {
                 Releases.Weed(t, around.Clock);
                 if (Releases.Queue(database.Connection, row.Account).FirstOrDefault()?.Id != row.Id || !IsStillGood(database.Connection, row) || !(Releases.NextAt(database, row.Account, now) <= now))
@@ -361,7 +363,7 @@ public sealed class Publisher : IDisposable
             OnPoint("sent");
             Apply(database, sending, outcome);
             if (outcome.Wait is { } wait)
-                KeepWait(database, row.Account, wait);
+                KeepWait(database, outcome.IsWaitOfAccount ? row.Account : null, wait);
             // Rule 3, ONCE-5: the next clip would be refused too, so the queue waits for the user.
             if (outcome.Stops)
                 database.Write(_ => Stop(database, outcome.StopsAll ? null : row.Account, $"{Refused}. {outcome.Reason}"));
@@ -377,6 +379,28 @@ public sealed class Publisher : IDisposable
         });
     }
 
+    /// <summary>ACC-7, before the upload: an account that is not connected is not worth it.</summary>
+    /// <returns>False: nothing goes there now.</returns>
+    private async Task<bool> RecogniseAsync(Zernio zernio, Release row, CancellationToken stop)
+    {
+        var connected = await zernio.ProfileAsync(stop) is { } profile ? await zernio.AccountsAsync(profile, stop) : [];
+        if (connected.FirstOrDefault(a => a.Id == row.Account) is not { NeedsLogin: false } there)
+            throw new ZernioException(200, NotConnected);
+        var mayGo = false;
+        await AloneAsync(database =>
+        {
+            var now = around.Clock.GetUtcNow();
+            database.Write(_ =>
+            {
+                if (PublishSettings.Recognise(database.Connection, there, connected, now - TimeSpan.FromDays(2)) is { } doubt) // a day by the calendar, a gap of a day
+                    Stop(database, row.Account, doubt);
+            });
+            mayGo = Releases.NextAt(database, row.Account, now) <= now;
+            return Task.CompletedTask;
+        });
+        return mayGo;
+    }
+
     /// <param name="account">Null: all of them.</param>
     private void Stop(Database database, string? account, string reason)
     {
@@ -387,13 +411,8 @@ public sealed class Publisher : IDisposable
             problems[account] = reason;
     }
 
-    /// <summary>Rule 3: in the base, so neither a new start nor a new key forgets it. The looks wait only when a look was answered so (TIME-4).</summary>
-    private void KeepWait(Database database, string account, TimeSpan wait, bool isLook = false) => database.Write(_ => database.Connection.Execute(
-        $"UPDATE accounts SET send_after = max(ifnull(send_after, ''), $until){(isLook ? ", look_after = $until" : "")} WHERE id = $id",
-        ("$until", Database.Stamp(around.Clock.GetUtcNow() + wait)), ("$id", account)));
-
-    private static DateTimeOffset? WaitOf(Database database, string account, string column) =>
-        database.Connection.Query($"SELECT {column} FROM accounts WHERE id = $id", r => r.Time(0), ("$id", account)).SingleOrDefault();
+    private void KeepWait(Database database, string? account, TimeSpan wait, bool isLook = false) =>
+        database.Write(_ => PublishSettings.KeepWait(database.Connection, account, around.Clock.GetUtcNow() + wait, isLook));
 
     private async Task LookAsync(Database database, IRecipient at, Release row, CancellationToken stop)
     {
@@ -476,6 +495,11 @@ public sealed class Publisher : IDisposable
         {
             return null;
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Write("the file of a clip", e);
+            throw new ZernioException(null, ClipHeld);
+        }
     }
 
     private async Task AloneAsync(Func<Database, Task> work)
@@ -505,11 +529,13 @@ public sealed class Publisher : IDisposable
         }
     }
 
-    private const string FileFailed = "file", AskedToWait = "Zernio просит подождать";
+    private const string FileFailed = "file", ClipHeld = "clip", NotConnected = "not_connected", AskedToWait = "Zernio просит подождать";
 
     private static string Words(ZernioException e) => e switch
     {
         { Code: FileFailed } => "Файл отправок releases.jsonl занят или не записывается",
+        { Code: ClipHeld } => "Файл клипа занят другой программой или не читается",
+        { Code: NotConnected } => "Аккаунт TikTok отключён от Zernio, или доступ к нему истёк. Подключите его снова",
         { Code: Zernio.MorePages } => "В Zernio профилей или аккаунтов больше, чем программа умеет показать. Уберите лишние",
         { Code: "cannot_publish_now" } => "TikTok сейчас не принимает клипы",
         { Status: null } => "Нет связи с Zernio",

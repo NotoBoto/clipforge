@@ -112,7 +112,7 @@ public class WatchingBaseTests
     {
         string[] expected =
         [
-            "accounts: id publish per_day gap_min from_hour to_hour text_before text_after stopped send_after look_after",
+            "accounts: id user_id user_name publish per_day gap_min from_hour to_hour text_before text_after stopped send_after look_after",
             "candidates: id recording_id place start_s end_s first_score first_reason score reason merged_from not_clip_reason",
             "channels: id name profile watched twitch_id gone search_from after_restore scenes draft account",
             "checks: clip_id part sha256 version findings error",
@@ -125,7 +125,7 @@ public class WatchingBaseTests
                 + "alerts_path video_deleted_at profile_speech profile_selection no_clips_reason title max_length_s",
             "releases: id clip_id recording_id channel_id start_s end_s sha256 text account state step asked_at sent_at changed_at post_id url reason",
             "settings: id paused max_length_s recordings_limit_gb sound without_chat swearing delete_videos delete_declined declined_days deletion_answer updated_at clip_speed "
-                + "publish_shelf_days publish_agreed_at publish_stopped",
+                + "publish_shelf_days publish_agreed_at publish_stopped publish_send_after publish_look_after",
             "steps: id recording_id clip_id name state attempts gpu_stops space_stops round reason begun started_at finished_at",
             "streams: id channel_id stream_id title started_at ended_at last_length_s state rejected recording_id search_since wait_since "
                 + "was_not_ready after_restore cancelled",

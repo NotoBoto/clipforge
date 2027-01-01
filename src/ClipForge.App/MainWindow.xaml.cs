@@ -55,8 +55,7 @@ internal sealed class MenuItem(Section section, string name, Geometry icon) : IN
 /// <summary>UI-12: a place in the history.</summary>
 /// <param name="Section">What is chosen in the menu there.</param>
 /// <param name="Make">The screen, new every time; null: what it was about is gone.</param>
-/// <param name="AtClips">OVR-5: a recording is opened at the list of its clips.</param>
-internal sealed record Stop(Section Section, Func<UserControl?> Make, bool AtClips = false);
+internal sealed record Stop(Section Section, Func<UserControl?> Make);
 
 /// <summary>The frame: the menu, the place for a screen, the refresh of what is shown.</summary>
 internal partial class MainWindow : Window
@@ -368,7 +367,7 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Go(new(item.Section, () => item.Section switch
             {
-                Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => StartExplorer($"\"{folder}\""),
+                Section.Overview => new OverviewScreen(id => OpenRecording(Section.Overview, id), () => OpenClips(), folder => StartExplorer($"\"{folder}\""),
                     () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
                 Section.Channels => new ChannelsScreen(OpenChannel, adding),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound, Publishing),
@@ -385,12 +384,12 @@ internal partial class MainWindow : Window
     private MenuItem ItemOf(Section section) => Sections.Items.Cast<MenuItem>().Single(i => i.Section == section);
 
     /// <param name="from">Stays chosen in the menu.</param>
-    internal void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, StartExplorer)
+    internal void OpenRecording(Section from, string id) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, StartExplorer)
     {
         Press = action => Press(action, id),
         DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
         OpenChannel = OpenChannel,
-    }, atClips));
+    }));
 
     /// <param name="name">Null, or no longer there, as after a change of the name at Twitch: the list of all of them.</param>
     internal void OpenChannel(string? name) => OpenChannelOf(last?.Profiles.FirstOrDefault(p => p.Channel.Name == name)?.Channel.Id);
@@ -400,7 +399,7 @@ internal partial class MainWindow : Window
     {
         if (id is not null && last?.Profiles.Any(p => p.Channel.Id == id) == true)
             Go(new(Section.Channels, () => ChannelPage.Of(last!, id, new()) is null ? null
-                : new ChannelScreen(id, drafts.TryGetValue(id, out var draft) ? draft : drafts[id] = new(), Hand, (recording, atClips) => OpenRecording(Section.Channels, recording, atClips), OpenSection)));
+                : new ChannelScreen(id, drafts.TryGetValue(id, out var draft) ? draft : drafts[id] = new(), Hand, recording => OpenRecording(Section.Channels, recording), OpenSection)));
         else
         {
             Choose(Section.Channels);
@@ -477,8 +476,6 @@ internal partial class MainWindow : Window
         if (last is not null) // UI-7 is about what is already shown; the mouse button is still down here
             (Place.Content as IScreen)?.Show(last);
         Scroll.ScrollToTop();
-        if (stop.AtClips && screen is RecordingScreen { ClipsPlace: { Visibility: Visibility.Visible } clips })
-            await Dispatcher.InvokeAsync(() => Scroll.ScrollToVerticalOffset(clips.TranslatePoint(default, screen).Y), DispatcherPriority.Background); // when it has its size
         await RefreshAsync();
     }
 
