@@ -1536,6 +1536,7 @@ public partial class WindowTests
     private static void OnWindowThread(Func<Task> test)
     {
         Exception? error = null;
+        var over = new TaskCompletionSource();
         var thread = new Thread(() =>
         {
             var dispatcher = Dispatcher.CurrentDispatcher;
@@ -1556,10 +1557,13 @@ public partial class WindowTests
                 }
             });
             Dispatcher.Run();
+            over.SetResult();
+            Thread.Sleep(Timeout.Infinite); // a window thread that ends can crash the process: dotnet/wpf#11785; to remove when it is fixed
         });
+        thread.IsBackground = true; // it does not hold the exit
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        over.Task.Wait();
         if (error is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
