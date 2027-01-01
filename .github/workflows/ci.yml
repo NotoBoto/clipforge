@@ -11,13 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ["full", "one", "one-busy"]
+        mode: ["purpose"]
         type: [1, 2, 3, 4]
-        copy: [1]
-        include:
-          - { mode: "full", type: 1, copy: 2 }
-          - { mode: "full", type: 3, copy: 2 }
-          - { mode: "full", type: 4, copy: 2 }
     env:
       TYPE: ${{ matrix.type }}
       MODE: ${{ matrix.mode }}
@@ -58,7 +53,7 @@ jobs:
           $watch = Start-Process pwsh -ArgumentList "-NoProfile","-File","D:\watch.ps1" -PassThru
           if ($env:MODE -like "*busy") { 1..5 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile','-Command','$e=(Get-Date).AddMinutes(26); while((Get-Date) -lt $e){}' } }
           $env:DOTNET_DbgEnableMiniDump = "1"; $env:DOTNET_DbgMiniDumpType = $env:TYPE; $env:DOTNET_DbgMiniDumpName = "D:\dumps\%e_%p.dmp"; $env:DOTNET_CreateDumpDiagnostics = "1"
-          $filter = if ($env:MODE -eq "full") { "FullyQualifiedName~ClipForge" } else { "FullyQualifiedName~Acceptance_FromAnEmptyProgramToTheClips" }
+          $filter = if ($env:MODE -eq "full") { "FullyQualifiedName~ClipForge" } else { "FullyQualifiedName~CrashOnPurpose" }
           $end = (Get-Date).AddMinutes(25); $runs = 0
           while ((Get-Date) -lt $end) {
             $runs++
