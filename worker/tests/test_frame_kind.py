@@ -41,6 +41,17 @@ class FrameKindTest(unittest.TestCase):
         self.assertEqual(self.kind((FIRST, GRAY)), "screen_cam0")
         self.assertEqual(self.kind((SMALL, RED)), "screen_cam0")
 
+    def test_LAY_2_a_big_face_of_a_game_and_a_window_marked_inexactly(self):
+        mine, his = [1400, 690, 400, 310], [1550, 800, 100, 100]
+        game = ([860, 280, 320, 320], GRAY), (BIG, RED)
+        self.assertEqual(self.kind(*game, (SECOND, GRAY), (his, RED), cameras=[mine]), "screen_cam0")
+        self.assertEqual(self.kind(*game, (SECOND, GRAY), cameras=[mine]), "screen_cam0")  # his face is not found
+
+    def test_LAY_2_the_streamer_on_the_whole_frame_and_things_on_the_shelf(self):
+        # A toy where the window would be, and the edge of the shelf along one side of it.
+        shelf = [0, 310, 1920, 20]
+        self.assertEqual(self.kind((shelf, GRAY), (SMALL, RED), (BIG, RED)), "face")
+
     def test_LAY_2_which_of_two_windows(self):
         self.assertEqual(self.kind((SECOND, GRAY)), "screen_cam1")
         # Both are there: the one with the clearer border.

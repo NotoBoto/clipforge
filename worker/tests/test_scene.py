@@ -33,6 +33,57 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(sc.edges_seen(gray, (0, 0, W, H)), 0)  # a place as large as the frame has no border
         self.assertEqual(sc.label_at([], seen, BOXES, W), "screen_cam1")  # the window is there, the face is covered
 
+    def test_LAY_2_a_side_is_marked_past_the_border(self):
+        window = (600, 400, 400, 300)
+        gray = np.zeros((H, W), np.uint8)
+        gray[400:700, 600:1000] = 60
+        for off in (0, 10, 14, 15):
+            for side, mine in {
+                "left": (600 - off, 400, 400 + off, 300),
+                "right": (600, 400, 400 + off, 300),
+                "top": (600, 400 - off, 400, 300 + off),
+                "bottom": (600, 400, 400, 300 + off),
+                "inside": (600 + off, 400, 400 - off, 300),
+            }.items():
+                with self.subTest(off=off, side=side):
+                    seen = sc.edges_seen(gray, mine)
+                    self.assertEqual(seen > 0.9, off <= 14)
+                    self.assertEqual(
+                        sc.label_at([SMALL, BIG], [seen], [mine], W), "screen_cam0" if off <= 14 else "face"
+                    )
+        # In a video 1280 wide the same distance has fewer points.
+        small = gray[::2, ::2][:, :1280]
+        small = np.pad(small, ((0, 720 - len(small)), (0, 1280 - small.shape[1])))
+        self.assertGreater(sc.edges_seen(small, (300, 191, 200, 159)), 0.9)
+        self.assertEqual(sc.edges_seen(small, (300, 190, 200, 160)), 0)
+        # Of two marks of almost the same place the nearer one is taken, whichever is the first.
+        other = (600, 390, 400, 310)
+        for boxes, label in (([window, other], "screen_cam0"), ([other, window], "screen_cam1")):
+            self.assertEqual(sc.label_at([], [sc.edges_seen(gray, b) for b in boxes], boxes, W), label)
+
+    def test_LAY_2_one_side_of_the_window_is_faint(self):
+        def seen(box, *shares):
+            """A white window over a picture that hides a part of its sides: left, right, top, bottom."""
+            x, y, w, h = box
+            gray = np.zeros((H, W), np.uint8)
+            gray[y : y + h, x : x + w] = 60
+            left, right, top, bottom = (
+                round((1 - share) * size) for share, size in zip(shares, (h, h, w, w), strict=True)
+            )
+            gray[y : y + left, max(x - 20, 0) : x] = gray[y : y + right, x + w : x + w + 20] = 60
+            gray[max(y - 20, 0) : y, x : x + top] = gray[y + h : y + h + 20, x : x + bottom] = 60
+            return sc.edges_seen(gray, box)
+
+        window, corner = (600, 400, 400, 300), (0, 0, 400, 300)
+        self.assertEqual(sc.label_at([], [seen(window, 1, 1, 1, 0.4)], [window], W), "screen_cam0")
+        self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 1, 0.4)], [window], W), "screen_cam0")
+        self.assertEqual(
+            sc.label_at([BIG], [seen(window, 1, 1, 1, 0.1)], [window], W), "face"
+        )  # no border there at all
+        self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 0.4, 0.4)], [window], W), "face")
+        # In a corner of the frame the window has two sides: both are needed.
+        self.assertEqual(sc.label_at([BIG], [seen(corner, 1, 1, 1, 0.4)], [corner], W), "face")
+
     def test_LAY_2_the_label_of_a_frame(self):
         for faces, seen, label in [
             ([SMALL], [0, 0], "screen_cam0"),  # a dark border, but the face is in its place
