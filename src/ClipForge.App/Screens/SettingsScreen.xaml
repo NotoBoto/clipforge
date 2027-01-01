@@ -15,6 +15,7 @@
                 <TextBlock Style="{DynamicResource Quiet}" Text="Крестик закрывает только окно, программа продолжает работать в трее. Выйти совсем можно через значок в трее." Margin="0,14,0,0" />
             </StackPanel>
         </Border>
+        <settings:PublishBlock x:Name="Publish" Margin="0,0,0,24" Visibility="Collapsed" />
         <settings:TwitchBlock x:Name="Twitch" Margin="0,0,0,24" />
         <settings:DataFolderBlock x:Name="Folders" />
     </StackPanel>

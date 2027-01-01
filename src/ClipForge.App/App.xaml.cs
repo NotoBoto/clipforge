@@ -50,6 +50,7 @@ public partial class App : Application
             Data = session.Folder.Root,
             Hand = session.Hand,
             Cameras = session.Cameras,
+            Publishing = session.Publishing,
             Autostart = Autostart.OfWindows(),
             Seen = state => tray?.Show(state),
             PlaySound = Sound.Play,

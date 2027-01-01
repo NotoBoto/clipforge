@@ -129,6 +129,8 @@ public sealed partial class KeepingTests : IDisposable
         {
             "PublishSettings.cs", "Schedule.cs", "Releases.cs", "ReleaseFile.cs", "ZernioKey.cs", "IRecipient.cs", "Zernio.cs", "Publisher.cs",
             "ClipStates.cs", "Journal.cs", "Restore.cs", "Session.cs", "Surroundings.cs",
+            // SET-8: the block of the settings; it turns the publishing on and off and sends nothing itself.
+            "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
         CollectionAssert.AreEqual(new[] { "Publisher.cs" }, Sources().Where(s => s.Text.Contains("to.SendAsync(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
     }

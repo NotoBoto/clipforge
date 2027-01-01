@@ -8,4 +8,7 @@ public sealed record ScreenState(RecordingsState Recordings, KeyState? Key = nul
     bool Paused = false, bool Broken = false, ClipLengthState? ClipLength = null, bool? Sound = null)
 {
     public IReadOnlyList<ChannelProfile> Profiles { get; init; } = [];
+
+    /// <summary>SET-8.</summary>
+    public PublishState? Publish { get; init; }
 }
