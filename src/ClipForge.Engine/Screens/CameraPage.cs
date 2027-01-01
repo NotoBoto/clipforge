@@ -126,12 +126,12 @@ public sealed class CameraPage
     {
         CameraStage.Camera => "",
         CameraStage.Sum => "Так будут выглядеть клипы. Изменения подействуют на записи, в которых выбор моментов ещё не начался.",
-        _ => "Место размывается всё время, пока идёт эта сцена. Даже когда рекламы нет, пятно остаётся. Сцены, на которые вы не ответили, останутся без размытия.",
+        _ => "Место размывается всё время, пока идёт эта сцена. Даже когда рекламы нет, пятно остаётся. Места, которые вы не подтвердили, не размоются.",
     };
 
     public string Title => Look is not null ? "Этой сцены нет среди кадров?" : $"Сцена {Number(Now)} из {Scenes.Count}. " + Now switch
     {
-        _ when Stage == CameraStage.Finish => "Вы меняли места на этой сцене. Сохранить их?",
+        _ when Stage == CameraStage.Finish => $"Вы меняли места {(Alike.Where(s => s.At != Now.At && s.Changed == Draft.Key(s)).ToList() is { Count: > 0 } others ? $"здесь и {Numbers("на сцене", "на сценах", others)}" : "на этой сцене")}. Сохранить их?",
         _ when Stage == CameraStage.Banners => List.Places.Count > 0 ? "Размыть эти места?" : "Есть ли здесь баннеры?",
         _ when same is { } asked => $"Окошко того же размера и на том же месте, что {(SceneOf(asked.Window) is { } n ? $"на сцене {n}" : WindowOf(asked.Window).IsFormer ? "на прежней записи" : "вы убрали")}?",
         _ when isMoving => $"Подвинуть окошко и {Numbers("на сцене", "на сценах", Others)}?",
@@ -146,7 +146,8 @@ public sealed class CameraPage
         : Now switch
         {
             _ when Stage == CameraStage.Finish => List.Last is not { } last ? "Если не сохранять, на этой сцене ничего не размоется."
-                : $"Раньше {(List.Waits ? "здесь было" : "вы ответили")}: {(BannerList.On(last).Count() is > 0 and var n ? $"размывать {Count(n)}" : "без размытия")}. Можно вернуть, как было.",
+                : $"Раньше {(List.Waits ? "здесь было" : "вы ответили")}: {(BannerList.On(last).Count() is > 0 and var n ? $"размывать {Count(n)}" : "без размытия")}. "
+                    + (List.Places.Count(b => last.All(l => l.Place != b.Place)) is > 0 and var added ? $"Если вернуть, пропадёт то, что вы обвели или сдвинули: {Count(added)}." : "Можно вернуть, как было.") + Less,
             _ when Stage == CameraStage.Banners => WhereBlurred(),
             _ when same is not null => "Другой размер в том же углу — это другое окошко.",
             _ when isMoving => "«Только здесь» — на остальных сценах рамка останется прежней.",
@@ -220,8 +221,8 @@ public sealed class CameraPage
     private static CameraChoice Face => new(CameraButton.Face, "Лицо и так на весь кадр");
 
     public Same<CameraThumb> Thumbs => new(Scenes.Select(s => IsOfBanners && Draft.List(s) is var list
-        ? new CameraThumb(s.At, $"Сцена {Number(s)}", list.IsAnswered ? list.Blurred.Count() is > 0 and var n ? $"размыто {Count(n)}" : "баннеров нет" : list.Places.Count > 0 ? "проверьте" : "ответьте",
-            list.IsAnswered ? Mark.Done : Mark.NeedsYou, Look is null && s.At == Now.At)
+        ? new CameraThumb(s.At, $"Сцена {Number(s)}", Draft.IsAnswered(s) ? list.Blurred.Count() is > 0 and var n ? $"размыто {Count(n)}" : "баннеров нет" : list.Places.Count > 0 ? "проверьте" : "ответьте",
+            Draft.IsAnswered(s) ? Mark.Done : Mark.NeedsYou, Look is null && s.At == Now.At)
         : new CameraThumb(s.At, $"Сцена {Number(s)}", s switch
         {
             { Answer: CameraAnswer.Right } => "верно",
@@ -250,7 +251,7 @@ public sealed class CameraPage
     /// <summary>CAM-11.</summary>
     public Same<CameraCard> Cards => new(Scenes.Select(s => new CameraCard(s.At, $"Сцена {Number(s)}",
         s.Answer switch { CameraAnswer.Right => "Окошко с камерой", CameraAnswer.Face when Draft.Camera.Kind != CameraKind.None => "Лицо на весь кадр", _ => "Окошка нет, экран целиком" },
-        Draft.List(s) switch { { IsAnswered: false } => "Баннеры не отмечены", var l => l.Blurred.Count() is > 0 and var n ? $"Баннеры: размыто {Count(n)}" : "Баннеров нет" })));
+        Draft.List(s).Blurred.Count() is > 0 and var n ? $"Баннеры: размыто {Count(n)}" : Draft.IsAnswered(s) ? "Баннеров нет" : "Баннеры не отмечены")));
 
     /// <summary>CAM-11: the question "Как на этом канале?"; null: there is a window.</summary>
     public CameraKind? Kind => Draft.OnlyBanners || Draft.Camera.Kind == CameraKind.Places ? null : Draft.Camera.Kind;
@@ -264,13 +265,16 @@ public sealed class CameraPage
         {
             List<CameraNote> notes = [];
             var gone = Scenes.Where(s => s.Gone is not null).ToList();
-            var open = Scenes.Where(s => !Draft.List(s).IsAnswered).ToList();
+            var open = Scenes.Where(s => !Draft.IsAnswered(s) && !Draft.List(s).Blurred.Any()).ToList();
+            var others = Scenes.Where(s => !Draft.IsAnswered(s) && Draft.List(s).Blurred.Any()).ToList();
             if (gone.Count > 0)
                 notes.Add(new("Проверьте баннеры", $"{Numbers("Сцена", "Сцены", gone)}: раньше здесь размывались баннеры, теперь прежние места не действуют, потому что вы изменили ответ о камере.", true));
             if (Draft.Blurred is null && open.Count == Scenes.Count)
                 notes.Add(new("Баннеры не отмечены", "Реклама на экране стримера будет видна в клипах. Отмечать не обязательно. В готовых клипах баннеры потом не размыть.", false));
             else if (open.Count > 0)
                 notes.Add(new("Размытие будет не везде", $"{Numbers("Сцена", "Сцены", open)}: баннеры не отмечены. Если там есть реклама, она будет видна в клипах.", true));
+            if (others.Count > 0)
+                notes.Add(new("Баннеры проверены не на всех сценах", $"{Numbers("Сцена", "Сцены", others)}: размоются места, отмеченные раньше. Если баннер стоит в другом месте, он будет виден в клипах.", true));
             foreach (var window in Draft.OnlyBanners ? [] : Draft.Windows.Where(w => w.IsFormer && !Draft.Of(w).Any()))
                 notes.Add(new("Окошко с прежней записи здесь не встретилось", $"Оно {Corner(window.Place)}. Оно сохранится вместе с баннерами. Оформление сменилось — уберите его.", false, window.Number));
             if (!Draft.OnlyBanners && Draft.Lists.Any(l => l.Value is { Waits: true, Last.Count: > 0 } && l.Key[0] != 'w' && Scenes.All(s => Draft.Key(s) != l.Key)))
@@ -310,19 +314,32 @@ public sealed class CameraPage
         since = clock.GetTimestamp();
     }
 
-    private void ToBanners() => Open((Scenes.FirstOrDefault(s => Draft.List(s).Waits) ?? Scenes.FirstOrDefault(s => !Draft.List(s).IsAnswered) ?? Scenes[0]).At, CameraStage.Banners);
+    private void ToBanners() => Open((Scenes.FirstOrDefault(s => Draft.List(s).Waits) ?? Scenes.FirstOrDefault(s => !Draft.IsAnswered(s)) ?? Scenes[0]).At, CameraStage.Banners);
 
     /// <summary>CAM-10: the next scene whose places were changed and not answered; none — the sum.</summary>
     private void Finish()
     {
-        var scene = Scenes.FirstOrDefault(s => Draft.List(s).IsEdited);
+        var edited = Scenes.Where(s => Draft.List(s).IsEdited).ToList();
+        var scene = edited.Find(s => s.Changed == Draft.Key(s)) ?? edited.FirstOrDefault(); // a draft of a former version does not know where
         Open((scene ?? Now).At, scene is null ? CameraStage.Sum : CameraStage.Finish);
     }
 
+    /// <summary>CAM-9: the places are confirmed for the whole list, but only this scene is answered. The others are asked again if they were changed or have lost a place.</summary>
     private void AnswerBanners()
     {
+        var (key, isLess) = (Draft.Key(Now)!, List.IsLess);
+        SetList(new(List.Places, List.Places), s => s with
+        {
+            Gone = null,
+            Changed = null,
+            Seen = s.At == Now.At || (Stage == CameraStage.Finish && s.Changed == key) ? key : isLess || s.Changed == key ? null : s.Seen,
+        });
+    }
+
+    private void SetList(BannerList list, Func<CameraScene, CameraScene> change)
+    {
         var key = Draft.Key(Now)!;
-        Draft = Draft.With(key, new(List.Places, List.Places)) with { Scenes = [.. Draft.Scenes.Select(s => Draft.Key(s) == key ? s with { Gone = null } : s)] };
+        Draft = Draft.With(key, list) with { Scenes = [.. Draft.Scenes.Select(s => Draft.Key(s) == key ? change(s) : s)] };
     }
 
     /// <summary>A button of the bottom bar.</summary>
@@ -360,7 +377,7 @@ public sealed class CameraPage
                 break;
             case CameraButton.BlurRight:
                 AnswerBanners();
-                if (Scenes.SkipWhile(s => s.At != Now.At).Concat(Scenes).FirstOrDefault(s => !Draft.List(s).IsAnswered) is { } next)
+                if (Scenes.SkipWhile(s => s.At != Now.At).Concat(Scenes).FirstOrDefault(s => !Draft.IsAnswered(s)) is { } next)
                     Open(next.At, CameraStage.Banners);
                 else
                     Open(Now.At, CameraStage.Sum);
@@ -373,7 +390,7 @@ public sealed class CameraPage
                 Finish();
                 break;
             case CameraButton.BlurAsBefore:
-                Draft = Draft.With(Draft.Key(Now)!, List with { Places = List.Last ?? [] });
+                SetBanners(List.Last ?? []);
                 Finish();
                 break;
             case CameraButton.NoWindow:
@@ -561,7 +578,11 @@ public sealed class CameraPage
         Put(new(720, 480 + 20 * (banner % 20), 480, 120));
     }
 
-    private void SetBanners(IReadOnlyList<Banner> places) => Draft = Draft.With(Draft.Key(Now)!, List with { Places = places });
+    private void SetBanners(IReadOnlyList<Banner> places)
+    {
+        var list = List with { Places = places };
+        SetList(list, s => !list.IsEdited ? s with { Changed = null } : s.At == Now.At ? s with { Changed = Draft.Key(s) } : s);
+    }
 
     public void ReturnMine() => Put(Mine);
 
@@ -657,22 +678,33 @@ public sealed class CameraPage
             Now = scene;
     }
 
-    /// <summary>CAM-9: where else these places are at work.</summary>
+    /// <summary>The shown scenes with the list of this one, and this one.</summary>
+    private List<CameraScene> Alike => [.. Scenes.Where(s => Draft.Key(s) == Draft.Key(Now))];
+
+    /// <summary>CAM-9: the other scenes where these places were confirmed.</summary>
+    private List<CameraScene> Confirmed => [.. Alike.Where(s => s.At != Now.At && Draft.IsAnswered(s))];
+
+    private string Less => List.IsLess && Confirmed is { Count: > 0 } there ? $" Вы изменили место, подтверждённое {Numbers("на сцене", "на сценах", there)}." : "";
+
+    /// <summary>CAM-9: what to do here and where else these places are at work.</summary>
     private string WhereBlurred()
     {
-        var alike = Scenes.Where(s => Draft.Key(s) == Draft.Key(Now)).ToList();
-        var isShared = alike.Count > 1;
+        var (alike, there) = (Alike, Confirmed);
         return (List.Waits ? "Эти места отмечены раньше. " : "")
-            + (List.Places.Count > 0 ? "Проверьте, что все баннеры на этой сцене закрыты целиком. " : "Видите баннер — обведите его мышью. ")
-            + (isShared ? "Все отмеченные места размываются" : "Места действуют") + " на всех сценах"
+            + (List.Places.Count == 0 ? "Видите баннер — обведите его мышью."
+                : On == 0 ? "Видите баннер — включите его место или обведите мышью."
+                : there.Count > 0 && Less == "" ? "Баннер не закрыт? Отмеченное оставьте как есть, обведите ещё одно место."
+                : "Проверьте, что все баннеры закрыты целиком.")
+            + (Less != "" ? Less + (there.Count == 1 ? " Она откроется ещё раз." : " Они откроются ещё раз.")
+                : List.Places.Count > 0 ? " Вплотную к отмеченному — кнопкой «Добавить место»." : "")
+            + (List.Places.Count == 0 ? " Места действуют на всех сценах" : On == 0 ? " Все места выключены, размытия не будет ни на одной сцене" : " Включённые места размываются на всех сценах")
             + (Now.Answer switch
             {
-                CameraAnswer.Right => $", где окошко стоит здесь же{(isShared ? $": {Numbers(alike)}" : "")}.",
+                CameraAnswer.Right => $", где окошко стоит здесь же{(alike.Count > 1 ? $": {Numbers(alike)}" : "")}.",
                 CameraAnswer.Face when Draft.Camera.Kind != CameraKind.None => ", где лицо на весь кадр.",
                 _ => " без окошка.",
             })
-            + (Now.IsGuessed ? " Если здесь это не так, возьмите другой кадр этой сцены." : "")
-            + (isShared && List.Places.Count > 0 ? " Баннер здесь в другом месте? Отмеченное не двигайте, обведите ещё одно место." : "");
+            + (Now.IsGuessed ? " Если здесь это не так, возьмите другой кадр этой сцены." : "");
     }
 
     private static string Count(int n) => Russian.Count(n, "место", "места", "мест");

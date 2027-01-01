@@ -242,7 +242,7 @@ public class CameraWindowsTests
         Press(CameraButton.Everywhere);
         CollectionAssert.AreEqual(new[] { B }, Windows);
         Assert.IsTrue(page.Draft.Scenes.Take(3).All(s => s.Window == 2 && s.Place == B));
-        Assert.IsFalse(page.Draft.List(page.Draft.Scenes[0]).IsAnswered); // the common list needs an answer
+        Assert.IsFalse(page.Draft.IsAnswered(page.Draft.Scenes[0])); // the common list needs an answer
         page.Open(At(4));
         Press(CameraButton.Sum);
         Assert.IsFalse(Save());
@@ -329,7 +329,7 @@ public class CameraWindowsTests
         Assert.AreEqual("Так будут выглядеть клипы. Изменения подействуют на записи, в которых выбор моментов ещё не начался.", page.UnderHeading);
         Press(CameraButton.Banners);
         Assert.AreEqual("Сцена 1 из 4. Есть ли здесь баннеры?", page.Title);
-        Assert.AreEqual("Видите баннер — обведите его мышью. Все отмеченные места размываются на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);
+        Assert.AreEqual("Видите баннер — обведите его мышью. Места действуют на всех сценах, где окошко стоит здесь же: 1 и 2.", page.Below);
         Assert.AreEqual("Баннеров нет, дальше, Закончить с баннерами", string.Join(", ", page.Buttons.Select(b => b.Text)));
         Draw(Ad);
         Assert.AreEqual("Верно, размывать", page.Buttons[0].Text);
@@ -341,7 +341,10 @@ public class CameraWindowsTests
         Assert.AreEqual((Ad, true), (page.Boxes.Single().Place, page.Boxes.Single().IsOn)); // it was not lost
         Assert.IsNull(page.Draft.Blurred); // not confirmed yet
         Press(CameraButton.BlurRight);
-        Assert.AreEqual((At(3), "screen_cam0 ad"), (page.Now.At, Blurred)); // the second scene has the same list
+        Assert.AreEqual((At(2), "screen_cam0 ad", "Сцена 2 из 4. Размыть эти места?"), (page.Now.At, Blurred, page.Title)); // the same list, but this scene is asked about too
+        CollectionAssert.AreEqual(new[] { "размыто 1 место", "проверьте", "ответьте", "ответьте" }, page.Thumbs.Select(t => t.Word).ToArray());
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual(At(3), page.Now.At);
         Assert.EndsWith("Места действуют на всех сценах без окошка.", page.Below);
         Press(CameraButton.BlurRight);
         Assert.EndsWith("Места действуют на всех сценах, где лицо на весь кадр.", page.Below);
@@ -368,7 +371,7 @@ public class CameraWindowsTests
         Blur(1, Ad);
         Press(CameraButton.Banners);
         page.Open(At(2));
-        Assert.AreEqual(("Сцена 2 из 2. Размыть эти места?", $"Проверьте, что все баннеры на этой сцене закрыты целиком. Все отмеченные места размываются на всех сценах{where} Баннер здесь в другом месте? Отмеченное не двигайте, обведите ещё одно место."), (page.Title, page.Below));
+        Assert.AreEqual(("Сцена 2 из 2. Размыть эти места?", $"Баннер не закрыт? Отмеченное оставьте как есть, обведите ещё одно место. Вплотную к отмеченному — кнопкой «Добавить место». Включённые места размываются на всех сценах{where}"), (page.Title, page.Below));
         var beside = Ad with { X = Ad.X + Ad.Width + 2 };
         Draw(beside);
         Assert.HasCount(2, page.Examples.Single().Blurred);
@@ -390,9 +393,150 @@ public class CameraWindowsTests
             Blur(scene, Ad);
             Press(CameraButton.Banners);
             page.Open(At(scene));
-            Assert.AreEqual($"Проверьте, что все баннеры на этой сцене закрыты целиком. Места действуют на всех сценах{where}", page.Below);
+            Assert.AreEqual($"Проверьте, что все баннеры закрыты целиком. Вплотную к отмеченному — кнопкой «Добавить место». Включённые места размываются на всех сценах{where}", page.Below);
             Press(CameraButton.EndBanners);
         }
+    }
+
+    /// <summary>CAM-9: a place added on a later scene asks nobody again; one that is made larger neither.</summary>
+    [TestMethod]
+    public void Cam9_EverySceneIsShownOnce()
+    {
+        Answer(CameraButton.NoWindow, 1, 2, 3, 4);
+        Press(CameraButton.Banners);
+        List<double> shown = [];
+        while (page.Stage == CameraStage.Banners)
+        {
+            shown.Add(page.Now.At);
+            if (shown.Count == 1)
+                Draw(Ad);
+            if (shown.Count == 3)
+            {
+                Draw(Ad2);
+                Assert.AreEqual("screen ad", Blurred); // not answered: not blurred, and the former one is
+                CollectionAssert.AreEqual(new[] { "размыто 1 место", "размыто 1 место", "проверьте", "проверьте" }, page.Thumbs.Select(t => t.Word).ToArray());
+            }
+
+            if (shown.Count == 4)
+            {
+                page.Down(Ad.X + Ad.Width, Ad.Y + Ad.Height / 2, 5);
+                page.Move(Ad.X + Ad.Width + 40, Ad.Y + Ad.Height / 2);
+                page.Up();
+            }
+
+            Press(CameraButton.BlurRight);
+        }
+
+        CollectionAssert.AreEqual(new[] { At(1), At(2), At(3), At(4) }, shown);
+        Assert.AreEqual("", Notes);
+        CollectionAssert.AreEqual(new[] { Ad with { Width = 240 }, Ad2 }, page.Draft.Blurred!["screen"].ToArray());
+        Assert.IsTrue(Save());
+    }
+
+    /// <summary>CAM-9: a place confirmed on one scene and spoiled on another does not go away in silence.</summary>
+    [TestMethod]
+    [DataRow("off")]
+    [DataRow("removed")]
+    [DataRow("moved")]
+    public void Cam9_ASceneThatLosesAPlaceIsAskedAgain(string how)
+    {
+        page = Make(Few(3));
+        Answer(CameraButton.NoWindow, 1, 2, 3);
+        Press(CameraButton.Banners);
+        Draw(Ad);
+        Press(CameraButton.BlurRight, CameraButton.BlurRight);
+        Assert.AreEqual(At(3), page.Now.At);
+        if (how == "off")
+            page.Switch(0);
+        else if (how == "removed")
+            page.RemoveBanner(0);
+        else
+            page.Arrow(1, 0, false);
+        Assert.Contains("Вы изменили место, подтверждённое на сценах 1 и 2. Они откроются ещё раз.", page.Below);
+        Assert.DoesNotContain("Отмеченное оставьте", page.Below);
+        Assert.AreEqual("screen ad", Blurred);
+        var before = page.Draft;
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual(At(1), page.Now.At);
+        if (how == "off")
+            page.Switch(0);
+        else
+            Draw(Ad);
+        Press(CameraButton.BlurRight); // it is added: the third scene is not asked again
+        Assert.AreEqual(At(2), page.Now.At);
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual((CameraStage.Sum, ""), (page.Stage, Notes));
+
+        page = Make(before); // the same with "Закончить с баннерами"
+        Press(CameraButton.Banners, CameraButton.EndBanners);
+        Assert.AreEqual(At(3), page.Now.At);
+        Assert.EndsWith("Вы изменили место, подтверждённое на сценах 1 и 2.", page.Below);
+        Press(CameraButton.BlurSo);
+        Assert.AreEqual(how == "moved" ? "Баннеры проверены не на всех сценах" : "Размытие будет не везде", Notes);
+    }
+
+    [TestMethod]
+    public void Cam9_AllPlacesAreOff()
+    {
+        page = Make(Few(2));
+        Answer(CameraButton.NoWindow, 1, 2);
+        Press(CameraButton.Banners);
+        Draw(Ad);
+        page.Switch(0);
+        Assert.AreEqual(("Не размывать, дальше", "Видите баннер — включите его место или обведите мышью. Вплотную к отмеченному — кнопкой «Добавить место». Все места выключены, размытия не будет ни на одной сцене без окошка."), (page.Buttons[0].Text, page.Below));
+    }
+
+    /// <summary>CAM-12: a draft of a version that did not ask about every scene.</summary>
+    [TestMethod]
+    public void Cam9_ADraftWithoutTheAnswersOfTheScenes()
+    {
+        Answer(CameraButton.NoWindow, 1, 2, 3, 4);
+        Blur(1, Ad);
+        page = Make(CameraDraft.Parse((page.Draft with { Scenes = [.. page.Draft.Scenes.Select(s => s with { Seen = null })] }).ToJson()));
+        Assert.AreEqual(("screen ad", "Баннеры проверены не на всех сценах"), (Blurred, Notes));
+        Assert.AreEqual("Сцены 1, 2, 3 и 4: размоются места, отмеченные раньше. Если баннер стоит в другом месте, он будет виден в клипах.", page.Notes[0].Text);
+        Assert.AreEqual("Баннеры: размыто 1 место", page.Cards[0].Banners);
+        Press(CameraButton.Banners, CameraButton.BlurRight);
+        Assert.AreEqual(At(2), page.Now.At);
+        Press(CameraButton.EndBanners);
+        Assert.IsTrue(Save()); // it may be left so
+        Assert.DoesNotContain("seen", page.Draft.ToSave(null).ToJson()); // CH-6: the saved marking is as it was
+
+        // CHN-4: the same recording — all is answered; another one — its scenes were not shown.
+        var profile = Marked with { Camera = page.Draft.Camera, Banners = page.Draft.Blurred };
+        var saved = page.Draft.ToSave(null).ToJson();
+        Assert.AreEqual("", string.Join(' ', Make(CameraDraft.Of(profile, saved, "1", Length, onlyBanners: true)).Notes));
+        var other = CameraDraft.Of(profile, saved, "2", Length, onlyBanners: true);
+        other = other with { Scenes = [.. other.Scenes.Select(s => other.Told(s, "screen"))] };
+        Assert.AreEqual("проверьте", Make(other).Thumbs.Select(t => t.Word).Distinct().Single());
+    }
+
+    /// <summary>CAM-10: the question is asked on the scene where the place was changed, and names the others.</summary>
+    [TestMethod]
+    public void Cam10_TheQuestionIsOnTheSceneThatWasChanged()
+    {
+        Answer(CameraButton.NoWindow, 1, 2, 3, 4);
+        Press(CameraButton.Banners);
+        Draw(Ad);
+        Press(CameraButton.BlurRight, CameraButton.BlurRight);
+        Draw(Ad2);
+        page.Open(At(4));
+        Draw(B);
+        Press(CameraButton.EndBanners);
+        Assert.AreEqual("Сцена 3 из 4. Вы меняли места здесь и на сцене 4. Сохранить их?", page.Title);
+        Assert.AreEqual("Раньше вы ответили: размывать 1 место. Если вернуть, пропадёт то, что вы обвели или сдвинули: 2 места.", page.Below);
+        var asked = page.Draft;
+        Press(CameraButton.BlurSo);
+        Assert.AreEqual((CameraStage.Sum, "", 3), (page.Stage, Notes, page.Draft.Blurred!["screen"].Count));
+        page = Make(asked);
+        Press(CameraButton.Banners, CameraButton.EndBanners, CameraButton.BlurAsBefore);
+        Assert.AreEqual((CameraStage.Sum, "Баннеры проверены не на всех сценах", "screen ad"), (page.Stage, Notes, Blurred));
+
+        page = Make(asked); // confirmed on another scene: the one that was changed is still asked about
+        Press(CameraButton.Banners);
+        page.Open(At(1));
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual(At(3), page.Now.At);
     }
 
     [TestMethod]
@@ -400,7 +544,9 @@ public class CameraWindowsTests
     {
         Answer(CameraButton.NoWindow, 1, 2, 3, 4);
         Assert.AreEqual("Баннеры не отмечены", Notes);
-        Press(CameraButton.Banners, CameraButton.BlurRight);
+        Press(CameraButton.Banners, CameraButton.BlurRight, CameraButton.BlurRight, CameraButton.BlurRight);
+        Assert.AreEqual("Сцена 4 из 4. Есть ли здесь баннеры?", page.Title);
+        Press(CameraButton.BlurRight);
         Assert.AreEqual((CameraStage.Sum, ""), (page.Stage, Notes));
     }
 
@@ -419,8 +565,8 @@ public class CameraWindowsTests
         Draw(Ad2);
         Assert.AreEqual("screen ad", Blurred);
         Press(CameraButton.EndBanners);
-        Assert.AreEqual((CameraStage.Finish, "Сцена 1 из 4. Вы меняли места на этой сцене. Сохранить их?"), (page.Stage, page.Title));
-        Assert.AreEqual("Раньше вы ответили: размывать 1 место. Можно вернуть, как было.", page.Below);
+        Assert.AreEqual((CameraStage.Finish, "Сцена 2 из 4. Вы меняли места на этой сцене. Сохранить их?"), (page.Stage, page.Title));
+        Assert.AreEqual("Раньше вы ответили: размывать 1 место. Если вернуть, пропадёт то, что вы обвели или сдвинули: 1 место.", page.Below);
         Assert.AreEqual("Размывать так: 2 места, Вернуть как было", string.Join(", ", page.Buttons.Select(b => b.Text)));
         Press(answer);
         Assert.AreEqual(("Если не сохранять, на этой сцене ничего не размоется.", At(4)), (page.Below, page.Now.At));
@@ -587,11 +733,12 @@ public class CameraWindowsTests
         var draft = Few(4, CameraDraft.Of(Marked, null, "2", Length, onlyBanners: true));
         page = Make(draft with { Scenes = [.. draft.Scenes.Select((s, i) => i < 3 ? draft.Told(s, new[] { "screen_cam1", "screen", "face" }[i]) : s)] });
         Assert.HasCount(3, page.Scenes); // the kind of the fourth is not known
-        Assert.AreEqual((CameraStage.Banners, At(2)), (page.Stage, page.Now.At)); // only this one has no answer
+        Assert.AreEqual((CameraStage.Banners, At(1)), (page.Stage, page.Now.At)); // the places are confirmed, but not on these frames
+        Press(CameraButton.BlurRight);
         Assert.EndsWith("Если здесь это не так, возьмите другой кадр этой сцены.", page.Below);
         Draw(Ad);
-        Press(CameraButton.BlurRight);
-        Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad2", Blurred);
+        Press(CameraButton.BlurRight, CameraButton.BlurRight);
+        Assert.AreEqual((CameraStage.Sum, "face ad; screen ad; screen_cam0 ad; screen_cam1 ad2"), (page.Stage, Blurred));
         CollectionAssert.AreEqual(new[] { A, B }, Windows);
         Assert.IsNull(page.Kind);
 
@@ -650,13 +797,14 @@ public class CameraWindowsTests
         Press(CameraButton.Banners);
         while (page.Stage == CameraStage.Banners)
         {
-            Draw(Ad);
+            if (page.Boxes.Count == 0)
+                Draw(Ad);
             Press(CameraButton.BlurRight);
         }
 
         Assert.IsTrue(Save());
         Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad", Blurred);
-        Assert.IsLessThanOrEqualTo(14, actions);
+        Assert.AreEqual(14, actions);
 
         // One more banner.
         actions = 0;
@@ -668,13 +816,13 @@ public class CameraWindowsTests
         Assert.AreEqual((true, 5), (Save(), actions));
         Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad ad2", Blurred);
 
-        // Marked again, one more for every kind without a former list: none, the screen at the end, the screen between the windows and the face.
+        // Marked again, every scene is asked about its banners: no kind without a former list, the screen at the end, the screen between the windows and the face.
         string[] all = ["screen_cam0", "screen_cam1", "face"], windows = ["screen_cam0", "screen_cam1"];
-        foreach (var (kinds, lists, promised) in new[]
+        foreach (var (kinds, lists) in new[]
         {
-            (new[] { "screen_cam0", "screen_cam1", "face", "face" }, all, 11 + 3),
-            (new[] { "screen_cam0", "screen_cam1", "face", null }, all, 11 + 3 + 1),
-            (new[] { "screen_cam0", null, "screen_cam1", "face" }, windows, 11 + 2 + 2),
+            (new[] { "screen_cam0", "screen_cam1", "face", "face" }, all),
+            (new[] { "screen_cam0", "screen_cam1", "face", null }, all),
+            (new[] { "screen_cam0", null, "screen_cam1", "face" }, windows),
         })
         {
             var former = Marked with { Banners = Marked.Banners!.Where(b => lists.Contains(b.Key)).ToDictionary() };
@@ -687,7 +835,7 @@ public class CameraWindowsTests
             Assert.IsFalse(Save()); // it leads to the former banners
             while (page.Stage == CameraStage.Banners)
                 Press(page.Buttons[0].Button);
-            Assert.AreEqual((true, promised), (Save(), actions));
+            Assert.AreEqual((true, 19), (Save(), actions));
             Assert.AreEqual((lists == all ? "face ad; " : "") + "screen_cam0 ad; screen_cam1 ad2", Blurred);
         }
     }

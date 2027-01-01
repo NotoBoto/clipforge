@@ -17,6 +17,12 @@ public sealed record CameraScene(double At, Rect? Place = null, Rect? Former = n
     /// <summary>CAM-11: the list of banners that was at work here before the answer about the camera was changed.</summary>
     public string? Gone { get; init; }
 
+    /// <summary>CAM-9: the list of banners that was answered on this very scene; another list is at work here now — it has to be answered too.</summary>
+    public string? Seen { get; init; }
+
+    /// <summary>CAM-10: the list whose places were changed on this scene and not answered yet.</summary>
+    public string? Changed { get; init; }
+
     /// <summary>CHN-4: the answer is of the program and not of the user; only for marking the banners.</summary>
     public bool IsGuessed { get; init; }
 }
@@ -37,12 +43,14 @@ public sealed record BannerList(IReadOnlyList<Banner> Places, IReadOnlyList<Bann
 
     [JsonIgnore]
     public bool IsEdited => !Places.SequenceEqual(Last ?? []);
-    [JsonIgnore]
-    public bool IsAnswered => Last is not null && !Waits && !IsEdited;
 
     /// <summary>What is blurred: only what the user has confirmed.</summary>
     [JsonIgnore]
-    public IEnumerable<Rect> Blurred => IsAnswered ? On(Last!) : [];
+    public IEnumerable<Rect> Blurred => Waits ? [] : On(Last ?? []);
+
+    /// <summary>CAM-9: a place that was confirmed is not covered any more: it was moved, taken away or turned off.</summary>
+    [JsonIgnore]
+    public bool IsLess => On(Last ?? []).Any(was => !On(Places).Any(now => now.X <= was.X && now.Y <= was.Y && now.X + now.Width >= was.X + was.Width && now.Y + now.Height >= was.Y + was.Height));
 
     public static IEnumerable<Rect> On(IReadOnlyList<Banner> places) => places.Where(b => b.IsOn).Select(b => b.Place);
 }
@@ -78,7 +86,7 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
         if (profile.Camera is null)
             return New(recording, length);
         var saved = Saved(profile, scenes);
-        return saved.Recording == recording ? saved with { OnlyBanners = onlyBanners } : New(recording, length) with
+        return saved.Recording == recording ? saved with { OnlyBanners = onlyBanners, Scenes = [.. saved.Scenes.Select(s => s with { Seen = saved.List(s).Last is null ? null : saved.Key(s) })] } : New(recording, length) with
         {
             LastWindow = saved.LastWindow,
             LastPlace = saved.LastPlace,
@@ -130,6 +138,10 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
 
     public BannerList List(CameraScene scene) => Lists.GetValueOrDefault(Key(scene) ?? "", BannerList.None);
 
+    /// <summary>CAM-9: the user has answered about the banners on this very scene.</summary>
+    public bool IsAnswered(CameraScene scene) => Key(scene) is { } key && scene.Seen == key
+        && List(scene) is { Last: not null, Waits: false } list && !(list.IsEdited && scene.Changed == key);
+
     /// <summary>CH-6: the field of the profile; null: nothing is blurred. A kind of scene that was not met keeps what it had (CHN-4).</summary>
     [JsonIgnore]
     public IReadOnlyDictionary<string, IReadOnlyList<Rect>>? Blurred => Lists.Select(l => (Name: Name(l.Key), Places: (IReadOnlyList<Rect>)[.. BannerList.On(l.Value.Last ?? [])]))
@@ -143,7 +155,7 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
         // CH-6: without its scenes the former marking has numbers made anew from the profile; the lists are by the numbers of this draft.
         return OnlyBanners ? (former!.Scenes.Count > 0 ? former : former with { Windows = Windows, LastWindow = LastWindow }) with { Lists = lists } : this with
         {
-            Scenes = [.. Scenes.Select(s => s with { Former = null, Gone = null })],
+            Scenes = [.. Scenes.Select(s => s with { Former = null, Gone = null, Seen = null, Changed = null })],
             Windows = [.. Kept.Select(w => w with { IsFormer = !Of(w).Any() })], // one that was met here goes away like any other (CAM-10)
             Lists = lists,
             Kind = Kept.Count > 0 ? null : Camera.Kind,
@@ -168,7 +180,7 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
         return moved with
         {
             Windows = [.. moved.Windows.Where(w => w.Number != window.Number)],
-            Scenes = [.. moved.Scenes.Select(s => s.Window == window.Number ? s with { Window = into.Number } : s)],
+            Scenes = [.. moved.Scenes.Select(s => s.Window == window.Number || s.Window == into.Number ? s with { Window = into.Number, Seen = null, Changed = null } : s)],
             Lists = Lists.Where(l => l.Key != from && l.Key != to).Append(new(to, all.Count == 0 ? BannerList.None : new(all, all, Waits: true))).ToDictionary(),
         };
     }

@@ -547,8 +547,9 @@ public partial class WindowTests
         var camera = (CameraScreen)window.Place.Content;
         await Until(() => camera.Work.IsVisible);
         Draw(camera, 700, 100, 1500, 240);
-        await Answer("Верно, размывать");
-        Assert.AreEqual("Проверьте и сохраните", camera.Heading.Text); // all eight scenes have this window, and so these banners
+        for (var i = 0; i < 8; i++)
+            await Answer("Верно, размывать"); // all eight scenes have this window, and so these banners, but each one is shown
+        Assert.AreEqual("Проверьте и сохраните", camera.Heading.Text);
         Sql("UPDATE channels SET scenes = NULL"); // as `channel set` does
         Held();
         Click(camera.Foot.Keep);
