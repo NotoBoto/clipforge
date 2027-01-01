@@ -94,6 +94,7 @@ public partial class WindowTests
                 Click(block.Go);
                 answer!.SetResult();
                 await Until(() => window.Place.Content is ChannelScreen { Heading.Text: "kofe_i_kod" });
+                await Until(() => Buttons(window).Any(b => b.Content is "Обработать последнюю запись")); // CHN-3
 
                 // The user has gone to another screen: it is not taken away.
                 window.OpenChannel(null);
