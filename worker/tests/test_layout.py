@@ -109,6 +109,15 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(set(third), {"start", "end", "kind"})
         self.assertIn('{"done": 9, "total": 9}', self.said.getvalue())  # RUN-4
 
+    def test_LAY_2_a_big_face_of_a_game_does_not_take_the_place_of_the_window(self):
+        # The window is at 1400:700, its top is marked 10 points higher; the face of the game comes at 3 s.
+        game = (
+            face("if(lt(t,3),-300,500)") + ",drawbox=1400:700:400:300:0x808080:fill,drawbox=1550:800:100:100:red:fill"
+        )
+        self.draw((game, 9))
+        (scene,) = self.step(0, 9, cameras=[[1400, 690, 400, 310]])["scenes"]
+        self.assertEqual(scene["kind"], "screen_cam")
+
     def test_LAY_4_the_cut_is_found_to_a_frame(self):
         # The change moves over the half a second between two samples, and the clip does not begin with the recording.
         for frames in (90, 93, 96, 98, 100, 103):

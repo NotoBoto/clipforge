@@ -13,6 +13,8 @@ OUT_W, OUT_H = 1080, 1920
 TOP_H = 768  # the face block of a screen with a camera; the screen block gets the remaining 1152
 BIG = 0.08  # face width / frame width from which the camera is taken to fill the frame
 SMALL = 0.035  # smaller "faces" are emoji and avatars
+MARK_OFF = 14  # points of a frame 1920 wide: how far a marked side may be from the border of the window (CAM-7, CAM-10)
+FAINT = 0.2  # of the side: a border that shows less is not there
 MIN_SCENE = 1.5  # seconds; shorter runs of a label are detection misses, not scenes
 SLACK = 0.15  # of the width of the crop: how far the face may go from its centre before the crop moves
 ALIKE = 0.7  # of the width of the biggest face: a face this wide may be the streamer as well
@@ -38,22 +40,32 @@ def face_in(faces, box, frame_w):
     )
 
 
-def edges_seen(gray, box, thr=10, slack=2):
-    """How much of the border of the window shows: the weakest of its sides that lie inside the frame, 0..1."""
+def edges_seen(gray, box, thr=10):
+    """How much of the border of the window shows, 0..1: the weakest of its sides that lie inside the frame. Of three or
+    four sides one may be faint, as against a dark game: then it is the weakest of the others, or all of them on average.
+
+    The box is marked by hand, and a side of it may stand on a line of the page next to the window: the line is looked
+    for up to MARK_OFF away. A nearer line is worth more, so of two windows almost alike the one marked there is taken."""
     height, width = gray.shape
     x, y, w, h = box
+    reach = MARK_OFF * width // 1920
     # the outer tenth of a side is left out: rounded corners, a chat line over the border
     rows, cols = slice(y + h // 10, y + h - h // 10), slice(x + w // 10, x + w - w // 10)
 
-    def side(strip, axis):
-        return (np.abs(np.diff(strip.astype(np.int16), axis=axis)) > thr).mean(axis=1 - axis).max()
+    def side(lines, at):
+        first = max(1, at - reach)
+        steps = np.abs(np.diff(lines[first - 1 : at + reach + 1].astype(np.int16), axis=0)) > thr
+        far = np.abs(np.arange(first, first + len(steps)) - at)
+        return (steps.mean(axis=1) - far * 1920 / width / 400).max()  # the price of CAM-7
 
-    sides = [side(gray[rows, max(0, v - slack - 1) : v + slack + 1], 1) for v in (x, x + w) if 0 < v < width]
-    sides += [side(gray[max(0, v - slack - 1) : v + slack + 1, cols], 0) for v in (y, y + h) if 0 < v < height]
+    sides = [side(gray[rows].T, v) for v in (x, x + w) if 0 < v < width]
+    sides = sorted(sides + [side(gray[:, cols], v) for v in (y, y + h) if 0 < v < height])
+    if len(sides) > 2 and sides[0] >= FAINT:
+        return float(min(sides[1], sum(sides) / len(sides)))
     return float(min(sides, default=0))  # a window as large as the frame has no border to see
 
 
-def label_at(faces, seen, boxes, frame_w, min_seen=0.5, faint=0.2):
+def label_at(faces, seen, boxes, frame_w, min_seen=0.5):
     """seen: edges_seen of each window. A small face outside the windows is not the streamer; a window is there
     without a face too (hands over the face), if its border shows. A dark game hides the border: then the face is
     enough, unless a big face is there as well - with the camera on the whole frame, things on the shelf where the
@@ -62,7 +74,7 @@ def label_at(faces, seen, boxes, frame_w, min_seen=0.5, faint=0.2):
     there = [
         i
         for i, box in enumerate(boxes)
-        if seen[i] >= min_seen or face_in(faces, box, frame_w) and (seen[i] >= faint or not big)
+        if seen[i] >= min_seen or face_in(faces, box, frame_w) and (seen[i] >= FAINT or not big)
     ]
     if there:
         return f"screen_cam{max(there, key=lambda i: seen[i])}"
