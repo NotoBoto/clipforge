@@ -74,7 +74,7 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         return HasMore(answer) ? throw new ZernioException(200, MorePages) : [.. Items(answer, "data")
             .Where(a => Text(a, "platform") == "tiktok" && Text(a, "status") == "connected").Select(a => new TikTokAccount(Id(a), Text(a, "username") ?? "")
             {
-                User = Text(a, "platformUserId"),
+                User = Text(a, "platformUserId") is { } user && !string.IsNullOrWhiteSpace(user) ? user : null,
                 NeedsLogin = Field(a, "needsReconnection") is { ValueKind: JsonValueKind.True },
             })];
     }
