@@ -342,7 +342,7 @@ public sealed class CameraDeskTests : IDisposable
         File.WriteAllText(Path.Combine(root, "settings.json"), JsonSerializer.Serialize(new
         {
             ffmpeg = Program("ffmpeg.cmd", "@ffmpeg %*"),
-            python = Program("python.cmd", $"@type %4>>\"{asked}\"\r\n@<nul set /p=face>\"%~dpn4.kind\""),
+            python = Program("python.cmd", $"@type %4>>\"{asked}\"\r\n@<nul set /p=face>\"%~dpn4.kind\"\r\n@exit 0"),
             twitch_downloader = Program("downloader.cmd", "@exit 1"),
         }));
         var looks = 0;
