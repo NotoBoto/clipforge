@@ -98,7 +98,7 @@ internal static partial class Program
                 player.Position = TimeSpan.FromSeconds(1);
                 await Task.Delay(2500); // the sound of the jump itself settles
                 var (shown, sound) = await RecordAsync(player, 3.5, () => change(speed));
-                Say(shown.Stood <= 0.15 && Gap(sound) <= 0.15,
+                Say(shown.Stood <= 0.15 && Heard(sound, 3.5) && Gap(sound) <= 0.15,
                     $"change to x{speed} {how}: picture stood {shown.Stood:0.00} s, sound was gone {Gap(sound):0.00} s ({sound.Length / (double)Rate:0.0} s recorded)");
             }
         }
@@ -143,7 +143,7 @@ internal static partial class Program
         var (shown, sound) = await RecordAsync(player, 2);
         var pitch = tone ? Pitch(sound) : 440;
         // a real clip has pauses in the speech and may have a still picture: only its speed and the presence of sound are judged
-        Say(Math.Abs(shown.Speed / speed - 1) <= 0.1 && Loudness(sound) > 0 && (!tone || (shown.Stood <= 0.15 && Gap(sound) <= 0.15 && Math.Abs(pitch - 440) <= 10)),
+        Say(Math.Abs(shown.Speed / speed - 1) <= 0.1 && Heard(sound, 2) && (!tone || (shown.Stood <= 0.15 && Gap(sound) <= 0.15 && Math.Abs(pitch - 440) <= 10)),
             $"{name}: goes at x{shown.Speed:0.00}, picture stood {shown.Stood:0.00} s at most ({shown.Pictures} pictures seen in 2 s), loudness {Loudness(sound):0.000000}, "
             + $"sound gone {Gap(sound):0.00} s{(tone ? $", tone {pitch:0} Hz" : "")}");
     }
@@ -178,6 +178,9 @@ internal static partial class Program
         }
         return (((player.Position - at).TotalSeconds / (Watch.Elapsed.TotalSeconds - from), stood, pictures), [.. sound]);
     }
+
+    /// <summary>An empty or a short recording has no gaps in it and proves nothing.</summary>
+    private static bool Heard(float[] sound, double seconds) => sound.Length >= 0.9 * seconds * Rate && Loudness(sound) > 0;
 
     private static double Loudness(ReadOnlySpan<float> sound)
     {
