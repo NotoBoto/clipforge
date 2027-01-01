@@ -44,7 +44,7 @@ public partial class WindowTests
                 var window = Make(() => state, palette, textScale);
                 (window.Width, window.Height) = (width, height);
                 window.Show();
-                window.Sections.SelectedIndex = 1;
+                window.Sections.SelectedIndex = 2;
                 await Until(() => Buttons(window).Count(b => b.DataContext is ChannelRow) == 4);
                 Look("list");
                 foreach (var name in state.Profiles.Select(p => p.Channel.Name).ToList())
@@ -56,7 +56,7 @@ public partial class WindowTests
                     Look($"{name}-middle");
                     window.Scroll.ScrollToEnd();
                     Look($"{name}-end");
-                    Assert.AreEqual(1, window.Sections.SelectedIndex);
+                    Assert.AreEqual(2, window.Sections.SelectedIndex);
                 }
 
                 window.MayClose = true;
@@ -91,7 +91,7 @@ public partial class WindowTests
 
     private static async Task<ChannelScreen> OpenChannelAsync(MainWindow window, string name)
     {
-        window.Sections.SelectedIndex = 1;
+        window.Sections.SelectedIndex = 2;
         await Until(() => Buttons(window).Any(b => b.DataContext is ChannelRow row && row.Name == name));
         Click(Buttons(window).Single(b => b.DataContext is ChannelRow row && row.Name == name));
         await Until(() => window.Place.Content is ChannelScreen { Heading.Text: var shown } && shown == name);
@@ -183,7 +183,7 @@ public partial class WindowTests
         Assert.AreEqual(("Можно от 1 до 50. Сохранено: 50", 50), (window.SaidWords.Text, Now().Clips));
         Forward(window);
         screen = (ChannelScreen)window.Place.Content;
-        Assert.AreEqual(("twitch.tv/vid", 1), (screen.Link.Text, window.Sections.SelectedIndex));
+        Assert.AreEqual(("twitch.tv/vid", 2), (screen.Link.Text, window.Sections.SelectedIndex));
         await Until(() => screen.Clips.Input.Text == "50");
         window.MayClose = true;
         window.Close();
@@ -351,7 +351,7 @@ public partial class WindowTests
         Assert.IsFalse(screen.GiveUp.IsVisible);
         Click(screen.CameraButton);
         var camera = (CameraScreen)window.Place.Content;
-        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        Assert.AreEqual(2, window.Sections.SelectedIndex);
         await Until(() => camera.Work.IsVisible);
         Draw(camera, 45, 705, 515, 1035);
         await Until(() => bench.Look(d => WatchedChannel.Read(d.Connection)).Single().Draft is not null);
@@ -611,7 +611,7 @@ public partial class WindowTests
             await Until(() => Buttons(window).Any(b => b.Content is string text && text == words));
             Click(Buttons(window).Single(b => b.Content is string text && text == words));
             Assert.AreEqual(count == 1 ? typeof(ChannelScreen) : typeof(ChannelsScreen), window.Place.Content.GetType());
-            Assert.AreEqual(1, window.Sections.SelectedIndex);
+            Assert.AreEqual(2, window.Sections.SelectedIndex);
             Back(window);
             Assert.AreEqual((typeof(OverviewScreen), 0), (window.Place.Content.GetType(), window.Sections.SelectedIndex));
             window.MayClose = true;

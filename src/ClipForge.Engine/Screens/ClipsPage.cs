@@ -26,11 +26,15 @@ public sealed record ReasonLine(string Text, double? From, bool IsDoubt)
     /// <summary>INB-2: two seconds before the place.</summary>
     public double? Start => From is { } from ? Math.Max(0, from - 2) : null;
     public string Show => Start is { } start ? $"Показать с {ClipWords.Time(start)}" : "";
+    public override string ToString() => Text;
 }
 
 /// <param name="Link">The words of the link; empty: none.</param>
 /// <param name="After">What is said after the link.</param>
-public sealed record NoteLine(Mark Mark, string Text, string Link = "", string After = "");
+public sealed record NoteLine(Mark Mark, string Text, string Link = "", string After = "")
+{
+    public override string ToString() => Text + Link + After;
+}
 
 /// <summary>A row of a list.</summary>
 /// <param name="Note">Under the state; empty: nothing. Of an accepted clip: the place for what became of it.</param>
@@ -41,7 +45,10 @@ public sealed record ClipLine(Guid Id, string Recording, string Title, string Be
 }
 
 /// <param name="Lead">Above the rows; empty: nothing.</param>
-public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows);
+public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows)
+{
+    public override string ToString() => $"{Heading}. {Lead}".Trim('.', ' ') is { Length: > 0 } words ? words : "Клипы";
+}
 
 /// <summary>INB-2: one clip, large.</summary>
 /// <param name="Count">Empty: it was opened from a list.</param>
@@ -423,7 +430,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
                 // shortcut: the versions of the parts are not known here, so a clip undone to Checking gets its result from the check itself; give them when the check is written (4.4).
                 case ClipDeed.Undo: ClipStates.Undo(database, id, new Dictionary<CheckPart, string>()); break;
                 case ClipDeed.Return: ClipStates.Return(database, id); break;
-                case ClipDeed.Compare: return ClipStates.CompareFile(database, id) ? ClipOutcome.Done : ClipOutcome.FileChanged;
+                // A clip made before the update gets its first hash here: that is not another file.
+                case ClipDeed.Compare: return ClipStates.CompareFile(database, id) || order.Shown is { State: ClipState.Checking, Sha256: null } ? ClipOutcome.Done : ClipOutcome.FileChanged;
             }
 
             return ClipOutcome.Done;
