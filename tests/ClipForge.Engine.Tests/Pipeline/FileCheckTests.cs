@@ -14,7 +14,7 @@ namespace ClipForge.Engine.Tests.Pipeline;
 public sealed class FileCheckTests : IDisposable
 {
     private const string Picture = "testsrc2=s=1080x1920:r=30", Sound = "sine=frequency=300:sample_rate=48000";
-    private const string NotChecked = "Программа не проверила: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами";
+    private const string NotChecked = "Не проверено: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами";
 
     private readonly Bench bench = new();
     private readonly DrawnVideo drawn = new();
@@ -132,7 +132,7 @@ public sealed class FileCheckTests : IDisposable
         var picture = kind switch
         {
             "black" => $"{Picture},drawbox=color=black:t=fill:enable='between(t,4,6.99)'",
-            "frozen" => $"{Picture},trim=duration=2.1,tpad=stop_mode=clone:stop_duration=12.9",
+            "frozen" => $"{Picture},trim=duration=2.1,tpad=stop_mode=clone:stop_duration=12.9,drawbox=x=300:y=1050:w=480:h=180:color=white:t=fill:enable='lt(mod(t,2),1)'", // the subtitles change
             "small" => "testsrc2=s=720x1280:r=30",
             _ => Picture,
         };

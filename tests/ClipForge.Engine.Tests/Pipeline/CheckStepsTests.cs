@@ -502,7 +502,7 @@ public sealed class CheckStepsTests : IDisposable
         foreach (var command in new[] { "run", "status" })
             Assert.AreEqual(0, await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, around));
         Assert.AreEqual("Refused Doubt", States());
-        const string missing = "Программа не проверила: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами\r\n";
+        const string missing = "Не проверено: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами\r\n";
         Assert.Contains($"не прошёл проверку: Почти не слышно; {missing}", output.ToString());
         Assert.Contains($"сомнение: {missing}", output.ToString());
         Change(d => ClipStates.Accept(d, ClipStates.Find(d.Connection, Ids()[1])));

@@ -35,7 +35,7 @@ public static class ClipWords
         (FindingCategory.SubtitlesOutOfSync, _, _) => "Субтитры не совпадают со звуком",
         (FindingCategory.WordCutAtStart, _, _) => "Слово обрезано в начале",
         (FindingCategory.WordCutAtEnd, _, _) => "Слово обрезано в конце",
-        (FindingCategory.NotChecked, _, _) => $"Программа не проверила: {string.Join(", ", (finding.Also ?? []).Prepend(finding.Part).Order().Select(Name))}. Посмотрите и послушайте сами",
+        (FindingCategory.NotChecked, _, _) => $"Не проверено: {string.Join(", ", (finding.Also ?? []).Prepend(finding.Part).Order().Select(Name))}. Посмотрите и послушайте сами",
         (FindingCategory.Unreadable, CheckPart.Frames, _) => $"Проверить не получилось: кадр {Time(finding.From)}",
         (FindingCategory.Unreadable, _, _) => "Проверить не получилось: речь",
         (FindingCategory.Nudity, _, _) => $"На кадре нагота, {Time(finding.From)}",
