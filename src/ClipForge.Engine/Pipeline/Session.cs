@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Screens;
@@ -35,6 +36,8 @@ public sealed class Session : IAsyncDisposable
         (Folder, this.around, this.only, this.signal, this.database) = (folder, around, only, signal, database);
         log = TechLog.Daily(folder.Logs, around.Clock);
         loop = new Loop(database, around, log, _ => { }) { StaysOpen = true, Paused = CommonSettings.Read(database.Connection).Paused };
+        Cameras = new CameraDesk(folder, loop.Helpers, around.Clock, log) { OnSaved = loop.Wake };
+        Cameras.Clean();
         Actions = new Actions(folder, around, loop, log);
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
@@ -53,6 +56,9 @@ public sealed class Session : IAsyncDisposable
 
     /// <summary>WATCH-4, WATCH-5: the recordings the user asks for.</summary>
     public HandDesk Hand { get; }
+
+    /// <summary>For the screen of the camera: the only one, whatever is opened and how many times.</summary>
+    public CameraDesk Cameras { get; }
 
     /// <summary>For the helpers outside the queue of steps (tasks 3.13a, 3.13).</summary>
     public Helpers Helpers => loop.Helpers;

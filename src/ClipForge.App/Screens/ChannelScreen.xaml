@@ -20,7 +20,7 @@
                    Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         <ContentControl Style="{DynamicResource Marked}" Content="{Binding Live}" Margin="0,0,0,24" />
 
-        <ItemsControl ItemsSource="{Binding Boxes}" Focusable="False">
+        <ItemsControl x:Name="Boxes" Focusable="False">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <Border x:Name="Box" Background="{DynamicResource Surface}" CornerRadius="8" Padding="18,16" Margin="0,0,0,16">
@@ -50,6 +50,10 @@
             <StackPanel>
                 <TextBlock Style="{DynamicResource Heading2}" Text="Камера" Margin="0,0,0,10" />
                 <ContentControl Style="{DynamicResource Marked}" Content="{Binding Camera}" />
+                <WrapPanel>
+                    <Button x:Name="CameraButton" Style="{DynamicResource IfWords}" Content="{Binding CameraButton}" Click="OnCamera" Margin="0,10,20,0" />
+                    <Button x:Name="GiveUp" Style="{DynamicResource IfWords}" Content="{Binding GiveUp}" Click="OnGiveUp" Margin="0,10,0,0" />
+                </WrapPanel>
                 <StackPanel Margin="0,14,0,0">
                     <StackPanel.Style>
                         <Style TargetType="StackPanel">
@@ -62,6 +66,7 @@
                     </StackPanel.Style>
                     <TextBlock Text="Баннеры" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding Banners}" Margin="0,2,0,0" />
+                    <Button x:Name="BannerButton" Style="{DynamicResource IfWords}" Content="{Binding BannerButton}" Click="OnBanners" HorizontalAlignment="Left" Margin="0,10,0,0" />
                 </StackPanel>
             </StackPanel>
         </Border>
@@ -113,6 +118,7 @@
                 <Button x:Name="AddWord" Content="Добавить слово" Click="OnAddWord" HorizontalAlignment="Left" Margin="0,6,0,0" />
                 <TextBlock Text="Окно донатов" FontWeight="SemiBold" Margin="0,18,0,0" />
                 <TextBlock Text="{Binding Donations}" Margin="0,2,0,0" />
+                <Button x:Name="DonationButton" Style="{DynamicResource IfWords}" Content="{Binding DonationButton}" Click="OnDonation" HorizontalAlignment="Left" Margin="0,10,0,0" />
                 <screens:NumberField x:Name="SelectionCard" Title="О канале, для выбора моментов" Hint="Можно оставить пустым" Lines="3" Margin="0,18,0,0" />
                 <screens:NumberField x:Name="CaptionCard" Title="О канале, для подписи к клипу" Hint="Пусто — возьмётся текст выше" Lines="2" Margin="0,18,0,0" />
             </StackPanel>

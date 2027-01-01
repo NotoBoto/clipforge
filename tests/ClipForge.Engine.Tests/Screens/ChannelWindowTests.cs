@@ -85,6 +85,7 @@ public partial class WindowTests
         Change = session.Change,
         Do = session.Actions.DoAsync,
         Hand = session.Hand,
+        Cameras = session.Cameras,
     };
 
     private static async Task<ChannelScreen> OpenChannelAsync(MainWindow window, string name)
@@ -149,6 +150,26 @@ public partial class WindowTests
         await Until(() => Written() is "а=б в=г" or "в=г а=б");
         Assert.AreEqual("а", Words(screen)[0].Input.Text);
 
+        // "Отменить" from a screen that is no longer there: the line is on the new one too.
+        Click(Buttons(window).First(b => b.Content is "Убрать"));
+        await Until(() => window.Said.IsVisible && window.SaidWords.Text == "Сохранено" && Words(screen).Count == 2);
+        window.Sections.SelectedIndex = 0;
+        screen = await OpenChannelAsync(window, "channel_one");
+        await Until(() => Words(screen).Count == 2);
+        Click(window.Undo);
+        await Until(() => Words(screen).Count == 4 && Written().Contains("а=б") && Written().Contains("в=г"));
+
+        // The base refuses: a text is not lost, and it is saved the next time.
+        Sql("CREATE TRIGGER broken BEFORE UPDATE OF profile ON channels BEGIN SELECT RAISE(ABORT, 'broken'); END");
+        screen.CaptionCard.Input.Text = "длинный абзац";
+        Leave(screen.CaptionCard.Input);
+        await Until(() => window.SaidWords.Text == "Не сохранено: ошибка программы." && !screen.CaptionCard.Input.IsReadOnly);
+        await window.RefreshAsync();
+        Assert.AreEqual("длинный абзац", screen.CaptionCard.Input.Text);
+        Sql("DROP TRIGGER broken");
+        Leave(screen.CaptionCard.Input);
+        await Until(() => Now().CaptionCard == "длинный абзац");
+
         // UI-12: a number and a link that are not finished.
         await window.RefreshAsync();
         screen.Link.Text = "twitch.tv/vid";
@@ -169,6 +190,12 @@ public partial class WindowTests
         Profile Now() => bench.Look(d => ChannelProfile.Read(d.Connection)).Single().Profile;
 
         string Written() => string.Join(' ', Now().Words.Select(w => $"{w.Key}={w.Value}"));
+
+        void Sql(string what)
+        {
+            using var database = bench.Folder.Open();
+            database.Write(_ => database.Connection.Execute(what));
+        }
 
         static List<NumberField> Words(ChannelScreen screen) => [.. Below(screen.WordRows).OfType<NumberField>()];
 
@@ -252,6 +279,14 @@ public partial class WindowTests
         bench.Folder.Clock.Time += TimeSpan.FromMinutes(1);
         await Until(() => Buttons(window).Any(b => b.Content is "Обработать последнюю запись"));
         Assert.IsTrue(Texts(screen).Any(t => t.Text.Contains("4 ч 10 мин, скачать нужно около 10,8 ГБ. Программа на паузе: запись встанет в очередь, а скачивание начнётся, когда вы снимете паузу.")));
+        var put = Buttons(window).Single(b => b.Content is "Обработать последнюю запись");
+        put.Focus();
+        await session.Actions.DoAsync(ScreenAction.Resume); // the words of the message change, and the focus stays (UI-7)
+        await window.RefreshAsync();
+        Assert.IsFalse(Texts(screen).Any(t => t.Text.Contains("Программа на паузе: запись встанет")));
+        Assert.AreNotSame(screen.Heading, FocusManager.GetFocusedElement(window));
+        await session.Actions.DoAsync(ScreenAction.Pause);
+        await window.RefreshAsync();
         Click(Buttons(window).Single(b => b.Content is "Обработать последнюю запись"));
         Click(Buttons(window).Single(b => b.Content is "Проверяем…")); // twice is once
         await Until(() => window.Said.IsVisible);
@@ -269,11 +304,23 @@ public partial class WindowTests
         Assert.IsEmpty(bench.Started);
         Assert.HasCount(2, bench.Look(d => Queue.Read(d)).ToList());
 
+        // The answer comes to the screen that is open now, and a new link is not erased by it.
+        screen.Link.Text = "2000000001";
+        Click(screen.Process);
+        window.Sections.SelectedIndex = 0;
+        screen = await OpenChannelAsync(window, "channel_one");
+        screen.Link.Text = "2000000009";
+        await window.RefreshAsync();
+        await Until(() => screen.Answer.IsVisible && ((MarkedWords)screen.Answer.Content).Text == "Эта запись уже в списке.");
+        Assert.AreEqual("2000000009", screen.Link.Text);
+
         // To a recording, by its channel back, and to the list.
         Click(Buttons(window).First(b => b.DataContext is OverviewRow));
         Assert.IsInstanceOfType<RecordingScreen>(window.Place.Content);
         window.UpdateLayout();
-        Click(Buttons(window).First(b => b.Content is "channel_one"));
+        var link = Buttons(window).First(b => b.Content is "channel_one");
+        Assert.AreEqual("channel_one", System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(link).GetName()); // with its "_"
+        Click(link);
         Assert.IsInstanceOfType<ChannelScreen>(window.Place.Content);
         window.UpdateLayout();
         Click(Buttons(window).Single(b => b.Content is "Все каналы"));
@@ -287,6 +334,78 @@ public partial class WindowTests
             Click(screen.Process);
             await Until(() => screen.Answer.IsVisible && ((MarkedWords)screen.Answer.Content).Text == words);
             Assert.AreEqual(left ? link : "", screen.Link.Text);
+        }
+    });
+
+    /// <summary>CHN-4, CHN-5: from the screen of the channel to the camera and to the place of the donations, and back to it.</summary>
+    [TestMethod]
+    public void Chn4_TheCameraAndTheDonations() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        await Until(() => screen.CameraButton.Content is "Отметить камеру");
+        Assert.IsFalse(screen.GiveUp.IsVisible);
+        Click(screen.CameraButton);
+        var camera = (CameraScreen)window.Place.Content;
+        Assert.AreEqual(1, window.Sections.SelectedIndex);
+        await Until(() => camera.Work.IsVisible);
+        Draw(camera, 45, 705, 515, 1035);
+        await Until(() => bench.Look(d => WatchedChannel.Read(d.Connection)).Single().Draft is not null);
+        bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9); // CAM-8
+        Click(camera.Foot.Later);
+        screen = (ChannelScreen)window.Place.Content;
+        await window.RefreshAsync();
+        await Until(() => screen.CameraButton.Content is "Продолжить отметку");
+        Click(screen.GiveUp);
+        await Until(() => screen.CameraButton.Content is "Отметить камеру");
+        Assert.AreEqual(("Отметка отменена", null), (window.SaidWords.Text, One(bench).Draft));
+        Click(window.Undo);
+        await Until(() => screen.CameraButton.Content is "Продолжить отметку");
+        Assert.IsNotNull(One(bench).Draft);
+
+        // The place stays while the slider looks for a donation; it is not saved by itself.
+        var donation = await OpenDonation();
+        Assert.IsFalse(donation.Remove.IsVisible);
+        Draw(donation.Frame, 700, 300, 1500, 540);
+        Assert.IsTrue(donation.Remove.IsVisible);
+        if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+        {
+            window.UpdateLayout();
+            Shoot(window, Path.Combine(shots, "donation.png"));
+        }
+
+        donation.Seek.Value = 900;
+        donation.Seek.Value = 2700;
+        await Until(() => donation.Where.Text == "Найдите в записи донат: 0:45:00 из 4:00:00" && !donation.IsTaking);
+        Assert.IsTrue(donation.Remove.IsVisible);
+        Back(window);
+        await Until(() => window.SaidWords.Text == "Место доната не сохранено");
+        Assert.IsNull(Area());
+
+        donation = await OpenDonation();
+        Draw(donation.Frame, 700, 300, 1500, 540);
+        Click(donation.Keep);
+        await Until(() => window.Place.Content is ChannelScreen { DonationButton.Content: "Изменить место" });
+        Assert.AreEqual("Место доната сохранено", window.SaidWords.Text);
+        Assert.IsTrue(Area() is { X: > 650 and < 750, Width: > 700 and < 900 }, $"{Area()}");
+        Click(window.Undo);
+        await Until(() => window.Place.Content is ChannelScreen { DonationButton.Content: "Отметить место" });
+        Assert.IsNull(Area());
+        window.MayClose = true;
+        window.Close();
+
+        Engine.Channels.Rect? Area() => bench.Look(d => ChannelProfile.Read(d.Connection)).Single().Profile.DonationArea;
+
+        async Task<DonationScreen> OpenDonation()
+        {
+            Click(((ChannelScreen)window.Place.Content).DonationButton);
+            var opened = (DonationScreen)window.Place.Content;
+            await Until(() => opened.Keep.IsEnabled);
+            window.UpdateLayout();
+            return opened;
         }
     });
 

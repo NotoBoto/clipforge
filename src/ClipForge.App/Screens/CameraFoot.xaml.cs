@@ -20,6 +20,7 @@ internal partial class CameraFoot : UserControl
     }
 
     public Action<CameraButton> Press { get; init; } = _ => { };
+    public Action Save { get; init; } = () => { };
     public Action Leave { get; init; } = () => { };
 
     /// <param name="page">Null: there are no frames to answer about.</param>
@@ -29,6 +30,7 @@ internal partial class CameraFoot : UserControl
         SavePlace.MinWidth = 8.5 * (double)FindResource("F14");
         SavePlace.MaxWidth = SavePlace.MinWidth + 10;
         Answered.Text = page?.Answered;
+        Keep.Visibility = page is { Stage: CameraStage.Sum, Look: null } ? Visibility.Visible : Visibility.Hidden;
         if (page?.Buttons is var now && !Equals(Buttons.ItemsSource, now))
             Buttons.ItemsSource = now;
         Buttons.IsEnabled = page?.IsWaiting != true;
@@ -53,6 +55,8 @@ internal partial class CameraFoot : UserControl
     private void OnKey(object sender, KeyEventArgs e) => e.Handled = e is { IsRepeat: true, Key: Key.Enter or Key.Space };
 
     private void OnPress(object sender, RoutedEventArgs e) => Press(((CameraChoice)((FrameworkElement)sender).DataContext).Button);
+
+    private void OnKeep(object sender, RoutedEventArgs e) => Save();
 
     private void OnLater(object sender, RoutedEventArgs e)
     {

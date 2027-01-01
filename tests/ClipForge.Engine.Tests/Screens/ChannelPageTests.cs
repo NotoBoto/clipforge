@@ -1,3 +1,4 @@
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -96,17 +97,38 @@ public class ChannelPageTests
     [TestMethod]
     public void Chn4_TheCameraAndTheBanners()
     {
-        const string camera = """, "camera": [[0, 0, 400, 300]]""";
-        Says("Камера не отмечена. Без отметки клипы с этого канала не делаются.", "", "", Done with { VideoBytes = 1 });
-        Says("Камера не отмечена. Отметить можно будет, как только скачается запись: программа напомнит.", "", "", Done with { VideoBytes = null });
-        Says("Камера отмечена: 1 место. Если стример поменял оформление, отметьте заново: сама программа этого не заметит.",
-            "Не отмечены: реклама на экране стримера будет видна в клипах. Отмечать не обязательно.", camera);
-        Says("Камеры нет: в клипе экран целиком.", "Не отмечены: реклама на экране стримера будет видна в клипах. Отмечать не обязательно.", """, "camera": "no_camera", "banners": {"screen": []}""");
-        Says("Камера отмечена: 1 место. Если стример поменял оформление, отметьте заново: сама программа этого не заметит.",
-            "Размыто: 3 места. Реклама на новом месте останется видна: добавьте его сами.", camera + """, "banners": {"face": [[0, 0, 60, 40]], "screen_cam0": [[0, 0, 60, 40], [100, 0, 60, 40]]}""");
+        const string camera = """, "camera": [[0, 0, 400, 300]]""", offer = "Не отмечены: реклама на экране стримера будет видна в клипах. Отмечать не обязательно.",
+            marked = "Камера отмечена: 1 место. Если стример поменял оформление, отметьте заново: сама программа этого не заметит.";
+        var video = Done with { VideoBytes = 1, LengthS = 100 };
+        Says("Камера не отмечена. Без отметки клипы с этого канала не делаются.", "", "Отметить камеру||", "", video);
+        Says("Камера не отмечена. Отметить можно будет, как только скачается запись: программа напомнит.", "", "||", "", video with { VideoBytes = null });
+        Says(marked, offer, "Изменить отметку||Отметить баннеры", camera, video);
+        Says("Камеры нет: в клипе экран целиком.", offer, "Изменить ответ||Отметить баннеры", """, "camera": "no_camera" """ + """, "banners": {"screen": []}""", video);
+        Says("Окошка нет: лицо в клипе крупно, экран целиком.", offer, "Изменить ответ||Отметить баннеры", """, "camera": "no_window" """, video);
+        Says(marked, "Размыто: 3 места. Реклама на новом месте останется видна: добавьте его сами.", "Изменить отметку||Изменить баннеры",
+            camera + """, "banners": {"face": [[0, 0, 60, 40]], "screen_cam0": [[0, 0, 60, 40], [100, 0, 60, 40]]}""", video);
 
-        static void Says(string camera, string banners, string profile, params RecordingItem[] items) =>
-            Assert.AreEqual((camera, banners), Page(State(One(profile), items)) is var page ? (page.Camera.Text, page.Banners) : default);
+        // CAM-3: there is nothing to take the frames of.
+        Says($"{marked} Кадров пока нет. Они появятся, как только скачается первая запись канала.", offer, "||", camera);
+        Says($"{marked} Кадров нет: видео этой записи удалено. Отметить камеру можно будет на следующей записи канала.", offer, "||", camera, video with { Row = video.Row with { VideoDeleted = true } });
+
+        // CAM-12: a draft instead of all of these buttons.
+        var draft = new CameraDraft("1000000001", []).ToJson();
+        var begun = One(camera) with { Channel = One().Channel with { Draft = draft } };
+        Check($"{marked} Есть отметка, которую вы не сохранили.", offer, "Продолжить отметку|Отменить изменения|", State(begun, video));
+        Check($"{marked} Есть отметка, которую вы не сохранили. Кадров нет: видео этой записи удалено.", offer, "|Отменить изменения|", State(begun, video with { Row = video.Row with { VideoDeleted = true } }, video));
+
+        // CHN-5: the place of the donations is drawn on the newest recording that has its video.
+        var three = State(One(), video, video, video with { VideoBytes = null });
+        Assert.AreEqual(three.Recordings.Items[1].Row.Id, ChannelPage.Newest(three, "primer_studio")!.Row.Id);
+        Assert.AreEqual("Отметить место", Page(three).DonationButton);
+        Assert.AreEqual("Изменить место", Page(three with { Profiles = [One(""", "donation_area": [0, 0, 400, 300]""")] }).DonationButton);
+        Assert.AreEqual("", Page(State(One())).DonationButton);
+
+        static void Says(string camera, string banners, string buttons, string profile, params RecordingItem[] items) => Check(camera, banners, buttons, State(One(profile), items));
+
+        static void Check(string camera, string banners, string buttons, ScreenState state) =>
+            Assert.AreEqual((camera, banners, buttons), Page(state) is var page ? (page.Camera.Text, page.Banners, $"{page.CameraButton}|{page.GiveUp}|{page.BannerButton}") : default);
     }
 
     /// <summary>CHN-6: a channel from before stage 3 and one that is switched off look the same.</summary>

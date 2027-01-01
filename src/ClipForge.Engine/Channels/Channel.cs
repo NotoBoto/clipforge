@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Channels;
@@ -39,6 +41,24 @@ public static class Channel
         Store(transaction, clock, id, before, after);
         return true;
     }
+
+    /// <summary>
+    /// WIN-6: the camera, the banners and the marking of the scenes in one transaction, and the recordings of this channel that waited for
+    /// the camera are in the queue. Two of them would let a recording take its copy with the camera and without the banners (CH-5).
+    /// </summary>
+    internal static void Mark(Database database, string id, CameraDraft draft) => database.Write(transaction =>
+    {
+        var connection = database.Connection;
+        var profile = Read(connection, id);
+        var former = profile.Camera is null ? null : CameraDraft.Saved(profile, connection.Scalar<string>("SELECT scenes FROM channels WHERE id = $id", ("$id", id)));
+        if (draft.OnlyBanners && !(profile.Camera is { } camera && camera.Kind == draft.Camera.Kind && camera.Places.SequenceEqual(draft.Camera.Places)))
+            throw new InvalidOperationException("the camera has changed since the banners were begun");
+        var (before, after) = (profile.ToJson(), Profile.Parse((profile with { Camera = draft.OnlyBanners ? profile.Camera : draft.Camera, Banners = draft.Blurred }).ToJson()).ToJson());
+        if (before != after)
+            Store(transaction, database.Clock, id, before, after);
+        connection.Execute("UPDATE channels SET scenes = $scenes, draft = NULL WHERE id = $id", ("$scenes", draft.ToSave(former).ToJson()), ("$id", id));
+        Queue.CameraMarked(transaction, id);
+    });
 
     internal static Profile Read(SqliteConnection connection, string id) =>
         Profile.Parse(connection.Scalar<string>("SELECT profile FROM channels WHERE id = $id", ("$id", id))!);

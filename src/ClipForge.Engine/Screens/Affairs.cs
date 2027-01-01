@@ -24,6 +24,7 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
         ScreenAction.None => "",
         ScreenAction.Retry when About.Count > 1 => "Повторить все",
         ScreenAction.Continue when About.Count > 1 => "Продолжить все",
+        ScreenAction.MarkCamera when Channel is not null => $"{ScreenActions.Of(ScreenAction.MarkCamera)}: {Channel}",
         var one => ScreenActions.Of(one),
     };
 
@@ -36,7 +37,7 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
     /// <summary>What <see cref="AffairButton.Folder"/> opens; null: the data folder.</summary>
     public string? Folder { get; init; }
 
-    /// <summary>What <see cref="AffairButton.Channel"/> opens; null: all of them.</summary>
+    /// <summary>What <see cref="AffairButton.Channel"/> opens, or whose camera is marked; null: all of them, or the one of the recording.</summary>
     public string? Channel { get; init; }
 
     /// <summary>The recordings and streams it is about.</summary>
@@ -59,9 +60,9 @@ internal static class Affairs
 
     private const string Gone = "Его могли переименовать или удалить. Новых стримов с него программа не увидит.", Space = "space", Camera = "camera", LimitTitle = "Записи дошли до предела", Restored = "restored", Full = "limit", SwearWords = "Нет словаря брани";
     private const int SpacePlace = 7; // and after it the limit
+    internal const string EarlyCamera = "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.";
 
-    // shortcut: a command instead of the button, until the screen of the camera (3.14)
-    private const string MarkCamera = "Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.",
+    private const string MarkCamera = "Нажмите «Отметить камеру»: без отметки клипов не будет.",
         ReturnFile = "Верните файл в папку данных и нажмите «Проверить ещё раз».", NotReady = "Запись не готова";
 
     /// <param name="Title">Of several recordings, before their number.</param>
@@ -108,8 +109,7 @@ internal static class Affairs
             {
                 Camera => ("Отметьте камеру: " + (channels.Count > 1 ? Russian.Count(channels.Count, "канал", "канала", "каналов") : channels[0]), (group.Exists(f => f.Stands)
                     ? "Запись разобрана и ждёт только этого. Без отметки клипы не делаются."
-                    : "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.")
-                    + " " + MarkCamera),
+                    : EarlyCamera)),
                 Restored => (one ? kind.One : $"{kind.Title}: {records}", (one ? $"{group[0].Channel}, {group[0].Day}. " : "") + $"{kind.Text} {Again(group)}"),
                 Space => ("Мало места: " + Russian.Count(group.Count, "запись ждёт", "записи ждут", "записей ждут"), kind.Text),
                 Full => (LimitTitle, $"{Overview.LimitWords(state.Disk)} Новые ждут.".TrimStart()),
@@ -121,6 +121,7 @@ internal static class Affairs
                 Button = said.Can.HasFlag(ScreenAction.OpenData) ? AffairButton.Folder : AffairButton.None,
                 About = Overview.Rows(group.Select(f => f.Row)),
                 IsOpen = open == key && !one,
+                Channel = kind.Key == Camera && channels.Count > 1 ? channels[0] : null,
                 Matters = new(kind.Key switch
                 {
                     Camera => channels.Select(c => $"{Camera} {c}"),
@@ -173,7 +174,7 @@ internal static class Affairs
     };
 
     /// <summary>NOTE-1: as soon as the video is here.</summary>
-    private static bool WillAskForCamera(RecordingItem item) =>
+    internal static bool WillAskForCamera(RecordingItem item) =>
         item is { NoCamera: true, Row.State: RecordingState.InQueue } && item.Row.Steps.Any(s => s is { Name: StepName.Video, State: StepState.Done });
 
     /// <summary>Null: nothing for the block. DEL-4 is only in the row of the recording (REC-5), and so is a recording that is deleted or not open to all.</summary>

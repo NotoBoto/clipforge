@@ -1,9 +1,7 @@
 using System.Windows.Threading;
 using ClipForge.App;
-using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
-using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
@@ -120,6 +118,11 @@ internal static class Demo
         var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
         var bench = FillAsync(folder).GetAwaiter().GetResult();
         var now = DateTimeOffset.UtcNow;
+        const string drawn = "1000000004"; // its frames can be marked: a grey page with a window in the corner and a donation in the middle of every minute
+        File.WriteAllText(Path.Combine(folder, "settings.json"), """{"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}""");
+        DrawnVideo.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=0xDCE5EA:s=1920x1080:r=1:d=600", "-vf",
+            "drawbox=40:700:480:340:0x4B6377:fill,drawbox=220:780:120:160:0xDEB887:fill,drawbox=700:90:1000:600:0x8899AA:fill,drawbox=1400:800:440:160:0xFFD23E:fill:enable='between(mod(t,60),20,40)'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-f", "mp4", bench.Folder.Data.Video(drawn)], default).GetAwaiter().GetResult();
         using (var database = bench.Folder.Open())
         {
             foreach (var profile in new[] { """{"name": "severny_veter", "camera": "no_window"}""", """{"name": "propavshiy_kanal", "camera": "no_camera"}""", """{"name": "noviy_kanal"}""" })
@@ -128,6 +131,7 @@ internal static class Demo
             {
                 database.Connection.Execute("UPDATE channels SET name = 'primer_studio', profile = replace(profile, 'channel_one', 'primer_studio') WHERE name = 'channel_one'");
                 database.Connection.Execute("UPDATE channels SET watched = 0, search_from = NULL WHERE name = 'severny_veter'"); // as the update leaves it
+                database.Connection.Execute("UPDATE recordings SET length_s = 600, stream_started_at = '2026-12-26T16:05:00.000Z' WHERE id = $id", ("$id", drawn));
                 database.Connection.Execute("UPDATE channels SET gone = 1 WHERE name = 'propavshiy_kanal'"); // it takes an hour of answers
             });
         }
@@ -156,6 +160,7 @@ internal static class Demo
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
                 Hand = twitch is null ? null : session.Hand,
+                Cameras = session.Cameras,
                 Autostart = WindowTests.Invented([]), // the switch works, Windows knows nothing of it
                 Seen = state => icon?.Show(state),
                 PlaySound = Sound.Play,
@@ -168,7 +173,7 @@ internal static class Demo
             }, () => session.Paused, action => window.Press(action));
             window.Open();
             if (isCamera)
-                window.OpenCamera(new CameraDesk(session.Folder, session.Helpers, TimeProvider.System, TechLog.Daily(session.Folder.Logs)), "channel_one");
+                window.OpenCamera(session.Cameras, "channel_one");
             Dispatcher.Run();
         });
         thread.SetApartmentState(ApartmentState.STA);

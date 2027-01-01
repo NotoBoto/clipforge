@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
@@ -31,6 +32,7 @@ internal partial class ChannelScreen : UserControl, IScreen
     private readonly Action<string, bool> openRecording;
     private readonly Action openAll;
     private readonly ObservableCollection<WordRow> words = [];
+    private readonly ObservableCollection<ChannelBox> boxes = [];
     private ChannelOpen open = new();
     private ScreenState? last;
     private DateTimeOffset? askAt = DateTimeOffset.MinValue; // null: it is being asked, or there is nothing more to ask
@@ -48,6 +50,7 @@ internal partial class ChannelScreen : UserControl, IScreen
         SelectionCard.Save = (database, text) => ChannelFields.SelectionCard(database, channel, text);
         CaptionCard.Save = (database, text) => ChannelFields.CaptionCard(database, channel, text);
         WordRows.ItemsSource = words;
+        Boxes.ItemsSource = boxes;
         WillFinish.Text = ChannelPage.WillFinish;
         Link.Text = draft.Link;
         ShowAnswer(draft.Answer);
@@ -60,20 +63,18 @@ internal partial class ChannelScreen : UserControl, IScreen
         last = state;
         if (draft.Words is null && state.Profiles.FirstOrDefault(p => p.Channel.Id == channel) is { } first)
             draft.Words = ChannelFields.Rows(first.Profile);
-        if (words.Count == 0)
-            foreach (var row in draft.Words ?? [])
-                words.Add(row);
+        ShowDraft();
         if (askAt <= state.Recordings.At)
             AskLast();
         if (ChannelPage.Of(state, channel, open) is not { } now || now.Equals(DataContext)) // nothing new: nothing is redrawn
             return;
         var focused = System.Windows.Window.GetWindow(this) is { } window && FocusManager.GetFocusedElement(window) is FrameworkElement one && IsAncestorOf(one) ? one : null;
         DataContext = now;
+        RowList.Change(boxes, now.Boxes, b => b.Button); // the focus stays on a button whose words have changed
         MinLength.Show(now.MinLength);
         Clips.Show(now.Clips);
         SelectionCard.Show(now.SelectionCard);
         CaptionCard.Show(now.CaptionCard);
-        WordsHead.Visibility = words.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         (NoRecords.Visibility, RecordsBox.Visibility) = now.Records.Count == 0 ? (Visibility.Visible, Visibility.Collapsed) : (Visibility.Collapsed, Visibility.Visible);
         WatchedPlace.Visibility = now.Watched ? Visibility.Visible : Visibility.Collapsed;
         if (focused is null)
@@ -81,6 +82,17 @@ internal partial class ChannelScreen : UserControl, IScreen
         UpdateLayout();
         if (!focused.IsVisible || !IsAncestorOf(focused)) // UI-7: what was pressed is done and gone
             Heading.Focus();
+    }
+
+    /// <summary>An answer or "Отменить" may have come to this screen as it was opened before.</summary>
+    private void ShowDraft()
+    {
+        RowList.Change(words, [.. draft.Words ?? []], w => w);
+        WordsHead.Visibility = words.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (Link.Text != draft.Link)
+            Link.Text = draft.Link;
+        if (!Equals(Answer.Content, draft.Answer))
+            ShowAnswer(draft.Answer);
     }
 
     private void Open(ChannelOpen what)
@@ -118,6 +130,36 @@ internal partial class ChannelScreen : UserControl, IScreen
             Watch(button == ChannelButton.Watch);
     }
 
+    private void OnCamera(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, from: Section.Channels);
+
+    private void OnBanners(object sender, RoutedEventArgs e) => Window.OpenCamera(Window.Cameras!, Heading.Text, onlyBanners: true, from: Section.Channels);
+
+    private void OnDonation(object sender, RoutedEventArgs e) => Window.OpenDonation(channel);
+
+    /// <summary>CAM-12, UI-9.</summary>
+    private async void OnGiveUp(object sender, RoutedEventArgs e)
+    {
+        var (window, desk) = (Window, Window.Cameras!);
+        if (last!.Profiles.Single(p => p.Channel.Id == channel).Channel.Draft is not { } draft)
+            return;
+        var isDone = await SaveAsync(null);
+        window.Say(isDone ? "Отметка отменена" : "Не сохранено: ошибка программы.", isDone ? async () => await SaveAsync(CameraDraft.Parse(draft)) : null);
+
+        async Task<bool> SaveAsync(CameraDraft? what)
+        {
+            await desk.One.WaitAsync();
+            try
+            {
+                return await Task.Run(() => desk.Save(channel, what));
+            }
+            finally
+            {
+                desk.One.Release();
+                await window.RefreshAsync();
+            }
+        }
+    }
+
     /// <summary>CHN-6.</summary>
     private async void Watch(bool on)
     {
@@ -138,9 +180,9 @@ internal partial class ChannelScreen : UserControl, IScreen
         var window = Window;
         isPutting = true;
         Open(open with { Busy = true });
-        var answer = await hand!.PutAsync(channel, offer.Id);
+        var answer = await hand!.PutAsync(channel, offer.Id, isLast: true);
         isPutting = false;
-        Open(open with { Busy = false });
+        open = open with { Busy = false }; // seen at the next look: the user may be typing now (UI-7)
         window.Say(answer.Words);
         await window.RefreshAsync();
     }
@@ -158,9 +200,10 @@ internal partial class ChannelScreen : UserControl, IScreen
         var answer = await hand.PutAsync(channel, link);
         isPutting = false;
         Process.Content = "Обработать";
-        if (answer.Done && Link.Text == link)
-            Link.Text = "";
-        ShowAnswer(new(answer.Words, answer.Mark));
+        if (answer.Done && draft.Link == link) // another screen of this channel may be open by now
+            draft.Link = "";
+        draft.Answer = new(answer.Words, answer.Mark);
+        ShowDraft();
         await window.RefreshAsync();
     }
 
@@ -214,9 +257,8 @@ internal partial class ChannelScreen : UserControl, IScreen
 
     private async void OnAddWord(object sender, RoutedEventArgs e)
     {
-        words.Add(new());
-        draft.Words = [.. words];
-        WordsHead.Visibility = Visibility.Visible;
+        draft.Words = [.. draft.Words ?? [], new()];
+        ShowDraft();
         await Dispatcher.InvokeAsync(() => WordRows.ItemContainerGenerator.ContainerFromIndex(words.Count - 1) is ContentPresenter added
             ? ((NumberField)WordRows.ItemTemplate.FindName("Heard", added)).Input.Focus() : false, DispatcherPriority.Background); // when it is there
     }
@@ -227,8 +269,8 @@ internal partial class ChannelScreen : UserControl, IScreen
         var at = words.IndexOf(row);
         AddWord.Focus(); // the button goes away
         window.Say(null);
-        words.Remove(row);
-        draft.Words = [.. words];
+        draft.Words = [.. draft.Words!.Where(w => w != row)];
+        ShowDraft();
         if (await window.SaveAsync(null, SaveWords) is { } saved)
             window.Say(saved.Words, Return);
         else
@@ -239,8 +281,10 @@ internal partial class ChannelScreen : UserControl, IScreen
 
         async void Return()
         {
-            words.Insert(Math.Min(at, words.Count), row);
-            draft.Words = [.. words];
+            List<WordRow> all = [.. draft.Words!];
+            all.Insert(Math.Min(at, all.Count), row);
+            draft.Words = all;
+            ShowDraft();
             await window.SaveAsync(null, SaveWords);
         }
     }

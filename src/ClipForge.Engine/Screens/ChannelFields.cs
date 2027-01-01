@@ -41,6 +41,9 @@ public static class ChannelFields
 
     public static Saved CaptionCard(Database database, string channel, string text) => Change(database, channel, p => p with { CaptionCard = Card(text) });
 
+    /// <param name="area">Null: there is none.</param>
+    public static Saved DonationArea(Database database, string channel, Rect? area) => Change(database, channel, p => p with { DonationArea = area });
+
     public static List<WordRow> Rows(Profile profile) => [.. profile.Words.Select(w => new WordRow { Heard = w.Key, Written = w.Value })];
 
     public static Saved Words(Database database, string channel, IReadOnlyList<WordRow> rows)

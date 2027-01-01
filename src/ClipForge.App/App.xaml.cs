@@ -48,6 +48,7 @@ public partial class App : Application
             DeleteVideo = session.Actions.DeleteVideoAsync,
             Data = session.Folder.Root,
             Hand = session.Hand,
+            Cameras = session.Cameras,
             Autostart = Autostart.OfWindows(),
             Seen = state => tray?.Show(state),
             PlaySound = Sound.Play,

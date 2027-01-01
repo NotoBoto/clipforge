@@ -104,8 +104,7 @@ public class OverviewTests
     internal static IEnumerable<(string Title, string Text, Mark Mark, bool Stops, ScreenAction Can, AffairButton Button, string More, ScreenState State, ScreenState Without)> Cases()
     {
         const ScreenAction none = ScreenAction.None;
-        const string blind = "Программа не видит, когда заканчиваются стримы.", day = "primer_studio, 25 декабря, 19:05. ",
-            camera = " Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.";
+        const string blind = "Программа не видит, когда заканчиваются стримы.", day = "primer_studio, 25 декабря, 19:05. ";
         var (fine, queued) = (State(), State(Item(StepName.Speech, StepState.Queued)));
         ScreenState Key(KeyState key) => fine with { Key = key };
         ScreenState One(StepName step, StepState state, string? reason = null) => State(Item(step, state, reason, 3));
@@ -119,9 +118,9 @@ public class OverviewTests
             One(StepName.Speech, StepState.WaitsAfterRestore), queued);
         yield return ("Нет словаря брани", day + "Файл words.tsv не найден, пуст или неполон. Без него подписи к клипам не проверить, поэтому моменты не выбираются. Верните файл в папку данных и нажмите «Проверить ещё раз».", Mark.NeedsYou, true,
             ScreenAction.CheckAgain | ScreenAction.OpenData, AffairButton.Folder, "Подробнее", One(StepName.Selection, StepState.WaitsForSwearWords), One(StepName.Render, StepState.Done));
-        yield return ("Отметьте камеру: primer_studio", "Запись разобрана и ждёт только этого. Без отметки клипы не делаются." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
+        yield return ("Отметьте камеру: primer_studio", "Запись разобрана и ждёт только этого. Без отметки клипы не делаются.", Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
             One(StepName.Selection, StepState.WaitsForCamera), queued);
-        yield return ("Отметьте камеру: primer_studio", "Видео уже скачано. Без отметки обработка остановится перед выбором моментов." + camera, Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
+        yield return ("Отметьте камеру: primer_studio", "Видео уже скачано. Без отметки обработка остановится перед выбором моментов.", Mark.NeedsYou, true, ScreenAction.MarkCamera, AffairButton.None, "Подробнее",
             State(Item(StepName.Speech, StepState.Running) with { NoCamera = true }), State(Item(StepName.Video, StepState.Running) with { NoCamera = true }));
         yield return ("Запись не скачана: стрим ещё идёт", day + "Сама программа к ней не вернётся.", Mark.NeedsYou, true, ScreenAction.CheckAgain, AffairButton.None, "Подробнее",
             One(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), One(StepName.Video, StepState.Unavailable, "запись только для подписчиков"));
@@ -157,9 +156,10 @@ public class OverviewTests
             Assert.AreEqual((title, text, mark, stops, can, button, more), (affair.Title, affair.Text, affair.Mark, affair.Stops, affair.Can, affair.Button, affair.More));
             Assert.AreEqual(can == ScreenAction.None && button == AffairButton.Folder ? @"D:\Primer\secrets" : null, affair.Folder);
             Assert.AreEqual(title.StartsWith("Запись так и не готова") ? "Не обрабатывать эту запись" : "", affair.CancelWords, title);
-            Assert.AreEqual(can switch // 3.14 brings the rest
+            Assert.AreEqual(can switch
             {
                 ScreenAction.Retry => "Повторить",
+                ScreenAction.MarkCamera => "Отметить камеру",
                 ScreenAction.Continue => "Продолжить обработку",
                 ScreenAction.CheckAgain or (ScreenAction.CheckAgain | ScreenAction.OpenData) or (ScreenAction.CheckAgain | ScreenAction.DoNotProcess) => "Проверить ещё раз",
                 ScreenAction.FreeSpace => "Освободить место",
@@ -202,7 +202,7 @@ public class OverviewTests
     internal static IEnumerable<(string Name, ScreenState State, string Says, string Needs, bool Watch)> LastOnes()
     {
         const string none = "От вас ничего не нужно", one = "«Повторить» соберёт только этот клип.", several = "«Повторить» соберёт только эти клипы.",
-            camera = "Окна для отметки ещё нет: камеру задаёт команда channel set, когда ClipForge закрыт.";
+            camera = "Нажмите «Отметить камеру»: без отметки клипов не будет.";
         ScreenState One(StepName step, StepState state, string? reason = null, Func<RecordingRow, RecordingRow>? with = null) => State(With(Item(step, state, reason, 3), with ?? (r => r)));
         ScreenState Clips(int failed, int inWork = 0) => One(StepName.Render, StepState.Done, with: r => r with
         {
@@ -337,7 +337,9 @@ public class OverviewTests
             ? (late.Title, late.DoWords, late.CancelWords) : default); // several are not cancelled by one press
         var camera = Item(StepName.Selection, StepState.WaitsForCamera);
         Assert.HasCount(2, Overview.From(State(Several(2, camera, false))).Affairs);
-        Assert.AreEqual("Отметьте камеру: 3 канала", Overview.From(State(Several(3, camera, false))).Affairs.Single().Title);
+        var three = Overview.From(State(Several(3, camera, false))).Affairs.Single();
+        Assert.AreEqual("Отметьте камеру: 3 канала", three.Title);
+        Assert.AreEqual($"Отметить камеру: {State(Several(3, camera, false)).Recordings.Items.First(i => i.Row.Id == three.About[0].Id).Channel}", three.DoWords); // CAM-1: one button opens one screen
         ChannelsState lost = new([.. Enumerable.Range(1, 3).Select(n => new ChannelItem($"primer_{n}", true, false, true))]);
         Assert.AreEqual("Twitch не находит 3 канала", Overview.From(State() with { Channels = lost }).Affairs.Single().Title);
     }

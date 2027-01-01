@@ -56,47 +56,69 @@ public static class Places
     }
 
     /// <summary>
-    /// CAM-7: every side that was moved goes to the clearest line not further than 12 points, or to the edge of the picture;
-    /// with neither it stays. A line is a step of brightness over 10 on 30 % of the side without its outer tenths, as in LAY-2.
+    /// CAM-7: the sides that were moved go to the lines, or to the edge of the picture, that make the clearest frame together. A line is a step
+    /// of brightness over 10 on 30 % of the drawn side without its outer tenths, as in LAY-2. It is worth the part of the side it is seen on,
+    /// from corner to corner, less half of that beyond the corners: there it is of the page behind the window. A side with nothing better stays.
     /// </summary>
     public static (Rect Place, Sides Missing) Snap(Picture picture, Rect mine, Sides moved)
     {
-        var (place, missing) = (mine, Sides.None);
-        foreach (var side in Each.Where(s => moved.HasFlag(s)))
+        var near = moved == Sides.All ? 40 : 12; // one side is pulled to correct it: it must not jump back to a far line
+        int[] own = [mine.X, mine.Y, mine.X + mine.Width, mine.Y + mine.Height];
+        Line[][] lines = [.. Each.Select((side, i) => moved.HasFlag(side) ? Lines(i) : [new(own[i], null, 0)])];
+        var (width, height) = (Math.Min(LeastCamera.Width, mine.Width), Math.Min(LeastCamera.Height, mine.Height));
+        var (best, most) = (new[] { lines[0][^1], lines[1][^1], lines[2][^1], lines[3][^1] }, double.MinValue);
+        foreach (var left in lines[0])
+            foreach (var right in lines[2].Where(r => r.At - left.At >= width))
+                foreach (var top in lines[1])
+                    foreach (var bottom in lines[3].Where(b => b.At - top.At >= height))
+                        if (left.Worth(top.At, bottom.At) + right.Worth(top.At, bottom.At) + top.Worth(left.At, right.At) + bottom.Worth(left.At, right.At) is var worth && worth > most)
+                            (best, most) = ([left, top, right, bottom], worth);
+        return (new(best[0].At, best[1].At, best[2].At - best[0].At, best[3].At - best[1].At),
+            Each.Where((side, i) => moved.HasFlag(side) && best[i] == lines[i][^1]).Aggregate(Sides.None, (all, side) => all | side));
+
+        // The 20 clearest lines, the edge of the picture and, the last one, the side as it is drawn.
+        Line[] Lines(int i)
         {
-            var isAcross = side is Sides.Left or Sides.Right;
-            var (from, size) = side switch
-            {
-                Sides.Left => (mine.X, Picture.Width),
-                Sides.Right => (mine.X + mine.Width, Picture.Width),
-                Sides.Top => (mine.Y, Picture.Height),
-                _ => (mine.Y + mine.Height, Picture.Height),
-            };
-            var lines = Enumerable.Range(from - Near, 2 * Near + 1).Where(at => at > 0 && at < size && Moved(at) is var now && (isAcross ? now.Width : now.Height) >= 80)
-                .Select(at => (At: at, Seen: Seen(at))).Where(l => l.Seen >= Part).OrderByDescending(l => l.Seen).ThenBy(l => Math.Abs(l.At - from)).ToList();
-            if (lines.Count > 0)
-                place = Moved(lines[0].At);
-            else if (from <= Near || size - from <= Near)
-                place = Moved(from <= Near ? 0 : size);
-            else
-                missing |= side;
+            var (from, start, end) = (own[i], own[(i + 1) % 2], own[(i + 1) % 2 + 2]);
+            var (size, tenth) = (i % 2 == 0 ? Picture.Width : Picture.Height, (end - start) / 10);
+            var seen = Enumerable.Range(from - near, 2 * near + 1).Where(at => at > 0 && at < size).Select(at => new Line(at, Steps(i % 2 == 0, at), -Far(at)))
+                .Select(l => (Line: l, Part: l.Share((start + tenth, end - tenth)))).Where(l => l.Part >= 0.3)
+                .OrderByDescending(l => l.Part).ThenBy(l => Math.Abs(l.Line.At - from)).Take(20).Select(l => l.Line);
+            var edge = from <= near ? 0 : size;
+            return [.. seen, .. Math.Abs(edge - from) <= near ? [new Line(edge, null, 0.4 - Far(edge))] : Array.Empty<Line>(), new(from, null, 0.25)];
 
-            Rect Moved(int at) => isAcross ? Pull(place, side, at - from, 0, (1, 1)) : Pull(place, side, 0, at - from, (1, 1));
-
-            double Seen(int at)
-            {
-                var (start, length) = isAcross ? (mine.Y, mine.Height) : (mine.X, mine.Width);
-                var (first, count) = (start + length / 10, length - 2 * (length / 10));
-                return Enumerable.Range(first, count).Count(i => Math.Abs(isAcross ? picture.Light(at, i) - picture.Light(at - 1, i)
-                    : picture.Light(i, at) - picture.Light(i, at - 1)) > Step) / (double)count;
-            }
+            double Far(int at) => Math.Abs(at - from) / 400.0;
         }
 
-        return (place, missing);
+        // How many steps of brightness there are on the line before every point of it.
+        int[] Steps(bool isAcross, int at)
+        {
+            var steps = new int[(isAcross ? Picture.Height : Picture.Width) + 1];
+            for (var i = 0; i < steps.Length - 1; i++)
+                steps[i + 1] = steps[i] + (Math.Abs(isAcross ? picture.Light(at, i) - picture.Light(at - 1, i) : picture.Light(i, at) - picture.Light(i, at - 1)) > 10 ? 1 : 0);
+            return steps;
+        }
     }
 
-    private const int Near = 12, Step = 10;
-    private const double Part = 0.3;
+    /// <param name="Steps">None: the edge of the picture, or the side as it is drawn.</param>
+    private sealed record Line(int At, int[]? Steps, double Base)
+    {
+        // Half the side beyond each corner, without the 3 points next to it.
+        public double Worth(int start, int end) => Steps is null ? Base
+            : Base + Share((start, end)) - Share((start - 3 - (end - start) / 2, start - 3), (end + 3, end + 3 + (end - start) / 2)) / 2;
+
+        public double Share(params ReadOnlySpan<(int From, int To)> parts)
+        {
+            var (steps, length) = (0, 0);
+            foreach (var (from, to) in parts)
+            {
+                var (a, b) = (Math.Clamp(from, 0, Steps!.Length - 1), Math.Clamp(to, 0, Steps.Length - 1));
+                (steps, length) = (steps + Steps[b] - Steps[a], length + b - a);
+            }
+
+            return length == 0 ? 0 : (double)steps / length;
+        }
+    }
 }
 
 /// <summary>A frame of the recording, brought to 1920×1080: three bytes a point, blue first.</summary>

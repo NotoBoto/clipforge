@@ -81,7 +81,9 @@ public class PlacesTests
     [DataRow(0, 0, 12, 12)]
     [DataRow(-12, -12, -12, -12)]
     [DataRow(5, -7, 9, -11)]
-    public void Cam7_ALineWithin12PointsIsTaken(int left, int top, int right, int bottom)
+    [DataRow(-40, 40, 40, -40)]
+    [DataRow(28, -35, 22, 31)]
+    public void Cam7_ADrawnFrameGoesToTheLinesWithin40Points(int left, int top, int right, int bottom)
     {
         var window = new Rect(600, 400, 500, 300);
         var mine = new Rect(600 + left, 400 + top, 500 - left + right, 300 - top + bottom);
@@ -93,14 +95,26 @@ public class PlacesTests
     [DataRow(Sides.Top)]
     [DataRow(Sides.Right)]
     [DataRow(Sides.Bottom)]
-    public void Cam7_At13ItIsNotAndTheSideIsNamed(Sides side)
+    public void Cam7_FurtherItIsNotAndTheSideIsNamed(Sides side)
     {
-        var window = new Rect(600, 400, 500, 300);
-        foreach (var by in new[] { -13, 13 })
+        var (window, picture) = (new Rect(600, 400, 500, 300), Draw((new(600, 400, 500, 300), 90)));
+        foreach (var by in new[] { -1, 1 })
         {
-            var mine = Places.Pull(window, side, by, by, Places.LeastCamera);
-            Assert.AreEqual((mine, side), Places.Snap(Draw((window, 90)), mine, Sides.All));
+            Rect Mine(int points) => Places.Pull(window, side, by * points, by * points, Places.LeastCamera);
+            Assert.AreEqual((Mine(41), side), Places.Snap(picture, Mine(41), Sides.All));
+            // One side is pulled: 12 points.
+            Assert.AreEqual((window, Sides.None), Places.Snap(picture, Mine(12), side));
+            Assert.AreEqual((Mine(13), side), Places.Snap(picture, Mine(13), side));
         }
+    }
+
+    [TestMethod]
+    public void Cam7_TheLinesThatMakeAFrameTogetherAreTaken()
+    {
+        // Every side is drawn nearer to another line: a picture in the window, a page on the left and a bar below, all clearer to the eye than the edge.
+        var window = new Rect(600, 400, 500, 300);
+        var picture = Draw((new(0, 200, 575, 800), 200), (new(300, 725, 1200, 200), 200), (window, 90), (new(630, 430, 300, 200), 200));
+        Assert.AreEqual((window, Sides.None), Places.Snap(picture, new(580, 425, 500, 292), Sides.All));
     }
 
     [TestMethod]
@@ -109,6 +123,28 @@ public class PlacesTests
         // At 604 a line on 40 % of the side, at 610 on all of it; the frame is at 603.
         var picture = Draw((new(604, 400, 6, 120), 90), (new(610, 400, 490, 300), 160));
         Assert.AreEqual((new Rect(610, 400, 490, 300), Sides.None), Places.Snap(picture, new(603, 400, 497, 300), Sides.Left));
+    }
+
+    /// <summary>40 points cost 0.1 of the side, so 12 of them cost 0.03.</summary>
+    [TestMethod]
+    [DataRow(294, 600)] // 98 % of the side here, all of it 12 points away
+    [DataRow(288, 612)] // 96 %
+    public void Cam7_AFarLineMustBeClearerThanANearOne(int height, int left)
+    {
+        var picture = Draw((new(600, 400, 12, height), 90), (new(612, 400, 488, 300), 160));
+        Assert.AreEqual((new Rect(left, 400, 1100 - left, 300), Sides.None), Places.Snap(picture, new(600, 400, 500, 300), Sides.Left));
+    }
+
+    [TestMethod]
+    [DataRow(60, 1320, 400)] // of a page behind the window, clearer than its edge
+    [DataRow(600, 500, 390)] // it ends at the corners: a double line of the window, the clearest is taken
+    public void Cam7_ALineThatGoesOnBeyondTheCornersIsNotOfTheWindow(int left, int width, int top)
+    {
+        var window = new Rect(600, 400, 500, 300);
+        var picture = Draw((new(left, 390, width, 310), 160), (window, 90), (new(700, 400, 100, 5), 160)); // the edge shows on 80 % of the side
+        Assert.AreEqual((window with { Y = top, Height = 700 - top }, Sides.None), Places.Snap(picture, new(603, 394, 494, 303), Sides.All));
+        // The only line is taken wherever it goes.
+        Assert.AreEqual((window with { Y = 390, Height = 310 }, Sides.None), Places.Snap(Draw((new(60, 390, 1320, 310), 90)), new(600, 394, 500, 306), Sides.Top | Sides.Bottom));
     }
 
     [TestMethod]
@@ -128,9 +164,10 @@ public class PlacesTests
     public void Cam7_WithoutALineTheEdgeOfThePictureIsTaken()
     {
         var empty = Draw();
-        Assert.AreEqual((new Rect(0, 0, 400, 300), Corner), Places.Snap(empty, new(12, 12, 388, 288), Sides.All));
-        Assert.AreEqual((new Rect(1500, 700, 420, 380), Sides.Left | Sides.Top), Places.Snap(empty, new(1500, 700, 408, 368), Sides.All));
-        Assert.AreEqual((new Rect(13, 13, 387, 287), Sides.All), Places.Snap(empty, new(13, 13, 387, 287), Sides.All));
+        Assert.AreEqual((new Rect(0, 0, 400, 300), Corner), Places.Snap(empty, new(40, 40, 360, 260), Sides.All));
+        Assert.AreEqual((new Rect(1500, 700, 420, 380), Sides.Left | Sides.Top), Places.Snap(empty, new(1500, 700, 380, 340), Sides.All));
+        Assert.AreEqual((new Rect(41, 41, 359, 259), Sides.All), Places.Snap(empty, new(41, 41, 359, 259), Sides.All));
+        Assert.AreEqual((new Rect(0, 13, 400, 287), Sides.Top), Places.Snap(empty, new(12, 13, 388, 287), Sides.Left | Sides.Top));
         Assert.AreEqual((new Rect(8, 0, 392, 300), Sides.None), Places.Snap(Draw((new(8, 0, 392, 300), 90)), new(3, 5, 395, 290), Sides.All)); // a line before the edge
     }
 

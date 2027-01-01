@@ -34,14 +34,14 @@ internal sealed class RowList : ItemsControl
     }
 
     /// <summary>What is the same stays where it is, and what has changed changes in its place: the focus is not lost and does not go to another recording (UI-7).</summary>
-    internal static void Change<T>(ObservableCollection<T> shown, List<T> now, Func<T, string> key)
+    internal static void Change<T>(ObservableCollection<T> shown, List<T> now, Func<T, object> key)
     {
         for (var i = shown.Count - 1; i >= 0; i--)
-            if (!now.Exists(n => key(n) == key(shown[i])))
+            if (!now.Exists(n => key(n).Equals(key(shown[i]))))
                 shown.RemoveAt(i);
         for (var i = 0; i < now.Count; i++)
         {
-            var at = shown.ToList().FindIndex(s => key(s) == key(now[i]));
+            var at = shown.ToList().FindIndex(s => key(s).Equals(key(now[i])));
             if (at < 0)
                 shown.Insert(i, now[i]);
             else

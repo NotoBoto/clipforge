@@ -4,8 +4,8 @@
              xmlns:app="clr-namespace:ClipForge.App"
              x:ClassModifier="internal" Focusable="False">
     <StackPanel>
-        <TextBlock x:Name="Channel" Style="{DynamicResource Quiet}" />
-        <TextBlock Style="{DynamicResource Heading1}" Text="Где на экране стример" Margin="0,4,0,0" />
+        <app:ChannelLink x:Name="Channel" Style="{DynamicResource Link}" Click="OnChannel" HorizontalAlignment="Left" />
+        <TextBlock x:Name="Heading" Style="{DynamicResource Heading1}" Text="Где на экране стример" Margin="0,4,0,0" Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}" />
         <TextBlock x:Name="Under" Style="{DynamicResource Quiet}" Margin="0,4,0,0" />
 
         <Border x:Name="Message" Background="{DynamicResource Sunken}" CornerRadius="8" Padding="18,16" Margin="0,24,0,0">
@@ -15,6 +15,54 @@
                 <Button x:Name="GiveUpGone" Content="Отменить изменения" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnGiveUp" />
             </StackPanel>
         </Border>
+
+        <StackPanel x:Name="Sum" Margin="0,16,0,0" Visibility="Collapsed">
+            <Border x:Name="KindPlace" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Окошка с камерой нет ни на одной сцене. Как на этом канале?" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <RadioButton x:Name="NoCamera" Click="OnKind" MinHeight="28" VerticalContentAlignment="Center" Foreground="{DynamicResource Ink}" FocusVisualStyle="{DynamicResource Focus}">
+                        <TextBlock Text="Камеры нет совсем" />
+                    </RadioButton>
+                    <RadioButton x:Name="NoWindow" Click="OnKind" MinHeight="28" VerticalContentAlignment="Center" Foreground="{DynamicResource Ink}" FocusVisualStyle="{DynamicResource Focus}">
+                        <TextBlock Text="Окошка нет, но стример бывает на весь кадр" />
+                    </RadioButton>
+                    <TextBlock x:Name="KindWords" Style="{DynamicResource Quiet}" Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+            <ItemsControl x:Name="Notes" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="Box" Background="{DynamicResource Sunken}" CornerRadius="8" Padding="18,16" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                <Button x:Name="Away" Content="Убрать" HorizontalAlignment="Left" Margin="0,8,0,0" Click="OnRemoveWindow" />
+                            </StackPanel>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource WarnSoft}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Window}" Value="{x:Null}">
+                                <Setter TargetName="Away" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <ItemsControl x:Name="Cards" Focusable="False" Margin="0,4,-12,0" AutomationProperties.Name="Клипы всех сцен">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+            <TextBlock x:Name="Rare" Style="{DynamicResource Quiet}" Margin="0,4,0,8" />
+            <WrapPanel>
+                <Button Content="Добавить сцену" Click="OnFind" Margin="0,0,20,8" />
+                <Button x:Name="GiveUpSum" Style="{DynamicResource Link}" Content="Отменить изменения" Click="OnGiveUp" Margin="0,0,0,8" />
+            </WrapPanel>
+        </StackPanel>
 
         <app:Columns x:Name="Work" Margin="0,16,0,0" Visibility="Collapsed">
             <StackPanel>
@@ -53,6 +101,23 @@
                 <Slider x:Name="Seek" ValueChanged="OnSeek" SmallChange="5" LargeChange="60" AutomationProperties.LabeledBy="{Binding ElementName=Where}" />
             </StackPanel>
             <StackPanel>
+                <StackPanel x:Name="BannerPlace" Margin="0,0,0,16">
+                    <ItemsControl x:Name="Banners" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <WrapPanel>
+                                    <CheckBox IsChecked="{Binding IsOn, Mode=OneWay}" Click="OnSwitch" MinHeight="28" VerticalContentAlignment="Center" Foreground="{DynamicResource Ink}"
+                                              FocusVisualStyle="{DynamicResource Focus}" Margin="0,0,16,0" AutomationProperties.HelpText="Размывать это место">
+                                        <TextBlock Text="{Binding Name}" />
+                                    </CheckBox>
+                                    <Button Style="{DynamicResource Link}" Content="Убрать" Click="OnRemoveBanner" AutomationProperties.HelpText="{Binding Name}" />
+                                </WrapPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="OffWords" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,4,0,0" Text="Выключенное место не размывается, но не пропадает." />
+                    <Button Content="Добавить место" Click="OnAddBanner" HorizontalAlignment="Left" Margin="0,8,0,0" />
+                </StackPanel>
                 <StackPanel x:Name="Example" Margin="0,0,0,16">
                     <TextBlock x:Name="ExampleWords" Style="{DynamicResource Quiet}" FontSize="{DynamicResource F12}" Margin="0,0,0,8" />
                     <app:ClipView x:Name="Sample" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Пример клипа" />
@@ -62,5 +127,6 @@
                 <Button x:Name="GiveUp" Style="{DynamicResource Link}" Content="Отменить изменения" HorizontalAlignment="Left" Click="OnGiveUp" />
             </StackPanel>
         </app:Columns>
+        <TextBlock x:Name="NoBlur" Style="{DynamicResource Quiet}" Margin="0,8,0,0" Visibility="Collapsed" Text="Размытие в примере показать не получилось. В клипах оно будет." />
     </StackPanel>
 </UserControl>

@@ -42,6 +42,7 @@ public sealed partial class WatchingTests
         Assert.AreEqual(new LinkAnswer("Twitch не принял ключ, поэтому запись не проверить. Подробности — в настройках."), await Said("101", OverviewTests.Works with { Copy = KeyCopy.Rejected }));
         twitch = _ => throw new TwitchException(500);
         Assert.AreEqual(new LinkAnswer("Twitch ответил ошибкой. Ссылка осталась в поле, попробуйте ещё раз позже."), await Said("101"));
+        Assert.AreEqual(new LinkAnswer("Twitch ответил ошибкой. Попробуйте ещё раз позже."), await Desk().PutAsync(Channel_("channel_one").Id, "101", isLast: true)); // no link was typed
         twitch = _ => throw new InvalidDataException();
         Assert.AreEqual(new LinkAnswer("Не получилось: ошибка программы. Подробности — в техническом журнале, папка logs."), await Said("101"));
         twitch = _ => null;

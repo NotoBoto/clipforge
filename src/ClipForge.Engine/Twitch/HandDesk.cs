@@ -54,7 +54,8 @@ public sealed class HandDesk
 
     /// <param name="channel">Our id.</param>
     /// <param name="link">A link or a number.</param>
-    public Task<LinkAnswer> PutAsync(string channel, string link) => Run(async () =>
+    /// <param name="isLast">It is the offer of CHN-3: nobody has typed a link.</param>
+    public Task<LinkAnswer> PutAsync(string channel, string link, bool isLast = false) => Run(async () =>
     {
         try
         {
@@ -69,7 +70,7 @@ public sealed class HandDesk
                 PutResult.AlreadyThere => new("Эта запись уже в списке."),
                 PutResult.OtherChannel => new($"Это запись другого канала{(owner is null ? "" : $": {owner}")}. Обработать её можно на экране того канала."),
                 PutResult.NotAStream => new LinkAnswer("Это не запись стрима, а нарезка или загруженное видео. Такие программа не берёт."),
-                PutResult.NotFound => new("Twitch не находит эту запись. Возможно, её удалили. Проверьте ссылку."),
+                PutResult.NotFound => new("Twitch не находит эту запись. Возможно, её удалили." + (isLast ? "" : " Проверьте ссылку.")),
                 _ => throw new InvalidOperationException($"{result}"),
             };
         }
@@ -80,7 +81,7 @@ public sealed class HandDesk
         catch (TwitchException e)
         {
             return new(TwitchBlock.From(key()) is { Heading: not null, Affair: { } noKey } ? $"{noKey}, поэтому запись не проверить. Подробности — в настройках."
-                : $"{(e.Check == CheckResult.NoConnection ? "Нет связи с Twitch" : "Twitch ответил ошибкой")}. Ссылка осталась в поле, попробуйте ещё раз позже.");
+                : $"{(e.Check == CheckResult.NoConnection ? "Нет связи с Twitch" : "Twitch ответил ошибкой")}. {(isLast ? "Попробуйте" : "Ссылка осталась в поле, попробуйте")} ещё раз позже.");
         }
         catch (Exception e)
         {

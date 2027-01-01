@@ -65,8 +65,9 @@ public partial class WindowTests
         yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Проверяем связь с Twitch…");
     }
 
-    private static MainWindow Make(Func<ScreenState> read, Palette palette = Palette.Light, double textScale = 1) => new(read, palette, textScale)
+    private static MainWindow Make(Func<ScreenState> read, Palette palette = Palette.Light, double textScale = 1, Engine.Cameras.CameraDesk? desk = null) => new(read, palette, textScale)
     {
+        Cameras = desk,
         WindowStartupLocation = WindowStartupLocation.Manual,
         Left = -5000,
         ShowActivated = false,
@@ -473,7 +474,7 @@ public partial class WindowTests
         window.MayClose = true;
         window.Close();
 
-        IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons() => WindowTests.Buttons(window);
+        IEnumerable<System.Windows.Controls.Primitives.ButtonBase> Buttons() => WindowTests.Buttons(window).Where(b => b.Content is not "channel_one");
     });
 
     /// <summary>REC-4, UI-7, UI-9: the question, the focus, the way back, and only the red button deletes.</summary>
