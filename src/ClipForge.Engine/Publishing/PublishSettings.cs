@@ -77,6 +77,56 @@ public sealed record PublishSettings(string Account, bool On, int PerDay, int Ga
         connection.Execute(account is null ? "UPDATE settings SET publish_stopped = $reason" : "UPDATE accounts SET stopped = $reason WHERE id = $id",
             ("$reason", reason), ("$id", account));
 
+    /// <summary>ACC-7: the rows of one TikTok account under any id it had at the service; $account is one of them.</summary>
+    internal const string Same =
+        """
+        (SELECT other.id FROM accounts one JOIN accounts other ON other.id = one.id OR other.user_id = one.user_id
+            OR other.user_name <> '' AND other.user_name = one.user_name COLLATE NOCASE WHERE one.id = $account)
+        """;
+
+    /// <summary>Rule 3: until when the service asked to wait, this account or all of them; null: it did not.</summary>
+    internal static DateTimeOffset? WaitOf(SqliteConnection connection, string account, bool isLook = false) => connection.Query(
+        $"""
+        SELECT nullif(max(ifnull((SELECT max({(isLook ? "look_after" : "send_after")}) FROM accounts WHERE id IN {Same}), ''),
+            ifnull({(isLook ? "publish_look_after" : "publish_send_after")}, '')), '') FROM settings
+        """, r => r.Time(0), ("$account", account)).Single();
+
+    /// <summary>Rule 3: in the base, so neither a new start nor a new key forgets it. The looks wait only when a look was answered so (TIME-4).</summary>
+    /// <param name="account">Null: all of them.</param>
+    internal static void KeepWait(SqliteConnection connection, string? account, DateTimeOffset until, bool isLook)
+    {
+        var (table, prefix) = account is null ? ("settings", "publish_") : ("accounts", "");
+        foreach (var column in isLook ? new[] { "send_after", "look_after" } : ["send_after"])
+            connection.Execute($"UPDATE {table} SET {prefix}{column} = max(ifnull({prefix}{column}, ''), $until){(account is null ? "" : " WHERE id = $id")}",
+                ("$until", Database.Stamp(until)), ("$id", account));
+    }
+
+    /// <summary>ACC-7, before every sending: who is behind the id now, so that the limits stay with the TikTok account and not with the id.</summary>
+    /// <param name="connected">All that the service has.</param>
+    /// <param name="since">What went later still counts for the limits.</param>
+    /// <returns>Why the user has to look; null: all is clear.</returns>
+    internal static string? Recognise(SqliteConnection connection, TikTokAccount now, IReadOnlyCollection<TikTokAccount> connected, DateTimeOffset since)
+    {
+        var all = connection.Query(
+            """
+            SELECT id, user_id, user_name, EXISTS (SELECT 1 FROM releases WHERE account = accounts.id AND step > 0 AND state <> 'NotOut' AND max(ifnull(sent_at, ''), changed_at) > $since)
+            FROM accounts
+            """, r => (Id: r.GetString(0), User: r.Text(1), Name: r.Text(2), HasGone: r.GetBoolean(3)), ("$since", Database.Stamp(since)));
+        var before = all.Single(a => a.Id == now.Id);
+        connection.Execute("UPDATE accounts SET user_id = ifnull($user, user_id), user_name = coalesce(nullif($name, ''), user_name, '') WHERE id = $id",
+            ("$user", now.User), ("$name", now.Name), ("$id", now.Id));
+        if (before.Name is not null)
+            return IsSame(before.User, before.Name) ?? (before.Name == "" || now.Name == "") ? null
+                : "За этим подключением в Zernio теперь, похоже, другой аккаунт TikTok. Проверьте имя аккаунта";
+        return all.Any(a => a.Id != now.Id && a.HasGone && connected.All(c => c.Id != a.Id) && IsSame(a.User, a.Name ?? "") is null)
+            ? "Аккаунт TikTok подключён заново, и неясно, не тот ли это аккаунт, на который клипы уже выходили. Если тот, сегодняшний лимит начнётся заново"
+            : null;
+
+        // Null: it cannot be told; the login may have been changed.
+        bool? IsSame(string? user, string name) => user is not null && now.User is not null ? user == now.User
+            : name != "" && name.Equals(now.Name, StringComparison.OrdinalIgnoreCase) ? true : null;
+    }
+
     internal static void Note(SqliteTransaction transaction, TimeProvider clock, string reason, string? channel, object? before, object? after) =>
         Journal.Write(transaction, clock, new JournalEntry(Actor.User, JournalEvent.PublishingChanged, reason)
         {
@@ -84,7 +134,7 @@ public sealed record PublishSettings(string Account, bool On, int PerDay, int Ga
             Details = JsonSerializer.Serialize(new { before, after }, Journal.Json),
         });
 
-    private static void Add(SqliteConnection connection, string account) => connection.Execute("INSERT OR IGNORE INTO accounts (id) VALUES ($id)", ("$id", account));
+    internal static void Add(SqliteConnection connection, string account) => connection.Execute("INSERT OR IGNORE INTO accounts (id) VALUES ($id)", ("$id", account));
 
     /// <summary>TEXT-2: the whole text of a release. What the user typed stays as it is, but for the ends of the whole.</summary>
     public string Text(string caption) =>

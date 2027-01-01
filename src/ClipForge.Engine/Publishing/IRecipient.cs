@@ -27,4 +27,5 @@ internal enum Progress { Going, Out, NotOut, Unknown, Postponed }
 /// <param name="Stops">The refusal is about the account, not about this clip: the next one would be refused too.</param>
 /// <param name="StopsAll">It is about the key or the payment, so it is the same for every account.</param>
 /// <param name="Wait">How long the service asked to wait.</param>
-internal sealed record Outcome(Progress Progress, string? Post = null, string? Url = null, string? Reason = null, bool Stops = false, bool StopsAll = false, TimeSpan? Wait = null);
+/// <param name="IsWaitOfAccount">Only this account waits; otherwise all of them.</param>
+internal sealed record Outcome(Progress Progress, string? Post = null, string? Url = null, string? Reason = null, bool Stops = false, bool StopsAll = false, TimeSpan? Wait = null, bool IsWaitOfAccount = false);

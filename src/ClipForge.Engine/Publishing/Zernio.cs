@@ -7,7 +7,7 @@ namespace ClipForge.Engine.Publishing;
 
 /// <summary>The service gave no useful answer. Nothing of the answer or the request is here (rule 10), only its short code.</summary>
 /// <param name="status">Null: no answer at all.</param>
-internal sealed class ZernioException(int? status, string? code = null, TimeSpan? wait = null, Exception? inner = null)
+internal sealed class ZernioException(int? status, string? code = null, TimeSpan? wait = null, Exception? inner = null, bool isOfAccount = false)
     : Exception($"Zernio: {status?.ToString(CultureInfo.InvariantCulture) ?? "no answer"} {code}".TrimEnd(), inner)
 {
     /// <summary>For the user.</summary>
@@ -21,6 +21,9 @@ internal sealed class ZernioException(int? status, string? code = null, TimeSpan
 
     /// <summary>Rule 3: how long the service asked to wait.</summary>
     public TimeSpan? Wait => wait;
+
+    /// <summary>The service said that the limit is that of the account. Whatever else it says, or nothing, may be that of the key.</summary>
+    public bool IsOfAccount => isOfAccount;
 }
 
 /// <summary>Where the service is: a test gives its own on 127.0.0.1.</summary>
@@ -30,7 +33,14 @@ public sealed record ZernioAddress(Uri Api, Uri Old)
     public static ZernioAddress Real { get; } = new(new("https://api.zernio.com/v2/"), new("https://zernio.com/api/v1/"));
 }
 
-public sealed record TikTokAccount(string Id, string Name);
+public sealed record TikTokAccount(string Id, string Name)
+{
+    /// <summary>ACC-7: what TikTok itself knows it by; null: the service did not say.</summary>
+    internal string? User { get; init; }
+
+    /// <summary>The access has run out.</summary>
+    internal bool NeedsLogin { get; init; }
+}
 
 /// <summary>The calls checked live in docs/stage01/16_zernio.md and 17_zernio_direct.md. One call — one attempt.</summary>
 internal sealed partial class Zernio(HttpClient http, ZernioAddress address, string key) : IRecipient
@@ -40,6 +50,9 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
     private const string NotJson = "not_json";
 
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30), UploadLimit = TimeSpan.FromMinutes(10);
+
+    /// <summary>Rule 3: 429 without Retry-After.</summary>
+    internal static readonly TimeSpan WaitUnsaid = TimeSpan.FromMinutes(1);
 
     /// <summary>A profile that keeps nothing (decision of 24.12.2026), null: there is none. Also the check of the key.</summary>
     public async Task<string?> ProfileAsync(CancellationToken cancel)
@@ -59,7 +72,11 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
     {
         var answer = await CallAsync(HttpMethod.Get, $"accounts?profileId={profile}", null, null, cancel);
         return HasMore(answer) ? throw new ZernioException(200, MorePages) : [.. Items(answer, "data")
-            .Where(a => Text(a, "platform") == "tiktok" && Text(a, "status") == "connected").Select(a => new TikTokAccount(Id(a), Text(a, "username") ?? ""))];
+            .Where(a => Text(a, "platform") == "tiktok" && Text(a, "status") == "connected").Select(a => new TikTokAccount(Id(a), Text(a, "username") ?? "")
+            {
+                User = Text(a, "platformUserId"),
+                NeedsLogin = Field(a, "needsReconnection") is { ValueKind: JsonValueKind.True },
+            })];
     }
 
     public async Task<Prepared> PrepareAsync(Stream video, string account, string text, CancellationToken cancel)
@@ -115,11 +132,12 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         }
         catch (ZernioException e)
         {
+            var wait = e.Wait ?? (e.Status == 429 ? WaitUnsaid : null);
             var stops = e.Status is 401 or 402 or 403 or 404 or 429;
             // What is not JSON was not said by the service itself. 409: the same was sent already, or is being sent.
             return (stops || e.Status is 400 or 422) && e.Code != NotJson
-                ? new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Short})" + (e.IsAboutThePlan ? $". {Plan}" : ""), Stops: stops, StopsAll: e.Status is 401 or 402, Wait: e.Wait)
-                : new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Short}), неясно, вышел ли клип", Stops: stops, StopsAll: e.Status is 401 or 402, Wait: e.Wait);
+                ? new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Short})" + (e.IsAboutThePlan ? $". {Plan}" : ""), Stops: stops, StopsAll: e.Status is 401 or 402, Wait: wait, IsWaitOfAccount: e.IsOfAccount || e.Status != 429)
+                : new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Short}), неясно, вышел ли клип", Stops: stops, StopsAll: e.Status is 401 or 402, Wait: wait, IsWaitOfAccount: e.IsOfAccount || e.Status != 429);
         }
 
         return Text(answer, "id") is { } post && Plain().IsMatch(post)
@@ -202,7 +220,8 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
             }
 
             return answer.IsSuccessStatusCode ? body
-                : throw new ZernioException(status, Field(body, "error") is { } error ? Code(Text(error, "code")) : null, wait);
+                : throw new ZernioException(status, Field(body, "error") is { } error ? Code(Text(error, "code")) : null, wait,
+                    isOfAccount: Field(body, "error") is { } why && Field(why, "details") is { } details && string.Equals(Text(details, "scope"), "account", StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !cancel.IsCancellationRequested)
         {
