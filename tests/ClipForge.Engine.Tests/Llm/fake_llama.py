@@ -23,7 +23,7 @@ looks = 0
 
 def kind(body: dict) -> str:
     fields = body["response_format"]["json_schema"]["schema"]["properties"]
-    return next(k for k in ("clips", "same_topic", "caption", "score", "header") if k in fields)
+    return next(k for k in ("clips", "same_topic", "caption", "score", "header", "profanity", "findings") if k in fields)
 
 
 class Handler(BaseHTTPRequestHandler):
