@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Screens;
+using Words = ClipForge.Engine.Screens.PublishBlock;
 
 namespace ClipForge.App.Screens.Settings;
 
@@ -11,12 +12,12 @@ internal partial class PublishCard : UserControl
     public PublishCard(string account)
     {
         InitializeComponent();
-        PerDay.Save = (database, text) => PublishBlock.SavePerDay(database, account, text);
-        Gap.Save = (database, text) => PublishBlock.SaveGap(database, account, text);
-        From.Save = (database, text) => PublishBlock.SaveFrom(database, account, text);
-        To.Save = (database, text) => PublishBlock.SaveTo(database, account, text);
-        Before.Save = (database, text) => PublishBlock.SaveBefore(database, account, text);
-        After.Save = (database, text) => PublishBlock.SaveAfter(database, account, text);
+        PerDay.Save = (database, text) => Words.SavePerDay(database, account, text);
+        Gap.Save = (database, text) => Words.SaveGap(database, account, text);
+        From.Save = (database, text) => Words.SaveFrom(database, account, text);
+        To.Save = (database, text) => Words.SaveTo(database, account, text);
+        Before.Save = (database, text) => Words.SaveBefore(database, account, text);
+        After.Save = (database, text) => Words.SaveAfter(database, account, text);
         Before.Input.TextChanged += (_, _) => ShowExample(); // at once: while a field has the focus, nothing else is redrawn
         After.Input.TextChanged += (_, _) => ShowExample();
     }
@@ -56,7 +57,7 @@ internal partial class PublishCard : UserControl
     {
         if (DataContext is null)
             return;
-        (Example.Text, WarningWords.Text) = PublishBlock.Example(Now.Settings, Before.Input.Text, After.Input.Text);
+        (Example.Text, WarningWords.Text) = Words.Example(Now.Settings, Before.Input.Text, After.Input.Text);
         Warning.Visibility = Seen(WarningWords.Text != "");
     }
 
@@ -68,5 +69,5 @@ internal partial class PublishCard : UserControl
 
     private void OnConsent(object sender, RoutedEventArgs e) => Agree(Consent.IsChecked == true);
 
-    private async void OnSwitch(object sender, RoutedEventArgs e) => await Save(Switch.IsChecked == true ? PublishBlock.TurnOn(Now) : PublishBlock.TurnOff(Now));
+    private async void OnSwitch(object sender, RoutedEventArgs e) => await Save(Switch.IsChecked == true ? Words.TurnOn(Now) : Words.TurnOff(Now));
 }

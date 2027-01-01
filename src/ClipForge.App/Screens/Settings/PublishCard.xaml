@@ -58,7 +58,7 @@
                 </DataTemplate>
             </Expander.HeaderTemplate>
             <StackPanel>
-                <Button x:Name="Resume" Style="{DynamicResource Main}" HorizontalAlignment="Left" IsEnabled="{Binding CanResume}" Click="OnResume" AutomationProperties.Name="{Binding Resume}">
+                <Button x:Name="Resume" Style="{DynamicResource Main}" HorizontalAlignment="Left" Margin="0,0,0,8" IsEnabled="{Binding CanResume}" Click="OnResume" AutomationProperties.Name="{Binding Resume}">
                     <TextBlock Text="{Binding Resume}" />
                 </Button>
                 <screens:NumberField x:Name="PerDay" Title="Клипов в сутки" Hint="Не больше. Можно от 1 до 15: больше TikTok не принимает" Margin="0,14,0,0" />
@@ -66,7 +66,7 @@
                 <screens:NumberField x:Name="From" Title="Публиковать с, часов" Hint="Раньше этого часа клипы не уходят" Margin="0,14,0,0" />
                 <screens:NumberField x:Name="To" Title="Публиковать до, часов" Hint="Последний клип уходит не позже чем за 15 минут до этого часа. 24 — до полуночи" Margin="0,14,0,0" />
 
-                <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к каждому клипу, который вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
+                <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к клипам этого аккаунта, которые вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
                 <screens:NumberField x:Name="After" Title="Ваш текст после подписи" Hint="Например, хэштеги. Можно оставить пустым" Lines="2" Margin="0,14,0,0" />
                 <TextBlock Style="{DynamicResource Quiet}" Text="Под клипом будет:" Margin="0,14,0,6" />
                 <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="16,12">

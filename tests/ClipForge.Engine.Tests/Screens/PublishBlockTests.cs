@@ -52,10 +52,10 @@ public class PublishBlockTests
     [TestMethod]
     public void Set8_WhatGoesOnWithAnAccount()
     {
-        const string Streamer = " Стример: primer_studio.";
+        const string Streamer = " Стример primer_studio.";
         foreach (var (state, known, paused, mark, words) in new (PublishState, TikTokAccount[]?, bool, Mark, string)[]
         {
-            (Ready, Known, false, Mark.Nothing, "Выключена|Стример: primer_studio."),
+            (Ready, Known, false, Mark.Nothing, "Выключена|Стример primer_studio."),
             (With(new(Off, Waiting: 1)), Known, false, Mark.Nothing, "Выключена|Очередь ждёт включения: 1 клип." + Streamer),
             (With(new(On)), [Known[1]], false, Mark.Error, "Аккаунт больше не подключён|Подключите его снова или выберите стримеру другой." + Streamer),
             (With(new(On, Waiting: 1)) with { HasKey = false }, null, false, Mark.Held, "Клипы сейчас не уходят|Причина — вверху, под словом «Публикация». В очереди 1 клип." + Streamer),
@@ -79,7 +79,7 @@ public class PublishBlockTests
         var stopped = With(new(On with { Stopped = "Причина" }));
         Assert.AreEqual((true, "Продолжить публикацию в @invented_one"), (Of(stopped, Known).Cards[0].CanResume, Of(stopped, Known).Cards[0].Resume));
         Assert.AreEqual((false, "Продолжить публикацию в аккаунт …0001"), (Of(stopped, null).Cards[0].CanResume, Of(stopped, null).Cards[0].Resume));
-        Assert.EndsWith("Сначала нужно узнать имя аккаунта: нажмите «Обновить список». Стример: primer_studio.", Of(stopped, null).Cards[0].Below);
+        Assert.EndsWith("Сначала нужно узнать имя аккаунта: нажмите «Обновить список». Стример primer_studio.", Of(stopped, null).Cards[0].Below);
         Assert.AreEqual("", Of(Ready, Known).Cards[0].Resume);
     }
 
@@ -98,7 +98,7 @@ public class PublishBlockTests
             (on with { Problem = "Нет связи с Zernio" }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Нет связи с Zernio. Программа попробует снова сама."),
             (two with { Accounts = [two.Accounts[0], new(two.Accounts[1].Settings with { Stopped = "Причина" })] }, Known, false, Mark.NeedsYou, "Ждёт вас: @invented_two|Причина и «Продолжить» — ниже, у аккаунта."),
             (on, Known, true, Mark.Held, "Пауза: клипы не уходят|Отправка продолжится, когда вы снимете паузу."),
-            (two, Known, false, Mark.Done, "Публикация включена|@invented_one, @invented_two."),
+            (two, Known, false, Mark.Done, "Публикация включена|Принятые клипы выходят в @invented_one, @invented_two."),
         })
         {
             var block = Of(state, known, paused: paused);
@@ -111,8 +111,8 @@ public class PublishBlockTests
         Assert.AreEqual(("Продолжить публикацию в @invented_one, @invented_two", true), (all.Resume, all.CanResume));
         Assert.AreEqual("""
             База вернулась к копии.
-            @invented_one: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00.
-            @invented_two: в сутки не больше 2, не чаще раза в 2 ч, с 10:00 до 22:00.
+            @invented_one: стример primer_studio, в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00.
+            @invented_two: стример не выбран, в сутки не больше 2, не чаще раза в 2 ч, с 10:00 до 22:00.
             """.ReplaceLineEndings("\n"), all.Below);
         var half = Of(stopped, [Known[0]]);
         Assert.IsFalse(half.CanResume);

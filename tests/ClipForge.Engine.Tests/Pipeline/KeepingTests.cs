@@ -138,7 +138,7 @@ public sealed partial class KeepingTests : IDisposable
             "PublishSettings.cs", "Schedule.cs", "Releases.cs", "ReleaseFile.cs", "ZernioKey.cs", "IRecipient.cs", "Zernio.cs", "Publisher.cs",
             "ClipStates.cs", "Journal.cs", "Restore.cs", "Session.cs", "Surroundings.cs",
             // SET-8: the block of the settings; it turns the publishing on and off and sends nothing itself.
-            "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
+            "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "PublishCard.xaml.cs", "PublishStreamer.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
             // The screen of clips: says where a clip goes, asks for it again and takes it out of the queue.
             "RecordingsState.cs", "ClipPublication.cs", "ClipsPage.cs", "ClipsScreen.xaml.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());

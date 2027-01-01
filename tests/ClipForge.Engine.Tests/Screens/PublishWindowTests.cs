@@ -55,7 +55,7 @@ public partial class WindowTests
     private static async Task<App.Screens.Settings.PublishBlock> OpenPublishingAsync(MainWindow window)
     {
         window.Show();
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         await Until(() => window.Place.Content is App.Screens.SettingsScreen { Publish.IsVisible: true });
         window.UpdateLayout();
         return ((App.Screens.SettingsScreen)window.Place.Content).Publish;
@@ -138,7 +138,7 @@ public partial class WindowTests
         await Until(() => AccountOf("channel_one") == "a1" && window.SaidWords.Text == "channel_one: выбран @invented. Публикация в него пока выключена");
         Choose(streamers[1], "@invented_two");
         await Until(() => AccountOf("channel_two") == "a4");
-        await Until(() => ((AccountCard)two.DataContext).Below == "Стример: channel_two.");
+        await Until(() => ((AccountCard)two.DataContext).Below == "Стример channel_two.");
 
         // The consent is asked before the first account only.
         Assert.AreEqual((false, true), (one.Switch.IsEnabled, one.Consent.IsVisible));
@@ -153,7 +153,7 @@ public partial class WindowTests
         window.UpdateLayout();
         Assert.AreEqual((false, true), (two.Consent.IsVisible, two.Switch.IsEnabled));
         Toggle(two.Switch);
-        await Until(() => Saved("a4").On && ((PublishBlock)block.DataContext).Below == "@invented, @invented_two.");
+        await Until(() => Saved("a4").On && ((PublishBlock)block.DataContext).Below == "Принятые клипы выходят в @invented, @invented_two.");
 
         // The numbers are those of one account; the nearest allowed one, with a way back.
         await PutAsync(one.PerDay, "99", () => Saved().PerDay == 15);
@@ -247,7 +247,8 @@ public partial class WindowTests
             PublishSettings.Choose(database, streamers[1].Id, "a4");
             PublishSettings.Change(database, "a1", s => s with { On = true });
             PublishSettings.Change(database, "a4", s => s with { On = true });
-            STOPBOTH
+            PublishSettings.Stop(database.Connection, null, "База вернулась к копии. Проверьте настройки публикации");
+            PublishSettings.Stop(database.Connection, "a4", "Zernio не даёт отправить клип");
         }
 
         service.Instead["GET accounts"] = (0, "");
@@ -281,7 +282,7 @@ public partial class WindowTests
         // The names are asked once for the session.
         var calls = service.Calls.Count;
         window.Sections.SelectedIndex = 0;
-        window.Sections.SelectedIndex = 2;
+        window.Sections.SelectedIndex = 3;
         block = ((App.Screens.SettingsScreen)window.Place.Content).Publish;
         await Until(() => block.Cards.Children.Count == 2);
         Assert.HasCount(calls, service.Calls);
@@ -320,9 +321,32 @@ public partial class WindowTests
         // UI-7: the control stays in its place, and the focus with it.
         choice.Focus();
         choice.IsDropDownOpen = true;
+        await Until(() => FocusManager.GetFocusedElement(window) is ComboBoxItem);
         Choose(StreamersOf(block)[0], "@invented_two");
         await Until(() => bench.Look(d => PublishSettings.AccountOf(d.Connection, (string)StreamersOf(block)[0].Tag)) == "a4" && window.SaidWords.Text?.StartsWith("channel_one: ") == true);
         Assert.AreEqual((false, choice), (choice.IsDropDownOpen, FocusManager.GetFocusedElement(window)));
+
+        // The cards: a screen reader opens them, and Tab goes through the folded ones without what is inside.
+        var cards = block.Cards.Children.OfType<App.Screens.Settings.PublishCard>().ToList();
+        var fold = (System.Windows.Automation.Provider.IExpandCollapseProvider)System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(cards[1].Fold).GetPattern(System.Windows.Automation.Peers.PatternInterface.ExpandCollapse);
+        Assert.AreEqual(System.Windows.Automation.ExpandCollapseState.Collapsed, fold.ExpandCollapseState);
+        List<string> Stops()
+        {
+            List<string> stops = [];
+            window.UpdateLayout();
+            block.Shelf.Input.Focus();
+            for (var i = 0; i < 20 && FocusManager.GetFocusedElement(window) is FrameworkElement at && at.IsDescendantOf(block); i++)
+            {
+                stops.Add(at.Name);
+                at.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            }
+
+            return stops;
+        }
+
+        Assert.AreEqual("Input Choice Choice HeaderSite HeaderSite", string.Join(' ', Stops()));
+        fold.Expand();
+        Assert.AreEqual("Input Choice Choice HeaderSite HeaderSite Input Input Input Input Input Input Consent", string.Join(' ', Stops())); // the switch waits for the consent
         window.MayClose = true;
         window.Close();
     });
@@ -369,6 +393,7 @@ public partial class WindowTests
                     var window = OfSettings(session, [], () => State() with { Publish = state }, palette, textScale);
                     (window.Width, window.Height) = (width, height);
                     var block = await OpenPublishingAsync(window);
+                    Assert.AreSame(window.FindResource("Surface"), StreamersOf(block)[0].Choice.Background); // not the one of Windows
                     if (name == "3-question")
                         Choose(StreamersOf(block)[0], "@severny_veter");
                     window.UpdateLayout();
