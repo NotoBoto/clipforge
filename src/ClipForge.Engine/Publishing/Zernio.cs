@@ -93,11 +93,10 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         var check = await CallAsync(HttpMethod.Post, "posts/validations", body, null, cancel);
         if (Field(check, "valid") is { ValueKind: JsonValueKind.False })
             return new(body, $"Сервис не принял клип ({Codes(check, "issues")})");
-        // Anything unclear stops, as in check 17: it is asked again later.
+        // Anything unclear stops, as in check 17: it is asked again later. No warning was ever seen in the probes, so none is known to be harmless.
         return Field(check, "valid") is { ValueKind: JsonValueKind.True } && Field(check, "issues") is { ValueKind: JsonValueKind.Array } && Items(check, "destinations") is [var one] && Text(one, "platform") == "tiktok"
             && Field(one, "tiktokDirectPost") is { } direct && Field(direct, "canPublish") is { ValueKind: JsonValueKind.True }
             && Text(direct, "reason") is { } reason && !string.IsNullOrWhiteSpace(reason) && !reason.Contains("draft", StringComparison.OrdinalIgnoreCase)
-            // No warning was ever seen in the probes, so none is known to be harmless.
             ? new(body, null, Items(check, "issues").Count > 0 ? Codes(check, "issues") : null)
             : throw new ZernioException(200, "cannot_publish_now");
     }
