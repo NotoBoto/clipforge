@@ -152,7 +152,7 @@ public class ChannelPageTests
     {
         var state = State(One(""", "min_length": 161, "clips": 7, "selection_card": "а", "caption_card": "б", "donation_area": [0, 0, 400, 300]"""), [.. Enumerable.Repeat(Done, 8)]);
         var page = Page(state);
-        Assert.AreEqual((161, 7, "а", "б", "Место отмечено.", "Язык речи: русский"), (page.MinLength, page.Clips, page.SelectionCard, page.CaptionCard, page.Donations, page.Language));
+        Assert.AreEqual((161, 7, "а", "б", "Место отмечено.", "Язык речи: русский"), (page.MinLength, page.ClipCount, page.SelectionCard, page.CaptionCard, page.Donations, page.Language));
         Assert.AreEqual("Между самым коротким и самым длинным клипом меньше 20 секунд: клипов может почти не быть.", page.Near);
         Assert.AreEqual("", Page(state with { ClipLength = new(181, []) }).Near);
         Assert.AreEqual((6, "Показать остальные 2"), (page.Records.Count, page.More));

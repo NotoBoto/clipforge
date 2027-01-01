@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using ClipForge.App;
 using ClipForge.App.Screens;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -168,7 +169,7 @@ public partial class WindowTests
         Assert.AreEqual("длинный абзац", screen.CaptionCard.Input.Text);
         Sql("DROP TRIGGER broken");
         Leave(screen.CaptionCard.Input);
-        await Until(() => Now().CaptionCard == "длинный абзац");
+        await Until(() => window.SaidWords.Text == "Сохранено" && Now().CaptionCard == "длинный абзац");
 
         // UI-12: a number and a link that are not finished.
         await window.RefreshAsync();
@@ -406,6 +407,81 @@ public partial class WindowTests
             await Until(() => opened.Keep.IsEnabled);
             window.UpdateLayout();
             return opened;
+        }
+    });
+
+    /// <summary>CAM-10, WIN-6, CHN-4 from the buttons of the channel: the banners keep the numbers of their windows when the marking is cleared meanwhile, and a late kind of a frame does not break "Сохранить".</summary>
+    [TestMethod]
+    public void Chn4_TheBannersAndALateKind() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        File.WriteAllText(Path.Combine(root, "python.cmd"), $"""
+            :wait
+            @if not exist "{root}\go" (ping -n 2 127.0.0.1 >nul & goto wait)
+            @<nul set /p=screen_cam1>"%~dpn4.kind"
+            @exit 0
+            """.ReplaceLineEndings("\r\n"));
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        await bench.SetProfileAsync("""{"name": "channel_one", "camera": [[1400, 40, 480, 340], [40, 700, 480, 340]]}""");
+        CameraDraft marked = new("1000000000", [new(900, DrawnWindow, null, CameraAnswer.Right, 3)], 3) { Windows = [new(1, new(1400, 40, 480, 340)), new(3, DrawnWindow)] };
+        Sql("UPDATE channels SET scenes = $scenes", ("$scenes", marked.ToJson()));
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        await Until(() => screen.BannerButton.Content is "Отметить баннеры");
+        Click(screen.BannerButton);
+        var camera = (CameraScreen)window.Place.Content;
+        await Until(() => camera.Work.IsVisible);
+        Draw(camera, 700, 100, 1500, 240);
+        await Answer("Верно, размывать");
+        Assert.AreEqual("Проверьте и сохраните", camera.Heading.Text); // all eight scenes have this window, and so these banners
+        Sql("UPDATE channels SET scenes = NULL"); // as `channel set` does
+        Held();
+        Click(camera.Foot.Keep);
+        await Until(() => window.Place.Content is ChannelScreen { BannerButton.Content: "Изменить баннеры" });
+        var saved = CameraDraft.Parse(One(bench).Scenes!);
+        Assert.AreEqual((3, "1 3", "w3"), (saved.LastWindow, string.Join(' ', saved.Windows.Select(w => w.Number)), saved.Lists.Single().Key));
+        Assert.AreEqual("screen_cam1", bench.Look(d => ChannelProfile.Read(d.Connection)).Single().Profile.Banners!.Single().Key);
+
+        File.Delete(Path.Combine(root, "go"));
+        Click(((ChannelScreen)window.Place.Content).CameraButton);
+        camera = (CameraScreen)window.Place.Content;
+        await Until(() => camera.Work.IsVisible); // and the first frame is being looked at
+        for (var i = 0; i < 8; i++)
+            await Answer("Здесь окошка нет");
+        Held();
+        var desk = session.Cameras;
+        await desk.One.WaitAsync(); // the last draft is written
+        Click(camera.Foot.Keep);
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        var start = desk.Read("channel_one")!;
+        await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
+        desk.One.Release();
+        await Until(() => window.Place.Content is ChannelScreen);
+        await desk.One.WaitAsync(); // whatever was still to be written
+        desk.One.Release();
+        Assert.IsNull(One(bench).Draft);
+        Assert.AreEqual(8, CameraDraft.Parse(One(bench).Scenes!).Scenes.Count);
+        window.MayClose = true;
+        window.Close();
+
+        void Held() => bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9); // CAM-8
+
+        async Task Answer(string text)
+        {
+            Held();
+            await System.Windows.Threading.Dispatcher.Yield();
+            Click(Foot(camera, text));
+            await System.Windows.Threading.Dispatcher.Yield();
+        }
+
+        void Sql(string what, params (string, object?)[] values)
+        {
+            using var database = bench.Folder.Open();
+            database.Write(_ => database.Connection.Execute(what, values));
         }
     });
 

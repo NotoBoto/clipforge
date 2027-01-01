@@ -32,7 +32,7 @@ public sealed record ChannelOpen(bool All = false, LastOffer? Last = null, bool 
 /// <param name="GiveUp">CAM-12: only while there is a draft.</param>
 /// <param name="Near">CHN-5; empty: nothing to warn of.</param>
 /// <param name="More">As in <see cref="Overview"/>.</param>
-public sealed record ChannelPage(string Name, MarkedWords Live, Same<ChannelBox> Boxes, MarkedWords Camera, string CameraButton, string GiveUp, string Banners, string BannerButton, int MinLength, int Clips, string Near, string Language,
+public sealed record ChannelPage(string Name, MarkedWords Live, Same<ChannelBox> Boxes, MarkedWords Camera, string CameraButton, string GiveUp, string Banners, string BannerButton, int MinLength, int ClipCount, string Near, string Language,
     string Donations, string DonationButton, string SelectionCard, string CaptionCard, Same<OverviewRow> Records, string More, bool Watched)
 {
     public const string WillFinish = "Записи, которые уже в очереди, обработаются до конца.";

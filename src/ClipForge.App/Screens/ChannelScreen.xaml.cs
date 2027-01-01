@@ -72,7 +72,7 @@ internal partial class ChannelScreen : UserControl, IScreen
         DataContext = now;
         RowList.Change(boxes, now.Boxes, b => b.Button); // the focus stays on a button whose words have changed
         MinLength.Show(now.MinLength);
-        Clips.Show(now.Clips);
+        Clips.Show(now.ClipCount);
         SelectionCard.Show(now.SelectionCard);
         CaptionCard.Show(now.CaptionCard);
         (NoRecords.Visibility, RecordsBox.Visibility) = now.Records.Count == 0 ? (Visibility.Visible, Visibility.Collapsed) : (Visibility.Collapsed, Visibility.Visible);
