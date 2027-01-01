@@ -7,5 +7,8 @@ namespace ClipForge.Engine.Screens.State;
 public sealed record ScreenState(RecordingsState Recordings, KeyState? Key = null, ChannelsState? Channels = null, DiskState? Disk = null,
     bool Paused = false, bool Broken = false, ClipLengthState? ClipLength = null, bool? Sound = null)
 {
+    /// <summary>INB-5.</summary>
+    public double ClipSpeed { get; init; } = 1;
+
     public IReadOnlyList<ChannelProfile> Profiles { get; init; } = [];
 }

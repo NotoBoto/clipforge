@@ -68,7 +68,7 @@ internal sealed class TestFolder(string? existing = null) : IDisposable
                 Directory.Delete(Data.Root, recursive: true);
                 return;
             }
-            catch (IOException) when (i < 50) // a closed window may still be reading the base on another thread
+            catch (Exception e) when (i < 50 && e is IOException or UnauthorizedAccessException) // a closed window may still be at work in it on another thread
             {
                 Thread.Sleep(20);
             }
