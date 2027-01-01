@@ -136,15 +136,26 @@ jobs:
           echo "Exit codes: Python tests $tests, C# format $format"
           [ "$tests" = 0 ] && [ "$format" = 0 ]
       - name: Tests
-        # Finding no tests at all is a failure, not a success. If the process of the tests crashes, --blame-crash names
-        # the tests that were running and leaves a dump for the next step.
-        run: dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" -- RunConfiguration.TreatNoTestsAsError=true
+        # Finding no tests at all is a failure, not a success.
+        # If the process of the tests crashes, --blame-crash names the tests that were running, and createdump writes a dump.
+        # It could not once, so cdb also reads the stacks of the process itself: it is there until createdump ends.
+        run: |
+          Start-ThreadJob {
+            while (-not ($crashed = (Get-Process createdump -ErrorAction Ignore).Parent.Id)) { Start-Sleep -Milliseconds 200 }
+            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -pv -p $crashed -y "$env:RUNNER_TEMP" -logo "$env:RUNNER_TEMP\stacks.txt" -c "~*kn 100; !clrstack -all; qd"
+          } | Out-Null
+          dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" -- RunConfiguration.TreatNoTestsAsError=true
       - name: Stacks of a crash
         if: failure()
-        # The message of the crash names the thread to look for (its second number). cdb and its SOS are in the image; no symbols are downloaded. The dump is never uploaded: the repository is public.
+        # The message of the crash names the thread to look for: "Thread: … [0x…]". cdb and its SOS are in the image; no symbols
+        # are downloaded. The dump is never uploaded: the repository is public.
         run: |
           foreach ($dump in Get-ChildItem "$env:RUNNER_TEMP\test-results" -Recurse -Filter *.dmp -ErrorAction Ignore) {
             & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "$env:RUNNER_TEMP" -c "~*kn 100; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
+          }
+          if (Test-Path "$env:RUNNER_TEMP\stacks.txt") {
+            "==== Read from the process itself"
+            Get-Content "$env:RUNNER_TEMP\stacks.txt" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
           }
       - name: Self-test of the format check
         shell: bash
