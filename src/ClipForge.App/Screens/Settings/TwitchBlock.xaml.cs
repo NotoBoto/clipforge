@@ -1,5 +1,4 @@
-using System.ComponentModel;
-using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using ClipForge.Engine.Screens;
@@ -15,6 +14,9 @@ internal partial class TwitchBlock : UserControl
     public TwitchBlock() => InitializeComponent();
 
     public Func<bool, Task> Check { get; set; } = _ => Task.CompletedTask;
+
+    /// <summary>Opens this folder.</summary>
+    public Action<string> Open { get; set; } = _ => { };
 
     public void Show(KeyState? key, bool polls)
     {
@@ -39,14 +41,10 @@ internal partial class TwitchBlock : UserControl
 
     private void OnOpenFolder(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            using var explorer = Process.Start(new ProcessStartInfo(((Engine.Screens.TwitchBlock)DataContext).Folder!) { UseShellExecute = true });
-        }
-        catch (Win32Exception)
-        {
+        if (((Engine.Screens.TwitchBlock)DataContext).Folder is { } folder && Directory.Exists(folder))
+            Open(folder);
+        else
             OnAgain(sender, e); // the folder has just gone: the block will say so
-        }
     }
 
     private async void OnAgain(object sender, RoutedEventArgs e)

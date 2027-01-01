@@ -164,11 +164,25 @@ internal partial class MainWindow : Window
             session.Shown();
     }));
 
+    private void StartExplorer(string arguments)
+    {
+        try
+        {
+            Explorer(arguments);
+        }
+        catch (Win32Exception) // UI-10: a step may be going, so the program stays
+        {
+            Say("Не открыто: Windows не смогла запустить Проводник.");
+        }
+    }
+
     /// <summary>A button of any screen or of the tray.</summary>
     public async void Press(ScreenAction action, string recording = "")
     {
         if (action == ScreenAction.OpenData)
-            Explorer($"\"{Data}\"");
+            StartExplorer($"\"{Data}\"");
+        else if (action == ScreenAction.OpenLogs)
+            StartExplorer($"\"{new DataFolder(Data).LogsToOpen}\"");
         else if (action == ScreenAction.MarkCamera)
             OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).ChannelId);
         else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings
@@ -302,10 +316,10 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Go(new(item.Section, () => item.Section switch
             {
-                Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => Explorer($"\"{folder}\""),
+                Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => StartExplorer($"\"{folder}\""),
                     () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
                 Section.Channels => new ChannelsScreen(OpenChannel, adding),
-                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
                 _ => throw new InvalidOperationException(),
             }));
     }
@@ -313,7 +327,7 @@ internal partial class MainWindow : Window
     private MenuItem ItemOf(Section section) => Sections.Items.Cast<MenuItem>().Single(i => i.Section == section);
 
     /// <param name="from">Stays chosen in the menu.</param>
-    private void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, Explorer)
+    private void OpenRecording(Section from, string id, bool atClips) => Go(new(from, () => RecordingPage.Of(last!, id) is null ? null : new RecordingScreen(id, StartExplorer)
     {
         Press = action => Press(action, id),
         DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
