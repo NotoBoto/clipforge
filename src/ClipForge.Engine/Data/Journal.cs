@@ -26,6 +26,14 @@ public enum JournalEvent
     RecordingAdded,
     MaxLengthChanged,
     CandidatesCut,
+    ClipRendered,
+    ClipCheckAsked,
+    ClipChecked,
+    ClipAccepted,
+    ClipDeclined,
+    ClipDecisionUndone,
+    ClipReturned,
+    ClipCheckedAnew,
 }
 
 /// <summary>Scores, Settings and Details are JSON.</summary>

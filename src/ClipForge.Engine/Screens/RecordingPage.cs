@@ -119,7 +119,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var next = item.Row.Next().ToList();
         return [.. Enum.GetValues<StepName>().Select(n => Of(n).Name).Distinct().Select(name =>
         {
-            var steps = item.Row.Steps.Where(s => Of(s.Name).Name == name && !s.ClipDeleted).ToList();
+            var steps = item.Row.Steps.Where(s => Of(s.Name).Name == name && s.Counts).ToList();
             var (note, mark, aloud) = Note(name, steps);
             return new StepLine(name, note, mark, mark != Mark.Done && steps.Exists(s => s.State == StepState.Failed || (next.Contains(s) && s.State != StepState.Cancelled)),
                 name == Of(StepName.Render).Name, $"{name}: {aloud}");

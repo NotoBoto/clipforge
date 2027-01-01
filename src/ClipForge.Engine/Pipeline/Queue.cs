@@ -11,6 +11,12 @@ public sealed record StepRow(long Id, string Recording, Guid? Clip, StepName Nam
 {
     /// <summary>FILE-4: a file under the ready name is this step's own; otherwise the base does not know it.</summary>
     public bool OwnsFiles => Begun || State == StepState.Done;
+
+    /// <summary>CLIP-2: the user declined the clip, and no edit of it waits.</summary>
+    public bool ClipDeclined { get; init; }
+
+    /// <summary>STEP-11: it says something about the recording. An undone step of a declined clip stays as it is, but never begins.</summary>
+    public bool Counts => !ClipDeleted && (State == StepState.Done || !ClipDeclined);
 }
 
 /// <summary>STEP-11: what the user is told about a recording; the first that fits.</summary>
@@ -26,8 +32,8 @@ public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat
     public RecordingState State => NoClipsReason is not null ? RecordingState.NoClips
         : Has(StepState.Failed) ? RecordingState.Failed
         : Has(StepState.Unavailable) ? RecordingState.Unavailable
-        : Steps.Any(s => s.State.WaitsForUser()) ? RecordingState.WaitsForUser
-        : Steps.Any(s => s.State is not (StepState.Done or StepState.Cancelled)) ? RecordingState.InQueue
+        : Steps.Any(s => s.Counts && s.State.WaitsForUser()) ? RecordingState.WaitsForUser
+        : Steps.Any(s => s.Counts && s.State is not (StepState.Done or StepState.Cancelled)) ? RecordingState.InQueue
         : Has(StepState.Cancelled) ? RecordingState.Cancelled
         : RecordingState.Finished;
 
@@ -44,11 +50,11 @@ public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat
         // is going it is already counted.
         var next = Steps.FirstOrDefault(s => s.Clip is null && s.State != StepState.Done && (s != chat || s.Attempts != 2 || s.State == StepState.Running));
         if (next is null)
-            return Steps.Where(s => s.Clip is not null && s.State != StepState.Done).DistinctBy(s => s.Clip);
+            return Steps.Where(s => s.Clip is not null && s.State != StepState.Done && s.Counts).DistinctBy(s => s.Clip);
         return [next.Name == StepName.Selection && chat.State != StepState.Done ? chat : next];
     }
 
-    internal bool Has(StepState state) => Steps.Any(s => s.State == state && !s.ClipDeleted);
+    internal bool Has(StepState state) => Steps.Any(s => s.State == state && s.Counts);
 }
 
 /// <summary>The queue of recordings: reading it and the commands of the user about it.</summary>
@@ -66,6 +72,7 @@ public static class Queue
     };
 
     private const string OfDeletedClip = "EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND file_deleted_at IS NOT NULL)";
+    private const string OfDeclinedClip = "EXISTS (SELECT 1 FROM clips WHERE clips.id = steps.clip_id AND clips.state = 'Declined' AND edit IS NULL)";
 
     public static bool WaitsForUser(this StepState state) => state is StepState.WaitsForCamera or StepState.WaitsForSwearWords
         or StepState.WaitsAfterRestore;
@@ -76,12 +83,13 @@ public static class Queue
         // LAY-7: 'WaitsForClipLook' of an older program waited for the code that is here now.
         var steps = database.Connection.Query(
             $"""
-            SELECT id, recording_id, clip_id, name, iif(state = 'WaitsForClipLook', 'Queued', state), attempts, space_stops, round, reason, begun, finished_at, {OfDeletedClip} FROM steps
+            SELECT id, recording_id, clip_id, name, iif(state = 'WaitsForClipLook', 'Queued', state), attempts, space_stops, round, reason, begun, finished_at, {OfDeletedClip}, {OfDeclinedClip} FROM steps
             WHERE $recording IS NULL OR recording_id = $recording ORDER BY id
             """,
             r => new StepRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), Enum.Parse<StepName>(r.GetString(3)),
                 Enum.Parse<StepState>(r.GetString(4)), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.IsDBNull(8) ? null : r.GetString(8),
-                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10), r.GetInt64(11) != 0),
+                r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetDateTimeOffset(10), r.GetInt64(11) != 0)
+            { ClipDeclined = r.GetBoolean(12) },
             ("$recording", recording)).ToLookup(s => s.Recording);
         return database.Connection.Query(
             """
@@ -100,7 +108,7 @@ public static class Queue
     {
         if (recording.NoClipsReason is not null || recording.VideoDeleted)
             return [];
-        var read = recording.Steps.Where(s => s.State is not (StepState.Done or StepState.Failed or StepState.Unavailable or StepState.Cancelled))
+        var read = recording.Steps.Where(s => s.Counts && s.State is not (StepState.Done or StepState.Failed or StepState.Unavailable or StepState.Cancelled))
             .SelectMany(s => Reads.GetValueOrDefault(s.Name, []).Select(name => (name, Clip: name == StepName.Layout ? s.Clip : null))).ToHashSet();
         return [.. recording.Steps
             .Where(s => s.State == StepState.Done && read.Contains((s.Name, s.Clip)) && !(s.Name == StepName.Chat && recording.Chat == "none"))
@@ -121,7 +129,7 @@ public static class Queue
         database.Connection.Execute(
             $"""
             UPDATE steps SET state = 'Cancelled', reason = 'отменён пользователем'
-            WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip}
+            WHERE recording_id = $id AND state <> 'Done' AND NOT {OfDeletedClip} AND NOT {OfDeclinedClip}
             """, ("$id", recording));
         database.Connection.Execute("UPDATE streams SET state = 'Queued' WHERE recording_id = $id", ("$id", recording)); // WATCH-2: not asked about any more
         Log(transaction, database, JournalEvent.RecordingCancelled, "отменена пользователем", recording);
@@ -141,7 +149,7 @@ public static class Queue
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
         var which = onlyStopped ? "state IN ('Failed', 'Unavailable', 'Cancelled', 'WaitsAfterRestore')" : "state <> 'Done'";
-        database.Connection.Execute($"{again} WHERE recording_id = $id AND {which} AND NOT {OfDeletedClip}", ("$id", recording));
+        database.Connection.Execute($"{again} WHERE recording_id = $id AND {which} AND NOT {OfDeletedClip} AND NOT {OfDeclinedClip}", ("$id", recording));
         // STEP-6: the texts of donations have no file of their own to miss. Those in answers.jsonl are not asked again.
         database.Connection.Execute($"""
             {again} WHERE recording_id = $id AND name = 'AlertTexts' AND state = 'Done'

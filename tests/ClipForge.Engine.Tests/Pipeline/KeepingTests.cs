@@ -67,14 +67,30 @@ public sealed partial class KeepingTests : IDisposable
         Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
     }
 
-    /// <summary>No code sets another value; the default is in the schema.</summary>
+    /// <summary>UPD-1, CLIP-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it and the state of a clip; the default is in the schema.</summary>
     [TestMethod]
-    public void Safe1_NothingCanSayItWasChecked() => Assert.IsEmpty(Sources().Where(s => SetsSafety().IsMatch(s.Text)).Select(s => s.Name));
+    public void Safe1_OnlyTheResultOfTheCheckSaysItWasChecked()
+    {
+        foreach (var code in new[] { "UPDATE clips SET state = 'Waiting'", "UPDATE clips SET edit = NULL,\n    state\n = $state", "UPDATE clips\nSET safety\n= $x", "INSERT INTO clips (id, state) VALUES" })
+            Assert.MatchesRegex(SetsTheCheck(), code);
+        var found = Sources().Concat(Sources("*.sql")).SelectMany(s => SetsTheCheck().Matches(s.Text).Select(m => $"{s.Name}: {m.Value}")).ToArray();
+        CollectionAssert.AreEquivalent(new[]
+        {
+            "003_checks.sql: UPDATE clips SET state =",
+            "ClipStates.cs: UPDATE clips SET state =", // Move, by the table of CLIP-2
+            "ClipStates.cs: UPDATE clips SET safety =", // Conclude
+            "ClipStates.cs: UPDATE clips SET safety =", // Forget
+        }, found);
+        var states = Sources().Single(s => s.Name == "ClipStates.cs").Text;
+        Assert.Contains("SET safety = $verdict WHERE id = $id\", (\"$verdict\", JsonSerializer.Serialize(verdict,", states);
+        Assert.Contains("SET safety = '{NotChecked}',", states);
+    }
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
     /// The screen of a recording (REC-6) is not in the list: only its lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
+    /// ClipStates only reads the MP4 to count its hash (CLIP-3).
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
@@ -106,7 +122,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
@@ -145,12 +161,12 @@ public sealed partial class KeepingTests : IDisposable
             root = root.Parent!;
         var files = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), kind, SearchOption.AllDirectories)
             .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\")).Select(f => (Path.GetFileName(f), File.ReadAllText(f).ReplaceLineEndings("\n"))).ToList();
-        Assert.IsGreaterThan(10, files.Count);
+        Assert.IsGreaterThan(2, files.Count);
         return files;
     }
 
-    [GeneratedRegex(@"\bsafety\s*=\s*['$]|INSERT INTO clips[^)]*\bsafety\b")]
-    private static partial Regex SetsSafety();
+    [GeneratedRegex(@"UPDATE\s+clips\s+SET\b[^;""]*?\b(state|safety)\s*=|INSERT\s+INTO\s+clips\b[^;""]*?\b(state|safety)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SetsTheCheck();
 
     // Whatever the variable is called, but for the lists of clips: `profile.Clips` and `found.Clips` of SelectionStep; those of the screen — <see cref="ClipsOfTheScreen"/>, only in its files.
     // shortcut: `x.Clip` kept in a variable instead of being called or passed is not seen; the reviewer looks at that.

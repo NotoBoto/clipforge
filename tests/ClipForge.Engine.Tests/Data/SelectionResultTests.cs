@@ -59,7 +59,7 @@ public class SelectionResultTests
             r => Enumerable.Range(0, r.FieldCount).ToDictionary(r.GetName, r.GetValue)).Single();
 
         foreach (var (name, value) in clip)
-            Assert.AreEqual(name == "file_deleted_at", value is DBNull, name);
+            Assert.AreEqual(name is "file_deleted_at" or "decided_from" or "sha256" or "term_from" or "edit", value is DBNull, name);
         Assert.AreEqual(80.0, clip["first_score"]);
         Assert.AreEqual("смешно", clip["first_reason"]);
         Assert.AreEqual(90.0, clip["score"]);
