@@ -29,7 +29,6 @@ public sealed class RunningProgram : IAsyncDisposable
     private SafeFileHandle? job;
     private long size;
     private volatile bool abandoned;
-    internal double ProbeGap;
 
     private RunningProgram(ProgramStart start, TechLog? log, CancellationToken cancel)
     {
@@ -55,13 +54,11 @@ public sealed class RunningProgram : IAsyncDisposable
         }
 
         StartWithPriority(process, start.OrdinaryPriority ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal, start.HalfOfCores);
-        var probe = Stopwatch.GetTimestamp();
         try
         {
             // shortcut: a child started before this line stays out of this job (the tree kill and the job of the
             // application still cover it); to close the gap, start through CreateProcess with a list of jobs.
             job = KillOnCloseJob.CreateFor(process);
-            ProbeGap = Stopwatch.GetElapsedTime(probe).TotalMilliseconds;
         }
         catch (Win32Exception e)
         {
