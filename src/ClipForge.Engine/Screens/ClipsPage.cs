@@ -9,8 +9,8 @@ namespace ClipForge.Engine.Screens;
 /// <summary>INB-1: the four lists.</summary>
 public enum ClipList { Waiting, NotReady, Accepted, Declined }
 
-/// <summary>What is done with a clip. Compare: CLIP-3, before it is shown.</summary>
-public enum ClipDeed { Accept, Decline, Undo, Return, Compare }
+/// <summary>What is done with a clip. Compare: CLIP-3, before it is shown. Check: UPD-1, with every clip of its recording made before the update.</summary>
+public enum ClipDeed { Accept, Decline, Undo, Return, Compare, Check }
 
 /// <summary>What came of it. FileChanged: CLIP-3, the clip is in Checking now. Changed: it is not what was on the screen any more.</summary>
 public enum ClipOutcome { Done, FileChanged, Changed, FileBusy, NotSaved }
@@ -22,17 +22,21 @@ public sealed record ClipOrder(ClipDeed Deed, StoredClip Shown, IReadOnlyList<Cl
 public enum Film { Opening, Seen, Failed }
 
 /// <param name="From">Seconds; null: the time is not known.</param>
-public sealed record ReasonLine(string Text, double? From, bool IsDoubt)
+public abstract record TimedLine(double? From)
 {
     /// <summary>INB-2: two seconds before the place.</summary>
     public double? Start => From is { } from ? Math.Max(0, from - 2) : null;
     public string Show => Start is { } start ? $"Показать с {ClipWords.Time(start)}" : "";
+}
+
+public sealed record ReasonLine(string Text, double? From, bool IsDoubt) : TimedLine(From)
+{
     public override string ToString() => Text;
 }
 
 /// <param name="Link">The words of the link; empty: none.</param>
 /// <param name="After">What is said after the link.</param>
-public sealed record NoteLine(Mark Mark, string Text, string Link = "", string After = "")
+public sealed record NoteLine(Mark Mark, string Text, string Link = "", string After = "", double? From = null) : TimedLine(From)
 {
     public override string ToString() => Text + Link + After;
 }
@@ -46,7 +50,8 @@ public sealed record ClipLine(Guid Id, string Recording, string Title, string Be
 }
 
 /// <param name="Lead">Above the rows; empty: nothing.</param>
-public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows)
+/// <param name="Check">UPD-1: the words of the button next to it; empty: none.</param>
+public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows, string Check = "")
 {
     public override string ToString() => $"{Heading}. {Lead}".Trim('.', ' ') is { Length: > 0 } words ? words : "Клипы";
 }
@@ -230,9 +235,9 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
             List<NoteLine> notes = [];
             if (hasFile && (isMine || stored.State is ClipState.Accepted or ClipState.Declined) && stored.Verdict is { } verdict)
             {
-                notes = [.. verdict.Notes.Select(f => Note(f, recording))];
+                notes = [.. verdict.Notes.Select(f => Note(f, recording) with { From = f.From })];
                 if (stored.State == ClipState.Waiting)
-                    if (verdict.Notes.Any(n => n.Category is FindingCategory.DonationsNotChecked or FindingCategory.MusicNotChecked))
+                    if (verdict.Notes.Any(n => n.Part == CheckPart.Speech || n.Category is FindingCategory.DonationsNotChecked or FindingCategory.MusicNotChecked))
                         notes.Add(new(Mark.Done, "Остальные проверки пройдены"));
                     else
                         notes.Insert(0, new(Mark.Done, "Проверки пройдены"));
@@ -327,7 +332,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
         List<ClipGroup> groups = [];
         if (stuck.Count > 0)
             groups.Add(new("", "", new(stuck.Select(Line))));
-        groups.AddRange(old.GroupBy(e => e.Recording.Row.Id).Select(g => new ClipGroup("", "Клипы сделаны до обновления, программа их ещё не проверяла.", new(g.Select(Line)))));
+        groups.AddRange(old.GroupBy(e => e.Recording.Row.Id).Select(g => new ClipGroup("", "Клипы сделаны до обновления, программа их ещё не проверяла.", new(g.Select(Line)), $"Проверить клипы: {g.Count()}")));
         if (groups.Count > 0)
             groups[0] = groups[0] with { Heading = "Без вас не сдвинутся" };
         if (goes.Count > 0)
@@ -407,6 +412,9 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
 
     public ClipOrder? Return(Guid? row = null) => CanDecide && (row is not null || clip is { CanReturn: true }) ? Order(ClipDeed.Return, row ?? clip!.Id) : null;
 
+    /// <summary>UPD-1: the whole recording of this clip.</summary>
+    public ClipOrder? Check(Guid row) => CanDecide ? Order(ClipDeed.Check, row) : null;
+
     /// <param name="isKey">Ctrl+Z does not wait for the 0.9 s.</param>
     public ClipOrder? Undo(bool isKey) => CanUndo && (isKey || CanDecide) ? Order(ClipDeed.Undo, last!.Clip) : null;
 
@@ -434,6 +442,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
                 case ClipDeed.Undo or ClipDeed.Return when ClipStates.Find(database.Connection, id) is var now && (now.State != order.Shown.State || now.Sha256 != order.Shown.Sha256): return ClipOutcome.Changed;
                 case ClipDeed.Undo: ClipStates.Undo(database, id, CheckStep.Versions(new Surroundings().Steps, database.Folder)); break;
                 case ClipDeed.Return: ClipStates.Return(database, id); break;
+                case ClipDeed.Check: ClipStates.AskCheck(database, order.Shown.Recording); break;
                 // A clip made before the update gets its first hash here: that is not another file.
                 case ClipDeed.Compare: return ClipStates.CompareFile(database, id) || order.Shown is { State: ClipState.Checking, Sha256: null } ? ClipOutcome.Done : ClipOutcome.FileChanged;
             }
@@ -480,6 +489,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
         }
 
         said = "";
+        if (order.Deed == ClipDeed.Check) // not a decision: the last one may still be undone
+            return;
         if (order.Deed == ClipDeed.Undo)
         {
             (list, opened) = (last!.List, last.Opened);

@@ -158,10 +158,14 @@
                         <DataTemplate>
                             <DockPanel Margin="0,0,0,6">
                                 <ContentControl x:Name="Sign" Style="{DynamicResource Sign}" Margin="0,0,8,0" />
+                                <Button x:Name="Show" DockPanel.Dock="Bottom" Style="{DynamicResource Link}" MinHeight="24" Content="{Binding Show}" HorizontalAlignment="Left" Click="OnShow" />
                                 <TextBlock x:Name="Plain" Text="{Binding Text}" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="Linked" Visibility="Collapsed" Foreground="{Binding Foreground, ElementName=Sign}" TextWrapping="Wrap"><Run Text="{Binding Text, Mode=OneWay}" /><Hyperlink Click="OnMarkPlace" Foreground="{DynamicResource Accent}"><Run Text="{Binding Link, Mode=OneWay}" /></Hyperlink><Run Text="{Binding After, Mode=OneWay}" /></TextBlock>
                             </DockPanel>
                             <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Show}" Value="">
+                                    <Setter TargetName="Show" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding Link}" Value="Отметить место">
                                     <Setter TargetName="Plain" Property="Visibility" Value="Collapsed" />
                                     <Setter TargetName="Linked" Property="Visibility" Value="Visible" />
@@ -188,7 +192,11 @@
                             <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8">
                                 <StackPanel>
                                     <Border x:Name="LeadPlace" Background="{DynamicResource Sunken}" Padding="16,10" CornerRadius="8,8,0,0">
-                                        <TextBlock Text="{Binding Lead}" TextWrapping="Wrap" />
+                                        <DockPanel>
+                                            <Button x:Name="Check" DockPanel.Dock="Right" Tag="Check" Content="{Binding Check}" VerticalAlignment="Center" Margin="16,0,0,0" Click="OnCheck"
+                                                    Opacity="{Binding Dim, RelativeSource={RelativeSource AncestorType=local:ClipsScreen}}" />
+                                            <TextBlock Text="{Binding Lead}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        </DockPanel>
                                     </Border>
                                     <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{DynamicResource ClipRow}" Focusable="False" AutomationProperties.Name="Клипы" />
                                 </StackPanel>
@@ -197,6 +205,11 @@
                         <DataTemplate.Triggers>
                             <DataTrigger Binding="{Binding Lead}" Value="">
                                 <Setter TargetName="LeadPlace" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Check" Property="DockPanel.Dock" Value="Bottom" />
+                                <Setter TargetName="Check" Property="HorizontalAlignment" Value="Left" />
+                                <Setter TargetName="Check" Property="Margin" Value="0,8,0,0" />
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>

@@ -113,7 +113,7 @@ public class ClipsPageTests
         var now = page.Look(state);
         Assert.AreEqual((8, 6, null), (now.Waiting, now.NotReady, now.Clip));
         CollectionAssert.AreEqual(new[] { "Без вас не сдвинутся", "", "Программа доделает сама" }, now.Groups.Select(g => g.Heading).ToArray());
-        Assert.AreEqual("Клипы сделаны до обновления, программа их ещё не проверяла.", now.Groups[1].Lead);
+        Assert.AreEqual(("", "Клипы сделаны до обновления, программа их ещё не проверяла.", "Проверить клипы: 3", ""), (now.Groups[0].Check, now.Groups[1].Lead, now.Groups[1].Check, now.Groups[2].Check));
         var made = now.Groups[0].Rows[0];
         Assert.AreEqual(("Мост в никуда", true, true, false), (made.Title, made.CanRetry, made.CanDecline, made.CanWatch));
         StringAssert.StartsWith(made.State, "Не собрался: ");
@@ -218,7 +218,10 @@ public class ClipsPageTests
         After(1);
         Assert.IsTrue(page.CanDecide);
         page.Look(To(state, 12, ClipState.Checking));
-        Assert.IsTrue(page.Decline(Id(13)) is null);
+        Assert.IsTrue(page.Decline(Id(13)) is null && page.Check(Id(13)) is null);
+        After(0.9);
+        Assert.AreEqual((ClipDeed.Check, Id(13)), page.Check(Id(13)) is { } check ? (check.Deed, check.Shown.Id) : default);
+        Assert.IsTrue(page.Check(Id(13)) is null); // a double press
     }
 
     [TestMethod]
@@ -418,6 +421,16 @@ public class ClipsPageTests
             Of(5).Clip!.Notes.Select(n => n.Text + n.Link + n.After).ToArray());
         var more = Change(state, 1, c => c with { Verdict = c.Verdict! with { Notes = [NoMusic, Frozen with { Kind = FindingKind.Note, From = 6, To = 34 }] } });
         CollectionAssert.AreEqual(new[] { "Музыка не проверялась.", "Картинка долго не меняется, 0:06–0:34.", "Остальные проверки пройдены" }, Ready(more, 1).Look(more).Clip!.Notes.Select(n => n.Text).ToArray());
+
+        // INB-2: a hint in the speech is not "passed", whatever it is; every note with a time leads two seconds before it.
+        foreach (var hint in new Finding[] { new(CheckPart.Speech, FindingCategory.Threat, FindingKind.Note, 12, Phrase: "ну ты дождёшься"), new(CheckPart.Speech, FindingCategory.Threat, FindingKind.Note, 1), new(CheckPart.Speech, FindingCategory.Unreadable, FindingKind.Note) })
+        {
+            var hinted = Change(state, 1, c => c with { Verdict = c.Verdict! with { Notes = [hint] } });
+            var clip = Ready(hinted, 1).Look(hinted).Clip!;
+            Assert.AreEqual((2, "Остальные проверки пройдены", hint.From switch { null => "", 12 => "Показать с 0:10", _ => "Показать с 0:00" }, true), (clip.Notes.Count, clip.Notes[1].Text, clip.Notes[0].Show, clip.HasArrow));
+        }
+
+        CollectionAssert.AreEqual(new[] { "Показать с 0:03", "", "" }, Of(5).Clip!.Notes.Select(n => n.Show).ToArray());
         Assert.AreEqual("×1 ×1,25 ×1,5 ×1,75 ×2 ×2,5 ×3", string.Join(' ', ClipsPage.Speeds.Select(ClipsPage.OfSpeed)));
         Assert.AreEqual((1.25, 1.0, 3.0, 2.5), (ClipsPage.Faster(1, 1), ClipsPage.Faster(1, -1), ClipsPage.Faster(3, 1), ClipsPage.Faster(3, -1)));
     }
@@ -465,5 +478,12 @@ public class ClipsPageTests
         Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Compare));
         database.Connection.Execute("INSERT INTO checks (clip_id, part, version, findings, error) VALUES ($id, 'Speech', '1', '[]', 'сбой')", ("$id", clip.ToString()));
         Assert.AreEqual("сбой", Now().CheckError);
+
+        // UPD-1: a second press, from an old screen, changes nothing.
+        database.Connection.Execute("UPDATE clips SET state = 'Unchecked'");
+        var before = Now().Stored!;
+        Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Check));
+        Assert.AreEqual(ClipState.Checking, Now().Stored!.State);
+        Assert.AreEqual((ClipOutcome.Done, ClipState.Checking), (ClipsPage.Do(database, new(ClipDeed.Check, before, [])), Now().Stored!.State));
     }
 }

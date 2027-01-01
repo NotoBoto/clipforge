@@ -80,6 +80,7 @@ public partial class WindowTests
     public void Inb_TheScreenOfClipsAtAnySize(int width, int height) => OnWindowThread(async () =>
     {
         var (full, jammed) = (ClipsPageTests.Full(), ClipsPageTests.Full(isJammed: true));
+        var hint = ClipsPageTests.Change(full, 1, c => c with { Verdict = c.Verdict! with { Notes = [new(CheckPart.Speech, FindingCategory.Threat, FindingKind.Note, 12, Phrase: "ну ты у меня ещё дождёшься")] } });
         foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
             foreach (var textScale in new[] { 1, 1.5 })
             {
@@ -92,7 +93,7 @@ public partial class WindowTests
                 await Until(() => window.Last is not null);
                 foreach (var (name, now, list, clip, opened) in new (string, ScreenState, ClipList, int?, bool)[]
                 {
-                    ("good", full, ClipList.Waiting, 1, false), ("music-donations", full, ClipList.Waiting, 5, false), ("doubt-speech", full, ClipList.Waiting, 7, false),
+                    ("good", full, ClipList.Waiting, 1, false), ("hint", hint, ClipList.Waiting, 1, false), ("music-donations", full, ClipList.Waiting, 5, false), ("doubt-speech", full, ClipList.Waiting, 7, false),
                     ("refused-danger", full, ClipList.Waiting, 8, false), ("no-file", full, ClipList.Waiting, 9, false), ("not-ready", full, ClipList.NotReady, null, false),
                     ("not-ready-errors", jammed, ClipList.NotReady, null, false), ("accepted", full, ClipList.Accepted, null, false), ("declined", full, ClipList.Declined, null, false),
                     ("opened-from-list", full, ClipList.Accepted, 15, true), ("empty-first", ClipsPageTests.State(), ClipList.Waiting, null, false),
@@ -290,6 +291,70 @@ public partial class WindowTests
             act();
             Assert.IsTrue(SetKeyboardState(new byte[256]));
         }
+    });
+
+    /// <summary>UPD-1, INB-4 with a real base: «Проверить клипы» after the 0.9 s, once. INB-2: «Показать с…» of a note.</summary>
+    [TestMethod]
+    public void Upd1_TheOldClipsAreChecked() => OnWindowThread(async () =>
+    {
+        using var folder = new TestFolder();
+        var ids = FillClips(folder);
+        void Base(Action<Database> act)
+        {
+            using var database = Database.Open(folder.Data, folder.Clock);
+            act(database);
+        }
+
+        ScreenState Read()
+        {
+            using var database = Database.OpenToRead(folder.Data, folder.Clock)!;
+            return new ScreenState(RecordingsState.Read(database));
+        }
+
+        string Of() => string.Join(' ', Read().Recordings.Items.Single().Clips.Select(c => c.Stored!.State));
+        Base(d => d.Connection.Execute("UPDATE clips SET state = 'Unchecked', safety = 'not_checked'"));
+        var (clock, player, asked) = (new ManualTime(), new DrawnPlayer(), 0);
+        var window = MakeClips(Read, clock, player, change: what =>
+        {
+            asked++;
+            using var database = Database.Open(folder.Data, folder.Clock);
+            return what(database);
+        });
+        window.Show();
+        await window.RefreshAsync();
+        await Until(() => window.Last is not null);
+        window.Sections.SelectedIndex = 1; // nobody waits: «Не готовы» at once
+        window.UpdateLayout();
+        var screen = (ClipsScreen)window.Place.Content;
+        var check = Buttons(window).Single(b => b.Content is "Проверить клипы: 3");
+        await Until(() => check.Opacity < 1);
+        Click(check);
+        await Task.Delay(100);
+        Assert.AreEqual(("Unchecked Unchecked Unchecked", 0), (Of(), asked));
+        clock.Add(ClipsPage.Hold);
+        await Until(() => check.Opacity == 1);
+        Click(check);
+        Click(check);
+        await Until(() => Of() == "Checking Checking Checking" && Texts(window).Any(t => t.Text == "Программа доделает сама"));
+        Assert.AreEqual(1, asked);
+        Assert.IsFalse(Buttons(window).Any(b => b.Content is string words && words.StartsWith("Проверить")));
+        Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window));
+
+        Base(d => d.Write(t =>
+        {
+            foreach (var answer in VerdictTests.Answers(ClipStates.Sha256(folder.Data.Clip(ids[0]))!, new Finding(CheckPart.Speech, FindingCategory.Threat, FindingKind.Note, 12, Phrase: "слова")))
+                ClipChecks.Save(t, ids[0], answer);
+            ClipStates.Conclude(t, folder.Clock, ids[0], VerdictTests.Versions);
+        }));
+        await window.RefreshAsync();
+        window.OpenClips(ClipList.Waiting);
+        await Until(() => player.File == folder.Data.Clip(ids[0]) && Buttons(window).Any(b => b.Content is "Показать с 0:10"));
+        player.Pause();
+        await Task.Delay(50);
+        Click(Buttons(window).Single(b => b.Content is "Показать с 0:10"));
+        Assert.AreEqual((10.0, true), (player.Now, player.IsPlaying));
+        window.MayClose = true;
+        window.Close();
     });
 
     /// <returns>True: the button or the clip under the focus does not get it.</returns>

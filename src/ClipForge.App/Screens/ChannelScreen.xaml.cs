@@ -29,7 +29,7 @@ internal partial class ChannelScreen : UserControl, IScreen
     private readonly string channel;
     private readonly ChannelDraft draft;
     private readonly HandDesk? hand;
-    private readonly Action<string, bool> openRecording;
+    private readonly Action<string> openRecording;
     private readonly Action openAll;
     private readonly ObservableCollection<WordRow> words = [];
     private readonly ObservableCollection<ChannelBox> boxes = [];
@@ -41,7 +41,7 @@ internal partial class ChannelScreen : UserControl, IScreen
     /// <param name="channel">Our id.</param>
     /// <param name="hand">Null: Twitch is not asked.</param>
     /// <param name="openRecording">As of the overview.</param>
-    public ChannelScreen(string channel, ChannelDraft draft, HandDesk? hand, Action<string, bool> openRecording, Action openAll)
+    public ChannelScreen(string channel, ChannelDraft draft, HandDesk? hand, Action<string> openRecording, Action openAll)
     {
         (this.channel, this.draft, this.hand, this.openRecording, this.openAll) = (channel, draft, hand, openRecording, openAll);
         InitializeComponent();
@@ -115,7 +115,7 @@ internal partial class ChannelScreen : UserControl, IScreen
 
     private void OnAll(object sender, RoutedEventArgs e) => openAll();
 
-    private void OnOpened(string id, bool atClips) => openRecording(id, atClips);
+    private void OnOpened(string id) => openRecording(id);
 
     private void OnMore(object sender, RoutedEventArgs e) => Open(open with { All = !open.All });
 
