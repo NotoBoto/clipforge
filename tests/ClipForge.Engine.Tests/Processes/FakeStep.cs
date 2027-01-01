@@ -26,10 +26,16 @@ internal sealed class FakeStep : IDisposable
     }
 
     /// <summary>The processes of the "tree" and "orphan" imitations: the step and its child.</summary>
-    public async Task<Process[]> TreeAsync()
+    public Task<Process[]> TreeAsync() => OpenAsync(Out);
+
+    /// <summary>
+    /// The working programs that have written their numbers here. Whether they are gone is asked of them, not of the list of all
+    /// processes: a program that is gone may still be there for a moment, or its number may already belong to another one.
+    /// </summary>
+    public static async Task<Process[]> OpenAsync(string numbers)
     {
-        await Until(() => File.Exists(Out), "the imitation has not started its child");
-        using var file = new StreamReader(new FileStream(Out, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); // the rename may still hold it
+        await Until(() => File.Exists(numbers) && new FileInfo(numbers).Length > 0, "the program has not begun");
+        using var file = new StreamReader(new FileStream(numbers, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); // the rename may still hold it
         return [.. (await file.ReadToEndAsync()).Split(' ').Select(id => Process.GetProcessById(int.Parse(id)))];
     }
 

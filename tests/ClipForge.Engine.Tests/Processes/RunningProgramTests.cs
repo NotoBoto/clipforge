@@ -147,10 +147,13 @@ public sealed class RunningProgramTests : IDisposable
     [TestMethod]
     public async Task Run1_GrandchildWithoutItsParentIsClosedToo()
     {
-        var end = await RunningProgram.RunAsync(step.Start("grandchild"), log: null);
+        var running = RunningProgram.RunAsync(step.Start("grandchild"), log: null);
+        using var grandchild = (await step.TreeAsync()).Single();
+        Assert.IsFalse(grandchild.SafeHandle.IsInvalid); // opened now, as above
+        File.WriteAllText(Path.ChangeExtension(step.Out, ".end"), "");
+        var end = await running;
         Assert.IsTrue(end.Succeeded, end.Reason);
-        var id = int.Parse(File.ReadAllText(step.Out));
-        Assert.DoesNotContain(id, Process.GetProcesses().Select(process => process.Id));
+        Assert.IsTrue(grandchild.WaitForExit(0));
     }
 
     [TestMethod]

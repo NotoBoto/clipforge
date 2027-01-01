@@ -86,8 +86,10 @@ public sealed class FrameKindTests : IDisposable
     public async Task CHN_4_AHungProgramIsClosedAndNotKnown()
     {
         Assert.AreEqual(new HangLimit(TimeSpan.FromSeconds(30), ProgressOnly: true), new FrameKind(folder.Data, null).Hang);
-        Assert.IsNull(await AskAsync(Hanging, Two, seconds: 5));
-        await AssertGone();
+        var asked = AskAsync(Hanging, Two, seconds: 5);
+        using var program = await OpenAsync();
+        Assert.IsNull(await asked);
+        Assert.IsTrue(program.WaitForExit(0)); // no waiting: gone by now
     }
 
     [TestMethod]
@@ -96,15 +98,16 @@ public sealed class FrameKindTests : IDisposable
     {
         using var cancel = new CancellationTokenSource();
         var asked = AskAsync(Hanging, Two, cancel: cancel.Token);
-        await FakeStep.Until(() => File.Exists(Pid) && new FileInfo(Pid).Length > 0, "the program has not started");
+        using var program = await OpenAsync();
         await cancel.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => asked);
-        await AssertGone();
+        Assert.IsTrue(program.WaitForExit(0));
     }
 
-    private async Task AssertGone()
+    private async Task<Process> OpenAsync()
     {
-        var id = int.Parse(await File.ReadAllTextAsync(Pid, TestContext.CancellationToken));
-        Assert.DoesNotContain(id, Process.GetProcesses().Select(p => p.Id));
+        var program = (await FakeStep.OpenAsync(Pid)).Single();
+        Assert.IsFalse(program.SafeHandle.IsInvalid); // opened now: a closing process cannot be opened
+        return program;
     }
 }

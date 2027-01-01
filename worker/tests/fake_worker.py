@@ -65,6 +65,8 @@ def run(job: dict, progress) -> None:
         case "grandchild":  # the grandchild holds stderr of the step and has no living parent
             with out.open("w", encoding="utf-8") as file:
                 subprocess.run([sys.executable, "-c", MIDDLE], stdout=file, check=True)
+            while not out.with_suffix(".end").exists():  # the test opens the grandchild meanwhile
+                time.sleep(0.05)
         case "input":
             out.write_text(repr(sys.stdin.read()), encoding="utf-8")
         case other:
