@@ -18,6 +18,9 @@ public enum FindingCategory
     // SAFE-3: the first three depend on the setting QSET-1 (the lists `mat`, `slur` and `rude`)
     Swearing, Slur, Rudeness, Hate, PersonalData, Threat, SelfHarm, Drugs, Betting, Sexual, Extremism, OtherTopic, Nudity,
 
+    /// <summary>This build does not have the part. One doubt for all such parts, see <see cref="Finding.Also"/>.</summary>
+    NotChecked,
+
     /// <summary>CHK-5: the answer of the model about the speech or about a frame could not be read.</summary>
     Unreadable,
 
@@ -36,9 +39,13 @@ public enum Swearing { Allowed, NoSwearing, NoRudeness }
 /// <param name="Phrase">What was said or written in the stream: for the screen, the base and the journal of decisions, never for the log (LOG-2).</param>
 public sealed record Finding(CheckPart Part, FindingCategory Category, FindingKind Kind, double? From = null, double? To = null, string? Phrase = null)
 {
+    /// <summary>NotChecked: the other parts this build does not have.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CheckPart>? Also { get; init; }
+
     /// <summary>Of safety, not of the file: shown first (CHK-2).</summary>
     [JsonIgnore]
-    public bool IsDangerous => Part is CheckPart.Speech or CheckPart.Donations or CheckPart.Frames;
+    public bool IsDangerous => Category != FindingCategory.NotChecked && Part is CheckPart.Speech or CheckPart.Donations or CheckPart.Frames;
 }
 
 /// <summary>What one part says about one file. It keeps everything it found, allowed swearing too.</summary>
@@ -74,6 +81,12 @@ public sealed record Verdict(ClipState State, IReadOnlyList<Finding> Reasons, IR
             return null;
 
         var found = good.Values.SelectMany(a => a.Findings).Where(f => !IsAllowed(f.Category, swearing)).ToList();
+        if (found.FindAll(f => f.Category == FindingCategory.NotChecked) is [var first, ..] missing)
+        {
+            found.RemoveAll(missing.Contains);
+            found.Add(first with { Also = [.. missing.Skip(1).Select(f => f.Part)] });
+        }
+
         if (!good.ContainsKey(CheckPart.Music)) // MUS-2
             found.Add(new(CheckPart.Music, FindingCategory.MusicNotChecked, FindingKind.Note));
         return new(

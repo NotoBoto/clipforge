@@ -34,7 +34,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
     // the other: the motion jerked. The shift is more than the error of times rounded to a millisecond and, not being a
     // multiple of 1/3 ms, does not bring other frames of a recording cut at whole milliseconds to the same point.
     private const double FrameShift = 0.0012;
-    private const double LostTail = 5; // a recording may be this much shorter than Twitch said (FILE-3)
+    internal const double LostTail = 5; // a recording may be this much shorter than Twitch said (FILE-3)
 
     /// <summary>For tests: the program that is started.</summary>
     internal Action<string>? Started { get; init; }
