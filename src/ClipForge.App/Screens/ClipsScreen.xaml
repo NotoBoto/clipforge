@@ -193,7 +193,7 @@
                                 <StackPanel>
                                     <Border x:Name="LeadPlace" Background="{DynamicResource Sunken}" Padding="16,10" CornerRadius="8,8,0,0">
                                         <DockPanel>
-                                            <Button x:Name="Check" DockPanel.Dock="Right" Tag="Check" Content="{Binding Check}" VerticalAlignment="Center" Margin="16,0,0,0" Click="OnCheck"
+                                            <Button x:Name="Check" DockPanel.Dock="Right" Tag="Check" Content="{Binding Check}" VerticalAlignment="Center" Margin="16,0,0,0" Click="OnCheck" AutomationProperties.Name="{Binding Rows[0].Below, StringFormat=Проверить клипы: {0}}"
                                                     Opacity="{Binding Dim, RelativeSource={RelativeSource AncestorType=local:ClipsScreen}}" />
                                             <TextBlock Text="{Binding Lead}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                         </DockPanel>

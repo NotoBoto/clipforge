@@ -222,6 +222,15 @@ public class ClipsPageTests
         After(0.9);
         Assert.AreEqual((ClipDeed.Check, Id(13)), page.Check(Id(13)) is { } check ? (check.Deed, check.Shown.Id) : default);
         Assert.IsTrue(page.Check(Id(13)) is null); // a double press
+
+        // «Проверить клипы» is not a decision: the last one may still be undone.
+        page = Ready(state, 1);
+        Decide(page, page.Decline());
+        page.Look(state = To(state, 1, ClipState.Declined));
+        After(1);
+        Decide(page, page.Check(Id(13)));
+        Assert.AreEqual("Отклонён: Приёмник заговорил", page.Look(To(state, 13, ClipState.Checking)).Foot.Text);
+        Assert.AreEqual(Id(1), page.Undo(isKey: true)?.Shown.Id);
     }
 
     [TestMethod]
