@@ -42,7 +42,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
 
     private const int NumbersOnTape = 12;
 
-    /// <summary>For the user there are seven steps: the layout and the montage are one (OVR-5).</summary>
+    /// <summary>For the user there are eight steps: the layout and the montage are one, and so are the four of the check (OVR-5).</summary>
     public static (string Name, string Going) Of(StepName step) => step switch
     {
         StepName.Video => ("Скачать видео", "Скачивается видео"),
@@ -52,6 +52,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         StepName.AlertTexts => ("Прочитать донаты", "Читаются донаты"),
         StepName.Selection => ("Выбрать моменты", "Выбираются моменты"),
         StepName.Layout or StepName.Render => ("Собрать клипы", "Собираются клипы"),
+        StepName.CheckFile or StepName.CheckTranscript or StepName.CheckFrames or StepName.CheckWords => ("Проверить клипы", "Проверяются клипы"),
         _ => throw new ArgumentOutOfRangeException(nameof(step)),
     };
 
@@ -119,10 +120,10 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
         var next = item.Row.Next().ToList();
         return [.. Enum.GetValues<StepName>().Select(n => Of(n).Name).Distinct().Select(name =>
         {
-            var steps = item.Row.Steps.Where(s => Of(s.Name).Name == name && s.Counts).ToList();
+            var steps = item.Row.CheckErrors.Concat(item.Row.Steps).Where(s => Of(s.Name).Name == name && s.Counts).ToList();
             var (note, mark, aloud) = Note(name, steps);
             return new StepLine(name, note, mark, mark != Mark.Done && steps.Exists(s => s.State == StepState.Failed || (next.Contains(s) && s.State != StepState.Cancelled)),
-                name == Of(StepName.Render).Name, $"{name}: {aloud}");
+                name == Of(StepName.CheckWords).Name, $"{name}: {aloud}");
         })];
 
         (string Note, Mark Mark, string Aloud) Note(string name, List<StepRow> steps)
@@ -131,7 +132,7 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
             var going = item.Row.State is not (RecordingState.NoClips or RecordingState.Cancelled or RecordingState.Finished);
             if (steps.Exists(s => s.State == StepState.Failed))
             {
-                var titles = RecordingWords.Failed(item with { Row = item.Row with { Steps = [.. item.Row.Steps.Where(s => steps.Contains(s) || s.State != StepState.Failed)] } });
+                var titles = RecordingWords.Failed(item, steps);
                 return (string.Join(". ", titles.Select(t => t.Title)), Mark.Error, "ошибка");
             }
 
