@@ -235,9 +235,9 @@ internal static partial class Program
         Console.WriteLine(_failed == 0 ? "ALL WITHIN THE BAR" : $"NOT WITHIN THE BAR: {_failed}");
     }
 
-    private static MediaElement New(Grid stage)
+    private static MediaElement New(Grid stage, double volume = 0)
     {
-        var player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Volume = 0 };
+        var player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Volume = volume };
         stage.Children.Add(player);
         return player;
     }
@@ -348,6 +348,16 @@ internal static partial class Program
             loudest = Math.Max(loudest, Peak());
         }
         return loudest;
+    }
+
+    /// <summary>The level of everything the PC plays, other programs too.</summary>
+    private static double DevicePeak()
+    {
+        ((IMMDeviceEnumerator)new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out var device);
+        var id = typeof(IAudioMeterInformation).GUID;
+        device.Activate(ref id, 23, 0, out var found);
+        ((IAudioMeterInformation)found).GetPeakValue(out var peak);
+        return peak;
     }
 
     private static double Peak()

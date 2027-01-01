@@ -11,6 +11,7 @@ namespace PlayerProbe;
 internal static partial class Program
 {
     private const int Rate = 48000;
+    private static Recorder? _recorder;
 
     private static async Task SpeedAsync(string folder)
     {
@@ -20,32 +21,64 @@ internal static partial class Program
         window.SourceInitialized += (_, _) => SetWindowPos(new WindowInteropHelper(window).Handle, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         var stage = new Grid();
         window.Content = stage;
-        var player = New(stage);
+        var player = New(stage, 0.01);
         window.Show();
 
         // does the volume obey: the recording is taken after it
-        foreach (var volume in new[] { 0, 0.01, 0.02 })
+        Console.WriteLine($"     the PC before playing: {await PcAsync():0.00000}");
+        await PlayAsync(player, moving);
+        await VolumeAsync("set before opening");
+        foreach (var volume in new[] { 0.02, 0, 0.01 })
         {
             player.Volume = volume;
-            await PlayAsync(player, moving);
-            var (_, sound) = await RecordAsync(player, 1);
-            Console.WriteLine($"     volume {volume}: loudness in the recording {Loudness(sound):0.000000}");
+            await VolumeAsync("set while it plays");
         }
-        player.Volume = 0.01;
+        await PlayAsync(player, moving);
+        await VolumeAsync("the next clip");
+        await PlayAsync(player, clips[0]);
+        await VolumeAsync("a ready clip");
+        await PlayAsync(player, moving);
+        player.SpeedRatio = 1.25;
+        await Task.Delay(1500);
+        player.SpeedRatio = 1;
+        await VolumeAsync("x1 after another speed");
+        foreach (var volume in new[] { 0.02, 0, 0.01 })
+        {
+            player.Volume = volume;
+            await VolumeAsync("set while it plays, x1 after another speed");
+        }
+
+        async Task VolumeAsync(string how)
+        {
+            await Task.Delay(1500);
+            var (_, sound) = await RecordAsync(player, 1);
+            Console.WriteLine($"     volume {player.Volume}, {how}: loudness {Loudness(sound):0.000000}, {sound.Length / (double)Rate:0.0} s recorded, before the volume {await LoudestAsync(0.3):0.0000}, the whole PC {await PcAsync():0.00000}");
+        }
+
+        static async Task<double> PcAsync()
+        {
+            double most = 0;
+            for (var n = 0; n < 25; n++)
+            {
+                most = Math.Max(most, DevicePeak());
+                await Task.Delay(20);
+            }
+            return most;
+        }
 
         double[] speeds = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
         foreach (var speed in speeds)
         {
             await PlayAsync(player, moving);
             player.SpeedRatio = speed;
-            await Task.Delay(500);
+            await Task.Delay(2500); // the change itself is judged apart, below
             await CheckAsync(player, speed, $"tone, x{speed}", true);
         }
         foreach (var speed in speeds)
         {
             await PlayAsync(player, clips[0]);
             player.SpeedRatio = speed;
-            await Task.Delay(500);
+            await Task.Delay(2500); // the change itself is judged apart, below
             await CheckAsync(player, speed, $"ready clip, x{speed}", false);
         }
 
@@ -53,10 +86,21 @@ internal static partial class Program
         await PlayAsync(player, moving);
         player.SpeedRatio = 1;
         await Task.Delay(500);
-        foreach (var speed in new[] { 2, 1.25, 3, 1 })
+        foreach (var (how, change) in new (string, Action<double>)[]
         {
-            var (shown, sound) = await RecordAsync(player, 1.5, () => player.SpeedRatio = speed);
-            Say(shown.Stood <= 0.15 && Gap(sound) <= 0.15, $"change to x{speed} on the move: picture stood {shown.Stood:0.00} s, sound was gone {Gap(sound):0.00} s");
+            ("on the move", speed => player.SpeedRatio = speed),
+            ("on the move, with a jump to the same place", speed => { player.SpeedRatio = speed; player.Position = player.Position; }),
+            ("between Pause and Play", speed => { player.Pause(); player.SpeedRatio = speed; player.Play(); }),
+        })
+        {
+            foreach (var speed in new[] { 2, 1.25, 3, 1 })
+            {
+                player.Position = TimeSpan.FromSeconds(1);
+                await Task.Delay(2500); // the sound of the jump itself settles
+                var (shown, sound) = await RecordAsync(player, 3.5, () => change(speed));
+                Say(shown.Stood <= 0.15 && Gap(sound) <= 0.15,
+                    $"change to x{speed} {how}: picture stood {shown.Stood:0.00} s, sound was gone {Gap(sound):0.00} s ({sound.Length / (double)Rate:0.0} s recorded)");
+            }
         }
 
         // the speed is set once and the next clip is opened in the same element
@@ -79,8 +123,7 @@ internal static partial class Program
         await CheckAsync(player, 2, "once more after the end", true);
 
         // prepared beforehand in the second element, the speed set while it stands
-        var spare = New(stage);
-        spare.Volume = 0.01;
+        var spare = New(stage, 0.01);
         spare.Source = new Uri(moving);
         spare.Pause();
         await UntilAsync(() => Seen(Look(spare)), 5);
@@ -108,7 +151,7 @@ internal static partial class Program
     /// <summary>Watches the picture and records the sound of this program for some seconds.</summary>
     private static async Task<((double Speed, double Stood, int Pictures) Shown, float[] Sound)> RecordAsync(MediaElement player, double seconds, Action? inside = null)
     {
-        using var recorder = await Recorder.StartAsync();
+        var recorder = _recorder ??= await Recorder.StartAsync(); // Windows does not open a second one in the same process
         await Task.Delay(100);
         recorder.Take();
         var sound = new List<float>();
@@ -177,9 +220,37 @@ internal static partial class Program
     }
 
     /// <summary>The sound of this process alone (process loopback of Windows), one channel, 48 kHz.</summary>
-    private sealed class Recorder(IAudioClient client, IAudioCaptureClient capture) : IDisposable
+    private sealed class Recorder
     {
+        private readonly List<float> _heard = [];
+
+        /// <summary>Everything about the recording goes on in the pool: these objects do not work in the thread of a window.</summary>
         public static async Task<Recorder> StartAsync()
+        {
+            var recorder = new Recorder();
+            var started = new TaskCompletionSource();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var (client, capture) = await OpenAsync();
+                    started.SetResult();
+                    client.Start();
+                    while (true)
+                    {
+                        recorder.Read(capture);
+                        await Task.Delay(5);
+                    }
+                }
+                catch (Exception error) when (started.TrySetException(error))
+                {
+                }
+            });
+            await started.Task;
+            return recorder;
+        }
+
+        private static async Task<(IAudioClient Client, IAudioCaptureClient Capture)> OpenAsync()
         {
             var done = new Done();
             var what = Marshal.AllocHGlobal(12); // AUDIOCLIENT_ACTIVATION_PARAMS: loopback of a process and its children
@@ -195,13 +266,21 @@ internal static partial class Program
             Marshal.ThrowExceptionForHR(client.Initialize(0, 0x00020000 | unchecked((int)0x80000000), 2_000_000, 0, ref format, 0));
             var service = typeof(IAudioCaptureClient).GUID;
             Marshal.ThrowExceptionForHR(client.GetService(ref service, out var capture));
-            Marshal.ThrowExceptionForHR(client.Start());
-            return new Recorder(client, (IAudioCaptureClient)capture);
+            return (client, (IAudioCaptureClient)capture);
         }
 
         public float[] Take()
         {
-            var all = new List<float>();
+            lock (_heard)
+            {
+                float[] all = [.. _heard];
+                _heard.Clear();
+                return all;
+            }
+        }
+
+        private void Read(IAudioCaptureClient capture)
+        {
             while (capture.GetNextPacketSize(out var size) == 0 && size > 0)
             {
                 Marshal.ThrowExceptionForHR(capture.GetBuffer(out var data, out var frames, out var flags, out _, out _));
@@ -210,13 +289,13 @@ internal static partial class Program
                 {
                     Marshal.Copy(data, part, 0, frames);
                 }
-                all.AddRange(part);
+                lock (_heard)
+                {
+                    _heard.AddRange(part);
+                }
                 capture.ReleaseBuffer(frames);
             }
-            return [.. all];
         }
-
-        public void Dispose() => client.Stop();
     }
 
     [ComVisible(true)]
