@@ -156,6 +156,10 @@ public static class Queue
         Log(transaction, database, JournalEvent.RecordingRequeued, "повтор по команде пользователя", recording);
     });
 
+    /// <summary>CH-4: the camera of this channel is answered, in the same transaction; what waited for it goes on.</summary>
+    internal static void CameraMarked(SqliteTransaction transaction, string channel) => transaction.Connection!.Execute(
+        "UPDATE steps SET state = 'Queued', reason = NULL WHERE state = 'WaitsForCamera' AND recording_id IN (SELECT id FROM recordings WHERE channel_id = $id)", ("$id", channel));
+
     internal static RecordingRow Find(Database database, string recording) =>
         Read(database, recording).SingleOrDefault() ?? throw new RefusedException("такой записи нет");
 

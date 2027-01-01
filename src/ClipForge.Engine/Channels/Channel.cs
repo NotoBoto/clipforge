@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClipForge.Engine.Cameras;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Pipeline;
 using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Channels;
@@ -25,9 +27,36 @@ public static class Channel
         if (id is null)
             connection.Execute("INSERT INTO channels (id, name, profile, twitch_id, search_from) VALUES ($id, $name, $profile, $twitch, $from)",
                 ("$id", id = Guid.NewGuid().ToString()), ("$name", profile.Name), ("$profile", after), ("$twitch", newAtTwitch), ("$from", newAtTwitch is null ? null : database.Now()));
-        else
-            connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
+        Store(transaction, database.Clock, id, before, after);
+        return true;
+    });
 
+    /// <summary>
+    /// WIN-6: the camera, the banners and the marking of the scenes in one transaction, and the recordings of this channel that waited for
+    /// the camera are in the queue. Two of them would let a recording take its copy with the camera and without the banners (CH-5).
+    /// </summary>
+    internal static void Mark(Database database, string id, CameraDraft draft) => database.Write(transaction =>
+    {
+        var connection = database.Connection;
+        var profile = Read(connection, id);
+        var former = profile.Camera is null ? null : CameraDraft.Saved(profile, connection.Scalar<string>("SELECT scenes FROM channels WHERE id = $id", ("$id", id)));
+        if (draft.OnlyBanners && !(profile.Camera is { } camera && camera.Kind == draft.Camera.Kind && camera.Places.SequenceEqual(draft.Camera.Places)))
+            throw new InvalidOperationException("the camera has changed since the banners were begun");
+        var (before, after) = (profile.ToJson(), Profile.Parse((profile with { Camera = draft.OnlyBanners ? profile.Camera : draft.Camera, Banners = draft.Blurred }).ToJson()).ToJson());
+        if (before != after)
+            Store(transaction, database.Clock, id, before, after);
+        connection.Execute("UPDATE channels SET scenes = $scenes, draft = NULL WHERE id = $id", ("$scenes", draft.ToSave(former).ToJson()), ("$id", id));
+        Queue.CameraMarked(transaction, id);
+    });
+
+    internal static Profile Read(SqliteConnection connection, string id) =>
+        Profile.Parse(connection.Scalar<string>("SELECT profile FROM channels WHERE id = $id", ("$id", id))!);
+
+    /// <param name="before">Null: the channel is new.</param>
+    private static void Store(SqliteTransaction transaction, TimeProvider clock, string id, string? before, string after)
+    {
+        var connection = transaction.Connection!;
+        connection.Execute("UPDATE channels SET profile = $profile WHERE id = $id", ("$profile", after), ("$id", id));
         var (old, now) = (before is null ? null : JsonNode.Parse(before), JsonNode.Parse(after)!);
         var sameCamera = JsonNode.DeepEquals(old?["camera"], now["camera"]);
         if (!sameCamera || !JsonNode.DeepEquals(old?["banners"], now["banners"]))
@@ -35,15 +64,14 @@ public static class Channel
         Log(before is null ? JournalEvent.ChannelAdded : JournalEvent.ProfileChanged, before is null ? "канал добавлен" : "профиль изменён", old, now);
         if (!sameCamera)
             Log(JournalEvent.CameraChanged, "отметка камеры изменена", old?["camera"], now["camera"]);
-        return true;
 
         void Log(JournalEvent what, string reason, JsonNode? from, JsonNode? to) =>
-            Journal.Write(transaction, database.Clock, new JournalEntry(Actor.User, what, reason)
+            Journal.Write(transaction, clock, new JournalEntry(Actor.User, what, reason)
             {
                 ChannelId = id,
                 Details = JsonSerializer.Serialize(new { before = from, after = to }, Journal.Json),
             });
-    });
+    }
 
     /// <summary>CH-2: whether the channel, if there is one, has a card for the selection.</summary>
     internal static bool HasSelectionCard(Database database, string name) => database.Connection.Scalar<string>(

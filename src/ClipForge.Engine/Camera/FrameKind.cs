@@ -11,8 +11,8 @@ namespace ClipForge.Engine.Cameras; // not Camera: it would hide the record of t
 /// <summary>CHN-4: the kind of the scene of one frame, told by the same code as in the step "layout". On the processor, outside the queue (CAM-13).</summary>
 public sealed class FrameKind(DataFolder folder, TechLog? log)
 {
-    /// <summary>The command tells no progress, so this is the limit of the whole of it. Chosen: it takes seconds.</summary>
-    internal HangLimit Hang { get; init; } = new(TimeSpan.FromMinutes(1), ProgressOnly: true);
+    /// <summary>The command tells no progress, so this is the limit of the whole of it. Chosen (CHN-4): it takes seconds.</summary>
+    internal HangLimit Hang { get; init; } = new(TimeSpan.FromSeconds(30), ProgressOnly: true);
 
     /// <param name="frame">A picture of width × height, as large as the video: a smaller one has other borders. Two files lie next to it meanwhile, as tmp\ is cleared before every step.</param>
     /// <param name="cancel">Closes the program; the task ends, with <see cref="OperationCanceledException"/>, when it is gone.</param>

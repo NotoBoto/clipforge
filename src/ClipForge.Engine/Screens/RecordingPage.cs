@@ -65,6 +65,8 @@ public sealed record RecordingPage(RecordingHead Head, Tape Tape, IReadOnlyList<
             .Where(c => row.Steps.Any(s => s.Clip == c.Clip.Id && s is { Name: StepName.Render, State: StepState.Done, ClipDeleted: false })).ToList();
         var speech = row.Steps.FirstOrDefault(s => s.Name == StepName.Speech);
         List<Said> boxes = [.. words.Boxes.Select(b => b with { Can = b.Can & ScreenActions.Working })];
+        if (Affairs.WillAskForCamera(item))
+            boxes.Add(new(Mark.NeedsYou, "", "Отметьте камеру", Affairs.EarlyCamera, ScreenAction.MarkCamera));
         var isTaken = row.State != RecordingState.Unavailable && item.Stream is null or { State: Channels.StreamState.Queued };
         return new(
             new(item.Channel, Title(all, item.Title, item.StartedAt, item.AddedAt), Below(all, item.StartedAt, item.LengthS), ready.Count == 0 ? "" : Russian.Clips(ready.Count),

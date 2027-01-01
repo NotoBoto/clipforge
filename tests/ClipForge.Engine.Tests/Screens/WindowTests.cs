@@ -65,8 +65,9 @@ public partial class WindowTests
         yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Проверяем связь с Twitch…");
     }
 
-    private static MainWindow Make(Func<ScreenState> read, Palette palette = Palette.Light, double textScale = 1) => new(read, palette, textScale)
+    private static MainWindow Make(Func<ScreenState> read, Palette palette = Palette.Light, double textScale = 1, Engine.Cameras.CameraDesk? desk = null) => new(read, palette, textScale)
     {
+        Cameras = desk,
         WindowStartupLocation = WindowStartupLocation.Manual,
         Left = -5000,
         ShowActivated = false,

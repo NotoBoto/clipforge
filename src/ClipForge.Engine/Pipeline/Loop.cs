@@ -213,9 +213,15 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             return;
         }
 
-        if (row.Name == StepName.Selection && Channel.Current(database, row.Recording).Camera is null)
+        if (row.Name == StepName.Selection && database.Write(_ => // together, or a camera saved in between would leave it waiting (WIN-6)
         {
-            Set(row, StepState.WaitsForCamera, null, row.Attempts);
+            if (Channel.Current(database, row.Recording).Camera is not null)
+                return false;
+            database.Connection.Execute($"UPDATE steps SET state = 'WaitsForCamera', reason = NULL, finished_at = NULL WHERE {AsRead}", Read(row));
+            return true;
+        }))
+        {
+            Say(row, Words.Of(StepState.WaitsForCamera));
             return;
         }
 

@@ -10,11 +10,12 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Processes;
 using Place = ClipForge.Engine.Channels.Rect;
 
 namespace ClipForge.Engine.Tests.Screens;
 
-/// <summary>The screen of the camera (CAM-3…CAM-8, CAM-12) with the real base; instead of ffmpeg a command file that copies a drawn frame.</summary>
+/// <summary>The screen of the camera (CAM-3…CAM-12) with the real base; instead of ffmpeg a command file that copies a drawn frame.</summary>
 public partial class WindowTests
 {
     private const int CameraLength = 14400; // the scenes are at 900, 2700, 4500…
@@ -33,6 +34,7 @@ public partial class WindowTests
         File.WriteAllBytes(Path.Combine(root, "5000.bgr"), Drawing(false, true));
         File.WriteAllText(Path.Combine(root, "copy.cmd"), $"""
             @set at=%6
+            @if not exist "{root}\%at%.bgr" set at=900
             :next
             @if not "%~2"=="" (shift & goto next)
             @copy /y "{root}\%at%.bgr" "%~1" >nul
@@ -75,7 +77,7 @@ public partial class WindowTests
         return bytes;
     }
 
-    private static CameraDesk Desk(Bench bench, Helpers helpers) => new(bench.Folder.Data, helpers, new ManualTime(), null);
+    private static CameraDesk Desk(Bench bench, Helpers helpers, Action? onSaved = null) => new(bench.Folder.Data, helpers, new ManualTime(), null) { OnSaved = onSaved ?? (() => { }) };
 
     private static async Task<CameraScreen> OpenCameraAsync(MainWindow window, CameraDesk desk)
     {
@@ -109,7 +111,7 @@ public partial class WindowTests
         await System.Windows.Threading.Dispatcher.Yield();
     }
 
-    /// <summary>UI-3 and CAM-8: every state at every size; "Сохранить" of task 3.14 has its room, and no answer is ever there.</summary>
+    /// <summary>UI-3 and CAM-8: every state at every size; no answer is ever where "Сохранить" is.</summary>
     [TestMethod]
     [DataRow(1120, 740)]
     [DataRow(800, 640)]
@@ -157,7 +159,22 @@ public partial class WindowTests
                     await AnswerAsync(desk, screen, "Здесь окошка нет");
                 }
 
-                Look("all");
+                Look("sum", hasSave: true);
+                window.Scroll.ScrollToBottom();
+                window.UpdateLayout();
+                NothingIsCut(window);
+                await AnswerAsync(desk, screen, "Отметить баннеры");
+                Look("banners");
+                Draw(screen, 700, 100, 1500, 240);
+                Draw(screen, 700, 500, 1300, 600);
+                await Until(() => screen.Banners.Items.Count == 2);
+                window.UpdateLayout();
+                Click(Below(screen.Banners).OfType<System.Windows.Controls.Primitives.ToggleButton>().Last());
+                Look("banners-drawn");
+                await AnswerAsync(desk, screen, "Закончить с баннерами");
+                Look("finish");
+                await AnswerAsync(desk, screen, "Размывать так: 1 место");
+                Look("sum-banners", hasSave: true);
                 screen.Work.Visibility = Visibility.Collapsed; // the words instead of the frames
                 screen.Message.Visibility = Visibility.Visible;
                 (screen.MessageTitle.Text, screen.MessageText.Text) = (CameraMessage.Gone.Title, CameraMessage.Gone.Text);
@@ -169,7 +186,7 @@ public partial class WindowTests
 
                 Button Thumb(int n) => Below(screen.Thumbs).OfType<Button>().ElementAt(n - 1);
 
-                void Look(string name, bool hasAnswers = true)
+                void Look(string name, bool hasAnswers = true, bool hasSave = false)
                 {
                     window.UpdateLayout();
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder && palette != Palette.Contrast)
@@ -178,7 +195,7 @@ public partial class WindowTests
                         Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"camera-{name}.png"));
                         window.Scroll.ScrollToBottom();
                         window.UpdateLayout();
-                        if (name is "drawn" or "face" or "slider")
+                        if (name is "drawn" or "face" or "slider" or "sum" or "banners-drawn" or "sum-banners")
                             Shoot(window, Path.Combine(folder, $"{width}x{height}-{textScale * 100:0}-{palette}", $"camera-{name}-below.png"));
                         window.Scroll.ScrollToTop();
                         window.UpdateLayout();
@@ -190,7 +207,8 @@ public partial class WindowTests
                     real.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
                     Assert.IsGreaterThanOrEqualTo(real.DesiredSize.Width, save.Width, $"{name}: no room for the button");
                     Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, save.Right, name);
-                    var buttons = Below(screen.Foot).OfType<Button>().Where(b => b.IsVisible).ToList();
+                    Assert.AreEqual(hasSave, screen.Foot.Keep.IsVisible, name);
+                    var buttons = Below(screen.Foot).OfType<Button>().Where(b => b.IsVisible && b != screen.Foot.Keep).ToList();
                     saves.Add(save);
                     answers.AddRange(buttons.Select(Of));
                     Assert.AreEqual(hasAnswers, buttons.Count > 1, name);
@@ -199,8 +217,7 @@ public partial class WindowTests
                         Assert.IsLessThanOrEqualTo(window.Shell.ActualHeight, Of(button).Bottom, $"{name}: {button.Content}");
                     }
 
-                    Assert.DoesNotContain("Сохранить", buttons.Select(b => b.Content)); // it does nothing before task 3.14
-                    if (hasAnswers)
+                    if (hasAnswers && !hasSave)
                         Assert.IsLessThanOrEqualTo(window.Scroll.ActualHeight, screen.Frame.ActualHeight, $"{name}: the frame does not fit");
                 }
 
@@ -366,5 +383,172 @@ public partial class WindowTests
         Place Placed() => ((CameraPage)typeof(FrameView).GetField("page", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(screen.Frame)!).Now.Place!;
 
         void Key(Key key) => screen.Frame.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+    });
+
+    /// <summary>CAM-9, CAM-11, WIN-6, OVR-4: from the button in "Нужно ваше участие" to the saved marking; the recording goes on by itself.</summary>
+    [TestMethod]
+    public void Cam11_Win6_FromTheButtonToTheSavedMarking() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with { Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel) })!;
+        var desk = Desk(bench, session.Helpers, session.Cameras.OnSaved);
+        var window = Make(session.Read, desk: desk);
+        window.Show();
+        await FakeStep.Until(() => bench.Step(StepName.Selection).State == StepState.WaitsForCamera, "the recording does not wait");
+        await window.RefreshAsync();
+        await Until(() => Mark() is not null);
+        Click(Mark()!);
+        var screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
+        Draw(screen, 45, 705, 515, 1035);
+        await AnswerAsync(desk, screen, "Верно");
+        for (var i = 0; i < 7; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        Assert.AreEqual(("Проверьте и сохраните", 8), (screen.Heading.Text, screen.Cards.Items.Count));
+        Click(screen.Foot.Keep); // CAM-8: at once it is held
+        Assert.AreSame(screen, window.Place.Content);
+
+        await AnswerAsync(desk, screen, "Отметить баннеры");
+        Draw(screen, 700, 100, 1500, 240);
+        await AnswerAsync(desk, screen, "Верно, размывать");
+        await AnswerAsync(desk, screen, "Закончить с баннерами");
+        Assert.AreEqual("Размытие будет не везде", ((CameraNote)screen.Notes.Items[0]!).Title);
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        Click(screen.Foot.Keep);
+        await Until(() => window.Place.Content is OverviewScreen);
+        Assert.AreEqual("Отметка сохранена. Записи, которые её ждали, обрабатываются дальше.", window.SaidWords.Text);
+        await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "the work does not go on");
+        var profile = Engine.Channels.Profile.Parse(bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!);
+        Assert.AreEqual((DrawnWindow, 1), (profile.Camera!.Places.Single(), profile.Banners!["screen_cam0"].Count));
+        window.MayClose = true;
+        window.Close();
+
+        Button? Mark() => Below(window).OfType<Button>().FirstOrDefault(b => b.IsVisible && (b.Content as string ?? (b.Content as TextBlock)?.Text) == "Отметить камеру");
+    });
+
+    /// <summary>CHN-4: another recording of a channel with a camera; Python is a command file.</summary>
+    [TestMethod]
+    public void Chn4_TheKindsOfTheFramesInTheWindow() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await bench.SetProfileAsync("""{"name": "channel_one", "camera": [[40, 700, 480, 340]]}""");
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        Python("@exit 1");
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        await Until(() => window.Place.Content is CameraScreen { MessageTitle.Text: var title } && title == CameraMessage.Failed.Title); // no kind is known
+
+        Python($"@if not exist \"{root}\\go\" ping -n 2 127.0.0.1 >nul\r\n@<nul set /p=screen_cam0>\"%~dpn4.kind\"\r\n@exit 0");
+        var screen = await OpenCameraAsync(window, desk);
+        Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", screen.Question.Text); // it is not waited for
+        screen.Frame.Down(new(1, 1)); // and what is begun stays
+        await AnswerAsync(desk, screen, "Здесь окошка нет");
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        await Until(() => screen.Below.Text == "Окошко стояло здесь на прежней записи. Проверьте рамку.");
+        Assert.AreEqual("Отвечено: 1 из 8", screen.Foot.Answered.Text);
+
+        desk.Save(desk.Read("channel_one")!.ChannelId, null);
+        window.OpenCamera(desk, "channel_one", onlyBanners: true);
+        screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Work.IsVisible);
+        Assert.AreEqual(("Какие баннеры размыть", "Сцена 1 из 8. Есть ли здесь баннеры?", 8), (screen.Heading.Text, screen.Question.Text, screen.Thumbs.Items.Count));
+        Assert.IsFalse(screen.NoBlur.IsVisible);
+        File.WriteAllText(Path.Combine(root, "copy.cmd"), "@exit 1");
+        Draw(screen, 700, 100, 1500, 240);
+        await Until(() => screen.NoBlur.IsVisible); // CAM-9: the example without the blur is explained
+        window.MayClose = true;
+        window.Close();
+
+        void Python(string lines) => File.WriteAllText(Path.Combine(root, "python.cmd"), lines);
+    });
+
+    /// <summary>WIN-6, CHN-4: the kind of a frame, or a marking given up before and taken back, comes while "Сохранить" is at work.</summary>
+    [TestMethod]
+    [DataRow("waits")] // for its turn
+    [DataRow("writes")]
+    [DataRow("undo")]
+    public void Win6_Chn4_WhatComesDuringSavingDoesNotBreakIt(string when) => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await bench.SetProfileAsync("""{"name": "channel_one", "camera": [[40, 700, 480, 340]]}""");
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        File.WriteAllText(Path.Combine(root, "python.cmd"), $"""
+            :wait
+            @if not exist "{root}\go" (ping -n 2 127.0.0.1 >nul & goto wait)
+            @<nul set /p=screen_cam0>"%~dpn4.kind"
+            @exit 0
+            """.ReplaceLineEndings("\r\n"));
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        var screen = await OpenCameraAsync(window, desk);
+        if (when == "undo")
+        {
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+            Click(screen.GiveUp);
+            await Until(() => window.Undo.IsVisible && screen.Work.IsVisible && screen.Foot.Answered.Text == "Отвечено: 0 из 8");
+        }
+
+        for (var i = 0; i < 8; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        await desk.One.WaitAsync(); // the last draft is written
+        using var held = bench.Folder.Open();
+        if (when == "writes")
+        {
+            held.Connection.Execute("BEGIN IMMEDIATE");
+            desk.One.Release();
+        }
+        Click(screen.Foot.Keep);
+        if (when == "undo")
+            Click(window.Undo);
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        var start = desk.Read("channel_one")!;
+        await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
+        if (when == "writes")
+            held.Connection.Execute("COMMIT");
+        else
+            desk.One.Release();
+        await Until(() => window.Place.Content is OverviewScreen);
+        await desk.One.WaitAsync(); // whatever was still to be written
+        Assert.AreEqual((1L, when == "undo" ? 1L : 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>WIN-6, UI-12: the base refuses; the answers are here and can be saved again.</summary>
+    [TestMethod]
+    public void Win6_ARefusalKeepsTheAnswersOnTheScreen() => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        var screen = await OpenCameraAsync(window, desk);
+        for (var i = 0; i < 8; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        Change("CREATE TRIGGER broken BEFORE UPDATE OF scenes ON channels BEGIN SELECT RAISE(ABORT, 'broken'); END");
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        Click(screen.Foot.Keep);
+        await Until(() => window.SaidWords.Text.StartsWith("Не сохранено", StringComparison.Ordinal));
+        Assert.AreSame(screen, window.Place.Content);
+        Change("DROP TRIGGER broken");
+        Click(screen.NoWindow); // CAM-11
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        Click(screen.Foot.Keep);
+        await Until(() => window.Place.Content is OverviewScreen);
+        Assert.Contains("no_window", bench.Look(d => d.Connection.Scalar<string>("SELECT profile FROM channels"))!);
+        window.MayClose = true;
+        window.Close();
+
+        void Change(string sql)
+        {
+            using var database = bench.Folder.Open();
+            database.Write(_ => { database.Connection.Execute(sql); });
+        }
     });
 }

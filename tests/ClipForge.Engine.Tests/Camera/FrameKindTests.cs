@@ -85,7 +85,7 @@ public sealed class FrameKindTests : IDisposable
     [Timeout(60_000)]
     public async Task CHN_4_AHungProgramIsClosedAndNotKnown()
     {
-        Assert.AreEqual(new HangLimit(TimeSpan.FromMinutes(1), ProgressOnly: true), new FrameKind(folder.Data, null).Hang);
+        Assert.AreEqual(new HangLimit(TimeSpan.FromSeconds(30), ProgressOnly: true), new FrameKind(folder.Data, null).Hang);
         Assert.IsNull(await AskAsync(Hanging, Two, seconds: 5));
         await AssertGone();
     }
