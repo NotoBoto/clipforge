@@ -35,9 +35,6 @@ public sealed record ProgramStart(string File, IReadOnlyList<string> Arguments)
     /// <summary>LOG-2: what the log gets instead of a line of either stream. Null: the line itself, through the filter of addresses.</summary>
     public Func<string, string>? ForLog { get; init; }
 
-    /// <summary>Only for the tests: the program already works, but is not in its job yet.</summary>
-    internal Action? BeforeJob { get; init; }
-
     /// <summary>
     /// A step of <c>clipforge_worker</c> (docs/ARCHITECTURE.md, section 4).
     /// <paramref name="workerFolder"/> is <c>worker\</c>; <paramref name="jobFile"/> is a full path.

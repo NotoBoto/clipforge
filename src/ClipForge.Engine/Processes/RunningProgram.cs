@@ -54,11 +54,10 @@ public sealed class RunningProgram : IAsyncDisposable
         }
 
         StartWithPriority(process, start.OrdinaryPriority ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal, start.HalfOfCores);
-        start.BeforeJob?.Invoke();
         try
         {
-            // shortcut: a child started before this line stays out of this job; StartedBy finds it while its parents
-            // can be traced; to close the gap, start through CreateProcess with a list of jobs.
+            // shortcut: a child started before this line stays out of this job (the tree kill and the job of the
+            // application still cover it); to close the gap, start through CreateProcess with a list of jobs.
             job = KillOnCloseJob.CreateFor(process);
         }
         catch (Win32Exception e)
@@ -185,9 +184,6 @@ public sealed class RunningProgram : IAsyncDisposable
         }
         finally
         {
-            // Before the closing: a process that is being taken down cannot be opened.
-            var tree = KillOnCloseJob.StartedBy(process);
-
             // Also after a normal end: the program may have left its own children behind.
             try
             {
@@ -199,13 +195,12 @@ public sealed class RunningProgram : IAsyncDisposable
             }
 
             // Closing is only a request: Windows takes the processes down after it, and a child may take longer than its parent.
-            if (!await GoneAsync(() => (job is not null && KillOnCloseJob.CloseRest(job)) || tree.Any(p => !p.WaitForExit(0)), exit, Task.Delay(Tail)))
+            if (!await GoneAsync(() => job is not null && KillOnCloseJob.CloseRest(job), exit, Task.Delay(Tail)))
             {
                 log?.Write($"process {Id} was closed but does not go away, or something it started does not");
             }
 
             job?.Dispose();
-            tree.ForEach(p => p.Dispose());
 
             await ended.CancelAsync();
         }

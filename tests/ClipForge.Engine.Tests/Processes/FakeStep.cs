@@ -30,7 +30,7 @@ internal sealed class FakeStep : IDisposable
 
     /// <summary>
     /// The working programs that have written their numbers here. Whether they are gone is asked of them, not of the list of all
-    /// processes: Windows may already have given the number to another program.
+    /// processes: a program that is gone may still be there for a moment, or its number may already belong to another one.
     /// </summary>
     public static async Task<Process[]> OpenAsync(string numbers)
     {

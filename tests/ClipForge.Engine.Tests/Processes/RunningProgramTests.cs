@@ -61,28 +61,6 @@ public sealed class RunningProgramTests : IDisposable
         Assert.IsTrue(tree.All(process => process.WaitForExit(0))); // HasExited is true already while Windows takes it down
     }
 
-    /// <summary>A busy PC: the program has started its child before it got into its job, so the job does not know the child.</summary>
-    [TestMethod]
-    public async Task Run1_AChildStartedBeforeTheJobIsWaitedForToo()
-    {
-        using var cancel = new CancellationTokenSource();
-        Process[] tree = [];
-        var end = await RunningProgram.RunAsync(
-            step.Start("heavy") with
-            {
-                BeforeJob = () =>
-                {
-                    tree = step.TreeAsync().GetAwaiter().GetResult();
-                    Assert.IsTrue(tree.All(process => !process.SafeHandle.IsInvalid)); // opened now, as above
-                    cancel.Cancel();
-                },
-            },
-            log: null,
-            cancel.Token);
-        Assert.AreEqual(ProgramEnd.Cancelled, end.End);
-        Assert.IsTrue(tree.All(process => process.WaitForExit(0)));
-    }
-
     /// <summary>A child under a debugger that does not answer: closed, but Windows cannot take it down.</summary>
     [TestMethod]
     public async Task Run1_WhatDoesNotGoAwayEndsAtTheLimitAndIsInTheLog()
@@ -169,10 +147,13 @@ public sealed class RunningProgramTests : IDisposable
     [TestMethod]
     public async Task Run1_GrandchildWithoutItsParentIsClosedToo()
     {
-        var end = await RunningProgram.RunAsync(step.Start("grandchild"), log: null);
+        var running = RunningProgram.RunAsync(step.Start("grandchild"), log: null);
+        using var grandchild = (await step.TreeAsync()).Single();
+        Assert.IsFalse(grandchild.SafeHandle.IsInvalid); // opened now, as above
+        File.WriteAllText(Path.ChangeExtension(step.Out, ".end"), "");
+        var end = await running;
         Assert.IsTrue(end.Succeeded, end.Reason);
-        var id = int.Parse(File.ReadAllText(step.Out));
-        Assert.DoesNotContain(id, Process.GetProcesses().Select(process => process.Id));
+        Assert.IsTrue(grandchild.WaitForExit(0));
     }
 
     [TestMethod]

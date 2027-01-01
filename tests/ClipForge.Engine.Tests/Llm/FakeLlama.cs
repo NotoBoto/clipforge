@@ -75,7 +75,7 @@ internal sealed class FakeLlama : IDisposable
             try
             {
                 using var process = Process.GetProcessById(Start.GetProperty("id").GetInt32());
-                return process.HasExited;
+                return process.HasExited || process.StartTime > File.GetLastWriteTime(Path.Combine(folder, "start.json")); // the number of another one
             }
             catch (ArgumentException)
             {
