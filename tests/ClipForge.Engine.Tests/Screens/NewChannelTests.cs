@@ -19,10 +19,10 @@ public sealed class NewChannelTests : IDisposable
 
     public void Dispose() => bench.Dispose();
 
-    private Session Open(FakeTwitch? twitch = null, bool hasKey = true) => Session.Open(bench.Folder.Data.Root, bench.Around with
+    private Session Open(FakeTwitch? twitch = null, bool? hasKey = true) => Session.Open(bench.Folder.Data.Root, bench.Around with
     {
         Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel),
-        Secrets = hasKey ? FakeTwitch.Secrets(bench.Folder.Data.Root) : Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "empty")).FullName,
+        Secrets = hasKey is null ? null : hasKey.Value ? FakeTwitch.Secrets(bench.Folder.Data.Root) : Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "empty")).FullName,
         Network = () => twitch ?? new FakeTwitch(),
     })!;
 
@@ -71,9 +71,10 @@ public sealed class NewChannelTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow(null, "Не найден ключ Twitch, поэтому канал не проверить. Подробности — в настройках.")] // the variable is not set: the channels are never checked
     [DataRow(false, "Не найден ключ Twitch, поэтому канал не проверить. Подробности — в настройках.")]
     [DataRow(true, "Twitch не принял ключ, поэтому канал не проверить. Подробности — в настройках.")]
-    public async Task Chn1_WithoutAKey(bool hasKey, string words)
+    public async Task Chn1_WithoutAKey(bool? hasKey, string words)
     {
         await using var session = Open(new FakeTwitch { Answer = _ => FakeTwitch.Json(new { message = "invalid client secret" }, HttpStatusCode.Forbidden) }, hasKey);
         Assert.AreEqual((null, words), await session.AddChannelAsync("primer_studio"));
