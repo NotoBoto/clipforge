@@ -447,7 +447,9 @@ public sealed class SpeechCheckTests : IDisposable
             var clock = Stopwatch.StartNew();
             var said = await CompareAsync(items, TimeSpan.FromMinutes(15), a => a with
             {
-                Card = new NvidiaSmi(), Clock = TimeProvider.System, FreeBytes = new Surroundings().FreeBytes,
+                Card = new NvidiaSmi(),
+                Clock = TimeProvider.System,
+                FreeBytes = new Surroundings().FreeBytes,
             });
             TestContext.WriteLine($"{said}\n{clock.Elapsed.TotalSeconds:0} s");
             Assert.IsTrue(said.IsSame, said.ToString());
@@ -571,7 +573,15 @@ public sealed class SpeechCheckTests : IDisposable
         /// <summary>`digest` of stage01/check13_safety/run.py for one text.</summary>
         public static string Digest(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"[\"{string.Concat(text.Select(c => c switch
         {
-            '"' => "\\\"", '\\' => "\\\\", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", '\b' => "\\b", '\f' => "\\f", < ' ' => $"\\u{(int)c:x4}", _ => $"{c}",
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            '\b' => "\\b",
+            '\f' => "\\f",
+            < ' ' => $"\\u{(int)c:x4}",
+            _ => $"{c}",
         }))}\"]")))[..8];
     }
 
