@@ -311,6 +311,9 @@ public sealed class Publisher : IDisposable
         }
 
         OnPoint("prepared");
+        if (prepared.Refusal is null && !await RecogniseAsync(to, row, stop))
+            return;
+        OnPoint("recognised");
         await AloneAsync(async database =>
         {
             var now = around.Clock.GetUtcNow();
@@ -379,21 +382,23 @@ public sealed class Publisher : IDisposable
         });
     }
 
-    /// <summary>ACC-7, before the upload: an account that is not connected is not worth it.</summary>
+    /// <summary>ACC-7: before the upload, which is in vain for an account that is not connected, and after it, for it takes long.</summary>
     /// <returns>False: nothing goes there now.</returns>
     private async Task<bool> RecogniseAsync(Zernio zernio, Release row, CancellationToken stop)
     {
         var connected = await zernio.ProfileAsync(stop) is { } profile ? await zernio.AccountsAsync(profile, stop) : [];
-        if (connected.FirstOrDefault(a => a.Id == row.Account) is not { NeedsLogin: false } there)
+        if (connected.FirstOrDefault(a => a.Id == row.Account) is not { } there)
             throw new ZernioException(200, NotConnected);
+        if (there.NeedsLogin)
+            throw new ZernioException(200, NoAccess);
         var mayGo = false;
         await AloneAsync(database =>
         {
             var now = around.Clock.GetUtcNow();
             database.Write(_ =>
             {
-                if (PublishSettings.Recognise(database.Connection, there, connected, now - TimeSpan.FromDays(2)) is { } doubt) // a day by the calendar, a gap of a day
-                    Stop(database, row.Account, doubt);
+                foreach (var (account, why) in PublishSettings.Recognise(database.Connection, connected, now - TimeSpan.FromDays(2))) // a day by the calendar, a gap of a day
+                    Stop(database, account, why);
             });
             mayGo = Releases.NextAt(database, row.Account, now) <= now;
             return Task.CompletedTask;
@@ -529,13 +534,14 @@ public sealed class Publisher : IDisposable
         }
     }
 
-    private const string FileFailed = "file", ClipHeld = "clip", NotConnected = "not_connected", AskedToWait = "Zernio просит подождать";
+    private const string FileFailed = "file", ClipHeld = "clip", NotConnected = "not_connected", NoAccess = "no_access", AskedToWait = "Zernio просит подождать";
 
     private static string Words(ZernioException e) => e switch
     {
         { Code: FileFailed } => "Файл отправок releases.jsonl занят или не записывается",
         { Code: ClipHeld } => "Файл клипа занят другой программой или не читается",
-        { Code: NotConnected } => "Аккаунт TikTok отключён от Zernio, или доступ к нему истёк. Подключите его снова",
+        { Code: NotConnected } => "Zernio не показывает этот аккаунт TikTok: он отключён или подключён в другом профиле Zernio. Проверьте в кабинете Zernio",
+        { Code: NoAccess } => "Доступ Zernio к этому аккаунту TikTok истёк. Подключите его снова",
         { Code: Zernio.MorePages } => "В Zernio профилей или аккаунтов больше, чем программа умеет показать. Уберите лишние",
         { Code: "cannot_publish_now" } => "TikTok сейчас не принимает клипы",
         { Status: null } => "Нет связи с Zernio",

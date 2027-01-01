@@ -101,29 +101,43 @@ public sealed record PublishSettings(string Account, bool On, int PerDay, int Ga
                 ("$until", Database.Stamp(until)), ("$id", account));
     }
 
-    /// <summary>ACC-7, before every sending: who is behind the id now, so that the limits stay with the TikTok account and not with the id.</summary>
-    /// <param name="connected">All that the service has.</param>
+    /// <summary>
+    /// ACC-7, before every sending: who is behind the ids now, so that the limits stay with the TikTok account and not with the id.
+    /// All that are connected are looked at, or one TikTok under two ids would have two limits.
+    /// </summary>
     /// <param name="since">What went later still counts for the limits.</param>
-    /// <returns>Why the user has to look; null: all is clear.</returns>
-    internal static string? Recognise(SqliteConnection connection, TikTokAccount now, IReadOnlyCollection<TikTokAccount> connected, DateTimeOffset since)
+    /// <returns>The accounts the user has to look at, and why.</returns>
+    internal static List<(string Account, string Why)> Recognise(SqliteConnection connection, IReadOnlyCollection<TikTokAccount> connected, DateTimeOffset since)
     {
-        var all = connection.Query(
+        var rows = connection.Query(
             """
             SELECT id, user_id, user_name, EXISTS (SELECT 1 FROM releases WHERE account = accounts.id AND step > 0 AND state <> 'NotOut' AND max(ifnull(sent_at, ''), changed_at) > $since)
             FROM accounts
             """, r => (Id: r.GetString(0), User: r.Text(1), Name: r.Text(2), HasGone: r.GetBoolean(3)), ("$since", Database.Stamp(since)));
-        var before = all.Single(a => a.Id == now.Id);
-        connection.Execute("UPDATE accounts SET user_id = ifnull($user, user_id), user_name = coalesce(nullif($name, ''), user_name, '') WHERE id = $id",
-            ("$user", now.User), ("$name", now.Name), ("$id", now.Id));
-        if (before.Name is not null)
-            return IsSame(before.User, before.Name) ?? (before.Name == "" || now.Name == "") ? null
+        List<(string, string)> doubts = [];
+        foreach (var now in connected)
+        {
+            if (rows.Where(r => r.Id == now.Id).ToList() is not [var before])
+                continue;
+            var why = before.Name is null
+                ? rows.Any(r => r.Id != now.Id && r.HasGone && (connected.FirstOrDefault(c => c.Id == r.Id) is { } there
+                    ? IsSame(there.User, there.Name, now) is null && (there.Name == "" || now.Name == "") // two logins at one time are two accounts
+                    : IsSame(r.User, r.Name ?? "", now) is null))
+                    ? "Неясно, не тот ли это аккаунт TikTok, на который клипы уже выходили через другое подключение. Если тот, его сегодняшний лимит начнётся заново" : null
+                : IsSame(before.User, before.Name, now) == true || (before.User ?? now.User) is null && before.Name == "" && now.Name == "" ? null
                 : "За этим подключением в Zernio теперь, похоже, другой аккаунт TikTok. Проверьте имя аккаунта";
-        return all.Any(a => a.Id != now.Id && a.HasGone && connected.All(c => c.Id != a.Id) && IsSame(a.User, a.Name ?? "") is null)
-            ? "Аккаунт TikTok подключён заново, и неясно, не тот ли это аккаунт, на который клипы уже выходили. Если тот, сегодняшний лимит начнётся заново"
-            : null;
+            if (why is not null)
+                doubts.Add((now.Id, why));
+            // What was known stays only when it is surely the same one.
+            connection.Execute(why is null
+                ? "UPDATE accounts SET user_id = ifnull($user, user_id), user_name = coalesce(nullif($name, ''), user_name, '') WHERE id = $id"
+                : "UPDATE accounts SET user_id = $user, user_name = $name WHERE id = $id", ("$user", now.User), ("$name", now.Name), ("$id", now.Id));
+        }
+
+        return doubts;
 
         // Null: it cannot be told; the login may have been changed.
-        bool? IsSame(string? user, string name) => user is not null && now.User is not null ? user == now.User
+        static bool? IsSame(string? user, string name, TikTokAccount now) => user is not null && now.User is not null ? user == now.User
             : name != "" && name.Equals(now.Name, StringComparison.OrdinalIgnoreCase) ? true : null;
     }
 

@@ -592,7 +592,9 @@ public class PublisherTests
         bench.Accept(0);
         await bench.StepAsync(Soon, bench.Start(point =>
         {
-            Assert.AreEqual("prepared", point);
+            if (point == "prepared")
+                return;
+            Assert.AreEqual("recognised", point); // the last look at everything is still ahead
             switch (why)
             {
                 case "returned": ClipStates.Return(bench.Base, bench.Clips[0]); break;
@@ -974,6 +976,7 @@ public class PublisherTests
     [DataRow("t1", "t1", false)]
     [DataRow("t1", "t2", true)]
     [DataRow(null, null, true)]
+    [DataRow("", "", true)] // as if it were left out
     public async Task Acc7_AnotherLoginBehindTheIdIsNotPublishedTo(string? user, string? thenUser, bool isStopped)
     {
         bench.Service.Connected["a1"] = ("invented", user);
@@ -985,17 +988,88 @@ public class PublisherTests
         Assert.AreEqual((isStopped, isStopped ? 1 : 2), (bench.Settings().Stopped is not null, bench.Service.Posts.Count()));
     }
 
+    /// <summary>ACC-7, rule 7: one TikTok under two ids that are connected at the same time has one limit, or the user is asked.</summary>
+    [TestMethod]
+    [DataRow("", null, "", null, false, true)] // the service tells nothing
+    [DataRow("invented", null, "renamed", null, false, false)] // the login was changed after the first sending
+    [DataRow("invented", "t1", "renamed", "t1", true, false)]
+    [DataRow("invented", null, "invented", null, true, false)]
+    public async Task Acc7_TwoIdsOfOneTikTokHaveOneLimit(string name, string? user, string then, string? thenUser, bool isCopyBack, bool isAsked)
+    {
+        bench.Service.Connected["a1"] = (name, user);
+        bench.Set(s => s with { PerDay = 1 });
+        var copy = Backup.Make(bench.Base, Backup.Daily);
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        if (isCopyBack)
+        {
+            bench.Restore(copy); // it does not know who is behind the first id
+            bench.Base.Connection.Execute("UPDATE clips SET state = 'Waiting'");
+            publisher = await bench.StepAsync(Soon);
+            await publisher.AllowAsync();
+        }
+
+        bench.Service.Connected["a1"] = bench.Service.Connected["a9"] = (then, thenUser);
+        bench.Set(s => s with { On = true, PerDay = 1 }, "a9");
+        PublishSettings.Choose(bench.Base, bench.Channel, "a9");
+        bench.Accept(1);
+        await bench.StepAsync(Gap, publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+        Assert.AreEqual(isAsked, bench.Settings("a9").Stopped is not null);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(1)!.State);
+    }
+
+    /// <summary>ACC-7: another login behind the id of one account is not lost when another account is sent to first.</summary>
+    [TestMethod]
+    public async Task Acc7_AChangeSeenWhileSendingToAnotherAccountStopsTheRightOne()
+    {
+        bench.AddChannel("a2");
+        bench.Set(s => s with { On = true }, "a2");
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon);
+        bench.Service.Connected["a1"] = ("renamed", null);
+        bench.Accept(2);
+        await bench.StepAsync(Soon, publisher);
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(2)!.State);
+        bench.Accept(1);
+        await bench.StepAsync(Gap, publisher);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(1)!.State);
+        Assert.IsNotNull(publisher.ProblemOf("a1"));
+    }
+
+    /// <summary>ACC-7: the upload takes long, so who is behind the id is asked again after it.</summary>
+    [TestMethod]
+    [DataRow("another login")]
+    [DataRow("disconnected")]
+    [DataRow("no answer")]
+    public async Task Acc7_TheAccountIsLookedAtAgainAfterTheUpload(string what)
+    {
+        bench.Accept(0);
+        var publisher = await bench.StepAsync(Soon, bench.Start(_ =>
+        {
+            switch (what)
+            {
+                case "another login": bench.Service.Connected["a1"] = ("renamed", null); break;
+                case "disconnected": bench.Service.Connected.Clear(); break;
+                default: bench.Service.Instead["GET accounts"] = (500, "{}"); break;
+            }
+        }));
+        Assert.IsEmpty(bench.Service.Posts);
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
+        Assert.IsNotNull(publisher.ProblemOf("a1"));
+    }
+
     /// <summary>ACC-7: not connected any more, or the access has run out: nothing is uploaded, the clip waits, the reason is seen.</summary>
     [TestMethod]
-    [DataRow("""{"data": []}""")]
-    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "disconnected"}]}""")]
-    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "needsReconnection": true}]}""")]
-    public async Task Acc7_ADisconnectedAccountWaits(string accounts)
+    [DataRow("""{"data": []}""", "в другом профиле")]
+    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "disconnected"}]}""", "в другом профиле")]
+    [DataRow("""{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "needsReconnection": true}]}""", "истёк")]
+    public async Task Acc7_ADisconnectedAccountWaits(string accounts, string why)
     {
         bench.Service.Instead["GET accounts"] = (200, accounts);
         bench.Accept(0);
         var publisher = await bench.StepAsync(Soon);
-        Assert.Contains("отключён", publisher.ProblemOf("a1")!);
+        Assert.Contains(why, publisher.ProblemOf("a1")!);
         Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
         Assert.IsEmpty(bench.Service.Calls.Where(c => c.Call.StartsWith("POST", StringComparison.Ordinal)));
         bench.Service.Instead.Clear();
@@ -1061,7 +1135,7 @@ public class PublisherTests
         bench.Folder.Clock.Time += Soon;
         await bench.Start(point =>
         {
-            if (point == "prepared")
+            if (point == "recognised")
                 exit.Cancel();
         }).StepAsync(exit.Token);
         Assert.IsEmpty(bench.Service.Posts);
