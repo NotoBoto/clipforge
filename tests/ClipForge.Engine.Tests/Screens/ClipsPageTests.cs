@@ -77,7 +77,7 @@ public class ClipsPageTests
     /// <summary>The same with TikTok: the clips of one streamer go to an account, those of the other one nowhere; four accepted ones at every stage.</summary>
     internal static ScreenState Published(ScreenState state)
     {
-        var at = PublishBlockTests.Now;
+        DateTimeOffset at = new(2027, 1, 5, 12, 0, 0, TimeSpan.FromHours(3));
         const string caption = "Приёмник заговорил", after = "Полные стримы — на канале, ссылка в профиле.\n#приёмник #ремонт #стрим";
         ClipItem Gone(int n, string title, ReleaseState to, string? reason = null, string? url = null) => Clip(n, ClipState.Accepted, 80, title, 30, 14000 + (100 * n)) with
         {
@@ -86,7 +86,7 @@ public class ClipsPageTests
         return state with
         {
             Accounts = [new("acc_0001", "primer_klipy")],
-            Publish = PublishBlockTests.Ready with { Accounts = [new(PublishBlockTests.On, null, 1, at.AddHours(2))] },
+            Publish = new(new(7, at, null), true, null, [new("c1", "primer_kanal_2", "acc_0001", 1)], [new(new("acc_0001", true, 4, 120, 10, 22, "", "", null), null, 1, at.AddHours(2))], at),
             Recordings = state.Recordings with
             {
                 Items = [.. state.Recordings.Items.Select(i => i with
