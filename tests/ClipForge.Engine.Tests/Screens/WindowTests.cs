@@ -1559,7 +1559,8 @@ public partial class WindowTests
             Dispatcher.Run();
             over.SetResult();
             Thread.Sleep(Timeout.Infinite); // at the end of a thread MSCTF calls managed code of WPF, and the runtime ends the process
-        }) { IsBackground = true };
+        });
+        thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         over.Task.Wait();
