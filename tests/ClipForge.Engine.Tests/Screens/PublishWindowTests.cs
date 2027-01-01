@@ -184,7 +184,8 @@ public partial class WindowTests
 
         // Another account for a streamer with a queue: first the question; "Esc" and "Оставить" change nothing.
         waiting = 3;
-        await Until(() => window.RefreshAsync().IsCompleted && ((PublishBlock)block.DataContext).Streamers[0].Waiting == 3);
+        await window.RefreshAsync();
+        await Until(() => ((PublishBlock)block.DataContext).Streamers[0].Waiting == 3); // if that look was refused, the window looks again in a second
         Choose(streamers[0], "@invented_two");
         Assert.AreEqual(("Keep", true, "Публиковать клипы channel_one в @invented_two?", "Из очереди уйдут клипы этого стримера: 3. Они останутся принятыми, но сами уже не выйдут."),
             (Focused(), ((App.Screens.SettingsScreen)window.Place.Content).IsAsking, streamers[0].QuestionTitle.Text, streamers[0].Consequences.Text));
