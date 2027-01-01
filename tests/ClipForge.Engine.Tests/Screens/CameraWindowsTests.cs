@@ -563,8 +563,8 @@ public class CameraWindowsTests
     }
 
     /// <summary>
-    /// Section 10 of SCREENS_SPEC, three rows of the table: a scene is not there (N = 1), banners on four kinds, one more banner.
-    /// Not here: marking again by another recording takes 11 + B or 12 + B, more than the 10 + B of the table.
+    /// Section 10 of SCREENS_SPEC, four rows of the table: a scene is not there (N = 1), banners on four kinds, one more banner,
+    /// marked again by another recording (B = 3).
     /// </summary>
     [TestMethod]
     public void Acceptance_NoMoreActionsThanPromised()
@@ -608,5 +608,20 @@ public class CameraWindowsTests
         Press(CameraButton.BlurRight);
         Assert.AreEqual((true, 5), (Save(), actions));
         Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad ad2", Blurred);
+
+        // Marked again: all the kinds have a former list, or one of them, the screen, has none.
+        foreach (var (kind, answer, promised) in new[] { ("face", CameraButton.Face, 11 + 3), (null, CameraButton.NoWindow, 12 + 3) })
+        {
+            Again(scenes: 8);
+            foreach (var told in new[] { "screen_cam0", "screen_cam1", "face", kind, kind, kind, kind, kind })
+                Tell(told);
+            actions = 1; // "Изменить отметку"
+            Press([CameraButton.Right, CameraButton.Right, CameraButton.Face, .. Enumerable.Repeat(answer, 5)]);
+            Assert.IsFalse(Save()); // it leads to the former banners
+            while (page.Stage == CameraStage.Banners)
+                Press(page.Buttons[0].Button);
+            Assert.AreEqual((true, promised), (Save(), actions));
+            Assert.AreEqual("face ad; screen_cam0 ad; screen_cam1 ad2", Blurred);
+        }
     }
 }

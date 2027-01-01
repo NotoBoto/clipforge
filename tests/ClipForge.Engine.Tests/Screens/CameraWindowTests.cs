@@ -179,6 +179,10 @@ public partial class WindowTests
                 window.UpdateLayout();
                 Click(Below(screen.Banners).OfType<System.Windows.Controls.Primitives.ToggleButton>().Last());
                 Look("banners-drawn");
+                var tags = VisualTreeHelper.GetDrawing(screen.Frame).Children.OfType<GeometryDrawing>()
+                    .Where(d => d.Brush is SolidColorBrush { Color: { R: 0x7D, G: 0xE3, B: 0xFF } }).Select(d => d.Bounds).ToList();
+                Assert.HasCount(2, tags);
+                Assert.IsFalse(tags[0].IntersectsWith(tags[1]), $"{textScale}: the tag of one banner is over the tag of another one");
                 await AnswerAsync(desk, screen, "Закончить с баннерами");
                 Look("finish");
                 await AnswerAsync(desk, screen, "Размывать так: 1 место");
