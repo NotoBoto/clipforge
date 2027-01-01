@@ -591,7 +591,7 @@ public partial class WindowTests
         window.OpenCamera(desk, bench.Channel, onlyBanners: true);
         await Until(() => window.Place.Content is CameraScreen { MessageTitle.Text: var title } && title == CameraMessage.Failed.Title); // no kind is known
 
-        Python($"@if not exist \"{root}\\go\" ping -n 2 127.0.0.1 >nul\r\n@<nul set /p=screen_cam0>\"%~dpn4.kind\"\r\n@exit 0");
+        Python($":wait\r\n@if not exist \"{root}\\go\" (ping -n 2 127.0.0.1 >nul & goto wait)\r\n@<nul set /p=screen_cam0>\"%~dpn4.kind\"\r\n@exit 0");
         var screen = await OpenCameraAsync(bench, window, desk);
         Assert.AreEqual("Сцена 1 из 8. Есть ли здесь окошко с камерой?", screen.Question.Text); // it is not waited for
         screen.Frame.Down(new(1, 1)); // and what is begun stays
@@ -600,7 +600,12 @@ public partial class WindowTests
         await Until(() => screen.Below.Text == "Окошко стояло здесь на прежней записи. Проверьте рамку.");
         Assert.AreEqual("Отвечено: 1 из 8", screen.Foot.Answered.Text);
 
+        // The kinds of the other scenes still come, and each is written into the draft: it is given up after the screen is left.
+        window.Sections.SelectedIndex = 1;
+        await Until(() => !screen.IsLoaded);
+        await desk.One.WaitAsync();
         desk.Save(desk.Read(bench.Channel)!.ChannelId, null);
+        desk.One.Release();
         window.OpenCamera(desk, bench.Channel, onlyBanners: true);
         screen = (CameraScreen)window.Place.Content;
         await Until(() => screen.Work.IsVisible);
