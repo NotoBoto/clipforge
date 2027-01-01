@@ -13,11 +13,12 @@ internal partial class ChannelsScreen : UserControl, IScreen
     private readonly ObservableCollection<ChannelRow> rows = [];
 
     /// <param name="open">By the name.</param>
-    public ChannelsScreen(Action<string> open)
+    public ChannelsScreen(Action<string> open, NewChannelDraft adding)
     {
         this.open = open;
         InitializeComponent();
         List.ItemsSource = rows;
+        New.Show(adding);
     }
 
     public void Show(ScreenState state)

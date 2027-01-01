@@ -22,11 +22,12 @@ internal partial class OverviewScreen : UserControl, IScreen
     /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>; true: at its clips.</param>
     /// <param name="openChannel">By the name; null: all of them.</param>
     /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
-    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel)
+    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel, NewChannelDraft adding)
     {
         (this.openRecording, this.openFolder, this.openSettings, this.press, this.openChannel) = (openRecording, openFolder, openSettings, press, openChannel);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
+        First.Show(adding);
         ShowPause();
     }
 

@@ -11,7 +11,7 @@
                     <ColumnDefinition MaxWidth="{DynamicResource NameWidth}" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="Input" KeyDown="OnKey" AutomationProperties.LabeledBy="{Binding ElementName=Label}" />
+                <TextBox x:Name="Input" KeyDown="OnKey" TextChanged="OnTyped" AutomationProperties.LabeledBy="{Binding ElementName=Label}" />
                 <Button x:Name="Go" Grid.Column="1" Style="{DynamicResource Main}" Content="Добавить" Margin="8,0,0,0" Click="OnGo" />
             </Grid>
             <TextBlock x:Name="Error" Style="{DynamicResource IfAny}" Foreground="{DynamicResource Bad}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Assertive" />

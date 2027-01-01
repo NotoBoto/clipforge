@@ -147,7 +147,7 @@ public sealed class Session : IAsyncDisposable
 
     /// <summary>CHN-1, not on the thread of the window.</summary>
     /// <returns>The name of the new channel, null: nothing changed; and what to say.</returns>
-    public Task<(string? Name, string Words)> AddChannelAsync(string typed) => Task.Run(async () =>
+    public Task<(string? Name, string Words)> AddChannelAsync(string typed) => Hand.Run(async () => // the exit waits for it
     {
         try
         {
@@ -155,7 +155,8 @@ public sealed class Session : IAsyncDisposable
         }
         catch (Exception e)
         {
-            log.Write("a new channel", e);
+            if (!stop.IsCancellationRequested)
+                log.Write("a new channel", e);
             return (null, "Канал не добавлен: ошибка программы. Подробности — в техническом журнале, папка logs.");
         }
     });

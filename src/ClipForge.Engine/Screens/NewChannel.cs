@@ -38,7 +38,11 @@ internal static partial class NewChannel
 
         if (number is null)
             return (null, "Twitch не знает такого канала. Проверьте имя: оно стоит в адресе канала после twitch.tv/.");
-        return Channel.Set(database, new Profile { Name = name }, number) ? (name, "Канал добавлен.") : (null, "Этот канал уже добавлен.");
+        if (Channel.Set(database, new Profile { Name = name }, number))
+            return (name, "Канал добавлен.");
+        // WATCH-7: of a channel that is not watched the new name is never known, and the user would look for it in the list in vain.
+        var former = WatchedChannel.Read(database.Connection).Find(c => c.TwitchId == number && c.Name != name)?.Name;
+        return (null, former is null ? "Этот канал уже добавлен." : $"Этот канал уже добавлен под прежним именем: {former}.");
     }
 
     // The first word of a link may be a page of Twitch itself: a recording, a category.

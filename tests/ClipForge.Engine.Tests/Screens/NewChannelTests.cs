@@ -96,6 +96,41 @@ public sealed class NewChannelTests : IDisposable
         Assert.IsEmpty(Channels());
     }
 
+    /// <summary>What has begun ends before the folder is given away; what the exit has cancelled is not an error.</summary>
+    [TestMethod]
+    [Timeout(60_000)] // when it fails, what it holds would never end
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Chn1_TheExitWaitsForTheCheck(bool isCancelled)
+    {
+        TaskCompletionSource asked = new();
+        using ManualResetEventSlim hold = new();
+        var session = Open(new InventedTwitch
+        {
+            Users = { ["1"] = "primer_studio" },
+            Answer = address =>
+            {
+                if (!address.Contains("login=", StringComparison.Ordinal))
+                    return null;
+                asked.SetResult();
+                hold.Wait();
+                return isCancelled ? throw new OperationCanceledException() : null;
+            },
+        });
+        var adding = session.AddChannelAsync("primer_studio");
+        await asked.Task;
+        var waits = !session.Hand.FinishAsync().IsCompleted; // the exit waits for this
+        var exit = session.DisposeAsync().AsTask();
+        hold.Set();
+        await exit;
+        var (name, _) = await adding;
+        Assert.IsTrue(waits);
+        Assert.AreEqual(isCancelled ? null : "primer_studio", name);
+        Assert.HasCount(isCancelled ? 0 : 1, Channels());
+        foreach (var file in Directory.GetFiles(bench.Folder.Data.Logs))
+            Assert.DoesNotContain("a new channel", File.ReadAllText(file));
+    }
+
     /// <summary>WATCH-7: renamed, and the program does not know it yet: two rows of one channel would take its streams twice.</summary>
     [TestMethod]
     public async Task Chn1_TheSameChannelUnderAnotherName()
@@ -104,7 +139,7 @@ public sealed class NewChannelTests : IDisposable
         using (var database = bench.Folder.Open())
             Channel.Set(database, new Profile { Name = "former_name" }, "1");
         var answer = JsonSerializer.SerializeToElement(new { data = new[] { new { id = "1", login = "primer_studio" } } });
-        Assert.AreEqual((null, There), await NewChannel.AddAsync("primer_studio", bench.Folder.Data, bench.Folder.Clock, (_, _) => Task.FromResult(answer), () => null, default));
+        Assert.AreEqual((null, "Этот канал уже добавлен под прежним именем: former_name."), await NewChannel.AddAsync("primer_studio", bench.Folder.Data, bench.Folder.Clock, (_, _) => Task.FromResult(answer), () => null, default));
         Assert.AreEqual("former_name", Channels().Single().Name);
     }
 

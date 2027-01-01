@@ -49,6 +49,7 @@ internal partial class MainWindow : Window
     private readonly Stack<Stop> back = [], forward = [];
     private Stop? here;
     private readonly Dictionary<string, ChannelDraft> drafts = []; // by our id of the channel
+    private readonly NewChannelDraft adding = new();
 
     /// <summary>UI-12: WPF gives these commands Backspace and Alt with arrows too; one Backspace too many in a number would leave the screen.</summary>
     static MainWindow()
@@ -292,8 +293,8 @@ internal partial class MainWindow : Window
             Go(new(item.Section, () => item.Section switch
             {
                 Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => Explorer($"\"{folder}\""),
-                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel),
-                Section.Channels => new ChannelsScreen(OpenChannel),
+                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
+                Section.Channels => new ChannelsScreen(OpenChannel, adding),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
                 _ => throw new InvalidOperationException(),
             }));

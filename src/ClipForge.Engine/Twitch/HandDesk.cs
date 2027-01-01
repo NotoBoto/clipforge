@@ -98,7 +98,7 @@ public sealed class HandDesk
             return all;
     }
 
-    private Task<T> Run<T>(Func<Task<T>> work)
+    internal Task<T> Run<T>(Func<Task<T>> work)
     {
         lock (gate)
         {

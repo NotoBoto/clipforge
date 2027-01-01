@@ -65,6 +65,17 @@ public partial class WindowTests
                 Assert.AreEqual(block.Error.Text, System.Windows.Automation.AutomationProperties.GetHelpText(block.Input));
                 Look("unknown");
 
+                // The user leaves during the check, and the answer is a refusal: it is said, and it waits in the field with the name.
+                Click(block.Go);
+                window.Sections.SelectedIndex = 2;
+                window.Say(null);
+                answer!.SetResult();
+                await Until(() => window.SaidWords.Text.StartsWith("Twitch не знает такого канала.", StringComparison.Ordinal));
+                window.Sections.SelectedIndex = 0;
+                block = ((OverviewScreen)window.Place.Content).First;
+                await Until(() => block.Error.IsVisible);
+                Assert.AreEqual((typed, true, window.SaidWords.Text), (block.Input.Text, block.Go.IsEnabled, block.Error.Text));
+
                 block.Input.Text = "primer_studio";
                 Click(block.Go);
                 Assert.IsFalse(block.Error.IsVisible);
@@ -90,6 +101,19 @@ public partial class WindowTests
                 answer!.SetResult();
                 await Until(() => block.Error.IsVisible);
                 Assert.AreEqual("Этот канал уже добавлен.", block.Error.Text);
+
+                // The user is back before the refusal.
+                block.Input.Text = typed;
+                Click(block.Go);
+                window.Sections.SelectedIndex = 2;
+                window.Sections.SelectedIndex = 1;
+                block = ((ChannelsScreen)window.Place.Content).New;
+                Assert.AreEqual((typed, true, false), (block.Input.Text, block.Input.IsReadOnly, block.Go.IsEnabled));
+                answer!.SetResult();
+                await Until(() => block.Error.IsVisible);
+                Assert.AreEqual((typed, false, true), (block.Input.Text, block.Input.IsReadOnly, block.Go.IsEnabled));
+                Assert.StartsWith("Twitch не знает такого канала.", block.Error.Text);
+
                 block.Input.Text = "twitch.tv/kofe_i_kod";
                 Click(block.Go);
                 answer!.SetResult();
