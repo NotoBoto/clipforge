@@ -192,6 +192,8 @@ public partial class WindowTests
                 await AnswerAsync(desk, screen, "Размывать так: 2 места");
                 Look("sum-banners", hasSave: true);
                 // CAM-9: the longest words: a place confirmed on seven scenes is spoiled on the eighth, whose kind the program has told.
+                await desk.One.WaitAsync(); // what the screen is still saving would be written over this draft
+                desk.One.Release();
                 var start = desk.Read(bench.Channel)!;
                 var all = CameraDraft.New(start.Recording!, CameraLength);
                 desk.Save(start.ChannelId, all with
@@ -256,6 +258,70 @@ public partial class WindowTests
 
                 Rect Of(FrameworkElement of) => of.TransformToAncestor(window.Shell).TransformBounds(new Rect(of.RenderSize));
             }
+    });
+
+    /// <summary>CAM-14: the warning comes by itself, goes away when the frame is moved, and is in the sum; Python is a command file that knows one place.</summary>
+    [TestMethod]
+    [DataRow(1120, 740, 1)]
+    [DataRow(560, 480, 1.5)]
+    public void Cam14_AFrameThatTheLayoutWouldNotKnow(int width, int height, double textScale) => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        File.WriteAllText(Path.Combine(root, "python.cmd"), $"""
+            @set seen=00000000
+            @findstr /r /c:"^ *{DrawnWindow.Y}," "%~4" >nul && set seen=11111111
+            @<nul set /p=%seen%>"%~dpn4.kind"
+            @exit 0
+            """.ReplaceLineEndings("\r\n"));
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State(), textScale: textScale);
+        (window.Width, window.Height) = (width, height);
+        window.Show();
+        var screen = await OpenCameraAsync(bench, window, desk);
+        Assert.IsFalse(screen.Off.IsVisible);
+        Draw(screen, 45, 705, 515, 1035); // it goes to the edge
+        for (var i = 0; i < 10; i++)
+            Press(Key.Down);
+        await Until(() => screen.Off.IsVisible);
+        Shot("frame");
+        for (var i = 0; i < 10; i++)
+            Press(Key.Up);
+        Assert.IsFalse(screen.Off.IsVisible);
+        for (var i = 0; i < 10; i++)
+            Press(Key.Down);
+        await Until(() => screen.Off.IsVisible);
+        await AnswerAsync(desk, screen, "Верно");
+        for (var i = 0; i < 7; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        Assert.IsTrue(screen.Sum.IsVisible);
+        Assert.AreEqual(CameraPage.Off, ((CameraNote)screen.Notes.Items[0]!).Title);
+        Shot("sum");
+
+        window.OpenCamera(desk, bench.Channel); // what was marked before, opened again
+        screen = (CameraScreen)window.Place.Content;
+        await Until(() => screen.Sum.IsVisible && screen.Notes.Items.Count > 0 && ((CameraNote)screen.Notes.Items[0]!).Title == CameraPage.Off);
+        window.MayClose = true;
+        window.Close();
+
+        void Press(Key key) => screen.Frame.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+
+        void Shot(string name)
+        {
+            window.UpdateLayout();
+            NothingIsCut(window);
+            if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is not { Length: > 0 } folder)
+                return;
+            screen.Foot.Bar.BeginAnimation(UIElement.OpacityProperty, null);
+            Shoot(window, Path.Combine(folder, $"mark-off-{name}-{width}x{height}-{textScale * 100:0}.png"));
+            if (name == "frame")
+            {
+                screen.Off.BringIntoView();
+                window.UpdateLayout();
+                Shoot(window, Path.Combine(folder, $"mark-off-{name}-below-{width}x{height}-{textScale * 100:0}.png"));
+            }
+        }
     });
 
     /// <summary>In a narrow window the answers of a drawn frame take one more row; the picture must not move before the mouse is let go.</summary>

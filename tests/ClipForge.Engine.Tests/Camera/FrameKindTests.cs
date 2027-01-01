@@ -69,6 +69,28 @@ public sealed class FrameKindTests : IDisposable
         Assert.AreEqual("screen", await AskAsync("@exit 1", new(CameraKind.None, []), face)); // LAY-7: nothing is started
     }
 
+    /// <summary>CAM-14: the pictures of the screen, the real command.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task CAM_14_OnWhichFramesTheWindowIsKnown()
+    {
+        var (window, file) = (new Rect(600, 400, 500, 300), Path.Combine(folder.Data.Root, "frames"));
+        await File.WriteAllBytesAsync(file, [.. PlacesTests.Draw((window, 90)).Bytes, .. new byte[Picture.Stride * Picture.Height]], TestContext.CancellationToken);
+        CollectionAssert.AreEqual(new[] { true, false }, await SeenAsync(Real, window));
+        CollectionAssert.AreEqual(new[] { false, false }, await SeenAsync(Real, new(600, 438, 481, 262)));
+        Assert.IsNull(await SeenAsync("@exit 1", window));
+        Assert.IsNull(await SeenAsync("@echo 1>\"%~dpn4.kind\"\r\n@exit 0", window)); // not an answer for two frames
+        Assert.IsFalse(File.Exists(file + ".kind") || File.Exists(file + ".json"));
+
+        async Task<List<bool>?> SeenAsync(string python, Rect mark)
+        {
+            var program = Path.Combine(folder.Data.Root, "python.cmd");
+            await File.WriteAllTextAsync(program, python, TestContext.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(folder.Data.Root, "settings.json"), JsonSerializer.Serialize(new { python = program }), TestContext.CancellationToken);
+            return (await new FrameKind(folder.Data, null).SeenAsync(file, 2, mark, TestContext.CancellationToken))?.ToList();
+        }
+    }
+
     [TestMethod]
     [DataRow("@echo screen>\"%~dpn4.kind\"\r\n@exit 3")] // it fell after the answer
     [DataRow("@exit 0")] // no answer

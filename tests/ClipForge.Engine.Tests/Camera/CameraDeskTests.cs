@@ -301,6 +301,24 @@ public sealed class CameraDeskTests : IDisposable
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
     }
 
+    /// <summary>CAM-14: the program gets all the pictures; nothing is left of them.</summary>
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task Cam14_ThePicturesGoToTheProgram()
+    {
+        await FillAsync();
+        Picture[] two = [new(new byte[Picture.Stride * Picture.Height]), new(new byte[Picture.Stride * Picture.Height])];
+        SetPython($"""
+            @for %%f in ("%~dpn4") do @if not %%~zf=={2 * Picture.Stride * Picture.Height} exit 1
+            @<nul set /p=01>"%~dpn4.kind"
+            @exit 0
+            """);
+        CollectionAssert.AreEqual(new[] { false, true }, (await Desk().SeenAsync(Bench.First, two, new(0, 0, 400, 300), TestContext.CancellationToken))?.ToList());
+        SetPython("@exit 1");
+        Assert.IsNull(await Desk().SeenAsync(Bench.First, two, new(0, 0, 400, 300), TestContext.CancellationToken));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
+    }
+
     /// <summary>WIN-3, WIN-4 while the kind is being told: the program is closed, the button does not wait for it.</summary>
     [TestMethod]
     [Timeout(60_000)]

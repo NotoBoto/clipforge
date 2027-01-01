@@ -8,7 +8,7 @@ using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Cameras; // not Camera: it would hide the record of that name from the whole engine
 
-/// <summary>CHN-4: the kind of the scene of one frame, told by the same code as in the step "layout". On the processor, outside the queue (CAM-13).</summary>
+/// <summary>CHN-4, CAM-14: what of the frames the step "layout" would know, told by its own code. On the processor, outside the queue (CAM-13).</summary>
 public sealed class FrameKind(DataFolder folder, TechLog? log)
 {
     /// <summary>The command tells no progress, so this is the limit of the whole of it. Chosen (CHN-4): it takes seconds.</summary>
@@ -21,22 +21,34 @@ public sealed class FrameKind(DataFolder folder, TechLog? log)
     {
         if (camera.Kind == CameraKind.None)
             return "screen"; // LAY-7: a face is not the streamer's
+        return await RunAsync(frame, "frame_kind", answer => new
+        {
+            Frame = frame,
+            Width = width,
+            Height = height,
+            Cameras = camera.Places.Select(p => p.On(width, height)),
+            Out = answer,
+        }, cancel);
+    }
+
+    /// <summary>CAM-14: on which frames the window marked here is known by its border.</summary>
+    /// <param name="frames">A file with the bytes of the pictures of the screen, one after another.</param>
+    /// <returns>As many as there are frames. Null: not known, the program failed or hung.</returns>
+    public async Task<IReadOnlyList<bool>?> SeenAsync(string frames, int count, Rect mark, CancellationToken cancel) =>
+        await RunAsync(frames, "mark_seen", answer => new { Frames = frames, Mark = mark, Out = answer }, cancel) is { } seen && seen.Length == count ? [.. seen.Select(s => s == '1')] : null;
+
+    /// <param name="job">By the file for the answer.</param>
+    private async Task<string?> RunAsync(string frame, string step, Func<string, object> job, CancellationToken cancel)
+    {
         var answer = frame + ".kind";
         try
         {
-            var end = await Worker.RunAsync(folder, frame + ".json", "frame_kind", new
-            {
-                Frame = frame,
-                Width = width,
-                Height = height,
-                Cameras = camera.Places.Select(p => p.On(width, height)),
-                Out = answer,
-            }, log, start => start with { Hang = Hang, HalfOfCores = true }, cancel);
+            var end = await Worker.RunAsync(folder, frame + ".json", step, job(answer), log, start => start with { Hang = Hang, HalfOfCores = true }, cancel);
             return StepResult.Of(end) is null ? await File.ReadAllTextAsync(answer, cancel) : null;
         }
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or RefusedException)
         {
-            log?.Write("the kind of a frame", e);
+            log?.Write(step, e);
             return null;
         }
         finally

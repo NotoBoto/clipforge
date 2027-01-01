@@ -75,6 +75,13 @@
                     <Button x:Name="ReturnFormer" Style="{DynamicResource Link}" Content="Вернуть прежнюю рамку" Click="OnReturnFormer" Margin="0,0,20,0" />
                     <Button x:Name="Remove" Style="{DynamicResource Link}" Content="Убрать рамку" Click="OnRemove" />
                 </WrapPanel>
+                <!-- Under the picture: it comes late and must not move the picture from under the mouse. -->
+                <Border x:Name="Off" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,4,0,8" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="OffTitle" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock x:Name="OffText" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
                 <ItemsControl x:Name="Thumbs" Focusable="False" Margin="-2,0,-8,0" AutomationProperties.Name="Сцены из записи">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
