@@ -17,8 +17,10 @@ namespace PlayerProbe;
 /// fade evenly from white to black, so the brightness of a frame tells its time. The program deletes and replaces files of
 /// its own folder FOLDER\work only. The window lies under the others; the volume is zero: Windows measures the sound of a
 /// program before its volume, so it is seen and not heard.</para>
+/// <para>FOLDER speed: the speeds only (Speed.cs); wants "moving.mp4" too, a picture that changes in every frame with a
+/// tone of 440 Hz ("nothing wrong" of check_tech/tech.py).</para>
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private const double ClockLength = 20;
     private const double White = 235, Black = 16; // as this player shows them: the range of the file is not stretched to 0-255
@@ -35,7 +37,7 @@ internal static class Program
         {
             try
             {
-                await RunAsync(Path.GetFullPath(args[0]));
+                await (args.Length > 1 && args[1] == "speed" ? SpeedAsync(Path.GetFullPath(args[0])) : RunAsync(Path.GetFullPath(args[0])));
             }
             catch (Exception error)
             {
@@ -50,7 +52,7 @@ internal static class Program
     private static async Task RunAsync(string folder)
     {
         var clock = Path.Combine(folder, "clock.mp4");
-        var clips = Directory.GetFiles(folder, "*.mp4").Where(f => f != clock).Order().ToList();
+        var clips = Directory.GetFiles(folder, "*.mp4").Where(f => f != clock && Path.GetFileName(f) != "moving.mp4").Order().ToList();
         var work = Directory.CreateDirectory(Path.Combine(folder, "work")).FullName;
         var window = new Window { Width = 270, Height = 480, Left = 0, Top = 0, WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false };
         window.SourceInitialized += (_, _) => SetWindowPos(new WindowInteropHelper(window).Handle, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // to the bottom
