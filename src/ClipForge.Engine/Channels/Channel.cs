@@ -30,6 +30,18 @@ public static class Channel
         return true;
     });
 
+    /// <summary>CHN-5: changes some fields of a profile; the others stay as they are.</summary>
+    /// <returns>False: nothing changed.</returns>
+    internal static bool Change(SqliteTransaction transaction, TimeProvider clock, string id, Func<Profile, Profile> change)
+    {
+        var profile = Read(transaction.Connection!, id);
+        var (before, after) = (profile.ToJson(), Profile.Parse(change(profile).ToJson()).ToJson());
+        if (before == after)
+            return false;
+        Store(transaction, clock, id, before, after);
+        return true;
+    }
+
     /// <summary>
     /// WIN-6: the camera, the banners and the marking of the scenes in one transaction, and the recordings of this channel that waited for
     /// the camera are in the queue. Two of them would let a recording take its copy with the camera and without the banners (CH-5).

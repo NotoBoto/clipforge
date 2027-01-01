@@ -5,4 +5,7 @@ namespace ClipForge.Engine.Screens.State;
 /// <param name="Broken">The loop ended with an error of the program and will be started again.</param>
 /// <param name="Sound">SET-4.</param>
 public sealed record ScreenState(RecordingsState Recordings, KeyState? Key = null, ChannelsState? Channels = null, DiskState? Disk = null,
-    bool Paused = false, bool Broken = false, ClipLengthState? ClipLength = null, bool? Sound = null);
+    bool Paused = false, bool Broken = false, ClipLengthState? ClipLength = null, bool? Sound = null)
+{
+    public IReadOnlyList<ChannelProfile> Profiles { get; init; } = [];
+}

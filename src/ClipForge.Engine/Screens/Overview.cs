@@ -7,7 +7,7 @@ using ClipForge.Engine.Screens.State;
 namespace ClipForge.Engine.Screens;
 
 /// <summary>UI-6: what the icon next to the words says. Held: something is in the way, but it goes on by itself.</summary>
-public enum Mark { Waits, Held, Works, NeedsYou, Error, Done, Nothing }
+public enum Mark { Waits, Held, Works, NeedsYou, Error, Done, Nothing, Live }
 
 /// <summary>A row of a list: a recording or a stream that has none yet.</summary>
 /// <param name="Recording">Its number; null: it is a stream.</param>

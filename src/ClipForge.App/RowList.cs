@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using ClipForge.Engine.Screens;
 
 namespace ClipForge.App;
@@ -13,7 +14,18 @@ internal sealed class RowList : ItemsControl
 
     private readonly ObservableCollection<OverviewRow> shown = [];
 
-    public RowList() => ItemsSource = shown;
+    /// <summary>A press on a row: its <see cref="OverviewRow.Id"/>; true: on its button that leads to the clips.</summary>
+    public event Action<string, bool>? Opened;
+
+    public RowList()
+    {
+        ItemsSource = shown;
+        AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
+        {
+            var button = (Button)e.OriginalSource;
+            Opened?.Invoke(((OverviewRow)button.DataContext).Id, button.Name == "Watch");
+        }));
+    }
 
     public Same<OverviewRow>? Rows
     {
@@ -22,14 +34,14 @@ internal sealed class RowList : ItemsControl
     }
 
     /// <summary>What is the same stays where it is, and what has changed changes in its place: the focus is not lost and does not go to another recording (UI-7).</summary>
-    internal static void Change<T>(ObservableCollection<T> shown, List<T> now, Func<T, string> key)
+    internal static void Change<T>(ObservableCollection<T> shown, List<T> now, Func<T, object> key)
     {
         for (var i = shown.Count - 1; i >= 0; i--)
-            if (!now.Exists(n => key(n) == key(shown[i])))
+            if (!now.Exists(n => key(n).Equals(key(shown[i]))))
                 shown.RemoveAt(i);
         for (var i = 0; i < now.Count; i++)
         {
-            var at = shown.ToList().FindIndex(s => key(s) == key(now[i]));
+            var at = shown.ToList().FindIndex(s => key(s).Equals(key(now[i])));
             if (at < 0)
                 shown.Insert(i, now[i]);
             else

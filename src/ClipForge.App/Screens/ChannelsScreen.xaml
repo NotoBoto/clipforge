@@ -1,4 +1,52 @@
-<!-- Not written yet and not shown: task 3.11. -->
 <UserControl x:Class="ClipForge.App.Screens.ChannelsScreen"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False">
+    <StackPanel>
+        <TextBlock Style="{DynamicResource Heading1}" Text="Каналы" Margin="0,0,0,24" />
+        <TextBlock x:Name="Nothing" Text="Каналов пока нет." Visibility="Collapsed" />
+        <Border x:Name="Box" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Visibility="Collapsed">
+            <ItemsControl x:Name="List" Focusable="False" Margin="0,0,0,-1" AutomationProperties.Name="Каналы">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{DynamicResource Row}" Click="OnRow" AutomationProperties.Name="{Binding Aloud}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition />
+                                    <ColumnDefinition />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel x:Name="Who" VerticalAlignment="Center" Margin="0,0,20,0">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                    <ContentControl Style="{DynamicResource Marked}" Content="{Binding Live}" />
+                                </StackPanel>
+                                <ContentControl x:Name="Camera" Grid.Column="1" Style="{DynamicResource Marked}" Content="{Binding Camera}" VerticalAlignment="Center" Margin="0,0,20,0" />
+                                <StackPanel x:Name="Last" Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Day}" TextWrapping="Wrap" Foreground="{DynamicResource Ink2}" FontSize="{DynamicResource F12}" />
+                                    <ContentControl Style="{DynamicResource Marked}" Content="{Binding Last}" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Who" Property="Grid.ColumnSpan" Value="3" />
+                                <Setter TargetName="Camera" Property="Grid.Column" Value="0" />
+                                <Setter TargetName="Camera" Property="Grid.ColumnSpan" Value="3" />
+                                <Setter TargetName="Camera" Property="Grid.Row" Value="1" />
+                                <Setter TargetName="Last" Property="Grid.Column" Value="0" />
+                                <Setter TargetName="Last" Property="Grid.ColumnSpan" Value="3" />
+                                <Setter TargetName="Last" Property="Grid.Row" Value="2" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+    </StackPanel>
+</UserControl>

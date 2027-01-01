@@ -41,6 +41,7 @@ public sealed class Session : IAsyncDisposable
         Actions = new Actions(folder, around, loop, log);
         Twitch = new TwitchLink(around, log, stop.Token);
         work = Task.Run(WorkAsync);
+        Hand = new HandDesk(new ByHand(folder, around, Twitch.GetAsync, around.Source(folder, log).AskAsync), around.Clock, log, () => Twitch.State, () => loop.Paused, loop.Wake, stop.Token);
         watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
         Twitch.OnAccepted = watching.Retry;
         // Without the folder of the secrets there is never a key: nothing to ask with.
@@ -52,6 +53,9 @@ public sealed class Session : IAsyncDisposable
 
     /// <summary>What the buttons do.</summary>
     public Actions Actions { get; }
+
+    /// <summary>WATCH-4, WATCH-5: the recordings the user asks for.</summary>
+    public HandDesk Hand { get; }
 
     /// <summary>For the screen of the camera: the only one, whatever is opened and how many times.</summary>
     public CameraDesk Cameras { get; }
@@ -114,7 +118,7 @@ public sealed class Session : IAsyncDisposable
             if (key is not null && TwitchBlock.From(key).Heading is null && channels?.Items.Any(c => c.Watched) == true)
                 key = key with { Check = channels.Check };
             isRead = true;
-            return new(seen, key, channels, Paused: Paused, Disk: disk, Broken: broken, ClipLength: length, Sound: settings.Sound);
+            return new(seen, key, channels, Paused: Paused, Disk: disk, Broken: broken, ClipLength: length, Sound: settings.Sound) { Profiles = ChannelProfile.Read(read.Connection) };
         }
         catch (Exception e)
         {
@@ -151,6 +155,7 @@ public sealed class Session : IAsyncDisposable
         await work;
         await watch;
         await Actions.FinishAsync();
+        await Hand.FinishAsync();
         Twitch.Dispose();
         log.Dispose();
         database.Dispose();

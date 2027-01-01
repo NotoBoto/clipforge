@@ -30,6 +30,9 @@ public sealed record Surroundings
     /// <summary>What sends the requests to the API of Twitch.</summary>
     public Func<HttpMessageHandler> Network { get; init; } = Twitch.TwitchApi.Network;
 
+    /// <summary>WATCH-4: asks about one recording outside of the queue.</summary>
+    internal Func<Data.DataFolder, Logs.TechLog, Sources.IRecordingSource> Source { get; init; } = (folder, log) => new Sources.TwitchDownloader(folder, log);
+
     /// <summary>DB-8: before and after every rename of `restore`; the tests break it there.</summary>
     internal Action<string> OnRestoreRename { get; init; } = _ => { };
 
