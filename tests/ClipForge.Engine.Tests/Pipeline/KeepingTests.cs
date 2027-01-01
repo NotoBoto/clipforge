@@ -122,7 +122,7 @@ public sealed partial class KeepingTests : IDisposable
                         explorer($"{how}\"{file}\"");
                 }
             """],
-        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""", "new RecordingScreen(id, Explorer)"],
+        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""", "            Explorer(arguments);", "new RecordingScreen(id, StartExplorer)"],
     };
 
     private static List<(string Name, string Text)> Sources(string kind = "*.cs")

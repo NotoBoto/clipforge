@@ -595,10 +595,62 @@ public partial class WindowTests
         state = new(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Running)));
         await Until(() => !Buttons(window).Any(IsLog)); // the refresh of every second
         Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
+        window.Sections.SelectedIndex = 2;
+        Click(((App.Screens.SettingsScreen)window.Place.Content).Folders.OpenLogs);
+        Assert.AreEqual((3, $"\"{data.Root}\""), (opened.Count, opened[^1]));
         window.MayClose = true;
         window.Close();
 
         static bool IsLog(System.Windows.Controls.Primitives.ButtonBase button) => button.Content is "Открыть технический журнал";
+    });
+
+    /// <summary>UI-10: Windows could not start Explorer; every button that needs it says so, and the program stays.</summary>
+    [TestMethod]
+    public void Ui10_ExplorerDoesNotStart() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        await bench.DoAsync("run");
+        var (state, tries) = (new ScreenState(bench.Look(RecordingsState.Read)), 0);
+        var window = new MainWindow(() => state, Palette.Light)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -5000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Data = bench.Folder.Data.Root,
+            Explorer = _ =>
+            {
+                tries++;
+                throw new System.ComponentModel.Win32Exception(2);
+            },
+        };
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
+        Click(Buttons(window).First(b => b.DataContext is OverviewRow));
+        await Until(() => Buttons(window).Any(b => b.Content is "Смотреть"));
+        Fails(() => Click(Buttons(window).First(b => b.Content is "Смотреть")));
+        Fails(() => Click(Buttons(window).First(b => b.Content is "Показать в папке")));
+        Fails(() => window.Press(ScreenAction.OpenData));
+        Fails(() => window.Press(ScreenAction.OpenLogs));
+        window.Sections.SelectedIndex = 2;
+        var folders = ((App.Screens.SettingsScreen)window.Place.Content).Folders;
+        Fails(() => Click(folders.OpenFolder));
+        Fails(() => Click(folders.OpenLogs));
+        state = Overviews().Single(o => o.Name == "delete-key").State;
+        window.Sections.SelectedIndex = 0;
+        await Until(() => Buttons(window).Any(b => b.Content is "Открыть папку"));
+        Fails(() => Click(Buttons(window).Single(b => b.Content is "Открыть папку")));
+        window.MayClose = true;
+        window.Close();
+
+        void Fails(Action press)
+        {
+            window.Say(null);
+            var before = tries;
+            press();
+            Assert.AreEqual((before + 1, true, "Не открыто: Windows не смогла запустить Проводник."), (tries, window.Said.IsVisible, window.SaidWords.Text));
+        }
     });
 
     /// <summary>The same button twice is one press; another one is not lost, and does not hide what the first has said.</summary>

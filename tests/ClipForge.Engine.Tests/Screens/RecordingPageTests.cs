@@ -218,6 +218,7 @@ public class RecordingPageTests
         var box = RecordingWords.Of(State(null), Item(step, StepState.Failed, reason, 3)).Boxes.Single();
         Assert.AreEqual(title, box.Title);
         Assert.Contains(why, box.Text);
+        Assert.IsTrue(box.Can.HasFlag(OpenLogs));
     }
 
     [TestMethod]
