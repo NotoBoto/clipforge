@@ -484,22 +484,29 @@ public sealed class CheckStepsTests : IDisposable
         Assert.AreEqual(at == StepName.Render ? RecordingState.Cancelled : RecordingState.Finished, bench.Row().State);
     }
 
-    /// <summary>CHK-5: the parts that are still to be written say so at every clip: nothing is called clean, and the steps do not go round for ever.</summary>
+    /// <summary>CHK-3: what this build does not have is one doubt, last among the reasons; the clip is for the user, and he may accept it.</summary>
     [TestMethod]
-    public async Task Chk5_APartThatIsNotMadeYetIsAnError()
+    public async Task Chk3_PartsThatAreNotMadeAreOneDoubt()
     {
         await bench.FillAsync();
-        var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. new Surroundings().Steps.OfType<CheckStep>()] };
+        bench.Finds = (_, clip) => clip == Ids()[0] ? [new(CheckPart.File, FindingCategory.TooQuiet, FindingKind.Refusal)] : [];
+        bench.Behaviors[StepName.CheckFile] = (_, _, _) =>
+        {
+            bench.Card = () => new(11000, 45);
+            bench.OnWait = () => Assert.Fail("there is nothing to wait for");
+            return Task.FromResult<StepResult?>(null);
+        };
+        IStep[] checks = [bench.Checks.First(), .. new Surroundings().Steps.OfType<CheckStep>().Skip(1)];
+        var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. checks] };
         using var output = new StringWriter();
-        foreach (var command in new[] { "run", "run", $"retry {Bench.First}", "run", "status" })
-            await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, around);
-        Assert.AreEqual("Checking Checking", States());
-        Assert.IsTrue(bench.Row().Steps.All(s => s.State == StepState.Done));
-        Assert.HasCount(2 * Parts.Length, bench.Row().CheckErrors);
-        Assert.AreEqual(2, output.ToString().Split("готов, проверка не закончилась: Эта проверка ещё не сделана\r\n").Length - 1);
-        var words = bench.Look(d => RecordingWords.Of(RecordingsState.Read(d), RecordingsState.Read(d).Items[0]));
-        Assert.AreEqual("Ошибка: клипы 1, 2: проверка не закончилась", words.Line);
-        Assert.AreEqual("Эта проверка ещё не сделана.\n«Повторить» проверит только эти клипы.", words.Boxes.Single().Text);
+        foreach (var command in new[] { "run", "status" })
+            Assert.AreEqual(0, await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, around));
+        Assert.AreEqual("Refused Doubt", States());
+        const string missing = "Программа не проверила: субтитры, речь, донаты на экране, кадры. Посмотрите и послушайте сами\r\n";
+        Assert.Contains($"не прошёл проверку: Почти не слышно; {missing}", output.ToString());
+        Assert.Contains($"сомнение: {missing}", output.ToString());
+        Change(d => ClipStates.Accept(d, ClipStates.Find(d.Connection, Ids()[1])));
+        Assert.AreEqual("Refused Accepted", States());
     }
 
     /// <summary>A part that forgets a clip must not go round for ever.</summary>
@@ -511,6 +518,9 @@ public sealed class CheckStepsTests : IDisposable
         using var output = new StringWriter();
         Assert.AreEqual(1, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, CancellationToken.None, around));
         Assert.HasCount(2 * Parts.Length, bench.Row().CheckErrors);
+        var words = bench.Look(d => RecordingWords.Of(RecordingsState.Read(d), RecordingsState.Read(d).Items[0]));
+        Assert.AreEqual("Ошибка: клипы 1, 2: проверка не закончилась", words.Line);
+        Assert.Contains("«Повторить» проверит только эти клипы.", words.Boxes.Single().Text);
     }
 
     private sealed class Silent(CheckPart part) : ICheck

@@ -28,13 +28,14 @@ public static class ClipWords
         (FindingCategory.FileMissing, _, _) => "Файла клипа нет",
         (FindingCategory.FileBroken, _, _) => "Файл клипа повреждён",
         (FindingCategory.BlackFrame, _, _) => $"Чёрный кадр, {Span(finding)}",
-        (FindingCategory.FrozenPicture, _, _) => $"Картинка застыла, {Span(finding)}",
+        (FindingCategory.FrozenPicture, _, _) => $"Картинка долго не меняется, {Span(finding)}",
         (FindingCategory.NoSound, _, _) => $"Нет звука, {Span(finding)}",
         (FindingCategory.TooQuiet, _, _) => "Почти не слышно",
         (FindingCategory.SubtitlesTooWide, _, _) => "Субтитры не помещаются",
         (FindingCategory.SubtitlesOutOfSync, _, _) => "Субтитры не совпадают со звуком",
         (FindingCategory.WordCutAtStart, _, _) => "Слово обрезано в начале",
         (FindingCategory.WordCutAtEnd, _, _) => "Слово обрезано в конце",
+        (FindingCategory.NotChecked, _, _) => $"Программа не проверила: {string.Join(", ", (finding.Also ?? []).Prepend(finding.Part).Order().Select(Name))}. Посмотрите и послушайте сами",
         (FindingCategory.Unreadable, CheckPart.Frames, _) => $"Проверить не получилось: кадр {Time(finding.From)}",
         (FindingCategory.Unreadable, _, _) => "Проверить не получилось: речь",
         (FindingCategory.Nudity, _, _) => $"На кадре нагота, {Time(finding.From)}",
@@ -66,6 +67,15 @@ public static class ClipWords
         FindingCategory.Extremism => ("экстремизм", "экстремизм"),
         FindingCategory.OtherTopic => ("другую запрещённую тему", "другая запрещённая тема"),
         _ => throw new ArgumentOutOfRangeException(nameof(category)),
+    };
+
+    private static string Name(CheckPart part) => part switch
+    {
+        CheckPart.Subtitles => "субтитры",
+        CheckPart.Speech => "речь",
+        CheckPart.Donations => "донаты на экране",
+        CheckPart.Frames => "кадры",
+        _ => throw new ArgumentOutOfRangeException(nameof(part)),
     };
 
     private static string Phrase(Finding finding) => finding.Phrase is null ? "" : $": «{finding.Phrase}»";

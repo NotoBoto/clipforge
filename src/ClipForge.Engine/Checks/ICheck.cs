@@ -10,6 +10,9 @@ public interface ICheck
 {
     CheckPart Part { get; }
 
+    /// <summary>False only until the part is written: see <see cref="CheckRun.NotMade"/>.</summary>
+    bool IsMade => true;
+
     /// <summary>CHK-5: rules, request, model, dictionaries. Changed: the former answers are asked again. Asked often and never fails: a file that is missing is a version too.</summary>
     string Version(DataFolder folder);
 
@@ -79,11 +82,14 @@ public sealed class CheckRun
         }
     }
 
-    /// <summary>A part that is still to be written: neither "clean" nor silence, for that would queue the step for ever (CHK-5).</summary>
+    /// <summary>
+    /// A part this build does not have: a doubt, so the clip goes to the user and never out without him (CHK-3, CLIP-4). The only place that
+    /// gives it: it is gone together with the last part that is not made.
+    /// </summary>
     internal Task<StepResult?> NotMade()
     {
         foreach (var clip in Clips)
-            Save(clip, [], "Эта проверка ещё не сделана");
+            Save(clip, [new(part, FindingCategory.NotChecked, FindingKind.Doubt)]);
         return Task.FromResult<StepResult?>(null);
     }
 }

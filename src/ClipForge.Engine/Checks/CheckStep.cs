@@ -23,8 +23,8 @@ public sealed class CheckStep : IStep
 
     public StepName Name { get; }
 
-    /// <summary>CHK-4.</summary>
-    public int? CardStartMiB => Name == StepName.CheckFile ? null : CardGuard.DefaultStartMiB;
+    /// <summary>CHK-4. Parts that are not made have nothing to wait for.</summary>
+    public int? CardStartMiB => Name == StepName.CheckFile || !checks.Any(c => c.IsMade) ? null : CardGuard.DefaultStartMiB;
 
     public IReadOnlyList<StepFile> Files(StepJob job) => [];
 

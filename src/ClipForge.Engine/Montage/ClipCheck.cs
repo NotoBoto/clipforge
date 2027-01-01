@@ -10,16 +10,19 @@ public static class ClipCheck
 
     public static async Task RunAsync(Func<IReadOnlyList<string>, CancellationToken, Task<string>> probe, string clip, EditList sheet, CancellationToken cancel)
     {
-        var json = await probe(
-            ["-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration", "-of", "json", Path.GetFullPath(clip)], cancel);
+        var json = await probe(Arguments(clip), cancel);
         if (Problem(json, sheet.End - sheet.Start, sheet.Style.Fps) is { } problem)
         {
             throw new InvalidDataException($"clip: {problem}");
         }
     }
 
+    internal static string[] Arguments(string clip) =>
+        ["-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration", "-of", "json", Path.GetFullPath(clip)];
+
     /// <summary>What is wrong, by the answer of ffprobe; null if nothing.</summary>
-    internal static string? Problem(string json, double seconds, int fps)
+    /// <param name="shorter">By how much the clip may be shorter than its list: the recording itself may have ended earlier, and its video may be deleted by now.</param>
+    internal static string? Problem(string json, double seconds, int fps, double shorter = 0)
     {
         using var answer = JsonDocument.Parse(json);
         var streams = answer.RootElement.GetProperty("streams").EnumerateArray().ToList();
@@ -43,9 +46,11 @@ public static class ClipCheck
             return "frame rate";
         }
         // Each stream apart: the length of the file is the longer of the two.
-        return Off(video) ? "length of the picture" : Off(audio) ? "length of the sound" : null;
+        var (picture, sound) = (Length(video), Length(audio));
+        return Off(picture) ? "length of the picture" : Off(sound) || Math.Abs(picture - sound) > 2 * Tolerance ? "length of the sound" : null;
 
-        bool Off(JsonElement stream) =>
-            !(Math.Abs(double.Parse(stream.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture) - seconds) <= Tolerance);
+        bool Off(double length) => !(length - seconds <= Tolerance && seconds - length <= Tolerance + shorter);
+
+        static double Length(JsonElement stream) => double.Parse(stream.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
     }
 }
