@@ -891,6 +891,6 @@ public class ActionsTests
 
         // Its recording is in the queue: the opened screen becomes that of the recording.
         var known = Screens.RecordingPageTests.State(Screens.RecordingPageTests.Item(StepName.Speech, StepState.Queued), Screens.RecordingPageTests.Stream(StreamState.Queued, 7, Screens.RecordingPageTests.Id));
-        Assert.IsTrue(RecordingPage.Of(new ScreenState(known), "stream 7") is { Steps.Count: 7, OffersCancel: true });
+        Assert.IsTrue(RecordingPage.Of(new ScreenState(known), "stream 7") is { Steps.Count: 8, OffersCancel: true });
     }
 }

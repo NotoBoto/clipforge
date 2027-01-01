@@ -1,3 +1,4 @@
+using ClipForge.Engine.Checks;
 using ClipForge.Engine.Processes;
 
 namespace ClipForge.Engine.Pipeline;
@@ -9,6 +10,7 @@ public sealed record Surroundings
     [
         new Work.VideoStep(), new Work.ChatStep(), new Work.SpeechStep(), new Work.AlertWindowsStep(),
         new Work.AlertTextsStep(), new Work.SelectionStep { MarkDonations = Work.AlertTextsStep.Mark }, new Work.LayoutStep(), new Work.RenderStep(),
+        .. CheckStep.All(new FileCheck(), new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new SpeechCheck()),
     ];
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;

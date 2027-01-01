@@ -33,6 +33,8 @@ public static class ClipStates
 {
     private const string NotChecked = "not_checked"; // the former mark of stage 2 in clips.safety (UPD-1)
 
+    private static readonly StepName[] Checks = [.. Enum.GetValues<StepName>().Where(s => s.IsCheck())];
+
     public static StoredClip Find(SqliteConnection connection, Guid clip) => connection.Query(
         $"""
         SELECT recording_id, state, sha256, nullif(safety, '{NotChecked}'), decided_from, marks, edit IS NOT NULL, file_deleted_at IS NOT NULL,
@@ -87,6 +89,15 @@ public static class ClipStates
         return true;
     }
 
+    /// <summary>CHK-5, at the end of a step of the check and after "undo": the clips that have all their answers get the result, what is still not answered is queued.</summary>
+    /// <inheritdoc cref="Conclude"/>
+    internal static void ConcludeAll(SqliteTransaction transaction, TimeProvider clock, string recording, IReadOnlyDictionary<CheckPart, string> versions)
+    {
+        var connection = transaction.Connection!;
+        var left = ClipChecks.InChecking(connection, recording).Where(clip => !Conclude(transaction, clock, clip, versions)).ToList();
+        Steps.QueueChecks(connection, recording, versions.Where(v => left.Exists(c => ClipChecks.Lacks(connection, c, v.Key, v.Value))).Select(v => v.Key.Step()));
+    }
+
     /// <summary>«Принять». The file is compared first (CLIP-3): another one is checked anew and not accepted.</summary>
     /// <param name="shown">The clip as the user saw it: another file or another result is not decided about.</param>
     public static void Accept(Database database, StoredClip shown, params IReadOnlyList<ClipMark> marks)
@@ -129,7 +140,7 @@ public static class ClipStates
         Releases.RefuseIfGone(database.Connection, clip);
         Move(transaction, database.Clock, row, row.DecidedFrom ?? throw Changed(), JournalEvent.ClipDecisionUndone, "решение отменено пользователем", Actor.User, new { was = row.State });
         database.Connection.Execute("UPDATE clips SET decided_from = NULL, term_from = NULL WHERE id = $id", ("$id", clip.ToString()));
-        Conclude(transaction, database.Clock, clip, versions);
+        ConcludeAll(transaction, database.Clock, row.Recording, versions);
     });
 
     /// <summary>«Вернуть»: the check goes anew; a clip that never had its MP4 is to be made, with its former failure, if there is a video to make it from.</summary>
@@ -158,6 +169,8 @@ public static class ClipStates
                 return false; // rebuilt or compared meanwhile: what was read says nothing about it
             if (row.State != ClipState.Checking) // that one has no result to lose
                 Move(transaction, database.Clock, row, ClipState.Checking, JournalEvent.ClipCheckedAnew, sha256 is null ? "файла клипа нет" : "файл клипа изменился", details: new { was = row.State });
+            else
+                Steps.QueueChecks(database.Connection, row.Recording, Checks);
             Forget(database.Connection, clip);
             database.Connection.Execute("UPDATE clips SET sha256 = $sha WHERE id = $id", ("$sha", sha256), ("$id", clip.ToString()));
             return false;
@@ -222,6 +235,8 @@ public static class ClipStates
         if (clip.State == ClipState.Accepted)
             Releases.Drop(transaction, clock, clip.Id, "клип больше не принят", actor);
         transaction.Connection!.Execute("UPDATE clips SET state = $to WHERE id = $id", ("$to", to.ToString()), ("$id", clip.Id.ToString()));
+        if (to == ClipState.Checking && what != JournalEvent.ClipDecisionUndone) // "undo" needs only what is not answered
+            Steps.QueueChecks(transaction.Connection!, clip.Recording, Checks);
         Journal.Write(transaction, clock, new JournalEntry(actor, what, reason)
         {
             RecordingId = clip.Recording,

@@ -60,11 +60,17 @@ public sealed partial class KeepingTests : IDisposable
         bench.Behaviors[StepName.Render] = (_, start, _) =>
             Task.FromResult<StepResult?>(start == 1 ? new StepResult.Error("нарочно") : null);
         await bench.DoAsync("run");
-        Assert.IsTrue(bench.Look(d => d.Connection.Query("SELECT safety FROM clips", r => r.GetString(0))) is ["not_checked", "not_checked"]);
+        Change("UPDATE clips SET state = 'Unchecked', safety = 'not_checked' WHERE state = 'Waiting'"); // as after the update (UPD-1)
         var clips = (await bench.DoAsync("status")).Output.Split('\n').Where(l => l.StartsWith("  клип ", StringComparison.Ordinal)).ToList();
         Assert.HasCount(2, clips);
-        Assert.Contains("не готов, проверку безопасности не проходил", clips[0]);
-        Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
+        Assert.EndsWith(", не собрался", clips[0].TrimEnd());
+        Assert.EndsWith(" готов, не проверен", clips[1].TrimEnd());
+
+        void Change(string sql)
+        {
+            using var database = bench.Folder.Open();
+            database.Connection.Execute(sql);
+        }
     }
 
     /// <summary>UPD-1, CLIP-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it and the state of a clip; the default is in the schema.</summary>
@@ -92,6 +98,7 @@ public sealed partial class KeepingTests : IDisposable
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
     /// Publisher sends it out (docs/PUBLISH_SPEC.md): only an accepted clip, which PublisherTests hold.
+    /// ICheck only names the clips a part looks at (`run.Clips`), not their files.
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
@@ -123,7 +130,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "Publisher.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs", "Publisher.cs" });
         // The only way out: the folder Publishing, and the places that lead to it. Only one line of it publishes.
         CollectionAssert.AreEquivalent(new[]
         {
