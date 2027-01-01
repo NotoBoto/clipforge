@@ -468,6 +468,10 @@ public sealed class SpeechCheckTests : IDisposable
         fake.Answer("profanity", Danger("спрячу все", "violence"), has: "яблоки").Answer("profanity", Nothing).Answer("findings", None);
         Say(Quiet);
         var said = await CompareAsync(Measured.Read(MadeUp()), TimeSpan.FromMinutes(1));
+        // QP-1: the first question about everything, then the second.
+        var kinds = fake.Requests().Select(r => r.GetProperty("kind").GetString()).ToList();
+        CollectionAssert.AreEqual(kinds.OrderDescending().ToList(), kinds);
+        Assert.HasCount(6, kinds);
         // The second text of `b` is another one: its two questions were not asked.
         Assert.AreEqual("""
             clips 2, the same second transcripts 1; questions 10, the same replies 5, the same results 7
@@ -693,8 +697,7 @@ public sealed class SpeechCheckTests : IDisposable
             {
                 questions++;
                 var (text, name) = (item.Texts[n - 1], $"{item.Kind} {item.Id}, text {n}, {journal}");
-                var (kind, question, schema) = journal == Measured.Journals[0]
-                    ? (SpeechCheck.Rejects, SpeechQuestions.First, SpeechQuestions.FirstSchema) : (SpeechCheck.Marks, SpeechQuestions.Second, SpeechQuestions.SecondSchema);
+                var (kind, question, schema) = journal == Measured.Journals[0] ? SpeechCheck.First : SpeechCheck.Second;
                 string? ours;
                 try
                 {

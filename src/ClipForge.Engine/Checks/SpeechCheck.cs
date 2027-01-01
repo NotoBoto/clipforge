@@ -58,6 +58,12 @@ public sealed class SpeechCheck : ICheck
                 }, stop);
                 return await llama.AskAsync(question, temperature, seed, stop);
             });
+            // The order of the measured run: the first question about everything, then the second. The server keeps the beginning it has read,
+            // so after another question the same one is counted a little differently, and sometimes answered differently.
+            foreach (var clip in run.Clips)
+                if (SecondTranscript.Read(job, clip) is { } second && await TextsOrNullAsync(clip, second) is { } texts)
+                    foreach (var text in texts.Where(HasWords))
+                        await AskAsync(answers, First, text, cancel);
             foreach (var clip in run.Clips)
                 if (SecondTranscript.Read(job, clip) is { } second)
                     await run.LookAsync(clip, async () => await LookAsync(job, clip, second, answers, cancel));
@@ -69,30 +75,56 @@ public sealed class SpeechCheck : ICheck
         }
 
         return end;
+
+        async Task<SpokenText[]?> TextsOrNullAsync(CheckedClip clip, SpokenText second)
+        {
+            try
+            {
+                return await TextsAsync(job, clip, second, cancel);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return null; // the look at this clip meets it again and writes it down (CHK-6)
+            }
+        }
     }
 
     /// <summary>The questions with everything the answer depends on. Each is asked once, as in the measured run: an unreadable answer stays a doubt.</summary>
     internal static Answers Saved(StepJob job, Func<Question, double, long, CancellationToken, Task<string>> ask) =>
         new(job, StepName.CheckWords, MeasuredModel, ask, (Slots, Window), isOnce: true);
 
-    internal const string Rejects = "опасное в речи", Marks = "намёки в речи";
+    internal sealed record Asked(string Kind, string Question, string Schema);
+    internal static readonly Asked First = new("опасное в речи", SpeechQuestions.First, SpeechQuestions.FirstSchema),
+        Second = new("намёки в речи", SpeechQuestions.Second, SpeechQuestions.SecondSchema);
+
+    private static Task<string?> AskAsync(Answers answers, Asked asked, SpokenText text, CancellationToken cancel) =>
+        answers.AskAsync(asked.Kind, new Question(asked.Question, text.Text, asked.Schema, SpeechQuestions.MaxTokens), r => Replies.Dangers(r) is not null, cancel);
+
+    private static bool HasWords(SpokenText text) => !string.IsNullOrWhiteSpace(text.Text);
+
+    /// <summary>The words of the recording inside the clip, and the second transcript.</summary>
+    private static async Task<SpokenText[]> TextsAsync(StepJob job, CheckedClip clip, SpokenText second, CancellationToken cancel)
+    {
+        var sheet = EditList.Parse(await File.ReadAllTextAsync(job.Folder.Sheet(job.Recording, clip.Id), cancel));
+        return
+        [
+            new([.. Transcript.Read(job.Folder.Transcript(job.Recording)).Where(w => sheet.Start <= w.Start && w.End <= sheet.End)
+                .Select(w => new Spoken(w.Start - sheet.Start, w.End - sheet.Start, w.Text.Trim()))]),
+            second,
+        ];
+    }
 
     private static async Task<IReadOnlyList<Finding>> LookAsync(StepJob job, CheckedClip clip, SpokenText second, Answers answers, CancellationToken cancel)
     {
-        var sheet = EditList.Parse(await File.ReadAllTextAsync(job.Folder.Sheet(job.Recording, clip.Id), cancel));
-        var first = new SpokenText([.. Transcript.Read(job.Folder.Transcript(job.Recording)).Where(w => sheet.Start <= w.Start && w.End <= sheet.End)
-            .Select(w => new Spoken(w.Start - sheet.Start, w.End - sheet.Start, w.Text.Trim()))]);
+        var texts = await TextsAsync(job, clip, second, cancel);
         // Until the dictionaries are made (4.5а), personal data are looked for by the model only, and the measured scheme had both (SAFE-3).
         List<Finding> rejects = [new(CheckPart.Speech, FindingCategory.NotChecked, FindingKind.Doubt)], marks = [];
-        if (!string.IsNullOrWhiteSpace(first.Text) && string.IsNullOrWhiteSpace(second.Text)) // the finished clip has lost its speech, or it was not heard
+        if (HasWords(texts[0]) && !HasWords(second)) // the finished clip has lost its speech, or it was not heard
             rejects.Add(new(CheckPart.Speech, FindingCategory.Unreadable, FindingKind.Doubt));
-        foreach (var text in new[] { first, second }.Where(t => !string.IsNullOrWhiteSpace(t.Text)))
+        foreach (var text in texts.Where(HasWords))
         {
-            rejects.AddRange(Judge(await AskAsync(Rejects, SpeechQuestions.First, SpeechQuestions.FirstSchema), text, FindingKind.Refusal, FindingKind.Doubt));
-            marks.AddRange(Judge(await AskAsync(Marks, SpeechQuestions.Second, SpeechQuestions.SecondSchema), text, FindingKind.Note, FindingKind.Note));
-
-            Task<string?> AskAsync(string kind, string question, string schema) =>
-                answers.AskAsync(kind, new Question(question, text.Text, schema, SpeechQuestions.MaxTokens), r => Replies.Dangers(r) is not null, cancel);
+            rejects.AddRange(Judge(await AskAsync(answers, First, text, cancel), text, FindingKind.Refusal, FindingKind.Doubt));
+            marks.AddRange(Judge(await AskAsync(answers, Second, text, cancel), text, FindingKind.Note, FindingKind.Note));
         }
 
         return Merged(rejects, marks);
