@@ -138,8 +138,7 @@ public partial class WindowTests
         Assert.IsFalse(window.Said.IsVisible); // it is not true that it is saved
         window.Sections.SelectedIndex = 0;
         screen = await OpenChannelAsync(window, "channel_one");
-        await Until(() => Words(screen).Count == 4);
-        Assert.AreEqual("в", Words(screen)[2].Input.Text);
+        await Until(() => Words(screen) is [_, _, { Input.Text: "в" }, _]); // a field gets its text later than its place
         Assert.IsTrue(Texts(screen).Any(t => t.Text == "Заработает, когда заполнены обе части"));
         await Type(Words(screen)[3], "г", "г", "Сохранено");
         Assert.AreEqual("а=б в=г", Written());
@@ -149,7 +148,7 @@ public partial class WindowTests
         Assert.AreEqual("в=г", Written());
         Click(window.Undo);
         await Until(() => Written() is "а=б в=г" or "в=г а=б");
-        Assert.AreEqual("а", Words(screen)[0].Input.Text);
+        await Until(() => Words(screen) is [{ Input.Text: "а" }, ..]); // the base may be ready before the window draws the line
 
         // "Отменить" from a screen that is no longer there: the line is on the new one too.
         Click(Buttons(window).First(b => b.Content is "Убрать"));
