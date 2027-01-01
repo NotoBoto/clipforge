@@ -41,7 +41,11 @@ public sealed class FileCheck : ICheck
         var probed = new StringBuilder();
         var probe = await RunningProgram.RunAsync(new(folder.Setting("ffprobe"), ClipCheck.Arguments(file)) { Hang = HangLimit.Ffmpeg, OnOutput = line => probed.AppendLine(line) }, job.Log, cancel);
         if (probe is { End: ProgramEnd.Exited, ExitCode: 1 }) // it says so of a file it cannot read
+        {
+            Free(file);
             return [Refusal(FindingCategory.FileBroken)];
+        }
+
         if (!probe.Succeeded)
             throw new ProgramFailedException("ffprobe", probe);
         if (ClipCheck.Problem(probed.ToString(), length, sheet.Style.Fps, FfmpegClipRenderer.LostTail) is { } problem)
@@ -55,20 +59,41 @@ public sealed class FileCheck : ICheck
         var program = await RunningProgram.RunAsync(new(folder.Setting("ffmpeg"), Arguments(file)) { Hang = HangLimit.Ffmpeg, HalfOfCores = true, OnError = line => said.AppendLine(line) }, null, cancel);
         if (!program.Succeeded)
             throw new ProgramFailedException("ffmpeg", program);
-        return [.. Findings(said.ToString(), length), .. CutWords(Transcript.Read(folder.Transcript(job.Recording)), sheet.Start, sheet.End)];
+        return [.. Findings(said.ToString(), ClipCheck.PictureLength(probed.ToString())), .. CutWords(Transcript.Read(folder.Transcript(job.Recording)), sheet.Start, sheet.End)];
+    }
+
+    /// <summary>CHK-6: ffprobe says the same of a file another program holds, and that one is not broken.</summary>
+    private static void Free(string file)
+    {
+        try
+        {
+            using var _ = File.OpenRead(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RefusedException("файл клипа занят другой программой");
+        }
     }
 
     /// <summary>The place of the subtitles is covered: they change on a still picture too (TECH-2).</summary>
     private static string[] Arguments(string clip) =>
     [
-        "-hide_banner", "-nostats", "-nostdin", "-i", clip,
+        "-hide_banner", "-nostats", "-nostdin", "-loglevel", "level+info", "-i", clip,
         "-vf", "drawbox=x=0:y=1000:w=iw:h=280:color=black:t=fill,blackdetect=d=0.1,freezedetect=n=-50dB:d=0.5",
         "-af", "silencedetect=n=-70dB:d=0.5,volumedetect", "-f", "null", "-",
     ];
 
-    /// <param name="said">What the filters of ffmpeg have written.</param>
+    /// <param name="said">What ffmpeg and its filters have written.</param>
+    /// <param name="length">Of the picture of the file, not of the list: the clip may be shorter.</param>
     internal static IEnumerable<Finding> Findings(string said, double length)
     {
+        // TECH-1: a spoiled middle. ffmpeg goes on and ends with 0.
+        if (said.Contains("[error]", StringComparison.Ordinal) || said.Contains("[fatal]", StringComparison.Ordinal))
+        {
+            yield return Refusal(FindingCategory.FileBroken);
+            yield break;
+        }
+
         foreach (var (from, to) in Spans("black", Black))
             yield return Refusal(FindingCategory.BlackFrame, from, to);
         foreach (var (from, to) in Spans("freeze", Frozen, Joined))

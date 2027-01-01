@@ -38,6 +38,8 @@ public sealed class FileCheckTests : IDisposable
     [DataRow("no sound", "Refused", "Файл клипа повреждён")]
     [DataRow("small", "Refused", "Файл клипа повреждён")]
     [DataRow("broken", "Refused", "Файл клипа повреждён")]
+    [DataRow("spoiled", "Refused", "Файл клипа повреждён")]
+    [DataRow("short and still", "Doubt", NotChecked)] // 7 s to the end of the file, 10 s to the end of the list
     [DataRow("missing", "Refused", "Файла клипа нет")]
     public async Task Tech_TheFileIsChecked(string kind, string state, string words)
     {
@@ -65,6 +67,58 @@ public sealed class FileCheckTests : IDisposable
         else
             Accept();
         Assert.AreEqual(verdict.HasNoFile ? state : "Accepted", $"{bench.Look(d => ClipStates.Find(d.Connection, clip)).State}");
+    }
+
+    /// <summary>CHK-6: a file another program holds from the comparing on is not a broken one; a repeat helps.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task Chk6_ABusyFileIsNotBroken()
+    {
+        var clip = await FillAsync("whole");
+        FileStream? held = null;
+        var real = new FileCheck();
+        var around = bench.Around with
+        {
+            Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. CheckStep.All([new Held(real, () => held = new(bench.Folder.Data.Clip(clip), FileMode.Open, FileAccess.Read, FileShare.None)),
+                .. new ICheck[] { new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new SpeechCheck() }])],
+        };
+        using var output = new StringWriter();
+        Assert.AreEqual(1, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, CancellationToken.None, around));
+        held!.Dispose();
+        Assert.AreEqual(ClipState.Checking, bench.Look(d => ClipStates.Find(d.Connection, clip)).State);
+        Assert.AreEqual("файл клипа занят другой программой", bench.Row().CheckErrors.Single().Reason);
+        foreach (var command in new[] { $"retry {Bench.First}", "run" })
+            await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. new Surroundings().Steps.OfType<CheckStep>()] });
+        Assert.AreEqual(ClipState.Doubt, bench.Look(d => ClipStates.Find(d.Connection, clip)).State);
+    }
+
+    private sealed class Held(ICheck real, Action hold) : ICheck
+    {
+        public CheckPart Part => real.Part;
+        public string Version(DataFolder folder) => real.Version(folder);
+        public Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel)
+        {
+            hold();
+            return real.RunAsync(run, cancel);
+        }
+    }
+
+    /// <summary>CHK-6: a part that is made cannot call its failure a doubt.</summary>
+    [TestMethod]
+    public async Task Chk6_APartThatIsMadeIsNotUnchecked()
+    {
+        await bench.FillAsync();
+        var around = bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. CheckStep.All(new Made())] };
+        using var output = new StringWriter();
+        Assert.AreEqual(1, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, CancellationToken.None, around));
+        Assert.HasCount(2, bench.Row().CheckErrors);
+    }
+
+    private sealed class Made : ICheck
+    {
+        public CheckPart Part => CheckPart.File;
+        public string Version(DataFolder folder) => "1";
+        public Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel) => run.NotMade();
     }
 
     [TestMethod]
@@ -133,6 +187,7 @@ public sealed class FileCheckTests : IDisposable
         {
             "black" => $"{Picture},drawbox=color=black:t=fill:enable='between(t,4,6.99)'",
             "frozen" => $"{Picture},trim=duration=2.1,tpad=stop_mode=clone:stop_duration=12.9,drawbox=x=300:y=1050:w=480:h=180:color=white:t=fill:enable='lt(mod(t,0.5),0.25)'", // the subtitles change
+            "short and still" => $"{Picture},trim=duration=5,tpad=stop_mode=clone:stop_duration=7",
             "small" => "testsrc2=s=720x1280:r=30",
             _ => Picture,
         };
@@ -142,9 +197,16 @@ public sealed class FileCheckTests : IDisposable
             "quiet" => $"{Sound},volume=-25dB",
             _ => Sound,
         };
-        List<string> arguments = ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, "-t", kind == "shorter" ? "12" : "15",
+        List<string> arguments = ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, "-t", kind.StartsWith("short", StringComparison.Ordinal) ? "12" : "15",
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", .. kind == "no sound" ? new[] { "-an" } : [], file];
         await DrawnVideo.Run("ffmpeg", arguments, CancellationToken.None);
+        if (kind == "spoiled")
+        {
+            using var middle = File.OpenWrite(file);
+            middle.Position = middle.Length / 3;
+            middle.Write(new byte[middle.Length / 3]);
+        }
+
         return clip;
     }
 }

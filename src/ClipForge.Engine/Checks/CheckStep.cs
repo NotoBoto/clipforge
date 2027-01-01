@@ -41,7 +41,7 @@ public sealed class CheckStep : IStep
             var clips = ClipChecks.Lacking(job.Database.Connection, job.Recording, check.Part, version);
             if (clips.Count == 0)
                 continue;
-            var run = new CheckRun(job, check.Part, version, clips);
+            var run = new CheckRun(job, check.IsMade, check.Part, version, clips);
             var end = await TryAsync(check, run, cancel) ?? (run.HasLeft ? new StepResult.Failed("проверка ответила не о всех клипах") : null);
             if (end is StepResult.Error or StepResult.Failed) // CHK-2, CHK-6: one part is not in the way of the other
                 error = error is StepResult.Failed ? error : end; // what an attempt may help with is attempted

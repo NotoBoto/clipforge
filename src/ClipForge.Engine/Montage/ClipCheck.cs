@@ -20,6 +20,15 @@ public static class ClipCheck
     internal static string[] Arguments(string clip) =>
         ["-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration", "-of", "json", Path.GetFullPath(clip)];
 
+    /// <summary>In the same answer, after it was found right.</summary>
+    internal static double PictureLength(string json)
+    {
+        using var answer = JsonDocument.Parse(json);
+        return Length(answer.RootElement.GetProperty("streams").EnumerateArray().First(s => s.GetProperty("codec_type").GetString() == "video"));
+    }
+
+    private static double Length(JsonElement stream) => double.Parse(stream.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
+
     /// <summary>What is wrong, by the answer of ffprobe; null if nothing.</summary>
     /// <param name="shorter">By how much the clip may be shorter than its list: the recording itself may have ended earlier, and its video may be deleted by now.</param>
     internal static string? Problem(string json, double seconds, int fps, double shorter = 0)
@@ -50,7 +59,5 @@ public static class ClipCheck
         return Off(picture) ? "length of the picture" : Off(sound) || Math.Abs(picture - sound) > 2 * Tolerance ? "length of the sound" : null;
 
         bool Off(double length) => !(length - seconds <= Tolerance && seconds - length <= Tolerance + shorter);
-
-        static double Length(JsonElement stream) => double.Parse(stream.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
     }
 }
