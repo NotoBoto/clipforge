@@ -1082,8 +1082,11 @@ public partial class WindowTests
             await window.RefreshAsync();
             Assert.IsTrue(Shows("first"));
             Hold(false);
-            await window.RefreshAsync();
-            Assert.IsTrue(Shows("second"));
+            await Until(() =>
+            {
+                _ = window.RefreshAsync(); // skipped while the timer is still reading
+                return Shows("second");
+            });
         }
         finally
         {

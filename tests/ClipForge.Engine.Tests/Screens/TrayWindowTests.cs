@@ -230,16 +230,26 @@ public partial class WindowTests
     public void Note4_TheWindowDoesNotWaitAndWithoutADeviceItIsQuiet()
     {
         using ManualResetEventSlim begun = new(), end = new();
-        App.Sound.Play(() =>
+        var device = App.Sound.Device;
+        App.Sound.Device = () =>
         {
             begun.Set();
-            end.Wait(TimeSpan.FromSeconds(30));
+            Assert.IsTrue(end.Wait(TimeSpan.FromSeconds(30)));
             throw new InvalidOperationException("there is no device");
-        });
-        Assert.IsTrue(begun.Wait(TimeSpan.FromSeconds(30))); // it sounds, and we are here already
-        end.Set();
+        };
+        try
+        {
+            App.Sound.Play();
+            Assert.IsTrue(begun.Wait(TimeSpan.FromSeconds(30))); // it sounds, and we are here already
+        }
+        finally
+        {
+            App.Sound.Device = device;
+            end.Set();
+        }
+
         if (waveOutGetNumDevs() == 0) // as on CI; where there is a device nothing may sound
-            App.Sound.Player.PlaySync();
+            device();
     }
 
     [System.Runtime.InteropServices.DllImport("winmm.dll")]
