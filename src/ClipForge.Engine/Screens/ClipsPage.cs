@@ -261,7 +261,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
                 hasFile ? "" : stored.Verdict?.Reasons.Any(f => f.Category == FindingCategory.FileBroken) == true
                     ? "Файл клипа повреждён, показать нечего." : "Файла клипа нет, показать нечего.",
                 !isMine || !hasFile ? "" : stored.State switch { ClipState.Doubt => $"{accept}, несмотря на сомнение", ClipState.Refused => $"{accept}, хотя клип не прошёл проверку", _ => "" },
-                isMine && hasFile && stored.State == ClipState.Waiting, CanBeDeclined(entry), isMine, CanReturn(entry), hasFile, stored.Sha256) { Publication = publication };
+                isMine && hasFile && stored.State == ClipState.Waiting, CanBeDeclined(entry), isMine, CanReturn(entry), hasFile, stored.Sha256)
+            { Publication = publication };
         }
     }
 
