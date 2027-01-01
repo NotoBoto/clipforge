@@ -140,6 +140,10 @@ public static class ClipChecks
         $"SELECT EXISTS (SELECT 1 FROM checks JOIN clips ON clips.id = clip_id WHERE recording_id = $id AND {AreInChecking} AND part = $part AND error = '{Begun}')",
         ("$id", recording), ("$part", part.ToString())) != 0;
 
+    /// <summary>CHK-6: the last attempt ended at this clip.</summary>
+    internal static bool HasBegun(SqliteConnection connection, Guid clip, CheckPart part) => connection.Scalar<long>(
+        $"SELECT count(*) FROM checks WHERE clip_id = $clip AND part = $part AND error = '{Begun}'", ("$clip", clip.ToString()), ("$part", part.ToString())) != 0;
+
     internal static bool Lacks(SqliteConnection connection, Guid clip, CheckPart part, string version)
     {
         var sha256 = connection.Scalar<string>("SELECT sha256 FROM clips WHERE id = $id", ("$id", clip.ToString()));

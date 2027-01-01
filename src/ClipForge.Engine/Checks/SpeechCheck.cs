@@ -36,6 +36,7 @@ public sealed class SpeechCheck : ICheck
         if (SettingsPaths.Missing(job.Folder, "python", "ffmpeg", "whisper", SelectionStep.ServerSetting) is { } wrong)
             return wrong;
         var model = Model(job.Folder);
+        var failed = run.Clips.Where(c => ClipChecks.HasBegun(job.Database.Connection, c.Id, Part)).ToHashSet(); // of the last attempt
         // CHK-6: a clip the recognition dies on is not in the way of those already heard.
         var end = await SecondTranscript.HearAsync(run, cancel);
         if (end is not (null or StepResult.Failed))
@@ -58,12 +59,22 @@ public sealed class SpeechCheck : ICheck
                 }, stop);
                 return await llama.AskAsync(question, temperature, seed, stop);
             });
-            // The order of the measured run: the first question about everything, then the second. The server keeps the beginning it has read,
-            // so after another question the same one is counted a little differently, and sometimes answered differently.
-            foreach (var clip in run.Clips)
+            // The order of the measured run, but for its second question, which was the second one about the first text: the first question about
+            // everything, then the second. The server keeps the beginning it has read, so after another question the same one is counted a little
+            // differently, and sometimes answered differently. A clip the last attempt ended at waits for its look, after all the others (CHK-6).
+            foreach (var clip in run.Clips.Where(c => !failed.Contains(c)))
                 if (SecondTranscript.Read(job, clip) is { } second && await TextsOrNullAsync(clip, second) is { } texts)
-                    foreach (var text in texts.Where(HasWords))
-                        await AskAsync(answers, First, text, cancel);
+                    try
+                    {
+                        foreach (var text in texts.Where(HasWords))
+                            await AskAsync(answers, First, text, cancel);
+                    }
+                    catch (ModelStoppedException e) when (e.Result is StepResult.Failed)
+                    {
+                        run.Begin(clip);
+                        throw;
+                    }
+
             foreach (var clip in run.Clips)
                 if (SecondTranscript.Read(job, clip) is { } second)
                     await run.LookAsync(clip, async () => await LookAsync(job, clip, second, answers, cancel));

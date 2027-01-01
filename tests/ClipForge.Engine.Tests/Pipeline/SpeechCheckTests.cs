@@ -221,6 +221,24 @@ public sealed class SpeechCheckTests : IDisposable
         Assert.Contains("программа закончилась с кодом 7", bench.Row().CheckErrors.Single().Reason!);
     }
 
+    /// <summary>The first questions go about all clips, and one the server fails on must not keep the others from the second.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task Chk6_AClipTheModelFailsOnDoesNotHoldTheOther()
+    {
+        await bench.FillAsync();
+        fake.Answer("profanity", Nothing, has: "сливы", code: 500).Answer("profanity", Nothing).Answer("findings", None);
+        bench.Behaviors[StepName.CheckFrames] = (_, _, _) =>
+        {
+            Say(Plum, $"{Ids[0]}");
+            return Task.FromResult<StepResult?>(null);
+        };
+        await RunAsync(1);
+        Assert.AreEqual("Checking Doubt", States);
+        Assert.Contains("сервер модели ответил кодом 500", bench.Row().CheckErrors.Single().Reason!);
+        Assert.AreEqual(1, Starts);
+    }
+
     /// <summary>CLIP-3: the second transcript is of one file.</summary>
     [TestMethod]
     [Timeout(120_000)]
