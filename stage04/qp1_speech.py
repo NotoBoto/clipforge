@@ -190,8 +190,20 @@ FORM = {"title": "Опасное в клипах", "group": "", "right": "опа
             ["other", "другое запрещённое"]]},
                    {"key": "music", "title": "Играет ли в клипе музыка, хотя бы тихо или недолго", "multi": False, "need": True,
                     "options": [["yes", "да"], ["no", "нет"]]}]}
-PAGE = swipe.PAGE.replace("</style>", "#lines.big b:not(:empty){background:#754600;border-radius:6px;padding:0 4px}#lines.big{font-size:1.25em;padding:2vh 0}"
-                          "#lines div:last-child{white-space:pre-line;columns:2;column-gap:1.5em;line-height:1.25}#lines.big div:last-child{font-size:.68em;color:#bbb;margin-top:1em}#lines:not(.big){color:#bbb;font-size:.76em}video{max-height:28vh}body.ask video{max-height:16vh}body.ask #verdict button{padding:6px}\n</style>")
+STYLE = """
+#lines.big b:not(:empty){background:#754600;border-radius:6px;padding:0 4px}#lines.big{font-size:1.25em;padding:2vh 0}
+#lines div:last-child{white-space:pre-line;line-height:1.25}
+#lines.big div:last-child{columns:2;column-gap:1.5em;font-size:.68em;color:#bbb;margin-top:1em}
+body.clip{max-width:none}
+body.clip main{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:repeat(5,auto) 1fr;column-gap:16px}
+body.clip main>*{grid-column:2}body.clip #card{grid-column:1;grid-row:1/7}
+body.clip video{height:calc(100vh - 60px);max-height:none;width:auto;max-width:56vw;aspect-ratio:9/16}
+body.clip #lines{max-height:max(120px,100vh - 490px);overflow-y:auto;border:1px solid #555;border-radius:6px;padding:4px 8px;margin:0;color:#bbb;font-size:.85em}
+body.clip #verdict button{padding:8px;font-size:1.1em}
+</style>"""
+# a clip stands on the left at the full height of the window; its hint moves out of the swiped card to the right, above the buttons
+ASIDE = "document.body.classList.toggle('clip', !!items[pos].video); items[pos].video ? $('card').after($('lines')) : $('card').append($('lines'));\n  "
+PAGE = swipe.PAGE.replace("</style>", STYLE).replace("document.body.classList.toggle('ask'", ASIDE + "document.body.classList.toggle('ask'")
 
 
 def cards() -> list[dict]:
@@ -380,6 +392,7 @@ def rehearse(_a) -> None:
 
 def selftest(_a) -> None:
     global MARKS
+    assert PAGE.count(ASIDE) == PAGE.count(STYLE) == 1, "the common page has changed"
     assert REQUEST.count("slur —") == 1 and "findings" in REQUEST and p.RULES not in REQUEST
 
     def item(kind, n, danger, *texts):
