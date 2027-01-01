@@ -1,5 +1,6 @@
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Llm;
+using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 using Microsoft.Data.Sqlite;
@@ -33,7 +34,8 @@ public sealed class CheckStep : IStep
         if (Name == StepName.CheckFile)
             CompareFiles(job, cancel);
         StepResult? error = null;
-        foreach (var check in checks)
+        // CHK-6: the part our own process died in goes last, or a clip that always kills it would leave the other part without a single try.
+        foreach (var check in checks.OrderBy(c => ClipChecks.HasBegun(job.Database.Connection, job.Recording, c.Part)).ToList())
         {
             var version = check.Version(job.Folder);
             var clips = ClipChecks.Lacking(job.Database.Connection, job.Recording, check.Part, version);
@@ -59,6 +61,10 @@ public sealed class CheckStep : IStep
         catch (ModelStoppedException e)
         {
             return e.Result;
+        }
+        catch (ProgramFailedException e) // GPU-4: closed by the guard of the card is not an attempt
+        {
+            return StepResult.Of(e.Result);
         }
         catch (SettingsException e)
         {
