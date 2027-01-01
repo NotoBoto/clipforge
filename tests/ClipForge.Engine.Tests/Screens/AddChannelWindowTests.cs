@@ -108,7 +108,8 @@ public partial class WindowTests
                 await Until(() => window.SaidWords.Text == "Канал добавлен.");
                 Assert.IsInstanceOfType<SettingsScreen>(window.Place.Content);
 
-                // CHN-8: from a lost channel to the field.
+                // CHN-8: from a lost channel to the field. Not before the first check, which would find the channel again.
+                await Until(() => session.Read().Channels is not null);
                 using (var database = bench.Folder.Open())
                     Engine.Data.Sql.Execute(database.Connection, "UPDATE channels SET gone = 1 WHERE name = 'primer_studio'");
                 await window.RefreshAsync();

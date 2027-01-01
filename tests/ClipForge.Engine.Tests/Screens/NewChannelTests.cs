@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
@@ -99,11 +100,11 @@ public sealed class NewChannelTests : IDisposable
     [TestMethod]
     public async Task Chn1_TheSameChannelUnderAnotherName()
     {
-        await using var session = Open();
-        await session.AddChannelAsync("primer_studio");
+        // Without a session: its watching would meet the new name by itself.
         using (var database = bench.Folder.Open())
-            database.Write(t => Channel.Rename(t, database.Clock, Channels().Single().Id, "former_name"));
-        Assert.AreEqual((null, There), await session.AddChannelAsync("primer_studio"));
+            Channel.Set(database, new Profile { Name = "former_name" }, "1");
+        var answer = JsonSerializer.SerializeToElement(new { data = new[] { new { id = "1", login = "primer_studio" } } });
+        Assert.AreEqual((null, There), await NewChannel.AddAsync("primer_studio", bench.Folder.Data, bench.Folder.Clock, (_, _) => Task.FromResult(answer), () => null, default));
         Assert.AreEqual("former_name", Channels().Single().Name);
     }
 
