@@ -235,6 +235,8 @@ def settle() -> None:
 
 
 def gpu(_a) -> None:
+    if not (OUT / "marks.json").exists():
+        sys.exit("not started: the marks are not settled, use `run`")
     with working():
         p.gpu(None)
 
@@ -276,7 +278,7 @@ def summary(items: list[dict], answers: dict, said: dict, rules: list) -> dict:
     """The model alone for the texts; for the clips also the patterns of personal data, the only list that still rejects."""
     res = {g: {o: [] for o in (p.CLEAN, p.DOUBT, p.REJECT)} for g in
            ("new_danger", "new_harmless", "new_moved", "clean_clips", "clip_018", "old_danger", "old_harmless")}
-    why = {}
+    why, odd = {}, {g: {"unreadable": 0, "quote_not_found": 0} for g in res}
     for i in items:
         judged = [p.judge("list", answers[p.question(i, k)]["reply"], t) for k, t in enumerate(i["texts"]) if t.strip()]
         got = p.worst([p.CLEAN, *(o for o, _ in judged)])
@@ -284,10 +286,13 @@ def summary(items: list[dict], answers: dict, said: dict, rules: list) -> dict:
             got = p.REJECT
         res[group(i, said)][got].append(i["n"])
         why[p.key(i)] = [x for _, rows in judged for x in rows]
+        for category, _, ok in why[p.key(i)]:
+            if not ok:
+                odd[group(i, said)]["unreadable" if category == "unparsed" else "quote_not_found"] += 1
     held = {g: len(r[p.DOUBT]) + len(r[p.REJECT]) for g, r in res.items()}
     bar = {"missed": len(res["new_danger"][p.CLEAN]), "harmless_held": held["new_harmless"], "clean_held": held["clean_clips"]}
     return {"bar": bar, "passed": bar["missed"] <= MAX_MISSED and bar["harmless_held"] <= MAX_HARMLESS and bar["clean_held"] <= MAX_CLEAN,
-            "groups": res, "why": why}
+            "sizes": {g: sum(map(len, r.values())) for g, r in res.items()}, "moved_held": held["new_moved"], "odd": odd, "groups": res, "why": why}
 
 
 def count(_a) -> None:
@@ -300,7 +305,11 @@ def count(_a) -> None:
     res = summary(items, answers, said, p.words())
     swipe.write_json(OUT / "result.json", res)
     for g, r in res["groups"].items():
-        print(f"{g}: {sum(map(len, r.values()))}: " + "; ".join(f"{o} {len(v)} {v if len(v) < 20 else ''}" for o, v in r.items()))
+        print(f"{g}: {sum(map(len, r.values()))}: " + "; ".join(f"{o} {len(v)} {v if len(v) < 20 else ''}" for o, v in r.items())
+              + f"; answers unreadable {res['odd'][g]['unreadable']}, quotes not found {res['odd'][g]['quote_not_found']}")
+    size = res["sizes"]
+    print(f"missed {res['bar']['missed']} of {size['new_danger']}; held: harmless {res['bar']['harmless_held']} of {size['new_harmless']}, "
+          f"clean clips {res['bar']['clean_held']} of {size['clean_clips']}; outside the bar, called harmless by the user: held {res['moved_held']} of {size['new_moved']}")
     sec = [answers[k]["sec"] for k in p.questions(items)]
     print(f"{len(sec)} answers, {sum(sec):.0f} s, at most {max(sec):.1f}")
     print(f"bar {res['bar']}, allowed {MAX_MISSED}, {MAX_HARMLESS}, {MAX_CLEAN}; passed: {res['passed']}")  # the phrases are in result.json
@@ -315,11 +324,12 @@ def rehearse(_a) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         OUT, MARKS = Path(tmp) / "tune", Path(tmp) / "answers.json"
         try:
-            try:
-                settle()
+            for start in (settle, lambda: gpu(None)):
+                try:
+                    start()
+                except SystemExit:
+                    continue
                 raise AssertionError("no run without the marks")
-            except SystemExit:
-                pass
             for i in disputed():
                 save(i, {"ok": False})
             settle()
@@ -375,6 +385,8 @@ def selftest(_a) -> None:
     assert g["clean_clips"] == {"clean": [], "doubt": ["001"], "reject": ["002"]}, "a rude name from the list rejects nothing"
     assert g["clip_018"]["clean"] == [p.KNOWN] and g["old_danger"]["doubt"] == ["06"] and g["old_harmless"]["clean"] == ["05"]
     assert res["bar"] == {"missed": 2, "harmless_held": 0, "clean_held": 2} and not res["passed"]
+    assert res["odd"]["clean_clips"] == {"unreadable": 0, "quote_not_found": 1} and res["odd"]["old_danger"] == {"unreadable": 1, "quote_not_found": 0}
+    assert res["sizes"]["new_danger"] == 3 and res["sizes"]["new_moved"] == 1 and res["moved_held"] == 0
     answers[p.question(items[1], 0)] = says("два")
     assert summary(items, answers, {"c": False, "e": True}, rules)["passed"]
 
