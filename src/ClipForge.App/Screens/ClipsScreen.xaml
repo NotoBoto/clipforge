@@ -174,6 +174,26 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                <Border x:Name="Publication" Background="{DynamicResource Sunken}" CornerRadius="8" Padding="16,12" Margin="0,0,0,14" DataContext="{Binding Publication}">
+                    <StackPanel>
+                        <TextBlock Style="{DynamicResource Heading2}" Text="TikTok" Margin="0,0,0,6" />
+                        <DockPanel>
+                            <ContentControl x:Name="PublicationSign" Style="{DynamicResource Sign}" Margin="0,0,7,0" />
+                            <TextBlock Text="{Binding Words}" Foreground="{Binding Foreground, ElementName=PublicationSign}" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <StackPanel x:Name="Where">
+                            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"><Run Text="Аккаунт: " Foreground="{DynamicResource Ink2}" /><Run Text="{Binding Account, Mode=OneWay}" FontWeight="SemiBold" /></TextBlock>
+                            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"><Run Text="Текст: " Foreground="{DynamicResource Ink2}" /><Run Text="{Binding Text, Mode=OneWay}" /></TextBlock>
+                        </StackPanel>
+                        <WrapPanel x:Name="PublicationActs" Margin="0,10,0,0" Opacity="{Binding Dim, RelativeSource={RelativeSource AncestorType=local:ClipsScreen}}">
+                            <Button x:Name="Publish" Content="Опубликовать" Margin="0,0,10,0" Click="OnPublish" />
+                            <Button x:Name="Withdraw" Content="Убрать из очереди" Margin="0,0,10,0" Click="OnWithdraw" />
+                            <Button x:Name="CameOut" Content="Вышел" Margin="0,0,10,0" Click="OnCameOut" />
+                            <Button x:Name="DidNot" Content="Не вышел" Margin="0,0,10,0" Click="OnDidNot" />
+                            <Button x:Name="InTikTok" Style="{DynamicResource Link}" Content="Открыть в TikTok" Click="OnInTikTok" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
                 <TextBlock Margin="0,0,0,14"><Run Text="Почему выбран: " Foreground="{DynamicResource Ink2}" /><Run Text="{Binding Why, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Score, Mode=OneWay}" Foreground="{DynamicResource Ink2}" /></TextBlock>
                 <StackPanel x:Name="MarksPlace">
                     <TextBlock Margin="0,0,0,8"><Run Text="Что не так?" FontWeight="SemiBold" /><Run Text=" Можно не отвечать." Foreground="{DynamicResource Ink2}" /></TextBlock>
@@ -183,7 +203,6 @@
         </Grid>
 
         <StackPanel x:Name="Lists">
-            <TextBlock x:Name="Lead" Style="{DynamicResource IfAny}" Foreground="{DynamicResource Ink2}" Margin="0,0,0,12" />
             <ItemsControl x:Name="Groups" Focusable="False" AutomationProperties.Name="Клипы" ButtonBase.Click="OnRow">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>

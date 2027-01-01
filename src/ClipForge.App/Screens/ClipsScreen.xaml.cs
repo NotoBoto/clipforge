@@ -33,7 +33,7 @@ internal partial class ClipsScreen : UserControl, IScreen
     private bool isOpened; // the player has the clip that is shown, not yet the former one
     private (ClipOrder Order, ClipOutcome Outcome)? done;
     private double? dragFrom;
-    private bool isLeft, hasMoved, isFilling;
+    private bool isLeft, hasMoved, isFilling, hasAskedNames;
 
     /// <param name="isFirst">What the menu opens.</param>
     public ClipsScreen(ClipsPage page, ClipsMemory memory, ClipPlayer player, bool isFirst)
@@ -133,6 +133,12 @@ internal partial class ClipsScreen : UserControl, IScreen
             page.Finish(order, outcome);
         }
 
+        if (!hasAskedNames && state is { Accounts: null, Publish: { HasKey: true } publish } && publish.Streamers.Any(s => s.Account is not null))
+        {
+            hasAskedNames = true;
+            _ = Window.Publishing?.LookAsync(); // ACC-2: they come with one of the next states
+        }
+
         Draw();
     }
 
@@ -156,7 +162,6 @@ internal partial class ClipsScreen : UserControl, IScreen
             Fill(clip);
         else
         {
-            Lead.Text = now.Lead;
             if (!now.Groups.Equals(view?.Groups))
                 Groups.ItemsSource = now.Groups;
             EmptyPlace.DataContext = now.Empty;
@@ -171,7 +176,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         Foot.No.Visibility = If(now.Clip is { CanDecline: true });
         Foot.Yes.Visibility = If(now.Clip is { HasArrow: true });
         Foot.Return.Visibility = If(now.Clip is { CanReturn: true });
-        Foot.Folder.Visibility = If(now.Clip is { CanShowInFolder: true } and { CanMark: false, CanReturn: true, Mark: Mark.Done });
+        Foot.Folder.Visibility = If(now.Clip is { CanShowInFolder: true } and { CanMark: false, Mark: Mark.Done });
         Foot.Visibility = If(now.Clip is not null || now.Foot is not { Text: "", Said: "" });
         Say(Foot.Said, now.Foot.Said);
         Say(Foot.Decided, now.Foot.Text);
@@ -214,8 +219,9 @@ internal partial class ClipsScreen : UserControl, IScreen
             Nothing.Text = clip.Nothing;
             ToRight.Background = (Brush)new BrushConverter().ConvertFrom(clip.HasArrow ? "#1A6B3F" : "#7D4A00")!;
             ToRightWords.Text = clip.HasArrow ? "Принять" : "Только кнопкой";
-            AutomationProperties.SetName(Card, $"{clip.Title}. Пробел — пауза" + (clip.CanDecline ? ", стрелка влево — отклонить" : "") + (clip.HasArrow ? ", стрелка вправо — принять" : ""));
+            AutomationProperties.SetName(Card, $"{clip.Title}. Пробел — пауза" + (clip.CanDecline ? ", стрелка влево — отклонить" : "") + (clip.HasArrow ? $", стрелка вправо — {char.ToLowerInvariant(clip.Yes[0])}{clip.Yes[1..]}" : ""));
             DrawTicks(clip);
+            DrawPublication(clip);
         }
 
         var marks = page.Marks;
@@ -224,6 +230,22 @@ internal partial class ClipsScreen : UserControl, IScreen
         Say(Hint, page.Hint);
         WhyNot.SetResourceReference(Border.BorderBrushProperty, page.Hint == "" ? clip.IsDoubt ? "WarnSoft" : "BadSoft" : clip.IsDoubt ? "Warn" : "Bad");
         DrawSpeed();
+    }
+
+    private void DrawPublication(BigClip clip)
+    {
+        Foot.YesWords.Text = clip.Yes;
+        AutomationProperties.SetName(Foot.Yes, clip.Yes);
+        var now = clip.Publication;
+        Publication.Visibility = If(now is not null);
+        PublicationSign.DataContext = now;
+        PublicationSign.Visibility = If(now is { Mark: not Mark.Nothing });
+        Where.Visibility = If(now is { Account: not "" });
+        Publish.Visibility = If(now is { CanAsk: true });
+        Withdraw.Visibility = If(now is { CanWithdraw: true });
+        CameOut.Visibility = DidNot.Visibility = If(now is { Asks: not null });
+        InTikTok.Visibility = If(now is { Url: not "" });
+        PublicationActs.Visibility = If(now is { CanAsk: true } or { CanWithdraw: true } or { Asks: not null } or { Url: not "" });
     }
 
     /// <summary>A screen reader is told too.</summary>
@@ -291,6 +313,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         page.Watch(top, top + Reasons.ActualHeight, window.IsVisible && WhyNot.IsVisible ? window.Scroll.ViewportHeight : 0);
         Foot.Yes.Opacity = page.CanAccept ? 1 : Dimmed;
         Force.IsEnabled = page.CanAcceptAnyway;
+        Publish.IsEnabled = page.CanPublish;
         if (clip.ClipFile is null)
         {
             Over.Visibility = Visibility.Collapsed;
@@ -391,11 +414,19 @@ internal partial class ClipsScreen : UserControl, IScreen
         var wasList = view?.Clip is null;
         var tag = focused?.Tag as string;
         var index = focused is Button button ? Same(tag).IndexOf(button) : -1;
-        var isSaved = await window.SaveAsync(null, database =>
+        bool isSaved;
+        if (order.Release is { } release)
         {
-            done = (order, ClipsPage.Do(database, order));
-            return new Saved(0, null, "");
-        }) is not null;
+            done = (order, await window.Publishing!.ResolveAsync(release, order.Deed == ClipDeed.CameOut) is null ? ClipOutcome.Done : ClipOutcome.Changed);
+            isSaved = true;
+            await window.RefreshAsync();
+        }
+        else
+            isSaved = await window.SaveAsync(null, database =>
+            {
+                done = (order, ClipsPage.Do(database, order));
+                return new Saved(0, null, "");
+            }) is not null;
         if (isLeft)
             return;
         if (!isSaved)
@@ -490,6 +521,16 @@ internal partial class ClipsScreen : UserControl, IScreen
     private void OnNotReady(object sender, RoutedEventArgs e) => Window.OpenClips(ClipList.NotReady);
 
     private void OnForce(object sender, RoutedEventArgs e) => Run(page.AcceptAnyway());
+
+    private void OnPublish(object sender, RoutedEventArgs e) => Run(page.Publish());
+
+    private void OnWithdraw(object sender, RoutedEventArgs e) => Run(page.Withdraw());
+
+    private void OnCameOut(object sender, RoutedEventArgs e) => Run(page.Resolve(isOut: true));
+
+    private void OnDidNot(object sender, RoutedEventArgs e) => Run(page.Resolve(isOut: false));
+
+    private void OnInTikTok(object sender, RoutedEventArgs e) => Window.StartExplorer($"\"{view!.Clip!.Publication!.Url}\"");
 
     private void OnMarkPlace(object sender, RoutedEventArgs e) => Window.OpenDonation(page.ChannelOfShown!, Section.Clips);
 

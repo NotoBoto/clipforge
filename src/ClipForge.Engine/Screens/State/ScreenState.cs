@@ -11,4 +11,10 @@ public sealed record ScreenState(RecordingsState Recordings, KeyState? Key = nul
     public double ClipSpeed { get; init; } = 1;
 
     public IReadOnlyList<ChannelProfile> Profiles { get; init; } = [];
+
+    /// <summary>SET-8.</summary>
+    public PublishState? Publish { get; init; }
+
+    /// <summary>The connected accounts of TikTok with their names; null: not known.</summary>
+    public IReadOnlyList<Publishing.TikTokAccount>? Accounts { get; init; }
 }

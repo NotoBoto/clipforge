@@ -1,6 +1,7 @@
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Publishing;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
@@ -71,6 +72,35 @@ public class ClipsPageTests
                 Clip(7, ClipState.Doubt, 90, "Спор о занавесках", 38, 10480, Speech, NoDonations), Clip(8, ClipState.Refused, 86, "Совет напоследок", 45, 12900, Betting, Cut, NoDonations), Clip(9, ClipState.Refused, 70, "Вид из окна", 27, 14020, Missing)),
             Recording(4, "Рисуем карту города", "primer_kanal_1", On(31, 23, 10), Clip(10, ClipState.Checking, 91, "Река не на месте", 33, 2210), Clip(11, ClipState.Making, 84, "Мост в никуда", 29, 5740)));
         return isJammed ? Change(state, 11, c => c with { HasFailed = true }, StepState.Failed) : state;
+    }
+
+    /// <summary>The same with TikTok: the clips of one streamer go to an account, those of the other one nowhere; four accepted ones at every stage.</summary>
+    internal static ScreenState Published(ScreenState state)
+    {
+        var at = PublishBlockTests.Now;
+        const string caption = "Приёмник заговорил", after = "Полные стримы — на канале, ссылка в профиле.\n#приёмник #ремонт #стрим";
+        ClipItem Gone(int n, string title, ReleaseState to, string? reason = null, string? url = null) => Clip(n, ClipState.Accepted, 80, title, 30, 14000 + (100 * n)) with
+        {
+            Release = new(Id(n), Id(n), "", "", 0, 30, "acc_0001", to, 1, at, at, null) { Text = $"{title}\n{after}", Reason = reason, Url = url },
+        };
+        return state with
+        {
+            Accounts = [new("acc_0001", "primer_klipy")],
+            Publish = PublishBlockTests.Ready with { Accounts = [new(PublishBlockTests.On, null, 1, at.AddHours(2))] },
+            Recordings = state.Recordings with
+            {
+                Items = [.. state.Recordings.Items.Select(i => i with
+                {
+                    Clips = [.. i.Clips.Select(c => c with { Stored = c.Stored! with { Plan = i.Channel == "primer_kanal_2" ? ("acc_0001", $"{c.Caption}\n{after}", null) : (null, null, Releases.NoAccount) } })
+                        .Select(c => c.Id == Id(15) ? c with { Release = Gone(15, caption, ReleaseState.Queued).Release } : c),
+                        .. i.Channel != "primer_kanal_2" ? [] : new[]
+                        {
+                            Gone(21, "Паяем провод", ReleaseState.Unknown, "Сервис не ответил"), Gone(22, "Ручка нашлась", ReleaseState.Out, url: "https://www.tiktok.com/@primer_klipy/video/1"),
+                            Gone(23, "Шкала светится", ReleaseState.NotOut, "Вышел срок годности: клип слишком долго ждал в очереди") is var old ? old with { Stored = old.Stored! with { Plan = ("acc_0001", $"Шкала светится\n{after}", null) } } : null!,
+                        }],
+                })],
+            },
+        };
     }
 
     /// <summary>Another state of one clip.</summary>

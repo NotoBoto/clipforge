@@ -81,13 +81,16 @@ internal partial class NumberField : UserControl
         Input.IsReadOnly = true; // not disabled: the focus would be lost (UI-7)
         var former = shown;
         var saved = await window.SaveAsync(Input, database => Save!(database, text));
-        if (saved is null && isText && !isUndo)
+        var isLost = saved is null or { IsRefused: true };
+        if (isLost && isText && !isUndo)
             Input.Text = text; // not lost: it is saved when the field is left again
         else
-            Input.Text = shown = saved is null ? former : isText ? text : $"{saved.Value}";
+            Input.Text = shown = isLost ? former : isText ? text : $"{saved!.Value}";
         Input.IsReadOnly = false;
         if (saved is null)
             window.Say("Не сохранено: ошибка программы.");
+        else if (saved.IsRefused)
+            window.Say(saved.Words);
         else if (isText && saved.Before is null) // nothing in the base has changed
             return;
         else if (!isUndo || Input.Text != text)

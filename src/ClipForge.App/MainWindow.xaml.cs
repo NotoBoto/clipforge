@@ -143,6 +143,9 @@ internal partial class MainWindow : Window
     /// <summary>For the screen of the camera: one for the whole session, or an answer that is still being saved could be lost.</summary>
     public CameraDesk? Cameras { get; init; }
 
+    /// <summary>SET-8; null: the settings have no such block.</summary>
+    public PublishDesk? Publishing { get; init; }
+
     /// <summary>SET-3; if not given, nothing outside the window is read or changed.</summary>
     public Autostart Autostart { get; init; } = new(_ => null, (_, _) => { }, "");
 
@@ -367,7 +370,7 @@ internal partial class MainWindow : Window
                 Section.Overview => new OverviewScreen(id => OpenRecording(Section.Overview, id), () => OpenClips(), folder => StartExplorer($"\"{folder}\""),
                     () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
                 Section.Channels => new ChannelsScreen(OpenChannel, adding),
-                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound, Publishing),
                 _ => throw new InvalidOperationException(),
             }));
     }
