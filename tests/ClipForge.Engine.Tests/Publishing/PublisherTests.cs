@@ -356,9 +356,11 @@ public class PublisherTests
 
     /// <summary>The line "it did not go" of the first sending is damaged, the second one went, the base is from before both or between them.</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Once4_ALostRefusalBeforeASecondSendingDoesNotBlockTheWayOut(bool isBetween)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task Once4_ALostRefusalBeforeASecondSendingDoesNotBlockTheWayOut(bool isBetween, bool isClockSetBack)
     {
         var copy = Backup.Make(bench.Base, Backup.Daily);
         bench.Service.Instead["POST posts"] = (500, "{}");
@@ -368,6 +370,8 @@ public class PublisherTests
             copy = Backup.Make(bench.Base, Backup.Upgrade);
         await publisher.ResolveAsync(bench.Of(0)!.Id, isOut: false);
         bench.Service.Instead.Clear();
+        if (isClockSetBack)
+            bench.Folder.Clock.Time -= TimeSpan.FromDays(1);
         Releases.Ask(bench.Base, bench.Shown(0));
         await bench.StepAsync(Gap, publisher);
         await bench.StepAsync(Soon, publisher);
@@ -383,7 +387,9 @@ public class PublisherTests
 
     /// <summary>The clock of the PC was set back between two sendings of one clip: the order is that of the file.</summary>
     [TestMethod]
-    public async Task Once4_TheOrderOfTwoSendingsIsNotThatOfTheClock()
+    [DataRow(false)]
+    [DataRow(true)] // the first one was lost from the file and written again, after the second
+    public async Task Once4_TheOrderOfTwoSendingsIsNotThatOfTheClock(bool isWrittenAgain)
     {
         bench.Service.Instead["POST posts"] = (500, "{}");
         bench.Accept(0);
@@ -396,6 +402,13 @@ public class PublisherTests
         await bench.StepAsync(Gap, publisher);
         await bench.StepAsync(Soon, publisher);
         var second = bench.Of(0)!.Id;
+        if (isWrittenAgain)
+        {
+            File.WriteAllLines(bench.FilePath, bench.Lines.Where(l => l.Contains(second.ToString(), StringComparison.Ordinal)));
+            await bench.StepAsync(Soon, publisher);
+            Assert.DoesNotContain(second.ToString(), bench.Lines[^1]);
+        }
+
         bench.Restore(copy);
         await publisher.AllowAsync();
         Assert.AreEqual((second, ReleaseState.Out), (bench.Of(0)!.Id, bench.Of(0)!.State));
@@ -573,6 +586,7 @@ public class PublisherTests
     [DataRow("the same moment went")]
     [DataRow("the hours ended")]
     [DataRow("another account")]
+    [DataRow("the service asked to wait")]
     public async Task Que5_TakenBackDuringTheUpload(string why)
     {
         bench.Accept(0);
@@ -585,6 +599,7 @@ public class PublisherTests
                 case "off": bench.Set(s => s with { On = false }); break;
                 case "paused": bench.Paused = true; break;
                 case "the key deleted": File.Delete(bench.SecretFile); break;
+                case "the service asked to wait": bench.Base.Connection.Execute("UPDATE accounts SET send_after = '2099-01-01T00:00:00.000Z'"); break; // as a look answered meanwhile does
                 case "another account":
                     bench.Set(s => s with { On = true }, "a9");
                     PublishSettings.Choose(bench.Base, bench.Channel, "a9");

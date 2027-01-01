@@ -52,21 +52,17 @@ internal sealed class ReleaseFile(DataFolder folder)
             : before;
         database.Write(transaction =>
         {
-            // In the order of the file and not of the clock of the PC, which may have been set back; what did not go first, so it holds nothing.
-            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).OrderBy(r => r.State != ReleaseState.NotOut).ToList() ?? [])
+            // In the order of the file, not of the clock of the PC: it may have been set back.
+            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).ToList() ?? [])
             {
                 // Of the same clip and still in the queue: the one that went takes its place.
                 Releases.Drop(transaction, database.Clock, row.Clip, "клип уже уходил: строка в releases.jsonl", Actor.Program);
-                var state = row.State;
                 // A clip is sent again only when the former sending is known not to have gone, so a line that said it was lost.
-                if (state != ReleaseState.NotOut && Releases.Of(database.Connection, row.Clip) is { State: not ReleaseState.NotOut } other && other.Id != row.Id)
-                    if (rows!.IndexOf(other.Id) > rows.IndexOf(row.Id))
-                        state = ReleaseState.NotOut;
-                    else
-                        Releases.Save(transaction, database.Clock, other with { State = ReleaseState.NotOut, Reason = "не вышел: после этой отправки была новая" });
+                if (row.State != ReleaseState.NotOut && Releases.Of(database.Connection, row.Clip) is { State: not ReleaseState.NotOut } other && other.Id != row.Id)
+                    Releases.Save(transaction, database.Clock, other with { State = ReleaseState.NotOut, Reason = "не вышел: после этой отправки была новая" });
                 Releases.Save(transaction, database.Clock, mine.TryGetValue(row.Id, out var known)
-                    ? known with { State = state, Step = row.Step, SentAt = row.SentAt, ChangedAt = row.ChangedAt, PostId = row.PostId, Reason = null }
-                    : row with { State = state });
+                    ? known with { State = row.State, Step = row.Step, SentAt = row.SentAt, ChangedAt = row.ChangedAt, PostId = row.PostId, Reason = null }
+                    : row);
             }
 
             if (stopped is null || stopped == before)

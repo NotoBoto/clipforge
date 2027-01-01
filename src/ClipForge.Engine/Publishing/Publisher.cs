@@ -329,7 +329,7 @@ public sealed class Publisher : IDisposable
             // ONCE-3: the base, the file, and only then the call.
             file.Agree(database);
             var sending = row with { State = ReleaseState.Sending, Step = 1, SentAt = now, ChangedAt = now };
-            if (isPaused() || Key != key || !database.Write(t =>
+            if (isPaused() || Key != key || WaitOf(database, row.Account, "send_after") > now || !database.Write(t =>
             {
                 Releases.Weed(t, around.Clock);
                 if (Releases.Queue(database.Connection, row.Account).FirstOrDefault()?.Id != row.Id || !IsStillGood(database.Connection, row) || !(Releases.NextAt(database, row.Account, now) <= now))

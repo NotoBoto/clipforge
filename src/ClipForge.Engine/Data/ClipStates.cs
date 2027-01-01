@@ -58,7 +58,8 @@ public static class ClipStates
         r => new StoredClip(r.GetGuid(11), r.GetString(0), Enum.Parse<ClipState>(r.GetString(1)), r.Text(2),
             r.Text(3) is { } verdict ? JsonSerializer.Deserialize<Verdict>(verdict, ClipChecks.Json) : null,
             r.Text(4) is { } from ? Enum.Parse<ClipState>(from) : null, JsonSerializer.Deserialize<List<ClipMark>>(r.GetString(5), ClipChecks.Json)!,
-            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10)) { Plan = Releases.PlanOf(connection, r.GetGuid(11)) },
+            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetBoolean(9), r.GetString(10))
+        { Plan = Releases.PlanOf(connection, r.GetGuid(11)) },
         values);
 
     /// <summary>The render is done; called in the transaction of its mark.</summary>
