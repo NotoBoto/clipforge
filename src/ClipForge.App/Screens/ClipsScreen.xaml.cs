@@ -61,7 +61,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         Foot.Yes.Click += (_, _) => Run(page.Right());
         Foot.Return.Click += (_, _) => Run(page.Return());
         Foot.Undo.Click += (_, _) => Run(page.Undo(isKey: false));
-        Foot.Folder.Click += (_, _) => ShowInFolder(view?.Clip?.File);
+        Foot.Folder.Click += (_, _) => ShowInFolder(view?.Clip?.ClipFile);
         Foot.Camera.Click += (_, _) => Window.OpenCamera(Window.Cameras!, page.Channel!, from: Section.Clips);
         player.Seen = OnSeen;
         player.Failed = () =>
@@ -191,7 +191,7 @@ internal partial class ClipsScreen : UserControl, IScreen
             StateLine.Visibility = If(!clip.CanMark || clip.Heading == "");
             Former.Visibility = Following.Visibility = If(clip.HasOthers);
             MarksPlace.Visibility = If(clip.CanMark);
-            Controls.Visibility = PlayerPlace.Visibility = If(clip.File is not null);
+            Controls.Visibility = PlayerPlace.Visibility = If(clip.ClipFile is not null);
             Nothing.Text = clip.Nothing;
             ToRight.Background = (Brush)new BrushConverter().ConvertFrom(clip.HasArrow ? "#1A6B3F" : "#7D4A00")!;
             ToRightWords.Text = clip.HasArrow ? "Принять" : "Только кнопкой";
@@ -227,7 +227,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         SpeedList.SelectedIndex = ClipsPage.Speeds.ToList().IndexOf(speed);
         isFilling = false;
         SpeedList.Tag = speed == 1 ? null : "Changed";
-        Rate.Visibility = If(speed != 1 && view?.Clip is not { File: null });
+        Rate.Visibility = If(speed != 1 && view is not { Clip: { Nothing: not "" } });
         RateWords.Text = ClipsPage.OfSpeed(speed);
         player.Speed = speed;
     }
@@ -262,7 +262,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         page.Watch(top, top + Reasons.ActualHeight, window.IsVisible && WhyNot.IsVisible ? window.Scroll.ViewportHeight : 0);
         Foot.Yes.Opacity = page.CanAccept ? 1 : Dimmed;
         Force.IsEnabled = page.CanAcceptAnyway;
-        if (clip.File is null)
+        if (clip.ClipFile is null)
         {
             Over.Visibility = Visibility.Collapsed;
             return;
@@ -285,7 +285,7 @@ internal partial class ClipsScreen : UserControl, IScreen
     private async void OpenClip(BigClip? clip)
     {
         playing = clip?.Id;
-        if (clip?.File is not { } file)
+        if (clip?.ClipFile is not { } file)
         {
             prepared = null;
             player.Close();
@@ -404,7 +404,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         switch (tag)
         {
             case "Watch": Window.OpenClips(view!.List, row.Id); break;
-            case "Folder": ShowInFolder(row.File); break;
+            case "Folder": ShowInFolder(row.ClipFile); break;
             case "Decline": Run(page.Decline(row.Id)); break;
             case "Return": Run(page.Return(row.Id)); break;
             case "Recording": Window.OpenRecording(Section.Clips, row.Recording, atClips: false); break;
@@ -466,7 +466,7 @@ internal partial class ClipsScreen : UserControl, IScreen
 
     private void PlayOrPause()
     {
-        if (view?.Clip?.File is null)
+        if (view?.Clip?.ClipFile is null)
             return;
         if (Over.IsVisible)
             PlayAgain();
@@ -482,7 +482,7 @@ internal partial class ClipsScreen : UserControl, IScreen
         if (page.Film == Film.Failed)
         {
             page.Film = Film.Opening;
-            player.Open(view!.Clip!.File!, 0, play: true);
+            player.Open(view!.Clip!.ClipFile!, 0, play: true);
         }
         else
         {
@@ -529,9 +529,9 @@ internal partial class ClipsScreen : UserControl, IScreen
         var window = Window;
         await Task.Run(() => window.Change(database =>
         {
-            database.Write(t => CommonSettings.Change(t, database.Clock, s => s with { ClipSpeed = speed }));
+            database.Write(t => CommonSettings.Change(t, database.Clock, s => s with { ClipSpeed = memory.Speed!.Value }));
             return new Saved(0, null, "");
-        })); // not saved: the next start has the former one, nothing is lost
+        })); // the newest of several quick presses, whichever is written last; not saved: the next start has the former one
     }
 
     private void OnKey(object sender, KeyEventArgs e)

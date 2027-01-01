@@ -38,7 +38,7 @@ public sealed record NoteLine(Mark Mark, string Text, string Link = "", string A
 
 /// <summary>A row of a list.</summary>
 /// <param name="Note">Under the state; empty: nothing. Of an accepted clip: the place for what became of it.</param>
-public sealed record ClipLine(Guid Id, string Recording, string Title, string Below, Mark Mark, string State, string Note, string? File,
+public sealed record ClipLine(Guid Id, string Recording, string Title, string Below, Mark Mark, string State, string Note, string? ClipFile,
     bool CanWatch, bool CanShowInFolder, bool CanDecline, bool CanReturn, bool CanRetry, bool CanOpenRecording)
 {
     public override string ToString() => $"{Title}. {State}";
@@ -55,7 +55,7 @@ public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows)
 /// <param name="File">Null: there is nothing to show, <paramref name="Nothing"/> says why.</param>
 /// <param name="Accept">INB-4: the words of the separate button; empty: there is none.</param>
 public sealed record BigClip(Guid Id, string Recording, string Title, string Below, string Why, string Score, double Length, string Count, bool HasOthers,
-    Mark Mark, string State, string Heading, bool IsDoubt, Same<ReasonLine> Reasons, Same<NoteLine> Notes, string? File, string Nothing, string Accept,
+    Mark Mark, string State, string Heading, bool IsDoubt, Same<ReasonLine> Reasons, Same<NoteLine> Notes, string? ClipFile, string Nothing, string Accept,
     bool HasArrow, bool CanDecline, bool CanMark, bool CanReturn, bool CanShowInFolder)
 {
     /// <summary>INB-4: the buttons of the clip and its state; another one begins the 0.9 s anew.</summary>
@@ -125,7 +125,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
     public bool CanAcceptAnyway => CanDecide && Film == Film.Seen && isRead && clip is { Accept: not "" };
     public bool CanUndo => last is not null && !isBusy;
     public string Hint => !isHinted || clip is null ? "" : clip.Nothing.Contains("повреждён") ? "Принять нечего: файл повреждён."
-        : clip.File is null ? "Принять нечего: файла нет." : "Стрелка вправо этот клип не принимает. Принять можно кнопкой ниже.";
+        : clip.ClipFile is null ? "Принять нечего: файла нет." : "Стрелка вправо этот клип не принимает. Принять можно кнопкой ниже.";
 
     public static string OfSpeed(double speed) => string.Create(CultureInfo.InvariantCulture, $"×{speed:0.##}").Replace('.', ',');
 
@@ -168,7 +168,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
 
     /// <summary>INB-3: the newest recording first, inside it the sure ones first, then by the score.</summary>
     private static IEnumerable<Entry> All(ScreenState state) => state.Recordings.Items.OrderByDescending(i => i.StartedAt ?? i.AddedAt)
-        .SelectMany(i => i.Clips.Where(c => c.Stored is not null).Select(c => new Entry(i, c, c.Stored!)).OrderBy(e => e.Stored.State).ThenByDescending(e => e.Clip.Score));
+        .SelectMany(item => item.Clips.Where(c => c.Stored is not null).Select(c => new Entry(item, c, c.Stored!)).OrderBy(e => e.Stored.State).ThenByDescending(e => e.Clip.Score));
 
     /// <summary>The step the clip stands at: its own one until it is made, then one of the check.</summary>
     private static StepRow? StepOf(Entry entry) => entry.Recording.Row.Steps.FirstOrDefault(s =>
@@ -341,7 +341,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
             ClipList.Accepted => new("Здесь пусто", "Вы ещё не приняли ни одного клипа."),
             ClipList.Declined => new("Здесь пусто", "Вы ещё не отклонили ни одного клипа."),
             _ when notReady > 0 => new("Сейчас решать нечего", $"Не готовы: {notReady}.", "Открыть «Не готовы»"),
-            _ when state.Recordings.Items.Any(i => i.Clips.Count > 0) => new("Все клипы разобраны",
+            _ when state.Recordings.Items.Any(item => item.Clips.Count > 0) => new("Все клипы разобраны",
                 isWatching ? "Новые появятся после следующего стрима." : "Новые появятся, когда программа будет следить хотя бы за одним каналом."),
             _ => new("Клипов пока нет", isWatching ? "Они появятся, когда программа обработает первый стрим." : "Они появятся, когда программа будет следить хотя бы за одним каналом."),
         };

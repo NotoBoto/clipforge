@@ -299,7 +299,7 @@ public class ClipsPageTests
             var gone = Change(state, 4, c => c with { Verdict = new(ClipState.Refused, [finding], [], Swearing.Allowed) });
             page = Ready(gone, 4);
             page.Right();
-            Assert.AreEqual((words, null, "", hint, true), page.Look(gone).Clip is { } big ? (big.Nothing, big.File, big.Accept, page.Hint, page.CanDecide) : default);
+            Assert.AreEqual((words, null, "", hint, true), page.Look(gone).Clip is { } big ? (big.Nothing, big.ClipFile, big.Accept, page.Hint, page.CanDecide) : default);
         }
     }
 
