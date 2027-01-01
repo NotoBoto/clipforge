@@ -313,11 +313,12 @@ public sealed class CameraDeskTests : IDisposable
         SetPython($"""@python -c "import os, time; open(r'{pid}', 'w').write(str(os.getpid())); time.sleep(600)" """);
         await using var session = Open();
         var kind = session.Cameras.KindAsync(Bench.First, 1, new(CameraKind.Places, [new(0, 0, 400, 300)]), TestContext.CancellationToken);
-        await FakeStep.Until(() => File.Exists(pid) && new FileInfo(pid).Length > 0, "the program has not begun");
+        using var program = (await FakeStep.OpenAsync(pid)).Single();
+        Assert.IsFalse(program.SafeHandle.IsInvalid); // opened now: a closing process cannot be opened
         Assert.IsNull(isDeleted ? await session.Actions.DeleteVideoAsync(DeletionQuestion.Of(session.Read().Recordings, session.Read().Recordings.Items[0])!)
             : await session.Actions.DoAsync(ScreenAction.DoNotProcess, Bench.First));
         Assert.IsNull(await kind);
-        Assert.DoesNotContain(int.Parse(File.ReadAllText(pid)), System.Diagnostics.Process.GetProcesses().Select(p => p.Id));
+        Assert.IsTrue(program.WaitForExit(0)); // no waiting: gone by now
         Assert.AreEqual(!isDeleted, File.Exists(Data.Video(Bench.First)));
         Assert.IsEmpty(Directory.GetFileSystemEntries(Data.Frames));
     }
