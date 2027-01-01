@@ -1,80 +1,157 @@
-# Probe branch, not for merging: the real crash, and what can read its stacks.
+# Main CI: classifier of the change, secrets scan, Windows build with format and tests (C# and worker/).
+# Security rules (docs/INVARIANTS.md, "CI"):
+#  - all third-party actions pinned by commit SHA;
+#  - minimal permissions; never pull_request_target;
+#  - no secrets in this workflow.
 name: CI
+
+# One run per commit: a branch is checked through its pull request (open a draft to check
+# early), main after every merge; a branch without a pull request by hand.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
+# A newer push cancels a branch's older run; on main every merge is checked to the end.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Documents-only changes (tools/ci_changes.sh decides): the jobs that build and test are
+# skipped. A skipped job counts as passed for the required checks of main. A run cancelled
+# while "Changes" is going leaves the jobs skipped: tools/merge.ps1 therefore also wants
+# "Changes" itself green, and "Windows build" too unless only documents changed. The secrets scan and "PR rules" always run.
 jobs:
-  hunt:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request: the merge commit and its parents; main: the commit and the one before.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Self-test of the classifier
+        run: sh tools/test/ci_changes_test.sh
+      - name: Code or documents only
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then arg="$BASE_REF"; else arg="$BEFORE"; fi
+          sh tools/ci_changes.sh event "$EVENT" "$arg" | tee -a "$GITHUB_OUTPUT"
+
+  secrets:
+    name: Secrets scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks 8.30.1 (checksum pinned)
+        run: |
+          curl -sSfL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz
+      - name: Scan full history
+        run: ./gitleaks git --config .gitleaks.toml --redact --no-banner -v .
+
+  build:
+    name: W
+    needs: changes
+    # Skipped only on a clear "documents only": if "Changes" itself failed, the build runs.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        mode: ["purpose"]
-        type: [1, 2, 3, 4]
+        copy: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
-      TYPE: ${{ matrix.type }}
-      MODE: ${{ matrix.mode }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - shell: bash
+      - name: Temporary files and packages on the fast disk
+        shell: bash
+        # The system disk of the image is slow at small writes, and the tests and the restore make thousands of them.
         run: |
-          { echo "TEMP=$RUNNER_TEMP"; echo "TMP=$RUNNER_TEMP"; } >>"$GITHUB_ENV"
+          { echo "TEMP=$RUNNER_TEMP"; echo "TMP=$RUNNER_TEMP"; echo "NUGET_PACKAGES=$RUNNER_TEMP\\nuget"; } >>"$GITHUB_ENV"
+      # Python and the .NET SDK are the ones in the image; global.json picks the SDK.
+      # worker/ first: it takes seconds. stage01/ is not checked (docs/PIPELINE_SPEC.md, CI-1).
+      - name: Take Python 3.12 of the image
+        shell: bash
+        # The version of the worker (CI-6), whatever the default of the image is; numpy has no files for a newer one.
+        run: |
+          for folder in "$(cygpath "$RUNNER_TOOL_CACHE")"/Python/3.12.*/x64; do :; done
+          if [ ! -x "$folder/python.exe" ]; then
+            echo "::error::The image has no Python 3.12 in $RUNNER_TOOL_CACHE: pin another source of it (docs/PIPELINE_SPEC.md, CI-6)."
+            exit 1
+          fi
+          cygpath -w "$folder" >>"$GITHUB_PATH"
+      - name: Install ruff (version and checksum pinned)
+        run: |
+          python -m pip install --no-deps --only-binary :all: --require-hashes -r worker/requirements-dev.txt
+      - name: Python lint
+        run: python -m ruff check worker
+      - name: Python format
+        run: python -m ruff format --check worker
+      - name: Install ffmpeg 9.0.2 (checksum pinned)
+        shell: bash
+        # The build used on the PC, from the releases of gyan.dev, which ffmpeg.org links to.
+        run: |
           curl -sSfL --retry 3 -o ffmpeg.7z https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z
           echo "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077  ffmpeg.7z" | sha256sum -c -
           7z e ffmpeg.7z -o"$RUNNER_TEMP/ffmpeg" -bso0 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
+          rm ffmpeg.7z
+          "$RUNNER_TEMP/ffmpeg/ffmpeg.exe" -version | head -1
+          "$RUNNER_TEMP/ffmpeg/ffprobe.exe" -version | head -1
           cygpath -w "$RUNNER_TEMP/ffmpeg" >>"$GITHUB_PATH"
-          for folder in "$(cygpath "$RUNNER_TOOL_CACHE")"/Python/3.12.*/x64; do :; done
-          cygpath -w "$folder" >>"$GITHUB_PATH"
-          grep -E '^(numpy|opencv-contrib-python)==' worker/requirements.txt >"$RUNNER_TEMP/requirements.txt"
-          "$folder/python.exe" -m pip install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
-      - run: dotnet build ClipForge.slnx
-      - name: Hunt
-        shell: pwsh
+      - name: Install numpy and opencv (versions and checksums of worker/requirements.txt)
+        shell: bash
+        # The other libraries are imported inside their steps; tests do without them (CI-1).
         run: |
-          New-Item D:\dumps -ItemType Directory | Out-Null
-          @'
-          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
-          while ($true) {
-            $c = Get-Process createdump -ErrorAction Ignore | Select-Object -First 1
-            if ($c) {
-              $id = (Get-CimInstance Win32_Process -Filter "ProcessId=$($c.Id)").ParentProcessId
-              "attach to $id at $(Get-Date -Format o)" | Out-File D:\live.txt
-              & $cdb -pv -p $id -y D:\nosym -c "~*kn 100; !clrstack -all; qd" >> D:\live.txt
-              "done at $(Get-Date -Format o)" >> D:\live.txt
-              break
-            }
-            Start-Sleep -Milliseconds 300
+          grep -E '^(numpy|opencv-contrib-python)==' worker/requirements.txt >"$RUNNER_TEMP/requirements.txt"
+          python -m pip install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+          python -c "import sys, cv2, numpy; print(sys.version, cv2.__version__, numpy.__version__)"
+      - name: Build
+        run: dotnet build ClipForge.slnx
+      - name: Tests
+        # Finding no tests at all is a failure, not a success.
+        # If the process of the tests crashes, --blame-crash names the tests that were running, and createdump writes a dump.
+        # It could not once, so cdb also reads the stacks of the process itself: it is there until createdump ends.
+        run: |
+          Start-ThreadJob {
+            while (-not ($crashed = (Get-Process createdump -ErrorAction Ignore).Parent.Id)) { Start-Sleep -Milliseconds 200 }
+            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -pv -p $crashed -y "$env:RUNNER_TEMP" -logo "$env:RUNNER_TEMP\stacks.txt" -c "~*kn 100; !clrstack -all; qd"
+          } | Out-Null
+          $filter = if (${{ matrix.copy }}) { "FullyQualifiedName!~CrashOnPurpose" } else { "FullyQualifiedName~CrashOnPurpose" }
+          for ($i = 1; $i -le 5; $i++) {
+            dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" --filter $filter -- RunConfiguration.TreatNoTestsAsError=true
+            if (Test-Path "$env:RUNNER_TEMP\stacks.txt") { "CRASH in run $i"; exit 1 }
           }
-          '@ | Out-File D:\watch.ps1
-          $watch = Start-Process pwsh -ArgumentList "-NoProfile","-File","D:\watch.ps1" -PassThru
-          if ($env:MODE -like "*busy") { 1..5 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile','-Command','$e=(Get-Date).AddMinutes(26); while((Get-Date) -lt $e){}' } }
-          $env:DOTNET_DbgEnableMiniDump = "1"; $env:DOTNET_DbgMiniDumpType = $env:TYPE; $env:DOTNET_DbgMiniDumpName = "D:\dumps\%e_%p.dmp"; $env:DOTNET_CreateDumpDiagnostics = "1"
-          $filter = if ($env:MODE -eq "full") { "FullyQualifiedName~ClipForge" } else { "FullyQualifiedName~CrashOnPurpose" }
-          $end = (Get-Date).AddMinutes(25); $runs = 0
-          while ((Get-Date) -lt $end) {
-            $runs++
-            $t = Start-Process dotnet -ArgumentList "test ClipForge.slnx --no-build --blame --results-directory D:\r --filter $filter" -RedirectStandardOutput run.txt -PassThru -NoNewWindow
-            if (-not $t.WaitForExit(150000)) {
-              "#### STUCK at $(Get-Date -Format o)"
-              Get-CimInstance Win32_Process | Where-Object Name -Match "testhost|createdump|cdb|dotnet" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }
-              Get-Content run.txt; "--- live"; Get-Content D:\live.txt -ErrorAction Ignore | Select-Object -First 400; Get-ChildItem D:\dumps
-              exit 1
-            }
-            if ($t.ExitCode) {
-              "## run $runs"; Get-Content run.txt | Where-Object { $_ -notmatch "^\s*$" } | Select-Object -First 80
-              if (Select-String run.txt -Pattern "crashed" -Quiet) {
-                Get-ChildItem D:\dumps | ForEach-Object { "$($_.Name) $($_.Length)" }
-                $watch.WaitForExit(60000) | Out-Null
-                "#### LIVE"; Get-Content D:\live.txt | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
-                "#### DUMP"
-                foreach ($d in Get-ChildItem D:\dumps) { & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -z $d.FullName -y D:\nosym -c "~*kn 100; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line }
-                break
-              }
-            }
+      - name: Stacks of a crash
+        if: failure()
+        # The message of the crash names the thread to look for: "Thread: … [0x…]". cdb and its SOS are in the image; no symbols
+        # are downloaded. The dump is never uploaded: the repository is public.
+        run: |
+          foreach ($dump in Get-ChildItem "$env:RUNNER_TEMP\test-results" -Recurse -Filter *.dmp -ErrorAction Ignore) {
+            & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z $dump.FullName -y "$env:RUNNER_TEMP" -c "~*kn 100; !clrstack -all; q" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
           }
-          "RUNS $runs"
-          exit 0
+          if (Test-Path "$env:RUNNER_TEMP\stacks.txt") {
+            "==== Read from the process itself"
+            Get-Content "$env:RUNNER_TEMP\stacks.txt" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
+          }
