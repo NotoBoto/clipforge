@@ -465,6 +465,61 @@ public partial class WindowTests
         void Python(string lines) => File.WriteAllText(Path.Combine(root, "python.cmd"), lines);
     });
 
+    /// <summary>WIN-6, CHN-4: the kind of a frame, or a marking given up before and taken back, comes while "Сохранить" is at work.</summary>
+    [TestMethod]
+    [DataRow("waits")] // for its turn
+    [DataRow("writes")]
+    [DataRow("undo")]
+    public void Win6_Chn4_WhatComesDuringSavingDoesNotBreakIt(string when) => OnWindowThread(async () =>
+    {
+        using var bench = await CameraBenchAsync();
+        await bench.SetProfileAsync("""{"name": "channel_one", "camera": [[40, 700, 480, 340]]}""");
+        var root = bench.Folder.Data.Root;
+        File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd"), python = Path.Combine(root, "python.cmd") }));
+        File.WriteAllText(Path.Combine(root, "python.cmd"), $"""
+            :wait
+            @if not exist "{root}\go" (ping -n 2 127.0.0.1 >nul & goto wait)
+            @<nul set /p=screen_cam0>"%~dpn4.kind"
+            @exit 0
+            """.ReplaceLineEndings("\r\n"));
+        var desk = Desk(bench, new(TimeSpan.FromSeconds(5)));
+        var window = Make(() => State());
+        window.Show();
+        var screen = await OpenCameraAsync(window, desk);
+        if (when == "undo")
+        {
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+            Click(screen.GiveUp);
+            await Until(() => window.Undo.IsVisible && screen.Work.IsVisible && screen.Foot.Answered.Text == "Отвечено: 0 из 8");
+        }
+
+        for (var i = 0; i < 8; i++)
+            await AnswerAsync(desk, screen, "Здесь окошка нет");
+        ((ManualTime)desk.Clock).Add(TimeSpan.FromSeconds(0.9));
+        await desk.One.WaitAsync(); // the last draft is written
+        using var held = bench.Folder.Open();
+        if (when == "writes")
+        {
+            held.Connection.Execute("BEGIN IMMEDIATE");
+            desk.One.Release();
+        }
+        Click(screen.Foot.Keep);
+        if (when == "undo")
+            Click(window.Undo);
+        File.WriteAllText(Path.Combine(root, "go"), "");
+        var start = desk.Read("channel_one")!;
+        await desk.KindAsync(start.Recording!, 900, start.New!.Camera, CancellationToken.None); // they go in turn: the one that was asked about is told
+        if (when == "writes")
+            held.Connection.Execute("COMMIT");
+        else
+            desk.One.Release();
+        await Until(() => window.Place.Content is OverviewScreen);
+        await desk.One.WaitAsync(); // whatever was still to be written
+        Assert.AreEqual((1L, when == "undo" ? 1L : 0L), bench.Look(d => (d.Connection.Scalar<long>("SELECT scenes IS NOT NULL FROM channels"), d.Connection.Scalar<long>("SELECT draft IS NOT NULL FROM channels"))));
+        window.MayClose = true;
+        window.Close();
+    });
+
     /// <summary>WIN-6, UI-12: the base refuses; the answers are here and can be saved again.</summary>
     [TestMethod]
     public void Win6_ARefusalKeepsTheAnswersOnTheScreen() => OnWindowThread(async () =>

@@ -125,6 +125,16 @@ public class PlacesTests
         Assert.AreEqual((new Rect(610, 400, 490, 300), Sides.None), Places.Snap(picture, new(603, 400, 497, 300), Sides.Left));
     }
 
+    /// <summary>40 points cost 0.1 of the side, so 12 of them cost 0.03.</summary>
+    [TestMethod]
+    [DataRow(294, 600)] // 98 % of the side here, all of it 12 points away
+    [DataRow(288, 612)] // 96 %
+    public void Cam7_AFarLineMustBeClearerThanANearOne(int height, int left)
+    {
+        var picture = Draw((new(600, 400, 12, height), 90), (new(612, 400, 488, 300), 160));
+        Assert.AreEqual((new Rect(left, 400, 1100 - left, 300), Sides.None), Places.Snap(picture, new(600, 400, 500, 300), Sides.Left));
+    }
+
     [TestMethod]
     [DataRow(60, 1320, 400)] // of a page behind the window, clearer than its edge
     [DataRow(600, 500, 390)] // it ends at the corners: a double line of the window, the clearest is taken

@@ -148,6 +148,8 @@ internal partial class CameraScreen : UserControl, IScreen
         while (!stop.IsCancellationRequested && page is { Asks: { } question } now)
         {
             var kind = await desk.KindAsync(now.Draft.Recording, question.At, question.Camera, stop.Token);
+            if (isSaving)
+                break; // it would write a draft after the marking; if the base refuses, the next press asks again
             if (stop.IsCancellationRequested || now != page)
                 continue;
             var (was, buttons) = (now.Now, now.Buttons);
@@ -315,7 +317,7 @@ internal partial class CameraScreen : UserControl, IScreen
         await desk.One.WaitAsync();
         try
         {
-            return mine != saves || await Task.Run(() => isFinal ? desk.Finish(start!.ChannelId, draft!) : desk.Save(start!.ChannelId, draft));
+            return (mine != saves && !isFinal) || await Task.Run(() => isFinal ? desk.Finish(start!.ChannelId, draft!) : desk.Save(start!.ChannelId, draft));
         }
         finally
         {
@@ -355,11 +357,10 @@ internal partial class CameraScreen : UserControl, IScreen
 
         isSaving = true;
         Foot.IsEnabled = Sum.IsEnabled = false;
-        var isSaved = await SaveAsync(now.Draft, isFinal: true);
-        isSaving = false;
-        Foot.IsEnabled = Sum.IsEnabled = true;
-        if (!isSaved)
+        if (!await SaveAsync(now.Draft, isFinal: true))
         {
+            isSaving = false;
+            Foot.IsEnabled = Sum.IsEnabled = true;
             window?.Say("Не сохранено: ошибка программы. Прежняя отметка не изменилась."
                 + (now.Draft.OnlyBanners ? " Если камеру с тех пор меняли, отмените изменения и отметьте баннеры заново." : ""));
             return;
@@ -453,7 +454,7 @@ internal partial class CameraScreen : UserControl, IScreen
         window?.Say("Отметка отменена", async () =>
         {
             await SaveAsync(former);
-            if (IsLoaded)
+            if (Window.GetWindow(this) is not null) // IsLoaded is a turn late: "Сохранить" may have left the screen meanwhile
                 await LoadAsync();
         });
     }

@@ -228,6 +228,12 @@ public class CameraWindowsTests
         Assert.AreEqual("screen_cam0 ad; screen_cam1 ad2", Blurred);
 
         page = Make(begun);
+        var aside = A with { X = A.X + 20 }; // it covers the window it leaves, and is not compared with it
+        Drag(1, aside);
+        Press(CameraButton.OnlyHere);
+        CollectionAssert.AreEqual(new[] { A, B, aside }, Windows);
+
+        page = Make(begun);
         Drag(1, near);
         Press(CameraButton.Everywhere);
         CollectionAssert.AreEqual(new[] { B }, Windows);
@@ -481,6 +487,34 @@ public class CameraWindowsTests
         Assert.AreEqual((8, 0, 1), (other.Scenes.Count, other.Scenes.Count(s => s.Answer is not null), other.Windows.Single().Number));
         CollectionAssert.AreEqual(new[] { 1, 2 }, CameraDraft.Saved(Marked, null).Windows.Select(w => w.Number).ToArray());
         Assert.IsEmpty(CameraDraft.Of(Marked with { Camera = null, Banners = null }, null, "1", Length, false).Windows);
+    }
+
+    [TestMethod]
+    public void Cam9_ABannerRemovedUnderTheHand()
+    {
+        Answer(CameraButton.NoWindow, 1, 2, 3, 4);
+        Press(CameraButton.Banners);
+        Draw(Ad);
+        Draw(Ad2);
+        page.Down(Ad2.X + 100, Ad2.Y + 30, 5);
+        page.Move(Ad2.X + 150, Ad2.Y + 30);
+        page.Remove();
+        page.Move(Ad2.X + 200, Ad2.Y + 30);
+        page.Up();
+        Assert.AreEqual(Ad, page.Draft.List(page.Now).Places.Single().Place);
+    }
+
+    /// <summary>CAM-10, CH-6: `channel set` has changed the banners and so cleared the marking, while the banners were being marked here.</summary>
+    [TestMethod]
+    public void Chn4_TheNumbersOfTheWindowsStayWithTheirBanners()
+    {
+        var marked = CameraDraft.Saved(Marked, null);
+        marked = marked with { LastWindow = 3, Windows = [marked.Windows[0], marked.Windows[1] with { Number = 3 }], Lists = marked.Lists.ToDictionary(l => l.Key == "w2" ? "w3" : l.Key, l => l.Value) };
+        var draft = CameraDraft.Of(Marked, marked.ToJson(), "2", Length, onlyBanners: true);
+        var saved = draft.ToSave(CameraDraft.Saved(Marked, null));
+        Assert.AreEqual(3, saved.LastWindow);
+        page = Make(CameraDraft.Of(Marked, saved.ToJson(), "3", Length, onlyBanners: false));
+        Assert.AreEqual("face ad; screen_cam0 ad; screen_cam1 ad2", Blurred);
     }
 
     [TestMethod]

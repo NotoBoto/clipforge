@@ -530,7 +530,7 @@ public sealed class CameraPage
     public void Remove()
     {
         Put(null);
-        (Side, banner) = (Sides.None, 0);
+        (Side, banner, pull) = (Sides.None, 0, null); // the hand may still hold it
     }
 
     public void RemoveBanner(int index)

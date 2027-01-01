@@ -140,7 +140,8 @@ public sealed record CameraDraft(string Recording, IReadOnlyList<CameraScene> Sc
     public CameraDraft ToSave(CameraDraft? former)
     {
         var lists = Lists.Where(l => l.Value.Last is not null && Name(l.Key) is not null).ToDictionary(l => l.Key, l => new BannerList(l.Value.Last!, l.Value.Last));
-        return OnlyBanners ? former! with { Lists = lists } : this with
+        // CH-6: without its scenes the former marking has numbers made anew from the profile; the lists are by the numbers of this draft.
+        return OnlyBanners ? (former!.Scenes.Count > 0 ? former : former with { Windows = Windows, LastWindow = LastWindow }) with { Lists = lists } : this with
         {
             Scenes = [.. Scenes.Select(s => s with { Former = null, Gone = null })],
             Windows = [.. Kept.Select(w => w with { IsFormer = !Of(w).Any() })], // one that was met here goes away like any other (CAM-10)
