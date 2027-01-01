@@ -74,13 +74,19 @@ class SceneTest(unittest.TestCase):
             gray[max(y - 20, 0) : y, x : x + top] = gray[y + h : y + h + 20, x : x + bottom] = 60
             return sc.edges_seen(gray, box)
 
-        window, corner = (600, 400, 400, 300), (0, 0, 400, 300)
+        window, edge, corner = (600, 400, 400, 300), (0, 400, 400, 300), (0, 0, 400, 300)
         self.assertEqual(sc.label_at([], [seen(window, 1, 1, 1, 0.4)], [window], W), "screen_cam0")
         self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 1, 0.4)], [window], W), "screen_cam0")
         self.assertEqual(
             sc.label_at([BIG], [seen(window, 1, 1, 1, 0.1)], [window], W), "face"
         )  # no border there at all
         self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 0.4, 0.4)], [window], W), "face")
+        # 64 and 63 points of the 320 that are looked at: the limit is 0.2.
+        self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 1, 0.26)], [window], W), "screen_cam0")
+        self.assertEqual(sc.label_at([BIG], [seen(window, 1, 1, 1, 0.2575)], [window], W), "face")
+        # At an edge of the frame it has three sides, and one of them may be faint too.
+        self.assertEqual(sc.label_at([BIG], [seen(edge, 1, 1, 1, 0.4)], [edge], W), "screen_cam0")
+        self.assertEqual(seen((5, 400, 400, 300), 1, 1, 1, 1), 1)  # closer to the edge than the search goes
         # In a corner of the frame the window has two sides: both are needed.
         self.assertEqual(sc.label_at([BIG], [seen(corner, 1, 1, 1, 0.4)], [corner], W), "face")
 
