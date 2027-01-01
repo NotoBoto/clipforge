@@ -81,13 +81,13 @@ public class RecordingPageTests
         yield return ("camera", Item(StepName.Selection, StepState.WaitsForCamera), false, "Ждёт отметки камеры", Mark.NeedsYou, DoNotProcess | MarkCamera);
         yield return ("words", Item(StepName.Selection, StepState.WaitsForSwearWords, "в словаре брани нет слов"), false, "Ждёт словаря брани", Mark.NeedsYou, DoNotProcess | CheckAgain | OpenData);
         yield return ("restored", Item(StepName.Speech, StepState.WaitsAfterRestore), false, "Ждёт вас после возврата к копии", Mark.NeedsYou, DoNotProcess | Continue);
-        yield return ("error", Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3), false, "Ошибка: речь не распозналась", Mark.Error, DoNotProcess | Retry);
-        yield return ("error-paused", Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3), true, "Ошибка: речь не распозналась", Mark.Error, DoNotProcess | Retry | Resume);
+        yield return ("error", Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3), false, "Ошибка: речь не распозналась", Mark.Error, DoNotProcess | Retry | OpenLogs);
+        yield return ("error-paused", Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3), true, "Ошибка: речь не распозналась", Mark.Error, DoNotProcess | Retry | OpenLogs | Resume);
         yield return ("error-path", Item(StepName.Speech, StepState.Failed, "путь python из settings.json не найден", 1), false,
-            "Ошибка: в settings.json неверный путь", Mark.Error, DoNotProcess | Retry | OpenData);
-        yield return ("error-clip", Item(StepName.Render, StepState.Failed, "программа закончилась с кодом 1", 3), false, "Ошибка: клип 4 не собрался, остальные готовы", Mark.Error, DoNotProcess | Retry);
+            "Ошибка: в settings.json неверный путь", Mark.Error, DoNotProcess | Retry | OpenLogs | OpenData);
+        yield return ("error-clip", Item(StepName.Render, StepState.Failed, "программа закончилась с кодом 1", 3), false, "Ошибка: клип 4 не собрался, остальные готовы", Mark.Error, DoNotProcess | Retry | OpenLogs);
         yield return ("error-clip-queue", Item(StepName.Render, StepState.Failed, "программа закончилась с кодом 1", 3, others: 2), false,
-            "Ошибка: клип 4 не собрался, ещё 2 готовы. В очереди", Mark.Error, DoNotProcess | Retry);
+            "Ошибка: клип 4 не собрался, ещё 2 готовы. В очереди", Mark.Error, DoNotProcess | Retry | OpenLogs);
         yield return ("gone-deleted", Item(StepName.Video, StepState.Unavailable, "запись удалена"), false, "Недоступна: удалена на Twitch", Mark.Nothing, DoNotProcess | CheckAgain);
         yield return ("gone-closed", Item(StepName.Video, StepState.Unavailable, "запись только для подписчиков"), false, "Недоступна: открыта не всем", Mark.Nothing, DoNotProcess | CheckAgain);
         yield return ("gone-live", Item(StepName.Video, StepState.Unavailable, "стрим ещё идёт, или запись не готова"), false, "Недоступна: стрим ещё идёт", Mark.Nothing, DoNotProcess | CheckAgain);
@@ -177,7 +177,7 @@ public class RecordingPageTests
         CollectionAssert.AreEqual(new[]
         {
             "Проверить ещё раз", "Продолжить обработку", "Всё равно обработать", "Вернуть в очередь", "Отметить камеру", "Освободить место",
-            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза", "Открыть место на диске", "Понятно",
+            "Открыть папку данных", "Повторить", "Открыть технический журнал", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза", "Открыть место на диске", "Понятно",
         }, ((ScreenAction)~0).Each().Select(ScreenActions.Of).ToList());
         foreach (var said in Rows().Select(r => RecordingPage.Of(new ScreenState(Going(r.Item), Paused: r.Paused), Id)! is var page ? (page with { Deletion = null }).ToString() + page.Deletion?.Title + page.Deletion?.Text + string.Join('\n', RecordingWords.Of(Going(r.Item), r.Item).Boxes) : ""))
         {

@@ -169,6 +169,8 @@ internal partial class MainWindow : Window
     {
         if (action == ScreenAction.OpenData)
             Explorer($"\"{Data}\"");
+        else if (action == ScreenAction.OpenLogs)
+            Explorer($"\"{new DataFolder(Data).LogsToOpen}\"");
         else if (action == ScreenAction.MarkCamera)
             OpenCamera(Cameras!, last!.Recordings.Items.First(i => i.Row.Id == recording).ChannelId);
         else if ((action & ScreenActions.Room) != 0) // the place on the disk is at the top of the settings

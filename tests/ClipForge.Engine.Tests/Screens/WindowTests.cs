@@ -567,6 +567,40 @@ public partial class WindowTests
         void Press(Key key) => screen.Keep.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = UIElement.KeyDownEvent });
     });
 
+    /// <summary>REC-3: the log is opened from an error, by the keyboard too, as from the settings (SET-7); there is no such button without an error.</summary>
+    [TestMethod]
+    public void Rec3_TheLogIsOpenedFromAnError() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        var data = bench.Folder.Data;
+        Directory.CreateDirectory(data.Logs);
+        List<string> opened = [];
+        var state = new ScreenState(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Failed, "программа закончилась с кодом 1", 3)));
+        var window = new MainWindow(() => state, Palette.Light) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -5000, ShowActivated = false, ShowInTaskbar = false, Explorer = opened.Add, Data = data.Root };
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.Content is "Подробнее"));
+        Assert.IsFalse(Buttons(window).Any(IsLog), "only on the screen of the recording");
+        Click(Buttons(window).Single(b => b.Content is "Подробнее"));
+        await Until(() => window.Place.Content is App.Screens.RecordingScreen);
+        CollectionAssert.AreEqual(new[] { "Повторить", "Открыть технический журнал", "Не обрабатывать эту запись" },
+            Buttons(window).Where(b => b.DataContext is ActionButton).Select(b => b.Content).ToList());
+
+        var log = Buttons(window).Single(IsLog);
+        Assert.IsTrue(log.Focus());
+        log.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+        Directory.Delete(data.Logs, recursive: true);
+        Click(log);
+        CollectionAssert.AreEqual(new[] { $"\"{data.Logs}\"", $"\"{data.Root}\"" }, opened);
+
+        state = new(RecordingPageTests.Going(RecordingPageTests.Item(StepName.Speech, StepState.Running)));
+        await Until(() => !Buttons(window).Any(IsLog)); // the refresh of every second
+        Assert.IsInstanceOfType<App.Screens.RecordingScreen>(window.Place.Content);
+        window.MayClose = true;
+        window.Close();
+
+        static bool IsLog(System.Windows.Controls.Primitives.ButtonBase button) => button.Content is "Открыть технический журнал";
+    });
+
     /// <summary>The same button twice is one press; another one is not lost, and does not hide what the first has said.</summary>
     [TestMethod]
     public void Win2_APauseDuringACancelIsNotLost() => OnWindowThread(async () =>

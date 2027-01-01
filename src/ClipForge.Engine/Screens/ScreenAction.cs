@@ -13,12 +13,13 @@ public enum ScreenAction
     FreeSpace = 1 << 5,
     OpenData = 1 << 6,
     Retry = 1 << 7,
-    DeleteAgain = 1 << 8,
-    Resume = 1 << 9,
-    DoNotProcess = 1 << 10,
-    Pause = 1 << 11,
-    OpenDisk = 1 << 12,
-    Understood = 1 << 13,
+    OpenLogs = 1 << 8,
+    DeleteAgain = 1 << 9,
+    Resume = 1 << 10,
+    DoNotProcess = 1 << 11,
+    Pause = 1 << 12,
+    OpenDisk = 1 << 13,
+    Understood = 1 << 14,
 }
 
 /// <param name="IsMain">The one that helps, among several.</param>
@@ -43,6 +44,7 @@ public static class ScreenActions
         ScreenAction.FreeSpace => "Освободить место",
         ScreenAction.OpenData => "Открыть папку данных",
         ScreenAction.Retry => "Повторить",
+        ScreenAction.OpenLogs => "Открыть технический журнал",
         ScreenAction.DeleteAgain => "Удалить файл ещё раз",
         ScreenAction.Resume => "Снять паузу",
         ScreenAction.DoNotProcess => "Не обрабатывать эту запись",
