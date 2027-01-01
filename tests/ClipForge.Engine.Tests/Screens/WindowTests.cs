@@ -1536,6 +1536,7 @@ public partial class WindowTests
     private static void OnWindowThread(Func<Task> test)
     {
         Exception? error = null;
+        var over = new TaskCompletionSource();
         var thread = new Thread(() =>
         {
             var dispatcher = Dispatcher.CurrentDispatcher;
@@ -1556,10 +1557,12 @@ public partial class WindowTests
                 }
             });
             Dispatcher.Run();
-        });
+            over.SetResult();
+            Thread.Sleep(Timeout.Infinite); // at the end of a thread MSCTF calls managed code of WPF, and the runtime ends the process
+        }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        over.Task.Wait();
         if (error is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
