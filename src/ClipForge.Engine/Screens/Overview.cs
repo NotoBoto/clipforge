@@ -25,9 +25,6 @@ public sealed record OverviewRow(string? Recording, long Stream, string Title, s
     /// <summary>OVR-5: whether anything is needed from the user; empty: a short row.</summary>
     public string Needs { get; init; } = "";
 
-    /// <summary>The words on the button that opens the clips; empty: there is none.</summary>
-    public string Watch { get; init; } = "";
-
     /// <summary>For the screen reader.</summary>
     public string Aloud => string.Join(", ", new[] { Title, Below, Length }.Where(s => s != "")) + $". {State}" + (Needs == "" ? "" : $". {Needs}");
 
@@ -61,6 +58,9 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
     /// <summary>OVR-2: nothing but the field for the first channel, and the affairs: without a key it cannot be added.</summary>
     public bool NoChannels { get; init; }
 
+    /// <summary>INB-9: the words on the button that opens the clips; empty: nobody waits, there is none.</summary>
+    public string Waiting { get; init; } = "";
+
     /// <summary>OVR-1: what the recording waits for by itself, by the title of its box (REC-1).</summary>
     private static readonly Dictionary<string, string> Waits = new()
     {
@@ -93,7 +93,7 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is not { Polls: true } ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
             Room(state.Disk),
             state.Channels is not { } channels ? null : Watched(channels))
-        { NoChannels = state.Channels is { Items.Count: 0 } };
+        { NoChannels = state.Channels is { Items.Count: 0 }, Waiting = ClipsPage.CountWaiting(state) is > 0 and var waiting ? $"Разобрать клипы: {waiting}" : "" };
 
         string? Wait(RecordingItem item) => RecordingWords.Of(all, item, state.Paused).Boxes.Select(b => Waits.GetValueOrDefault(b.Title)).FirstOrDefault(h => h is not null);
 
@@ -172,7 +172,6 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             State = ready > 0 && failed > 0 ? $"Готово: {Russian.Clips(ready)}, {Russian.Count(failed, "не получился", "не получились", "не получились")}" + (item.VideoLeft ? ". Видео удалено, но файл остался" : "")
                 : row.State.Replace(". Делать ничего не нужно", ""), // said below
             Needs = Screens.Affairs.Needs(state, item),
-            Watch = ready > 0 ? "Смотреть клипы" : "",
         };
     }
 

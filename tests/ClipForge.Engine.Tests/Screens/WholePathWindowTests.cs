@@ -119,8 +119,8 @@ public partial class WindowTests
 
             await FakeStep.Until(() => bench.Row().State == RecordingState.Finished, "no clips");
             window.Sections.SelectedIndex = 0;
-            await PassUntil(() => Maybe("Смотреть клипы") is not null);
-            Click(Named("Смотреть клипы"));
+            await PassUntil(() => Row() is { DataContext: OverviewRow { State: "Готово: 2 клипа" } });
+            Click(Row()!);
             await Shows("2 клипа");
 
             // The second channel has a camera of its own to mark: a new affair.
@@ -202,6 +202,8 @@ public partial class WindowTests
         }
 
         Task Shows(string text) => PassUntil(() => Texts(window.Place).Any(t => WordsOf(t) == text));
+
+        Button? Row() => Below(window.Place).OfType<Button>().FirstOrDefault(b => b is { IsVisible: true, DataContext: OverviewRow });
 
         Button? Maybe(string name)
         {

@@ -9,7 +9,8 @@ namespace ClipForge.App.Screens;
 
 internal partial class OverviewScreen : UserControl, IScreen
 {
-    private readonly Action<string, bool> openRecording;
+    private readonly Action<string> openRecording;
+    private readonly Action openClips;
     private readonly Action<string> openFolder;
     private readonly Action openSettings;
     private readonly Action<string?> openChannel;
@@ -19,12 +20,13 @@ internal partial class OverviewScreen : UserControl, IScreen
     private bool paused;
     private ScreenState? last;
 
-    /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>; true: at its clips.</param>
+    /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>.</param>
+    /// <param name="openClips">INB-9.</param>
     /// <param name="openChannel">By the name; null: all of them.</param>
     /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
-    public OverviewScreen(Action<string, bool> openRecording, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel, NewChannelDraft adding)
+    public OverviewScreen(Action<string> openRecording, Action openClips, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel, NewChannelDraft adding)
     {
-        (this.openRecording, this.openFolder, this.openSettings, this.press, this.openChannel) = (openRecording, openFolder, openSettings, press, openChannel);
+        (this.openRecording, this.openClips, this.openFolder, this.openSettings, this.press, this.openChannel) = (openRecording, openClips, openFolder, openSettings, press, openChannel);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
         First.Show(adding);
@@ -53,6 +55,7 @@ internal partial class OverviewScreen : UserControl, IScreen
         if (now.Equals(DataContext)) // nothing new: nothing is redrawn
             return;
         DataContext = now;
+        Waiting.Visibility = now.Waiting == "" ? Visibility.Collapsed : Visibility.Visible;
         First.Visibility = now.NoChannels ? Visibility.Visible : Visibility.Collapsed;
         Rest.Visibility = Pause.Visibility = now.NoChannels ? Visibility.Collapsed : Visibility.Visible;
         var focused = Window.GetWindow(this) is { } window && FocusManager.GetFocusedElement(window) is Button button && AffairList.IsAncestorOf(button) ? button : null;
@@ -71,9 +74,11 @@ internal partial class OverviewScreen : UserControl, IScreen
         Show(last!);
     }
 
-    private void Open(OverviewRow row) => openRecording(row.Id, false);
+    private void Open(OverviewRow row) => openRecording(row.Id);
 
-    private void OnOpened(string id, bool atClips) => openRecording(id, atClips);
+    private void OnOpened(string id) => openRecording(id);
+
+    private void OnClips(object sender, RoutedEventArgs e) => openClips();
 
     private void OnNow(object sender, RoutedEventArgs e) => Open(((Overview)DataContext).Now!.Row);
 

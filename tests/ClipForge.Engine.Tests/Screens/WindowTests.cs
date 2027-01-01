@@ -61,6 +61,8 @@ public partial class WindowTests
         yield return ("not-ready-several", late with { Recordings = late.Recordings with { Streams = [Late(7), Late(8)] } }, "Работа ждёт вас");
         yield return ("no-connection", late with { Channels = late.Channels with { Check = CheckResult.NoConnection } }, "Нет связи с Twitch");
         yield return ("check-failed", late with { Channels = late.Channels with { Check = CheckResult.Failed } }, "Проверить каналы не получилось");
+        yield return ("clips", ClipsPageTests.Full(), Overview.From(ClipsPageTests.Full()).Heading);
+        yield return ("clips-paused", ClipsPageTests.Full() with { Paused = true }, "Пауза: записи не обрабатываются");
         foreach (var last in OverviewTests.LastOnes())
             yield return ($"last-{last.Name}", last.State, Overview.From(last.State).Heading);
         yield return ("today", Only(RecordingPageTests.Item(StepName.Render, StepState.Done)) with { Channels = null }, "Проверяем связь с Twitch…");
@@ -894,40 +896,39 @@ public partial class WindowTests
         }
     });
 
-    /// <summary>OVR-5: "Смотреть клипы" opens the recording at the list of its clips; the row itself opens it at the top.</summary>
+    /// <summary>INB-9: the one button opens «Клипы»; without channels too; a row opens its recording at the top. UI-12: "back" leads to the overview.</summary>
     [TestMethod]
     [DataRow(1120, 740)]
     [DataRow(560, 480)]
-    public void Ovr5_WatchLeadsToTheClips(int width, int height) => OnWindowThread(async () =>
+    public void Inb9_TheOverviewLeadsToTheClips(int width, int height) => OnWindowThread(async () =>
     {
-        var state = Overviews().Single(o => o.Name == "last-two-failed").State;
-        var window = Make(() => state);
+        var state = ClipsPageTests.Full();
+        var window = MakeClips(() => state, new ManualTime(), new DrawnPlayer());
         (window.Width, window.Height) = (width, height);
         window.Show();
-        await Until(() => Buttons(window).Any());
+        await Until(() => Buttons(window).Any(b => b.Content is "Разобрать клипы: 9"));
         window.UpdateLayout();
-        Click(Buttons(window).Single(b => b.Content is "Смотреть клипы"));
-        var screen = (App.Screens.RecordingScreen)window.Place.Content;
-        await Until(() => window.Scroll.VerticalOffset > 0);
-        await Task.Delay(300);
-        Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
+        if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } folder)
+            Shoot(window, Path.Combine(folder, $"overview-clips-{width}x{height}.png"));
+        Assert.IsFalse(Buttons(window).Any(b => b.Content is "Смотреть клипы"));
+        Click(Buttons(window).Single(b => b.Content is "Разобрать клипы: 9"));
+        Assert.IsTrue(window.Place.Content is App.Screens.ClipsScreen { IsFirst: true } && window.Sections.SelectedIndex == 1);
+        await Until(() => Texts(window).Any(t => t.Text == "Чай остыл"));
 
-        // UI-12: "back" opens from the top, "forward" at the clips again.
         Back(window);
-        await Task.Delay(300);
-        Assert.AreEqual((true, 0.0), (window.Place.Content is App.Screens.OverviewScreen, window.Scroll.VerticalOffset));
-        Forward(window);
-        await Task.Delay(300);
-        screen = (App.Screens.RecordingScreen)window.Place.Content;
-        Assert.IsGreaterThan(0, window.Scroll.VerticalOffset);
-        Assert.IsInRange(0, 60, screen.ClipsPlace.TranslatePoint(default, window.Scroll).Y);
-
-        window.Sections.SelectedIndex = -1;
-        window.Sections.SelectedIndex = 0;
         await Until(() => Buttons(window).Any(b => b.DataContext is OverviewRow));
-        Click(Buttons(window).First(b => b.DataContext is OverviewRow && b.Content is not string));
+        Click(Buttons(window).First(b => b.DataContext is OverviewRow));
         await Task.Delay(300);
         Assert.AreEqual((true, 0.0), (window.Place.Content is App.Screens.RecordingScreen, window.Scroll.VerticalOffset));
+
+        Back(window);
+        state = state with { Channels = new([]) };
+        await window.RefreshAsync();
+        await Until(() => Texts(window).Any(t => t.Text == "Добавьте первый канал"));
+        Assert.IsTrue(Buttons(window).Any(b => b.Content is "Разобрать клипы: 9"));
+        state = ClipsPageTests.State();
+        await window.RefreshAsync();
+        await Until(() => !Buttons(window).Any(b => b.Content is string words && words.StartsWith("Разобрать")));
         window.MayClose = true;
         window.Close();
     });
