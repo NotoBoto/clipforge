@@ -5,9 +5,12 @@
     <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0" Padding="20,10,20,2">
         <DockPanel x:Name="Bar">
             <DockPanel x:Name="End" VerticalAlignment="Center" Margin="8,0,0,8">
-                <!-- CAM-8: only here "Сохранить" may stand (task 3.14): none of the answers is ever under it. -->
+                <!-- CAM-8: only here "Сохранить" may stand: none of the answers is ever under it. Hidden, not collapsed: the row is as high without it. -->
                 <Border x:Name="SavePlace" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
-                    <TextBlock x:Name="Answered" Style="{DynamicResource Quiet}" TextAlignment="Right" />
+                    <Grid>
+                        <TextBlock x:Name="Answered" Style="{DynamicResource Quiet}" TextAlignment="Right" />
+                        <Button x:Name="Keep" Style="{DynamicResource Main}" Content="Сохранить" Click="OnKeep" HorizontalAlignment="Right" Visibility="Hidden" />
+                    </Grid>
                 </Border>
                 <Button x:Name="Later" Style="{DynamicResource Link}" Content="Не сейчас" Click="OnLater" HorizontalAlignment="Left" VerticalAlignment="Center" />
             </DockPanel>

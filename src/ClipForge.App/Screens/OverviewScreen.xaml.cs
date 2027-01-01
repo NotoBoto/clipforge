@@ -95,7 +95,7 @@ internal partial class OverviewScreen : UserControl, IScreen
         if (affair.About.Count == 0 || (affair.Do & ScreenActions.Room) != 0) // the same place for all of them
             press(affair.Do, "");
         else
-            foreach (var row in affair.About)
+            foreach (var row in affair.Do == ScreenAction.MarkCamera ? affair.About.Take(1) : affair.About) // one screen, of the channel it names
                 press(affair.Do, row.Id);
     }
 

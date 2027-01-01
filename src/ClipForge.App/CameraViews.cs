@@ -28,6 +28,8 @@ internal sealed class FrameView : FrameworkElement
 {
     private const double Reach = 12, Handle = 10;
     private static readonly Brush Yellow = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x3E)));
+    private static readonly Brush Blue = Frozen(new SolidColorBrush(Color.FromRgb(0x7D, 0xE3, 0xFF)));
+    private static readonly Pen BannerLine = Frozen(new Pen(Blue, 3)), OffLine = Frozen(new Pen(Blue, 3) { DashStyle = DashStyles.Dash });
     private static readonly Pen Outline = Frozen(new Pen(Brushes.Black, 5)), Line = Frozen(new Pen(Yellow, 3)), Thin = Frozen(new Pen(Brushes.Black, 1)),
         ChosenOutline = Frozen(new Pen(Brushes.Black, 9)), Chosen = Frozen(new Pen(Brushes.White, 6));
 
@@ -70,12 +72,17 @@ internal sealed class FrameView : FrameworkElement
         canvas.DrawRectangle(Brushes.Black, null, new(RenderSize));
         if (image is not null)
             canvas.DrawImage(image, new(RenderSize));
-        if (page is not { Look: null, Now.Place: { } place })
-            return;
+        foreach (var box in page?.Boxes.OrderBy(b => b.IsNow) ?? Enumerable.Empty<CameraBox>())
+            Draw(canvas, box);
+    }
+
+    private void Draw(DrawingContext canvas, CameraBox box)
+    {
+        var place = box.Place;
         var at = new Rect(place.X * Scale, place.Y * Scale, place.Width * Scale, place.Height * Scale);
         canvas.DrawRectangle(null, Outline, at);
-        canvas.DrawRectangle(null, Line, at);
-        (Point, Point)? side = page.Side switch
+        canvas.DrawRectangle(null, !box.IsBanner ? Line : box.IsOn ? BannerLine : OffLine, at);
+        (Point, Point)? side = (box.IsNow ? page!.Side : Sides.None) switch
         {
             Sides.Left => (at.TopLeft, at.BottomLeft),
             Sides.Right => (at.TopRight, at.BottomRight),
@@ -91,15 +98,15 @@ internal sealed class FrameView : FrameworkElement
 
         foreach (var x in new[] { 0, 0.5, 1 })
             foreach (var y in new[] { 0, 0.5, 1 })
-                if (x != 0.5 || y != 0.5)
+                if (box.IsNow && (x != 0.5 || y != 0.5))
                     canvas.DrawRectangle(Brushes.White, Thin, new(at.X + x * at.Width - Handle / 2, at.Y + y * at.Height - Handle / 2, Handle, Handle));
 
         // Not over the face: above the frame, under it or, if there is no room, inside.
-        var text = new FormattedText(page.Tag, CultureInfo.CurrentUICulture, FlowDirection, new("Segoe UI Semibold"), (double)FindResource("F12"), Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        var text = new FormattedText(box.Tag, CultureInfo.CurrentUICulture, FlowDirection, new("Segoe UI Semibold"), (double)FindResource("F12"), Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         var (width, height) = (text.Width + 12, text.Height + 4);
         var top = at.Top - height - 8 >= 0 ? at.Top - height - 8 : at.Bottom + height + 8 <= ActualHeight ? at.Bottom + 8 : at.Top + 8;
         var tag = new Rect(Math.Clamp(at.X + (top > at.Top && top < at.Bottom ? 10 : 0), 0, Math.Max(0, ActualWidth - width)), top, width, height);
-        canvas.DrawRectangle(Yellow, Thin, tag);
+        canvas.DrawRectangle(box.IsBanner ? Blue : Yellow, Thin, tag);
         canvas.DrawText(text, new(tag.X + 6, tag.Y + 2));
     }
 
@@ -147,7 +154,7 @@ internal sealed class FrameView : FrameworkElement
         else
             Cursor = page.Under(at.X / Scale, at.Y / Scale, Reach / Scale) switch
             {
-                Sides.None => page is { Look: null, Now.Place: null } ? Cursors.Cross : Cursors.Arrow,
+                Sides.None => page.CanDraw ? Cursors.Cross : Cursors.Arrow,
                 Sides.All => Cursors.SizeAll,
                 Sides.Left or Sides.Right => Cursors.SizeWE,
                 Sides.Top or Sides.Bottom => Cursors.SizeNS,
@@ -182,7 +189,7 @@ internal sealed class FrameView : FrameworkElement
             Key.Down => (0, 1),
             _ => (0, 0),
         };
-        if (e.Key == Key.Delete && page.CanRemove)
+        if (e.Key == Key.Delete && page.HasFrame)
             page.Remove();
         else if ((dx, dy) == (0, 0) || !page.Arrow(dx, dy, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
             return;
@@ -201,11 +208,13 @@ internal sealed class FrameView : FrameworkElement
 internal sealed class ClipView : FrameworkElement
 {
     private const double ClipWidth = 1080, ClipHeight = 1920;
-    private CameraPage? page;
+    private IReadOnlyList<(Engine.Channels.Rect From, Engine.Channels.Rect To)> parts = [];
+    private Picture? picture;
 
-    public void Show(CameraPage now)
+    /// <param name="parts">What of the picture goes where; empty: not known yet.</param>
+    public void Show(IReadOnlyList<(Engine.Channels.Rect From, Engine.Channels.Rect To)> parts, Picture picture)
     {
-        page = now;
+        (this.parts, this.picture) = (parts, picture);
         InvalidateVisual();
     }
 
@@ -213,7 +222,7 @@ internal sealed class ClipView : FrameworkElement
 
     protected override void OnRender(DrawingContext canvas)
     {
-        if (page is not { Clip: { Count: > 0 } parts, Picture: { } picture })
+        if (picture is null || parts.Count == 0)
             return;
         var image = Images.Of(picture);
         // Made tiny and stretched again it is blurred.

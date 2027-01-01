@@ -13,6 +13,9 @@ public sealed record DataFolder(string Root)
     public string Database => Path.Combine(Root, "clipforge.db");
     public string Backups => Path.Combine(Root, "backup");
     public string Temp => Path.Combine(Root, "tmp");
+
+    /// <summary>CAM-13: frames for the screen of the camera, each for a moment; not in tmp\, which is cleared before every step.</summary>
+    public string Frames => Path.Combine(Root, "frames");
     public string Logs => Path.Combine(Root, "logs");
     public string Clips => Path.Combine(Root, "clips");
     public string Recordings => Path.Combine(Root, "recordings");
