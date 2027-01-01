@@ -57,8 +57,14 @@ jobs:
           $end = (Get-Date).AddMinutes(25); $runs = 0
           while ((Get-Date) -lt $end) {
             $runs++
-            dotnet test ClipForge.slnx --no-build --blame --results-directory D:\r --filter $filter > run.txt
-            if ($LASTEXITCODE) {
+            $t = Start-Process dotnet -ArgumentList "test ClipForge.slnx --no-build --blame --results-directory D:\r --filter $filter" -RedirectStandardOutput run.txt -PassThru -NoNewWindow
+            if (-not $t.WaitForExit(150000)) {
+              "#### STUCK at $(Get-Date -Format o)"
+              Get-CimInstance Win32_Process | Where-Object Name -Match "testhost|createdump|cdb|dotnet" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }
+              Get-Content run.txt; "--- live"; Get-Content D:\live.txt -ErrorAction Ignore | Select-Object -First 400; Get-ChildItem D:\dumps
+              exit 1
+            }
+            if ($t.ExitCode) {
               "## run $runs"; Get-Content run.txt | Where-Object { $_ -notmatch "^\s*$" } | Select-Object -First 80
               if (Select-String run.txt -Pattern "crashed" -Quiet) {
                 Get-ChildItem D:\dumps | ForEach-Object { "$($_.Name) $($_.Length)" }
