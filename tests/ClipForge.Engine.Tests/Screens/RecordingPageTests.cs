@@ -27,12 +27,14 @@ public class RecordingPageTests
             for (var n = 1; n <= 10; n++)
             {
                 var clip = new Guid(n, 0, 0, new byte[8]);
-                var done = n != 4 && (n < 4 ? n : n - 1) <= others;
+                var done = at.IsCheck() || (n != 4 && (n < 4 ? n : n - 1) <= others);
                 steps.AddRange([Row(StepName.Layout, clip, done || (n == 4 && at > StepName.Layout), n == 4 && at == StepName.Layout), Row(StepName.Render, clip, done, n == 4 && at == StepName.Render)]);
                 clips.Add(new(clip, n * 1300, (n * 1300) + 20 + (n * 3), 80 + n, "Спор о ладье закончился смехом", n == 3 ? "" : $"Спор о ладье, часть {n}",
                     done || state == StepState.Done ? $@"D:\Primer\clips\{clip}.mp4" : null));
             }
 
+        if (at.IsCheck())
+            steps.AddRange(Bench.CheckSteps.Select(n => Row(n, null, n < at, n == at)));
         return new(new(Id, null, chat, false, steps), "primer_studio", "primer_studio", Now, new(2026, 12, 25, 19, 5, 0, TimeSpan.FromHours(3)), 15120)
         {
             Title = "Вечер разговоров и шахмат",
