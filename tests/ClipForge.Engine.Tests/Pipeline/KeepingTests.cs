@@ -67,14 +67,22 @@ public sealed partial class KeepingTests : IDisposable
         Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
     }
 
-    /// <summary>No code sets another value; the default is in the schema.</summary>
+    /// <summary>UPD-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it; the default is in the schema.</summary>
     [TestMethod]
-    public void Safe1_NothingCanSayItWasChecked() => Assert.IsEmpty(Sources().Where(s => SetsSafety().IsMatch(s.Text)).Select(s => s.Name));
+    public void Safe1_OnlyTheResultOfTheCheckSaysItWasChecked()
+    {
+        var lines = Sources().SelectMany(s => s.Text.Split('\n').Where(l => SetsSafety().IsMatch(l)).Select(l => (s.Name, Line: l))).ToList();
+        Assert.HasCount(2, lines);
+        Assert.IsTrue(lines.All(l => l.Name == "ClipStates.cs"));
+        Assert.ContainsSingle(l => l.Line.Contains("SET safety = $verdict ") && l.Line.Contains("JsonSerializer.Serialize(verdict,"), lines);
+        Assert.ContainsSingle(l => l.Line.Contains("SET safety = '{NotChecked}',"), lines);
+    }
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
     /// The screen of a recording (REC-6) is not in the list: only its lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
+    /// ClipStates only reads the MP4 to count its hash (CLIP-3).
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
@@ -106,7 +114,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
