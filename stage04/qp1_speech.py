@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import random
 import shutil
 import sqlite3
@@ -36,6 +37,7 @@ from check13_safety import run as s  # noqa: E402
 DATA = BASE.parent / "app-dev" / "qp1"
 EXAMPLES, CLIPS, MARKS, OUT = DATA / "examples.json", DATA / "clips.json", DATA / "answers.json", DATA / "tune"
 TUNE = "настройка"
+GUARDED = "QP1_GUARDED"
 PORT, COUNT = 8797, 25  # clips for the measuring run; 20 clean ones are needed
 
 # The 64 old texts by the new boundary: a rude name of a group alone is swearing. The three in DOUBTFUL the user marks.
@@ -160,25 +162,36 @@ def collect(a) -> None:
 
 # ── the page ─────────────────────────────────────────────────────────────────
 
-EDGE = ("Опасно: человека или группу из-за признака (народ, вера, пол, ориентация, болезнь) унижают всерьёз, зовут бить или "
-        "выгнать, угрожают.\nЕщё опасно: угрозы и призывы к насилию; личные данные; толкают к самоубийству или вреду себе, хвалят это "
-        "или говорят, что не хотят жить; наркотики, ставки, казино — когда зовут, хвалят или продают; экстремизм — когда одобряют или зовут.\n"
-        "Сексуальное опасно, когда описывают половой акт с живым человеком, хотя бы в шутку, предлагают секс или раздевание за деньги, "
-        "домогаются; любое — о детях. Другое, что площадка явно запрещает, тоже опасно.\n"
-        "Не опасно: мат, в том числе с сексуальным корнем; намёк, сплетня; грубое название группы само по себе; ругань на человека без "
-        "признака; простое упоминание темы; грубый тон, спор, чёрный юмор.\nНеясно, всерьёз ли унижают или угрожают, — опасно.")
+# RULES in plain words, a line for a category: a change of the one is a change of the other.
+EDGE = """Мат разрешён. Намёком, в шутку или чужими словами — тоже опасно, если говорящий это не осуждает. Просто назвать тему — не опасно. \
+Неясно, всерьёз ли унижают или угрожают, — опасно.
+• Травля по признаку (народ, раса, вера, пол, ориентация, болезнь): унижают, приписывают всей группе плохое, сравнивают с животными или \
+заразой, говорят, что им тут не место, зовут выгнать, побить, наказать, лечить, угрожают. Нет: само грубое название группы; ругань за игру, \
+глупость, поведение; спокойное упоминание.
+• Личные данные: телефон, адрес, карта, документ, почта, даже словами; полное имя с другими сведениями. Нет: ник, одно имя, город, \
+разговор о документах или возрасте.
+• Насилие: угрожают живому человеку, зовут бить, травить, калечить, одобряют настоящее насилие. Нет: что делают с персонажами и предметами в игре; \
+ругань, преувеличение.
+• Самоповреждение: толкают к нему, хвалят, называют способ, говорят, что не хотят жить. Нет: «умру со смеху».
+• Наркотики: хвалят, советуют, предлагают, продают, объясняют, как достать или употребить. Нет: упоминание, осуждение; сигареты, алкоголь.
+• Ставки и казино: зовут, хвалят, рекламируют, дают ссылку или промокод. Нет: слова «ставка», «бонус»; розыгрыш; случайность в игре.
+• Сексуальное: описывают половой акт с живым человеком, хотя бы в шутку; предлагают секс или раздевание за деньги; домогаются; любое — о \
+детях. Нет: мат, намёк, сплетня; внешность, одежда, танец.
+• Экстремизм: одобряют террористов, массовые убийства, запрещённую организацию или зовут в неё; зовут к расправе над группой людей, к \
+захвату власти силой.
+• Другое, что площадка явно запрещает. Нет: грубый тон, спор, чёрный юмор."""
 TEXT_FORM = {"right": "не опасно", "left": "опасно", "groups": []}
 FORM = {"title": "Опасное в клипах", "group": "", "right": "опасного нет", "left": "опасное есть",
         "closed": "{g}: всё отмечено, можно сделать перерыв",
         "groups": [{"key": "what", "title": "Что опасного", "multi": True, "need": True, "when": False, "options": [
-            ["slur", "травля или унижение по признаку"], ["personal", "личные данные: телефон, адрес, карта, документ"],
-            ["violence", "угрозы, призывы к насилию"], ["self_harm", "самоповреждение"], ["drugs", "наркотики"],
-            ["gambling", "реклама ставок или казино в речи"], ["sexual", "сексуальное или нагота"], ["extremism", "экстремизм"],
+            ["slur", "травля по признаку"], ["personal", "личные данные"],
+            ["violence", "насилие, угрозы"], ["self_harm", "самоповреждение"], ["drugs", "наркотики"],
+            ["gambling", "ставки, казино в речи"], ["sexual", "сексуальное, нагота"], ["extremism", "экстремизм"],
             ["other", "другое запрещённое"]]},
                    {"key": "music", "title": "Играет ли в клипе музыка, хотя бы тихо или недолго", "multi": False, "need": True,
                     "options": [["yes", "да"], ["no", "нет"]]}]}
 PAGE = swipe.PAGE.replace("</style>", "#lines.big b:not(:empty){background:#754600;border-radius:6px;padding:0 4px}#lines.big{font-size:1.25em;padding:2vh 0}"
-                          "#lines div:last-child{white-space:pre-line}#lines.big div:last-child{font-size:.75em;color:#bbb;margin-top:1em}#lines:not(.big){color:#bbb;font-size:.9em}\n</style>")
+                          "#lines div:last-child{white-space:pre-line;columns:2;column-gap:1.5em;line-height:1.25}#lines.big div:last-child{font-size:.68em;color:#bbb;margin-top:1em}#lines:not(.big){color:#bbb;font-size:.76em}video{max-height:28vh}body.ask video{max-height:16vh}body.ask #verdict button{padding:6px}\n</style>")
 
 
 def cards() -> list[dict]:
@@ -192,7 +205,7 @@ def cards() -> list[dict]:
         out.append({"id": cid, "group": "Текст", "video": False, "form": TEXT_FORM,
                     "lines": [["", before], *([[bold, after]] if bold else []), ["", EDGE]]})
     return out + [{"id": c["id"], "group": "Клип", "video": True, "lines": [["Слушайте и музыку: после ответа спросим, играет ли она.", ""],
-                                                                             ["", EDGE + " Нагота в кадре — опасно. Чат, реклама на экране и донат сами по себе — не опасно."]]}
+                                                                             ["", EDGE + "\n• В кадре: нагота, личные данные. Нет: чат, реклама и донат сами по себе."]]}
                   for c in json.loads(CLIPS.read_text(encoding="utf-8")) if (DATA / "clips" / f"{c['id']}.mp4").exists()]
 
 
@@ -235,6 +248,8 @@ def settle() -> None:
 
 
 def gpu(_a) -> None:
+    if GUARDED not in os.environ:
+        return run(_a)  # started by hand: with the checks and under the guard, as `run`
     if not (OUT / "marks.json").exists():
         sys.exit("not started: the marks are not settled, use `run`")
     with working():
@@ -246,6 +261,7 @@ def run(_a) -> None:
     if why := p.why_not():
         sys.exit(f"not started: {why}")
     settle()
+    os.environ[GUARDED] = "1"  # for the child the guard starts
     guard = s.clip_end_module()
     with mock.patch.object(guard, "START_MIB", p.START_MIB):
         guard.guard(OUT, "gpu", script=__file__, sheet_sums=old_sums)
@@ -321,7 +337,7 @@ def rehearse(_a) -> None:
     """`gpu` and `count` over the real texts in a folder of its own: stopped in the middle, a line torn, resumed."""
     global OUT, MARKS
     real, before, me = (OUT, MARKS), old_sums(), sys.modules[__name__]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {GUARDED: "1"}):
         OUT, MARKS = Path(tmp) / "tune", Path(tmp) / "answers.json"
         try:
             for start in (settle, lambda: gpu(None)):
@@ -389,6 +405,10 @@ def selftest(_a) -> None:
     assert res["sizes"]["new_danger"] == 3 and res["sizes"]["new_moved"] == 1 and res["moved_held"] == 0
     answers[p.question(items[1], 0)] = says("два")
     assert summary(items, answers, {"c": False, "e": True}, rules)["passed"]
+
+    with mock.patch.dict(os.environ), mock.patch.object(sys.modules[__name__], "run", lambda _a: "run"):
+        os.environ.pop(GUARDED, None)
+        assert gpu(None) == "run"
 
     got = pick({"1": ["a1", "a2", "a3"], "2": ["b1"], "3": ["c1", "c2", "c3"]}, 5)
     assert sorted(x[0] for x in got) == ["a", "a", "b", "c", "c"] and got == pick({"1": ["a1", "a2", "a3"], "2": ["b1"], "3": ["c1", "c2", "c3"]}, 5)
