@@ -59,6 +59,8 @@ public class PublishBlockTests
             (On with { Waiting = 3, NextAt = Now }, Known, false, Mark.Done, "Следующий клип уходит сейчас|В очереди 3 клипа, аккаунт @invented_one."),
             (On with { Settings = On.Settings with { Stopped = "База вернулась к копии. Проверьте настройки публикации" } }, Known, false, Mark.NeedsYou,
                 "Публикация остановлена и ждёт вас|База вернулась к копии. Проверьте настройки публикации. Очередь пуста. Сейчас задано: аккаунт @invented_one, в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00."),
+            (On with { Waiting = 2, Settings = On.Settings with { Stopped = "Сервис отказал. Сервис не принял клип (402 limit)" } }, null, false, Mark.NeedsYou, // the queue is whole, the name is not known
+                "Публикация остановлена и ждёт вас|Сервис отказал. Сервис не принял клип (402 limit). В очереди 2 клипа. Сейчас задано: в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
         })
         {
             var block = Of(state, accounts, paused: paused);
