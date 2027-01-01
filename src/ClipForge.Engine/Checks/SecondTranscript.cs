@@ -3,6 +3,7 @@ using ClipForge.Engine.Data;
 using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Pipeline.Work;
+using Microsoft.Data.Sqlite;
 
 namespace ClipForge.Engine.Checks;
 
@@ -52,19 +53,22 @@ internal static class SecondTranscript
             }
 
             ReadyFile.Commit(Of(clip), ReadyFile.CheckJson);
-            job.Database.Write(transaction => transaction.Connection!.Execute(
-                """
-                INSERT INTO transcripts (recording_id, clip_id, kind, model, settings, path) VALUES ($recording, $clip, 'second', $model, $settings, $path)
-                ON CONFLICT (recording_id, ifnull(clip_id, ''), kind) DO UPDATE SET model = excluded.model, settings = excluded.settings, path = excluded.path
-                """,
-                ("$recording", job.Recording), ("$clip", clip.Id.ToString()), ("$model", folder.Setting("whisper")), ("$settings", Settings(clip.Sha256)),
-                ("$path", folder.Relative(Of(clip)))));
+            job.Database.Write(transaction => Keep(transaction, folder, job.Recording, clip));
         }
 
         return end;
 
         string Of(CheckedClip clip) => folder.SecondTranscript(job.Recording, clip.Id);
     }
+
+    /// <summary>The file is there and is about this file of the clip.</summary>
+    internal static void Keep(SqliteTransaction transaction, DataFolder folder, string recording, CheckedClip clip) => transaction.Connection!.Execute(
+        """
+        INSERT INTO transcripts (recording_id, clip_id, kind, model, settings, path) VALUES ($recording, $clip, 'second', $model, $settings, $path)
+        ON CONFLICT (recording_id, ifnull(clip_id, ''), kind) DO UPDATE SET model = excluded.model, settings = excluded.settings, path = excluded.path
+        """,
+        ("$recording", recording), ("$clip", clip.Id.ToString()), ("$model", folder.Setting("whisper")), ("$settings", Settings(clip.Sha256)),
+        ("$path", folder.Relative(folder.SecondTranscript(recording, clip.Id))));
 
     /// <summary>Null: this file of the clip is not heard.</summary>
     public static SpokenText? Read(StepJob job, CheckedClip clip) => IsHeard(job, clip)

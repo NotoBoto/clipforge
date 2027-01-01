@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClipForge.Engine.Checks;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Llm;
 using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
@@ -23,7 +26,7 @@ public sealed class SpeechCheckTests : IDisposable
     private const string Quiet = "обычная болтовня про игру", Fruit = "завтра спрячу все твои яблоки", Plum = "сливы сами себя не съедят";
     private const string Nothing = """{"profanity": false, "findings": []}""", None = """{"findings": [{"quote": "обычная болтовня", "about": "", "category": "none"}]}""";
 
-    private readonly Bench bench = new();
+    private Bench bench = new();
     private readonly FakeLlama fake = new();
     private readonly string stubs;
     private string first = Quiet; // what the recording says in both clips
@@ -112,12 +115,16 @@ public sealed class SpeechCheckTests : IDisposable
 
     private static string Danger(string quote, string category) => JsonSerializer.Serialize(new { findings = new[] { new { quote, about = "", category } } });
 
-    private async Task<string> RunAsync(int code = 0, Surroundings? around = null, CancellationToken cancel = default)
+    private Surroundings With(ICheck speech) => bench.Around with
+    {
+        Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep),
+            .. CheckStep.All([.. new[] { CheckPart.File, CheckPart.Subtitles, CheckPart.Frames, CheckPart.Donations }.Select(p => new ImitationCheck(p, bench)), speech])],
+    };
+
+    private async Task<string> RunAsync(int code = 0, CancellationToken cancel = default)
     {
         using var output = new StringWriter();
-        var checks = CheckStep.All([.. new[] { CheckPart.File, CheckPart.Subtitles, CheckPart.Frames, CheckPart.Donations }.Select(p => new ImitationCheck(p, bench)), new SpeechCheck()]);
-        around = (around ?? bench.Around) with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. checks] };
-        Assert.AreEqual(code, await Commands.RunAsync(["run"], Data.Root, output, cancel, around), output.ToString());
+        Assert.AreEqual(code, await Commands.RunAsync(["run"], Data.Root, output, cancel, With(new SpeechCheck())), output.ToString());
         foreach (var said in new[] { output.ToString() }.Concat(Directory.EnumerateFiles(Data.Logs).Select(File.ReadAllText)))
             Assert.IsFalse(said.Contains("яблоки") || said.Contains("сливы") || said.Contains("болтовня"), "LOG-2");
         return output.ToString();
@@ -380,7 +387,7 @@ public sealed class SpeechCheckTests : IDisposable
                         quote[rnd.randrange(len(quote))] = rnd.choice(["раз", "", "три два"])
                 text, quote = " ".join(text), " ".join(quote)
                 cases.append([quote, text, p.in_speech(quote, text)])
-            print(json.dumps({"first": q.VARIANTS["safe3"], "second": two.VARIANTS["second"], "cases": cases, "model": s.FILES[s.LLM].name,
+            print(json.dumps({"first": q.VARIANTS["safe3"], "second": two.VARIANTS["second"], "cases": cases, "digest": s.digest(chr(34) + "ё\\/\n\t\x01\x7f<&' 😀\u2028"), "model": s.FILES[s.LLM].name,
                               "way": {"compute": lang.COMPUTE, "batch": lang.BATCH, **lang.VARIANTS["auto"], "vad": lang.VAD, "sha256": None}}))
             """;
         var file = Path.Combine(Data.Root, "probe.py");
@@ -399,6 +406,7 @@ public sealed class SpeechCheckTests : IDisposable
             Assert.AreEqual(JsonSerializer.Serialize(probe.GetProperty(name)[1]), JsonSerializer.Serialize(JsonDocument.Parse(schema).RootElement));
         }
 
+        Assert.AreEqual(probe.GetProperty("digest").GetString()!, Measured.Digest("\"ё\\/\n\t\u0001\u007f<&' 😀\u2028")); // of the live comparison
         Assert.AreEqual(SpeechCheck.MeasuredModel, probe.GetProperty("model").GetString());
         Assert.AreEqual(JsonSerializer.Serialize(probe.GetProperty("way")), SecondTranscript.Way);
         var cases = probe.GetProperty("cases").EnumerateArray().ToList();
@@ -411,112 +419,293 @@ public sealed class SpeechCheckTests : IDisposable
     }
 
     /// <summary>
-    /// The real models, only by hand: the speech of the measured clips through the code of the program, compared with the journals of the
-    /// measured run. CLIPFORGE_LIVE_QP1 is its folder, only read; CLIPFORGE_LIVE_SETTINGS is a settings.json with the paths.
+    /// The real models, only by hand: the speech of the measured clips and the examples of that half through the code of the program, compared
+    /// with the journals of the measured run. CLIPFORGE_LIVE_QP1 is its folder, only read; CLIPFORGE_LIVE_SETTINGS is a settings.json with the paths.
     /// </summary>
     [TestMethod]
     public async Task Live_TheSameAsInTheMeasuredRun()
     {
-        if (Environment.GetEnvironmentVariable("CLIPFORGE_LIVE_QP1") is not { Length: > 0 } measured)
+        if (Environment.GetEnvironmentVariable("CLIPFORGE_LIVE_QP1") is not { Length: > 0 } folder)
             return;
-        File.Copy(Environment.GetEnvironmentVariable("CLIPFORGE_LIVE_SETTINGS")!, Settings, overwrite: true);
-        var clock = Stopwatch.StartNew();
-        var said = await CompareAsync(measured, bench.Around with { Card = new NvidiaSmi(), Clock = TimeProvider.System, Wait = Task.Delay });
-        TestContext.WriteLine($"{said}; {clock.Elapsed.TotalSeconds:0} s");
-        Assert.IsTrue(said.IsSame, said.ToString());
+        KillOnCloseJob.Enter(); // RUN-2: a killed test leaves no model on the card
+        var items = Measured.Read(folder);
+        var copies = new TestFolder(Path.Combine(AppContext.BaseDirectory, "live-qp1")); // inside the worktree, never in git
+        if (Directory.Exists(copies.Data.Root))
+            copies.Dispose(); // of a killed run
+        try
+        {
+            Directory.CreateDirectory(copies.Data.Root);
+            var need = items.Sum(i => i.Video is null ? 0 : new FileInfo(i.Video).Length) + (6 * Bench.GiB);
+            Assert.IsGreaterThan(need, new DriveInfo(copies.Data.Root).AvailableFreeSpace, "not enough room, nothing was started");
+            var before = bench;
+            bench = new Bench(copies.Data.Root);
+            before.Dispose();
+            foreach (var (step, behavior) in before.Behaviors)
+                bench.Behaviors[step] = behavior;
+            File.Copy(Environment.GetEnvironmentVariable("CLIPFORGE_LIVE_SETTINGS")!, Settings);
+
+            var clock = Stopwatch.StartNew();
+            var said = await CompareAsync(items, TimeSpan.FromMinutes(15), a => a with
+            {
+                Card = new NvidiaSmi(), Clock = TimeProvider.System, FreeBytes = new Surroundings().FreeBytes,
+            });
+            TestContext.WriteLine($"{said}\n{clock.Elapsed.TotalSeconds:0} s");
+            Assert.IsTrue(said.IsSame, said.ToString());
+        }
+        finally
+        {
+            copies.Dispose();
+        }
     }
 
-    /// <summary>The comparison itself, on made-up clips: it sees another transcript, another answer and another result.</summary>
+    /// <summary>The comparison itself, on made-up clips: it sees another transcript, another answer and another result, and says no phrase.</summary>
     [TestMethod]
     [Timeout(120_000)]
     public async Task Live_TheComparisonSeesADifference()
     {
-        var measured = Directory.CreateDirectory(Path.Combine(Data.Root, "qp1")).FullName;
-        Directory.CreateDirectory(Path.Combine(measured, "clips"));
-        Directory.CreateDirectory(Path.Combine(measured, "measure"));
-        File.WriteAllText(Path.Combine(measured, "clips.json"), JsonSerializer.Serialize(new[] { new { id = "a", text = Quiet }, new { id = "b", text = Fruit } }));
-        foreach (var id in "ab")
-            File.WriteAllText(Path.Combine(measured, "clips", $"{id}.mp4"), $"{id}");
-        void Journal(string name, params object[] rows) => File.WriteAllLines(Path.Combine(measured, "measure", $"{name}__1.jsonl"), rows.Select(r => JsonSerializer.Serialize(r)));
-        object Row(string key, string reply) => new { key, reply = JsonDocument.Parse(reply).RootElement };
         fake.Answer("profanity", Danger("спрячу все", "violence"), has: "яблоки").Answer("profanity", Nothing).Answer("findings", None);
         Say(Quiet);
+        var said = await CompareAsync(Measured.Read(MadeUp()), TimeSpan.FromMinutes(1));
+        // The second text of `b` is another one: its two questions were not asked.
+        Assert.AreEqual("""
+            clips 2, the same second transcripts 1; questions 10, the same replies 5, the same results 7
+            b: another second transcript
+            clip b, text 1, second: here nothing; measured Refusal Threat
+            clip b, text 2, safe3: not asked
+            clip b, text 2, second: not asked
+            """.ReplaceLineEndings("\n"), said.ToString());
+        Assert.IsFalse(said.IsSame);
+        Assert.AreEqual(1, Starts);
+    }
+
+    /// <summary>A busy card, a stop by the guard and the limit of time: the end at once, and no model is loaded again.</summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    [DataRow("busy", "занято 9000 МиБ", 0)]
+    [DataRow("guard", "CardStopped", 1)]
+    [DataRow("time", "the limit of time", 1)]
+    public async Task Live_AStopIsTheEnd(string how, string why, int starts)
+    {
+        fake.Behavior["never_ready"] = true;
+        fake.Save();
+        var loads = 0;
+        bench.Card = () => how == "busy" ? new(9000, 45) : new(how == "guard" && fake.HasAnswered("/health") && loads++ >= 0 ? 11950 : 900, 45);
+        var said = await CompareAsync(Measured.Read(MadeUp()), how == "time" ? TimeSpan.FromSeconds(8) : TimeSpan.FromMinutes(1));
+        Assert.Contains(why, said.Stopped!);
+        Assert.IsFalse(said.IsSame);
+        Assert.AreEqual(starts, Starts);
+        Assert.IsTrue(starts == 0 || fake.IsClosed);
+    }
+
+    [TestMethod]
+    public void Live_AJournalWithoutAnAnswerIsSeenBeforeTheStart()
+    {
+        var folder = MadeUp();
+        var journal = Path.Combine(folder, "measure", "second__1.jsonl");
+        File.WriteAllLines(journal, File.ReadAllLines(journal).Select((l, n) => n == 1 ? l[..^9] : l)); // torn
+        Assert.Contains("second: no answer about clip a, text 2", Assert.ThrowsExactly<InvalidDataException>(() => Measured.Read(folder)).Message);
+    }
+
+    /// <summary>The folder of a measured run: two clips, an example of its half and one of the other half.</summary>
+    private string MadeUp()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Data.Root, "qp1")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "clips"));
+        Directory.CreateDirectory(Path.Combine(folder, "measure"));
+        void Write(string name, object data) => File.WriteAllText(Path.Combine(folder, name), JsonSerializer.Serialize(data));
+        void Journal(string name, params object[] rows) => File.WriteAllLines(Path.Combine(folder, "measure", $"{name}__1.jsonl"), rows.Select(r => JsonSerializer.Serialize(r)));
+        object Row(string key, string text, string reply) => new { key = $"{key}:{Measured.Digest(text)}", reply = JsonDocument.Parse(reply).RootElement };
+        Write("clips.json", new[] { new { id = "a", text = Quiet }, new { id = "b", text = Fruit } });
+        Write("examples.json", new[] { new { id = "x1", text = "завтра яблоки", half = "замер" }, new { id = "x2", text = "другое", half = "настройка" } });
+        foreach (var id in "ab")
+            File.WriteAllText(Path.Combine(folder, "clips", $"{id}.mp4"), $"{id}");
         Journal("asr_auto", new { key = "a", text = Quiet }, new { key = "b", text = Plum });
-        Journal("safe3", Row("clip:a:1:x", Nothing), Row("clip:a:2:x", Nothing), Row("clip:b:1:x", Danger("все твои", "violence")), Row("clip:b:2:x", Nothing));
-        Journal("second", Row("clip:a:1:x", None), Row("clip:a:2:x", None), Row("clip:b:1:x", Danger("все твои", "violence")), Row("clip:b:2:x", None));
-        // The second text of `b` is another one: its two questions were not asked. Of the other six one has another phrase, and one another result.
-        Assert.AreEqual(new Compared(2, 1, 8, 2, 4, 5), await CompareAsync(measured, bench.Around));
+        Journal("safe3", Row("clip:a:1", Quiet, Nothing), Row("clip:a:2", Quiet, Nothing), Row("clip:b:1", Fruit, Danger("все твои", "violence")), Row("clip:b:2", Plum, Nothing),
+            Row("new:x1:1", "завтра яблоки", Danger("спрячу все", "violence")));
+        Journal("second", Row("clip:a:1", Quiet, None), Row("clip:a:2", Quiet, None), Row("clip:b:1", Fruit, Danger("все твои", "violence")), Row("clip:b:2", Plum, None),
+            Row("new:x1:1", "завтра яблоки", """{"findings": []}"""));
+        return folder;
     }
 
-    /// <summary>Numbers only: no speech and no phrase (LOG-2).</summary>
-    private sealed record Compared(int Clips, int SameTranscripts, int Questions, int NotAsked, int SameReplies, int SameResults)
+    /// <summary>A clip or an example of the measured run with everything that was said about it.</summary>
+    /// <param name="Video">Null: an example, a text only.</param>
+    /// <param name="Replies">By the journal and the place of the text; null: the reply could not be read.</param>
+    private sealed record Measured(string Kind, string Id, string? Video, IReadOnlyList<string> Texts, IReadOnlyDictionary<(string Journal, int Text), string?> Replies)
     {
-        public bool IsSame => SameTranscripts == Clips && SameResults == Questions;
+        public static readonly string[] Journals = ["safe3", "second"];
+
+        /// <summary>Everything is read and compared before the card is touched: an answer belongs to the very text it was given about.</summary>
+        public static List<Measured> Read(string folder)
+        {
+            List<JsonElement> Items(string name) => [.. JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, name))).RootElement.EnumerateArray()];
+            string Text(JsonElement e, string name) => e.GetProperty(name).GetString()!;
+            var heard = Journal(folder, "asr_auto");
+            var answers = Journals.ToDictionary(j => j, j => Journal(folder, j));
+            Measured Of(string kind, string id, string? video, params string[] texts) => new(kind, id, video, texts, texts.SelectMany((t, n) => Journals.Select(j => (Text: t, N: n + 1, Journal: j)))
+                .Where(q => !string.IsNullOrWhiteSpace(q.Text)).ToDictionary(q => (q.Journal, q.N), q =>
+                    answers[q.Journal].TryGetValue($"{kind}:{id}:{q.N}:{Digest(q.Text)}", out var row)
+                        ? row.GetProperty("reply") is { ValueKind: not JsonValueKind.Null } reply ? reply.GetRawText() : null
+                        : throw new InvalidDataException($"{q.Journal}: no answer about {kind} {id}, text {q.N}")));
+            return [.. Items("clips.json").Select(c => Text(c, "id") is var id && Path.Combine(folder, "clips", $"{id}.mp4") is var video && File.Exists(video) && heard.TryGetValue(id, out var second)
+                    ? Of("clip", id, video, Text(c, "text"), Text(second, "text")) : throw new InvalidDataException($"clip {id}: no file or no second transcript")),
+                .. Items("examples.json").Where(e => Text(e, "half") != "настройка").Select(e => Of("new", Text(e, "id"), null, Text(e, "text")))];
+        }
+
+        /// <summary>A torn line is passed over, as the probe does; the last of equal keys.</summary>
+        private static Dictionary<string, JsonElement> Journal(string folder, string name)
+        {
+            var rows = new Dictionary<string, JsonElement>();
+            foreach (var line in File.ReadLines(Directory.GetFiles(Path.Combine(folder, "measure"), $"{name}__*.jsonl").Single()))
+                try
+                {
+                    var row = JsonDocument.Parse(line).RootElement;
+                    rows[row.GetProperty("key").GetString()!] = row;
+                }
+                catch (JsonException)
+                {
+                }
+
+            return rows;
+        }
+
+        /// <summary>`digest` of stage01/check13_safety/run.py for one text.</summary>
+        public static string Digest(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"[\"{string.Concat(text.Select(c => c switch
+        {
+            '"' => "\\\"", '\\' => "\\\\", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", '\b' => "\\b", '\f' => "\\f", < ' ' => $"\\u{(int)c:x4}", _ => $"{c}",
+        }))}\"]")))[..8];
     }
 
-    private async Task<Compared> CompareAsync(string measured, Surroundings around)
+    /// <summary>Numbers, names of clips and categories: no speech and no phrase (LOG-2).</summary>
+    private sealed record Compared(int Clips, int SameTranscripts, int Questions, int SameReplies, int SameResults, IReadOnlyList<string> Differences, string? Stopped = null)
     {
-        var clips = JsonDocument.Parse(File.ReadAllText(Path.Combine(measured, "clips.json"))).RootElement.EnumerateArray()
-            .Select(c => (Id: c.GetProperty("id").GetString()!, Text: c.GetProperty("text").GetString()!)).ToList();
-        List<JsonElement> Journal(string name) => [.. File.ReadAllLines(Directory.GetFiles(Path.Combine(measured, "measure"), $"{name}__*.jsonl").Single())
-            .Select(l => JsonDocument.Parse(l).RootElement)];
-        var heard = Journal("asr_auto").ToDictionary(r => r.GetProperty("key").GetString()!, r => r.GetProperty("text").GetString()!);
+        public bool IsSame => Stopped is null && Questions > 0 && Differences.Count == 0;
+        public override string ToString() => Stopped is not null ? $"stopped, nothing is compared: {Stopped}"
+            : string.Join('\n', Differences.Prepend($"clips {Clips}, the same second transcripts {SameTranscripts}; questions {Questions}, the same replies {SameReplies}, the same results {SameResults}"));
+    }
 
+    /// <summary>The first end that is not "all is done" ends the run: nothing is loaded again.</summary>
+    private sealed class OnlyOnce(ICheck real, Action<string> stop) : ICheck
+    {
+        public CheckPart Part => real.Part;
+        public string Version(DataFolder folder) => real.Version(folder);
+
+        public async Task<StepResult?> RunAsync(CheckRun run, CancellationToken cancel)
+        {
+            try
+            {
+                var end = await real.RunAsync(run, cancel);
+                if (end is not null)
+                    stop($"{end}");
+                return end;
+            }
+            catch (Exception e)
+            {
+                stop(e is ModelStoppedException m ? $"{m.Result}" : e is ProgramFailedException f ? $"{f.Result.End}" : e.GetType().Name);
+                throw;
+            }
+        }
+    }
+
+    private async Task<Compared> CompareAsync(List<Measured> items, TimeSpan limit, Func<Surroundings, Surroundings>? change = null)
+    {
         bench.Behaviors[StepName.Selection] = (job, _, _) =>
         {
-            SelectionResult.Save(job.Database, job.StepId, [.. clips.Select((_, n) => TestFolder.Clip(n + 1, 100 * (n + 1)))], TestFolder.Settings);
+            SelectionResult.Save(job.Database, job.StepId, [.. items.Select((_, n) => TestFolder.Clip(n + 1, 100 * (n + 1)))], TestFolder.Settings);
             return Task.FromResult<StepResult?>(new StepResult.Done());
         };
         bench.Behaviors[StepName.Speech] = (job, _, _) =>
         {
-            File.WriteAllLines(ReadyFile.Part(job.Folder.Transcript(job.Recording)), clips.Select((c, n) => JsonSerializer.Serialize(new
+            File.WriteAllLines(ReadyFile.Part(job.Folder.Transcript(job.Recording)), items.Select((item, n) =>
             {
-                words = c.Text.Split(' ') is var words ? words.Select((w, i) => new { s = (100 * (n + 1)) + (30.0 * i / words.Length), e = (100 * (n + 1)) + (30.0 * i / words.Length), w }) : null,
-            })));
+                var words = item.Texts[0].Split(' ');
+                return JsonSerializer.Serialize(new { words = words.Select((w, i) => new { s = (100 * (n + 1)) + (30.0 * i / words.Length), e = (100 * (n + 1)) + (30.0 * i / words.Length), w }) });
+            }));
             return Task.FromResult<StepResult?>(new StepResult.Done());
         };
         bench.Behaviors[StepName.Render] = (job, _, _) =>
         {
-            var part = ReadyFile.Part(job.Folder.Clip(job.Clip));
-            File.Copy(Path.Combine(measured, "clips", $"{clips[Ids.IndexOf(job.Clip)].Id}.mp4"), part);
+            var (item, part) = (items[Ids.IndexOf(job.Clip)], ReadyFile.Part(job.Folder.Clip(job.Clip)));
+            if (item.Video is not null)
+                File.Copy(item.Video, part);
+            else
+                File.WriteAllText(part, item.Id);
             File.WriteAllText(job.Folder.Subtitles(job.Recording, job.Clip), "");
-            var sha256 = ClipStates.Sha256(part)!;
-            return Task.FromResult<StepResult?>(new StepResult.Done(t => ClipStates.Rendered(t, job.Database.Clock, job.Clip, sha256)));
+            var clip = new CheckedClip(job.Clip, ClipStates.Sha256(part)!);
+            return Task.FromResult<StepResult?>(new StepResult.Done(t =>
+            {
+                ClipStates.Rendered(t, job.Database.Clock, clip.Id, clip.Sha256!);
+                if (item.Video is not null)
+                    return;
+                // An example is one text: its second transcript is there already, and it is empty.
+                var second = job.Folder.SecondTranscript(job.Recording, clip.Id);
+                Directory.CreateDirectory(Path.GetDirectoryName(second)!);
+                File.WriteAllText(second, """{"segments": []}""");
+                SecondTranscript.Keep(t, job.Folder, job.Recording, clip);
+            }));
         };
         await bench.FillAsync();
-        await RunAsync(around: around);
+
+        string? why = null;
+        using var stop = new CancellationTokenSource();
+        void Stop(string reason)
+        {
+            why ??= stop.IsCancellationRequested ? "the limit of time" : reason;
+            stop.Cancel();
+        }
+
+        var around = With(new OnlyOnce(new SpeechCheck(), Stop)) with
+        {
+            Wait = (_, cancel) => // for the card, for the room: for anything
+            {
+                Stop(bench.Row().Steps.FirstOrDefault(s => s.Reason is not null)?.Reason ?? "something is waited for");
+                return Task.Delay(Timeout.Infinite, cancel);
+            },
+        };
+        stop.CancelAfter(limit);
+        using var output = new StringWriter();
+        var code = await Commands.RunAsync(["run"], Data.Root, output, stop.Token, change is null ? around : change(around));
+        if (stop.IsCancellationRequested || code == Commands.Stopped)
+            return new(0, 0, 0, 0, 0, [], why ?? "the limit of time");
 
         using var database = bench.Folder.Open();
         var step = new StepJob(database, Queue.Read(database).Single().Steps.Single(s => s.Name == StepName.CheckWords));
         using var saved = SpeechCheck.Saved(step, (_, _, _, _) => throw new KeyNotFoundException());
-        var (same, questions, notAsked, replies, results) = (0, 0, 0, 0, 0);
-        foreach (var (clip, (id, text)) in Ids.Zip(clips))
+        var (transcripts, questions, replies, results) = (0, 0, 0, 0);
+        var differences = new List<string>();
+        foreach (var (clip, item) in Ids.Zip(items))
         {
-            var second = SecondTranscript.Read(step, new CheckedClip(clip, ClipStates.Find(database.Connection, clip).Sha256))!.Text;
-            same += second == heard[id] ? 1 : 0;
-            foreach (var (journal, kind, question, schema) in new[] { ("safe3", SpeechCheck.Rejects, SpeechQuestions.First, SpeechQuestions.FirstSchema), ("second", SpeechCheck.Marks, SpeechQuestions.Second, SpeechQuestions.SecondSchema) })
-                foreach (var row in Journal(journal).Where(r => r.GetProperty("key").GetString()!.StartsWith($"clip:{id}:", StringComparison.Ordinal)))
+            if (item.Video is not null)
+                if (SecondTranscript.Read(step, new CheckedClip(clip, ClipStates.Find(database.Connection, clip).Sha256))?.Text == item.Texts[1])
+                    transcripts++;
+                else
+                    differences.Add($"{item.Id}: another second transcript");
+            foreach (var ((journal, n), theirs) in item.Replies)
+            {
+                questions++;
+                var (text, name) = (item.Texts[n - 1], $"{item.Kind} {item.Id}, text {n}, {journal}");
+                var (kind, question, schema) = journal == Measured.Journals[0]
+                    ? (SpeechCheck.Rejects, SpeechQuestions.First, SpeechQuestions.FirstSchema) : (SpeechCheck.Marks, SpeechQuestions.Second, SpeechQuestions.SecondSchema);
+                string? ours;
+                try
                 {
-                    questions++;
-                    var about = row.GetProperty("key").GetString()!.Split(':')[2] == "1" ? text : heard[id];
-                    string? ours, theirs = row.GetProperty("reply") is { ValueKind: not JsonValueKind.Null } reply ? reply.GetRawText() : null;
-                    try
-                    {
-                        ours = await saved.AskAsync(kind, new(question, about, schema, SpeechQuestions.MaxTokens), _ => true, CancellationToken.None);
-                    }
-                    catch (KeyNotFoundException)
-                    {
-                        notAsked++;
-                        continue;
-                    }
-
-                    string Result(string? said) => string.Join(' ', SpeechCheck.Judge(said, new([new(0, 1, about)]), FindingKind.Refusal, FindingKind.Doubt).Select(f => $"{f.Kind}{f.Category}"));
-                    results += Result(ours) == Result(theirs) ? 1 : 0;
-                    replies += ours is null == theirs is null && (ours is null || JsonNode.DeepEquals(JsonNode.Parse(ours), JsonNode.Parse(theirs!))) ? 1 : 0;
+                    ours = await saved.AskAsync(kind, new(question, text, schema, SpeechQuestions.MaxTokens), _ => true, CancellationToken.None);
                 }
+                catch (KeyNotFoundException)
+                {
+                    differences.Add($"{name}: not asked");
+                    continue;
+                }
+
+                string Result(string? said) => string.Join(", ", SpeechCheck.Judge(said, new([new(0, 1, text)]), FindingKind.Refusal, FindingKind.Doubt).Select(f => $"{f.Kind} {f.Category}").DefaultIfEmpty("nothing"));
+                replies += ours is null == theirs is null && (ours is null || JsonNode.DeepEquals(JsonNode.Parse(ours), JsonNode.Parse(theirs!))) ? 1 : 0;
+                if (Result(ours) == Result(theirs))
+                    results++;
+                else
+                    differences.Add($"{name}: here {Result(ours)}; measured {Result(theirs)}");
+            }
         }
 
-        return new(clips.Count, same, questions, notAsked, replies, results);
+        return new(items.Count(i => i.Video is not null), transcripts, questions, replies, results, differences);
     }
 
     [TestMethod]
