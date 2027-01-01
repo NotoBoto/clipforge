@@ -95,6 +95,7 @@ public partial class WindowTests
                 window.Sections.SelectedIndex = 1;
                 await Until(() => Buttons(window).Any(b => b.DataContext is Engine.Screens.ChannelRow));
                 block = ((ChannelsScreen)window.Place.Content).New;
+                Assert.AreEqual("", block.Input.Text); // what is added does not stay in the field
                 Look("list");
                 block.Input.Text = "PRIMER_STUDIO";
                 Click(block.Go);
