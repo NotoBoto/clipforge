@@ -35,8 +35,10 @@ internal sealed record Stop(Section Section, Func<UserControl?> Make, bool AtCli
 /// <summary>The frame: the menu, the place for a screen, the refresh of what is shown.</summary>
 internal partial class MainWindow : Window
 {
+    private static readonly TimeSpan InTray = TimeSpan.FromSeconds(10);
+
     private readonly Func<ScreenState> read;
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    internal DispatcherTimer Timer { get; } = new() { Interval = InTray };
     private double textScale = 1;
     private readonly DispatcherTimer silence = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly SemaphoreSlim one = new(1); // reading or saving: what was read before a change is not shown after it
@@ -69,16 +71,17 @@ internal partial class MainWindow : Window
         Sections.ItemsSource = Engine.Screens.Menu.Ready.Select(s => new MenuItem(s, Engine.Screens.Menu.Of(s), (Geometry)FindResource($"Icon{s}"))).ToList();
         Sections.SelectedIndex = 0;
         SizeChanged += (_, _) => Arrange();
-        timer.Tick += async (_, _) => await RefreshAsync();
+        Timer.Tick += async (_, _) => await RefreshAsync();
         silence.Tick += (_, _) =>
         {
             if (!Undo.IsKeyboardFocused && !Said.IsMouseOver) // not from under the hands (UI-7)
                 Say(null);
         };
+        Timer.Start();
         Loaded += (_, _) => Arrange();
         IsVisibleChanged += async (_, _) =>
         {
-            timer.IsEnabled = IsVisible; // in the tray there is nobody to show to
+            Timer.Interval = IsVisible ? TimeSpan.FromSeconds(1) : InTray;
             if (IsVisible)
                 await RefreshAsync();
         };
@@ -95,6 +98,12 @@ internal partial class MainWindow : Window
 
     /// <summary>WIN-4: the video of this question; the user has agreed.</summary>
     public Func<DeletionQuestion, Task<string?>> DeleteVideo { get; init; } = _ => Task.FromResult<string?>(null);
+
+    /// <summary>NOTE-7: every state that was read, also when the window is in the tray.</summary>
+    public Action<ScreenState> Seen { get; init; } = _ => { };
+
+    /// <summary>SET-4.</summary>
+    public Action PlaySound { get; init; } = () => { };
 
     /// <summary>The data folder, for the button that opens it.</summary>
     public string Data { get; init; } = "";
@@ -122,6 +131,17 @@ internal partial class MainWindow : Window
             WindowState = WindowState.Normal; // Windows itself makes it maximized again if it was
         Activate();
         return true;
+    }
+
+    /// <summary>NOTE-6.</summary>
+    public void OpenOverview()
+    {
+        if (!Open() || Place.Content is OverviewScreen)
+            return;
+        if (Sections.SelectedIndex == 0) // a recording is open
+            OpenSection();
+        else
+            Sections.SelectedIndex = 0;
     }
 
     /// <summary>UI-5: a second start brings this window forward.</summary>
@@ -165,12 +185,19 @@ internal partial class MainWindow : Window
 
     public async Task RefreshAsync()
     {
-        if (!IsVisible || IsBusy || !one.Wait(0))
+        if (MayClose || !one.Wait(0))
             return;
         try
         {
-            var state = last = await Task.Run(read);
-            if (!IsBusy) // may have begun to type meanwhile
+            var busy = IsBusy;
+            var state = await Task.Run(read);
+            if (MayClose) // the exit has begun meanwhile: there is no icon any more
+                return;
+            Seen(state);
+            if (busy)
+                return;
+            last = state;
+            if (IsVisible && !IsBusy) // may have begun to type meanwhile
                 (Place.Content as IScreen)?.Show(state);
         }
         finally
@@ -179,15 +206,15 @@ internal partial class MainWindow : Window
         }
     }
 
-    /// <summary>UI-8: saves what was typed into a field and shows the screen as it is now.</summary>
-    public async Task<Saved?> SaveAsync(TextBox field, Func<Database, Saved> change)
+    /// <summary>UI-8: saves what was typed into a field (null: a switch) and shows the screen as it is now.</summary>
+    public async Task<Saved?> SaveAsync(TextBox? field, Func<Database, Saved> change)
     {
         await one.WaitAsync();
         try
         {
             var saved = await Task.Run(() => Change(change));
             last = await Task.Run(read);
-            if (!IsBusy || field.IsFocused) // the hands may already be in another field
+            if (!IsBusy || field is { IsFocused: true }) // the hands may already be in another field
                 (Place.Content as IScreen)?.Show(last);
             return saved;
         }
@@ -250,7 +277,7 @@ internal partial class MainWindow : Window
                     DeleteVideo = question => _ = ActAsync(question, () => DeleteVideo(question)),
                 }, atClips)), folder => Explorer($"\"{folder}\""), () => Sections.SelectedItem = Sections.Items.Cast<MenuItem>().Single(i => i.Section == Section.Settings), Press),
                 Section.Channels => new ChannelsScreen(),
-                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question))),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
                 _ => throw new InvalidOperationException(),
             }));
     }

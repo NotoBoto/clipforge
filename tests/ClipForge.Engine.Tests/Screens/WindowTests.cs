@@ -52,6 +52,7 @@ public partial class WindowTests
         yield return ("pause", Only(RecordingPageTests.Item(StepName.Speech, StepState.Queued)) with { Paused = true }, "Пауза: записи не обрабатываются");
         yield return ("stopping", Only(RecordingPageTests.Item(StepName.Speech, StepState.Running)) with { Paused = true }, "Останавливаем: идущий шаг ещё не закрылся");
         yield return ("quiet", Only([.. Enumerable.Range(1, 10).Select(n => RecordingPageTests.Item(StepName.Render, StepState.Done) with { LengthS = n * 2500 })]) with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } }, "Ждём новых стримов");
+        yield return ("chat", OverviewTests.Chats("none", "none", "none"), "Ждём новых стримов");
         yield return ("delete-key", Only() with { Key = OverviewTests.Works with { File = KeyFile.Accepted } }, "Ждём новых стримов");
         var late = Only() with { Channels = channels with { Items = [.. channels.Items.Skip(1)] } };
         StreamItem Late(int id) => new(RecordingPageTests.Stream(Engine.Channels.StreamState.NotReady, id), "kofe_i_kod");
@@ -759,7 +760,7 @@ public partial class WindowTests
 
         // NOTE-8: the menu of the tray.
         var asked = new List<ScreenAction>();
-        using (var tray = new Tray(() => true, () => { }, () => session.Paused, asked.Add))
+        using (var tray = new Tray(() => true, () => { }, () => { }, () => session.Paused, asked.Add))
             foreach (var word in new[] { "Пауза", "Снять паузу" })
             {
                 tray.Menu.Show(-5000, -5000);

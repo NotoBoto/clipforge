@@ -18,6 +18,7 @@ public enum ScreenAction
     DoNotProcess = 1 << 10,
     Pause = 1 << 11,
     OpenDisk = 1 << 12,
+    Understood = 1 << 13,
 }
 
 /// <param name="IsMain">The one that helps, among several.</param>
@@ -27,7 +28,7 @@ public static class ScreenActions
 {
     /// <summary>A button is shown once its action works. A later task adds its own here: MarkCamera — 3.14.</summary>
     public const ScreenAction Working = ScreenAction.CheckAgain | ScreenAction.Continue | ScreenAction.ProcessAnyway | ScreenAction.Requeue | ScreenAction.OpenData | ScreenAction.Retry
-        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | Room;
+        | ScreenAction.DeleteAgain | ScreenAction.Resume | ScreenAction.DoNotProcess | ScreenAction.Understood | Room;
 
     /// <summary>These two only lead to the place on the disk in the settings: the user deletes there.</summary>
     public const ScreenAction Room = ScreenAction.FreeSpace | ScreenAction.OpenDisk;
@@ -48,6 +49,7 @@ public static class ScreenActions
         ScreenAction.DoNotProcess => "Не обрабатывать эту запись",
         ScreenAction.Pause => "Пауза",
         ScreenAction.OpenDisk => "Открыть место на диске",
+        ScreenAction.Understood => "Понятно",
         _ => throw new ArgumentOutOfRangeException(nameof(one)),
     };
 
