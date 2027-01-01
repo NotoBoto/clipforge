@@ -33,6 +33,7 @@ public class PublishBlockTests
             (Ready, null, true, "Включить нельзя. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
             (With(new(Off with { Account = "acc_0003" })), Known, true, "Включить нельзя. Сначала нужно узнать имя аккаунта: нажмите «Обновить список»."),
             (Ready, [Known[1]], true, "Включить нельзя. Сначала подключите этот аккаунт снова."),
+            (Ready, [Known[0] with { NeedsLogin = true }], true, "Включить нельзя. Сначала подключите этот аккаунт снова."),
             (first, Known, false, "Чтобы включить, отметьте согласие."),
         })
         {
@@ -57,7 +58,8 @@ public class PublishBlockTests
         {
             (Ready, Known, false, Mark.Nothing, "Выключена|Стример primer_studio."),
             (With(new(Off, Waiting: 1)), Known, false, Mark.Nothing, "Выключена|Очередь ждёт включения: 1 клип." + Streamer),
-            (With(new(On)), [Known[1]], false, Mark.Error, "Аккаунт больше не подключён|Подключите его снова или выберите стримеру другой." + Streamer),
+            (With(new(On)), [Known[1]], false, Mark.Error, "Аккаунт больше не подключён|Подключите его снова. Уже подключили, а он всё ещё здесь — значит, в Zernio он теперь новый: выберите новый стримеру и включите, числа и текст у него задаются заново." + Streamer),
+            (With(new(On)), [Known[0] with { NeedsLogin = true }], false, Mark.Error, "Доступ к аккаунту истёк|Нажмите «Подключить TikTok», войдите в этот же аккаунт, потом нажмите «Обновить список»." + Streamer),
             (With(new(On, Waiting: 1)) with { HasKey = false }, null, false, Mark.Held, "Клипы сейчас не уходят|Причина — вверху, под словом «Публикация». В очереди 1 клип." + Streamer),
             (With(new(On)) with { Problem = "Нет связи с Zernio" }, Known, false, Mark.Held, "Клипы сейчас не уходят|Причина — вверху, под словом «Публикация». Очередь пуста." + Streamer),
             (With(new(On, "Zernio просит подождать", 1)), Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Zernio просит подождать. Программа попробует снова сама. В очереди 1 клип." + Streamer),
@@ -97,8 +99,8 @@ public class PublishBlockTests
             (Ready, Known, false, Mark.Nothing, "Публикация выключена|Принятые клипы никуда не уходят. Включается она у каждого аккаунта отдельно."),
             (on with { Problem = "Нет связи с Zernio" }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Нет связи с Zernio. Программа попробует снова сама."),
             (two with { Accounts = [two.Accounts[0], new(two.Accounts[1].Settings with { Stopped = "Причина" })] }, Known, false, Mark.NeedsYou, "Ждёт вас: @invented_two|Причина и «Продолжить» — ниже, у аккаунта. Принятые клипы выходят в @invented_one."),
-            (on, [Known[1]], false, Mark.Error, "Больше не подключён: аккаунт …0001|Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой."),
-            (two, [Known[0]], true, Mark.Error, "Больше не подключён: аккаунт …0002|Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой."),
+            (on, [Known[1]], false, Mark.Error, "Нужно подключить снова: аккаунт …0001|Клипы туда не уходят. Что сделать — ниже, у аккаунта."),
+            (two, [Known[0]], true, Mark.Error, "Нужно подключить снова: аккаунт …0002|Клипы туда не уходят. Что сделать — ниже, у аккаунта."),
             (two with { Accounts = [two.Accounts[0], two.Accounts[1] with { Problem = "Причина" }] }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят в @invented_two|Причина — ниже, у аккаунта. Принятые клипы выходят в @invented_one."),
             (on with { Streamers = [] }, Known, false, Mark.Nothing, "Публикация включена, но публиковать нечего|Выберите ниже, чьи клипы идут в @invented_one."),
             (two with { Streamers = [two.Streamers[0]] }, Known, false, Mark.Done, "Публикация включена|Принятые клипы выходят в @invented_one."),

@@ -191,6 +191,20 @@ internal partial class PublishBlock : UserControl
     /// <param name="account">Null: the common stop.</param>
     private Task AllowAsync(Button by, string? account) => WorkAsync(by, "Продолжаем…", async window =>
     {
+        // ACC-7: another TikTok may be behind the same number by now, and the names are those of the last question.
+        string Read() => string.Join(", ", Now.Cards.Where(c => c.Settings.On && (account is null || c.Id == account)).Select(c => c.To ?? "?"));
+        var read = Read();
+        if (read != "")
+        {
+            await Desk!.LookAsync();
+            ShowLast();
+            if (Desk.Error != "" || Read() != read)
+            {
+                window.Say(Desk.Error != "" ? $"Не продолжено: имя аккаунта проверить не получилось. {Desk.Error}" : "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз");
+                return;
+            }
+        }
+
         var error = await Desk!.AllowAsync(account);
         await window.SaveAsync(null, _ => new(0, null, "")); // changes nothing, but reads for certain: what is said must be true now
         ShowLast();

@@ -96,12 +96,13 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var settings = account.Settings;
         var found = known?.FirstOrDefault(a => a.Id == settings.Account);
         var (name, to, isLost) = (Name(settings.Account, known), found is { Name: not "" } ? $"@{found.Name}" : null, known is not null && found is null);
+        var isExpired = found is { NeedsLogin: true };
         var missing = !state.HasKey ? "Сначала сохраните ключ Zernio."
-            : isLost ? "Сначала подключите этот аккаунт снова."
+            : isLost || isExpired ? "Сначала подключите этот аккаунт снова."
             : to is null ? $"Сначала нужно узнать имя аккаунта: {AskNames}."
             : "";
         var (isAsking, streamers) = (state.Common.AgreedAt is null && !settings.On, state.Streamers.Where(s => s.Account == settings.Account).Select(s => s.Name).ToList());
-        var (flow, mark, title, below) = State(state, account, isLost, missing, paused, streamers.Count > 0);
+        var (flow, mark, title, below) = State(state, account, isLost, isExpired, missing, paused, streamers.Count > 0);
         var whose = streamers.Count switch { 0 => "стример не выбран", 1 => $"стример {streamers[0]}", _ => $"стримеры {string.Join(", ", streamers)}" };
         return new(settings.Account, to, name, mark, title, $"{below} {char.ToUpper(whose[0])}{whose[1..]}.".TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
             settings.On ? "Принятые клипы выходят сами, сразу и видимыми всем. Если выключить, очередь остановится, но не сотрётся."
@@ -112,13 +113,17 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     }
 
     /// <summary>Of one account.</summary>
-    private static (Flow, Mark, string Title, string Below) State(PublishState state, AccountState account, bool isLost, string missing, bool paused, bool hasStreamers)
+    private static (Flow, Mark, string Title, string Below) State(PublishState state, AccountState account, bool isLost, bool isExpired, string missing, bool paused, bool hasStreamers)
     {
         var (settings, queue) = (account.Settings, account.Waiting == 0 ? "Очередь пуста." : Queue(account.Waiting));
         if (settings.Stopped is { } reason)
             return (Flow.Stopped, Mark.NeedsYou, "Остановлена и ждёт вас", $"{reason.TrimEnd('.')}. {queue} Сейчас задано: {Limits(settings)}.{(missing == "" ? "" : $" {missing}")}");
+        if (isLost && !hasStreamers) // what is left of a former connection: nobody waits for it
+            return (settings.On ? Flow.NoStreamer : Flow.Off, Mark.Nothing, "Аккаунт больше не подключён", settings.On ? "Клипов для него нет, его можно выключить." : "");
         if (isLost)
-            return (Flow.Lost, Mark.Error, "Аккаунт больше не подключён", "Подключите его снова или выберите стримеру другой.");
+            return (Flow.Lost, Mark.Error, "Аккаунт больше не подключён", "Подключите его снова. Уже подключили, а он всё ещё здесь — значит, в Zernio он теперь новый: выберите новый стримеру и включите, числа и текст у него задаются заново.");
+        if (isExpired) // ACC-7
+            return (Flow.Lost, Mark.Error, "Доступ к аккаунту истёк", "Нажмите «Подключить TikTok», войдите в этот же аккаунт, потом нажмите «Обновить список».");
         if (!settings.On)
             return (Flow.Off, Mark.Nothing, "Выключена", account.Waiting == 0 ? "" : $"Очередь ждёт включения: {Russian.Clips(account.Waiting)}.");
         if (!state.HasKey || state.Common.Stopped is not null || state.Problem is not null)
@@ -152,7 +157,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         if (Of(Flow.Stopped) is { Count: > 0 } stopped)
             return (Mark.NeedsYou, $"Ждёт вас: {Names(stopped)}", "Причина и «Продолжить» — ниже, у аккаунта." + others);
         if (Of(Flow.Lost) is { Count: > 0 } lost)
-            return (Mark.Error, $"Больше не подключён: {Names(lost)}", "Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой." + others);
+            return (Mark.Error, $"Нужно подключить снова: {Names(lost)}", "Клипы туда не уходят. Что сделать — ниже, у аккаунта." + others);
         if (paused)
             return (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.");
         if (Of(Flow.Problem) is { Count: > 0 } held)

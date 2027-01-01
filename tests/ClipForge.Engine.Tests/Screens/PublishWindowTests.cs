@@ -363,9 +363,9 @@ public partial class WindowTests
         Click(block.SaveKey);
         Assert.AreEqual(("Открываем…", "Проверяем…"), (block.Connect.Content, block.SaveKey.Content));
 
-        // «Продолжить» does not wait for them either.
+        // «Продолжить» looks at the name first, and says so.
         Click(CardOf(block, "a1").Resume);
-        await Until(() => bench.Look(d => PublishSettings.Read(d.Connection, "a1")).Stopped is null);
+        Assert.AreEqual("Продолжаем…", CardOf(block, "a1").Resume.Content);
 
         Click(block.DeleteKey);
         Click(block.DropKey);
@@ -374,7 +374,58 @@ public partial class WindowTests
         gate.SetResult();
         await Until(() => (string)block.Connect.Content == "Подключить TikTok" && (string)block.SaveKey.Content == "Сохранить ключ");
         await Task.Delay(200);
-        Assert.AreEqual((false, 0), (session.Publisher.HasKey, opened.Count));
+        Assert.AreEqual((false, 0, "Причина"), (session.Publisher.HasKey, opened.Count, bench.Look(d => PublishSettings.Read(d.Connection, "a1")).Stopped));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>ACC-7: connected anew under another number, and another TikTok behind the former number.</summary>
+    [TestMethod]
+    public void Set8_ConnectedAnew() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        AddStreamers(bench);
+        using var service = new FakeZernio();
+        service.Instead["GET accounts"] = (200, TwoAccounts);
+        await using var session = OpenForPublishing(bench, service);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        await session.Publishing.LookAsync();
+        PublishSettings Saved(string account) => bench.Look(d => PublishSettings.Read(d.Connection, account));
+        using (var database = bench.Folder.Open())
+        {
+            PublishSettings.Choose(database, Engine.Channels.WatchedChannel.Read(database.Connection)[0].Id, "a1");
+            PublishSettings.Change(database, "a1", s => s with { On = true, PerDay = 2 });
+            PublishSettings.Stop(database.Connection, "a1", "Причина");
+        }
+
+        var window = OfSettings(session, []);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 2 && CardOf(block, "a1").Resume.IsVisible);
+
+        // The name that was read is not the one of now: nothing goes on until the user has seen it.
+        service.Instead["GET accounts"] = (200, TwoAccounts.Replace("\"invented\"", "\"invented_other\""));
+        Click(CardOf(block, "a1").Resume);
+        await Until(() => window.SaidWords.Text == "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз");
+        Assert.AreEqual(("Причина", "Продолжить публикацию в @invented_other"), (Saved("a1").Stopped, NameOf(CardOf(block, "a1").Resume)));
+        service.Instead["GET accounts"] = (0, "");
+        Click(CardOf(block, "a1").Resume);
+        await Until(() => window.SaidWords.Text == "Не продолжено: имя аккаунта проверить не получилось. Нет связи с Zernio.");
+        Assert.AreEqual("Причина", Saved("a1").Stopped);
+        service.Instead["GET accounts"] = (200, TwoAccounts.Replace("\"invented\"", "\"invented_other\""));
+        Click(CardOf(block, "a1").Resume);
+        await Until(() => Saved("a1").Stopped is null && window.SaidWords.Text == "Публикация продолжается в @invented_other");
+
+        // Under another number it is a new account: off, with the first numbers, and chosen for the streamer by hand.
+        service.Instead["GET accounts"] = (200, TwoAccounts.Replace("\"a1\"", "\"a9\""));
+        Click(block.Again);
+        await Until(() => block.Cards.Children.Count == 3 && block.State.Text == "Нужно подключить снова: аккаунт …a1");
+        Assert.AreEqual(("аккаунт …a1, не подключён", false, 4), ($"{StreamersOf(block)[0].Choice.SelectedItem}", Saved("a9").On, Saved("a9").PerDay));
+        Assert.StartsWith("Подключите его снова. Уже подключили,", ((AccountCard)CardOf(block, "a1").DataContext).Below);
+        Choose(StreamersOf(block)[0], "@invented");
+        await Until(() => window.SaidWords.Text == "channel_one: выбран @invented. Публикация в него пока выключена");
+        Toggle(CardOf(block, "a9").Switch);
+        await Until(() => Saved("a9").On && block.State.Text == "Публикация включена"); // the former connection does not trouble any more
+        Assert.AreEqual("Клипов для него нет, его можно выключить. Стример не выбран.", ((AccountCard)CardOf(block, "a1").DataContext).Below);
         window.MayClose = true;
         window.Close();
     });
