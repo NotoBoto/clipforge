@@ -68,7 +68,7 @@
 
                 <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к клипам этого аккаунта, которые вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
                 <screens:NumberField x:Name="After" Title="Ваш текст после подписи" Hint="Например, хэштеги. Можно оставить пустым" Lines="2" Margin="0,14,0,0" />
-                <TextBlock Style="{DynamicResource Quiet}" Text="Под клипом будет:" Margin="0,14,0,6" />
+                <TextBlock x:Name="ExampleTitle" Style="{DynamicResource Quiet}" AutomationProperties.LiveSetting="Polite" Margin="0,14,0,6" />
                 <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="16,12">
                     <TextBlock x:Name="Example" />
                 </Border>

@@ -44,7 +44,7 @@ public class PublishBlockTests
         var ready = Of(With(new(Off, Waiting: 2)), Known).Cards[0]; // agreed once, for every account
         Assert.AreEqual((false, true, "Публиковать в @invented_one"), (ready.AsksConsent, ready.CanSwitch, ready.SwitchTitle));
         Assert.AreEqual("Принятые клипы будут выходить сами, сразу и видимыми всем. Принятые раньше сами не уйдут, но начнут выходить те, что уже в очереди: 2 клипа.", ready.Switch);
-        foreach (var words in new[] { "сами", "сразу", "видимыми всем", "все аккаунты", "всех стримеров" })
+        foreach (var words in new[] { "сами", "сразу", "видимыми всем", "все аккаунты", "всех стримеров", "Удалить вышедший ролик программа не может" })
             Assert.Contains(words, PublishBlock.Consent);
         Assert.IsTrue(Of(With(new(On)) with { HasKey = false }, null).Cards[0].CanSwitch); // off is always possible
     }
@@ -87,7 +87,7 @@ public class PublishBlockTests
     public void Set8_WhatGoesOnWithAll()
     {
         var on = With(new(On));
-        var two = on with { Accounts = [new(On), new(On with { Account = "acc_0002", PerDay = 2 })] };
+        var two = on with { Streamers = [new("c1", "primer_studio", "acc_0001", 0), new("c2", "gorod_igr", "acc_0002", 0)], Accounts = [new(On), new(On with { Account = "acc_0002", PerDay = 2 })] };
         foreach (var (state, known, paused, mark, words) in new (PublishState, TikTokAccount[]?, bool, Mark, string)[]
         {
             (Ready with { HasKey = false }, null, false, Mark.Nothing, "Публикация выключена|Начните с ключа Zernio."),
@@ -96,7 +96,12 @@ public class PublishBlockTests
             (Ready with { Streamers = [new("c1", "primer_studio", null, 0)] }, Known, false, Mark.Nothing, "Публикация выключена|Выберите ниже, какой стример в какой аккаунт публикуется."),
             (Ready, Known, false, Mark.Nothing, "Публикация выключена|Принятые клипы никуда не уходят. Включается она у каждого аккаунта отдельно."),
             (on with { Problem = "Нет связи с Zernio" }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят|Нет связи с Zernio. Программа попробует снова сама."),
-            (two with { Accounts = [two.Accounts[0], new(two.Accounts[1].Settings with { Stopped = "Причина" })] }, Known, false, Mark.NeedsYou, "Ждёт вас: @invented_two|Причина и «Продолжить» — ниже, у аккаунта."),
+            (two with { Accounts = [two.Accounts[0], new(two.Accounts[1].Settings with { Stopped = "Причина" })] }, Known, false, Mark.NeedsYou, "Ждёт вас: @invented_two|Причина и «Продолжить» — ниже, у аккаунта. Принятые клипы выходят в @invented_one."),
+            (on, [Known[1]], false, Mark.Error, "Больше не подключён: аккаунт …0001|Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой."),
+            (two, [Known[0]], true, Mark.Error, "Больше не подключён: аккаунт …0002|Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой."),
+            (two with { Accounts = [two.Accounts[0], two.Accounts[1] with { Problem = "Причина" }] }, Known, false, Mark.NeedsYou, "Клипы сейчас не уходят в @invented_two|Причина — ниже, у аккаунта. Принятые клипы выходят в @invented_one."),
+            (on with { Streamers = [] }, Known, false, Mark.Nothing, "Публикация включена, но публиковать нечего|Выберите ниже, чьи клипы идут в @invented_one."),
+            (two with { Streamers = [two.Streamers[0]] }, Known, false, Mark.Done, "Публикация включена|Принятые клипы выходят в @invented_one."),
             (on, Known, true, Mark.Held, "Пауза: клипы не уходят|Отправка продолжится, когда вы снимете паузу."),
             (two, Known, false, Mark.Done, "Публикация включена|Принятые клипы выходят в @invented_one, @invented_two."),
         })
@@ -112,12 +117,29 @@ public class PublishBlockTests
         Assert.AreEqual("""
             База вернулась к копии.
             @invented_one: стример primer_studio, в сутки не больше 4, не чаще раза в 2 ч, с 10:00 до 22:00.
-            @invented_two: стример не выбран, в сутки не больше 2, не чаще раза в 2 ч, с 10:00 до 22:00.
+            @invented_two: стример gorod_igr, в сутки не больше 2, не чаще раза в 2 ч, с 10:00 до 22:00.
             """.ReplaceLineEndings("\n"), all.Below);
         var half = Of(stopped, [Known[0]]);
         Assert.IsFalse(half.CanResume);
         Assert.EndsWith("\nПродолжить пока нельзя: неизвестно имя аккаунта. Для этого нажмите «Обновить список» или выключите аккаунт …0002.", half.Below);
-        Assert.AreEqual(("Снять остановку", true), Of(Ready with { Common = stopped.Common }, null) is var off ? (off.Resume, off.CanResume) : default);
+        Assert.AreEqual(("Снять общую остановку", true), Of(Ready with { Common = stopped.Common }, null) is var off ? (off.Resume, off.CanResume) : default);
+    }
+
+    /// <summary>ACC-5: what is said after «Продолжить» is true.</summary>
+    [TestMethod]
+    public void Set8_OnlyWhatGoesOnIsSaidToGoOn()
+    {
+        AccountState one = new(On), two = new(On with { Account = "acc_0002" });
+        var both = Ready with { Streamers = [new("c1", "primer_studio", "acc_0001", 0), new("c2", "gorod_igr", "acc_0002", 0)], Accounts = [one, two] };
+        var half = both with { Accounts = [one, two with { Settings = two.Settings with { Stopped = "Причина" } }] };
+        const string None = "Остановка снята, но клипы пока не уходят. Причина — в блоке «Публикация»";
+        Assert.AreEqual("Публикация продолжается в @invented_one, @invented_two", Of(both, Known).Resumed(null));
+        Assert.AreEqual("Публикация продолжается в @invented_two", Of(both, Known).Resumed("acc_0002"));
+        Assert.AreEqual("Публикация продолжается в @invented_one. Пока не уходят в @invented_two", Of(half, Known).Resumed(null));
+        Assert.AreEqual(None, Of(both, Known, paused: true).Resumed(null));
+        Assert.AreEqual(None, Of(both with { Common = Agreed with { Stopped = "Причина" } }, Known).Resumed("acc_0001"));
+        Assert.AreEqual("Остановка снята. Публикация выключена", Of(Ready, Known).Resumed(null));
+        Assert.AreEqual("Продолжить публикацию в @invented_one", Of(half with { Common = Agreed with { Stopped = "Причина" } }, Known).Resume);
     }
 
     /// <summary>KEY-2: whom to choose from.</summary>

@@ -9,16 +9,16 @@ internal partial class SettingsScreen : UserControl, IScreen
 {
     /// <param name="checkKey">SET-6: the key is looked at when the settings are opened, and by the button.</param>
     /// <param name="data">The path of the data folder.</param>
-    /// <param name="openFolder">Opens this folder in Explorer, or this page in the browser: explorer.exe does both.</param>
+    /// <param name="openFolder">Opens this folder in Explorer.</param>
     /// <param name="deleteVideo">The user has agreed to this question.</param>
-    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo, Action playSound, PublishDesk? publishing)
+    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo, Action playSound, PublishDesk? publishing, Action<string> openPage)
     {
         InitializeComponent();
         Startup.Autostart = autostart;
         (Folders.DataContext, Folders.Open) = (new DataFolder(data), openFolder);
         Disk.DeleteVideo = deleteVideo;
         Sound.Play = playSound;
-        (Publish.Desk, Publish.Open) = (publishing, openFolder);
+        (Publish.Desk, Publish.Open) = (publishing, openPage);
         (Twitch.Check, Twitch.Open) = (checkKey, openFolder);
         _ = Task.Run(() => checkKey(false));
     }

@@ -18,6 +18,9 @@ public sealed record StreamerRow(string Id, string Name, string? Account, int Wa
     public string Consequences => $"Из очереди уйдут клипы этого стримера: {Waiting}. Они останутся принятыми, но сами уже не выйдут.";
 }
 
+/// <summary>What becomes of the clips of an account.</summary>
+public enum Flow { Off, Stopped, Lost, Waits, Problem, NoStreamer, Goes }
+
 /// <summary>One account, in words.</summary>
 /// <param name="To">The name; null: Zernio has not named it, or it is not connected any more (then nothing can be turned on).</param>
 /// <param name="Name">The same, or what to call it without a name.</param>
@@ -26,7 +29,7 @@ public sealed record StreamerRow(string Id, string Name, string? Account, int Wa
 /// <param name="Whose">Whose clips go there.</param>
 /// <param name="Switch">Under «Публиковать»: what is going on, or why it cannot be turned on.</param>
 public sealed record AccountCard(string Id, string? To, string Name, Mark Mark, string Title, string Below, PublishSettings Settings, string Resume, bool AsksConsent, bool CanAgree,
-    string Switch, bool CanSwitch, string Whose)
+    string Switch, bool CanSwitch, string Whose, Flow Flow)
 {
     public bool CanResume => To is not null;
     public string SwitchTitle => $"Публиковать в {Name}";
@@ -39,7 +42,7 @@ public sealed record AccountCard(string Id, string? To, string Name, Mark Mark, 
 public sealed record PublishBlock(Mark Mark, string Title, string Below, string Resume, bool CanResume, bool HasKey, string Accounts, int ShelfDays,
     string Choosing, Same<StreamerRow> Streamers, Same<AccountCard> Cards)
 {
-    public const string Consent = "Согласен: клипы, которые я приму, выходят в TikTok сами, сразу и видимыми всем, во все аккаунты, где я включу публикацию. Соглашаюсь с правилами TikTok за все такие клипы всех стримеров.";
+    public const string Consent = "Согласен: клипы, которые я приму, выходят в TikTok сами, сразу и видимыми всем, во все аккаунты, где я включу публикацию. Удалить вышедший ролик программа не может, это делаю я сам в TikTok. Соглашаюсь с правилами TikTok за все такие клипы всех стримеров.";
 
     private const string AskNames = "нажмите «Обновить список»";
 
@@ -51,7 +54,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var on = cards.FindAll(c => c.Settings.On);
         var (mark, title, below) = State(state, cards, on, paused);
         return new(mark, title, below,
-            state.Common.Stopped is null ? "" : on.Count == 0 ? "Снять остановку" : $"Продолжить публикацию в {Names(on)}", on.TrueForAll(c => c.To is not null), state.HasKey,
+            state.Common.Stopped is null ? "" : on.FindAll(c => c.Flow != Flow.Stopped) is { Count: > 0 } resumed ? $"Продолжить публикацию в {Names(resumed)}" : "Снять общую остановку", on.TrueForAll(c => c.To is not null), state.HasKey,
             !state.HasKey ? "Сначала сохраните ключ Zernio."
                 : isAsked ? "Спрашиваем у Zernio имена аккаунтов…"
                 : error != "" ? $"Имена аккаунтов узнать не получилось. {error}"
@@ -62,6 +65,17 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             state.Streamers.Count == 0 ? "Стримеров пока нет. Добавьте канал в разделе «Каналы»." : cards.Count == 0 ? "Выбирать пока не из чего: сначала подключите аккаунт TikTok." : "Сюда выйдут клипы, которые вы примете. Одному аккаунту можно дать несколько стримеров.",
             new(state.Streamers.Select(s => new StreamerRow(s.Id, s.Name, s.Account, s.Waiting, Choices(s, known)))),
             new(cards));
+    }
+
+    /// <summary>After "Продолжить": only what goes on is said to go on.</summary>
+    /// <param name="account">Null: the common stop was lifted.</param>
+    public string Resumed(string? account)
+    {
+        var on = Cards.FindAll(c => c.Settings.On && (account is null || c.Id == account));
+        var (goes, rest) = (on.FindAll(c => c.Flow == Flow.Goes), on.FindAll(c => c.Flow != Flow.Goes));
+        return on.Count == 0 ? "Остановка снята. Публикация выключена"
+            : goes.Count == 0 ? "Остановка снята, но клипы пока не уходят. Причина — в блоке «Публикация»"
+            : $"Публикация продолжается в {Names(goes)}" + (rest.Count == 0 ? "" : $". Пока не уходят в {Names(rest)}");
     }
 
     /// <summary>TEXT-1, TEXT-2: what will be under a clip, and the warning (may be empty); also while it is being typed.</summary>
@@ -87,35 +101,35 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             : to is null ? $"Сначала нужно узнать имя аккаунта: {AskNames}."
             : "";
         var (isAsking, streamers) = (state.Common.AgreedAt is null && !settings.On, state.Streamers.Where(s => s.Account == settings.Account).Select(s => s.Name).ToList());
-        var (mark, title, below) = State(state, account, isLost, missing, paused, streamers.Count > 0);
+        var (flow, mark, title, below) = State(state, account, isLost, missing, paused, streamers.Count > 0);
         var whose = streamers.Count switch { 0 => "стример не выбран", 1 => $"стример {streamers[0]}", _ => $"стримеры {string.Join(", ", streamers)}" };
         return new(settings.Account, to, name, mark, title, $"{below} {char.ToUpper(whose[0])}{whose[1..]}.".TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
             settings.On ? "Принятые клипы выходят сами, сразу и видимыми всем. Если выключить, очередь остановится, но не сотрётся."
                 : missing != "" ? $"Включить нельзя. {missing}"
                 : isAsking && !isAgreed ? "Чтобы включить, отметьте согласие."
                 : "Принятые клипы будут выходить сами, сразу и видимыми всем. Принятые раньше сами не уйдут" + (account.Waiting == 0 ? "." : $", но начнут выходить те, что уже в очереди: {Russian.Clips(account.Waiting)}."),
-            settings.On || (missing == "" && (!isAsking || isAgreed)), whose);
+            settings.On || (missing == "" && (!isAsking || isAgreed)), whose, flow);
     }
 
     /// <summary>Of one account.</summary>
-    private static (Mark, string Title, string Below) State(PublishState state, AccountState account, bool isLost, string missing, bool paused, bool hasStreamers)
+    private static (Flow, Mark, string Title, string Below) State(PublishState state, AccountState account, bool isLost, string missing, bool paused, bool hasStreamers)
     {
         var (settings, queue) = (account.Settings, account.Waiting == 0 ? "Очередь пуста." : Queue(account.Waiting));
         if (settings.Stopped is { } reason)
-            return (Mark.NeedsYou, "Остановлена и ждёт вас", $"{reason.TrimEnd('.')}. {queue} Сейчас задано: {Limits(settings)}.{(missing == "" ? "" : $" {missing}")}");
+            return (Flow.Stopped, Mark.NeedsYou, "Остановлена и ждёт вас", $"{reason.TrimEnd('.')}. {queue} Сейчас задано: {Limits(settings)}.{(missing == "" ? "" : $" {missing}")}");
         if (isLost)
-            return (Mark.Error, "Аккаунт больше не подключён", "Подключите его снова или выберите стримеру другой.");
+            return (Flow.Lost, Mark.Error, "Аккаунт больше не подключён", "Подключите его снова или выберите стримеру другой.");
         if (!settings.On)
-            return (Mark.Nothing, "Выключена", account.Waiting == 0 ? "" : $"Очередь ждёт включения: {Russian.Clips(account.Waiting)}.");
+            return (Flow.Off, Mark.Nothing, "Выключена", account.Waiting == 0 ? "" : $"Очередь ждёт включения: {Russian.Clips(account.Waiting)}.");
         if (!state.HasKey || state.Common.Stopped is not null || state.Problem is not null)
-            return (Mark.Held, "Клипы сейчас не уходят", $"Причина — вверху, под словом «Публикация». {queue}");
+            return (Flow.Waits, Mark.Held, "Клипы сейчас не уходят", $"Причина — вверху, под словом «Публикация». {queue}");
         if (account.Problem is { } problem)
-            return (Mark.NeedsYou, "Клипы сейчас не уходят", $"{problem.TrimEnd('.')}. Программа попробует снова сама. {queue}");
+            return (Flow.Problem, Mark.NeedsYou, "Клипы сейчас не уходят", $"{problem.TrimEnd('.')}. Программа попробует снова сама. {queue}");
         if (paused)
-            return (Mark.Held, "Пауза: клипы не уходят", queue);
+            return (Flow.Waits, Mark.Held, "Пауза: клипы не уходят", queue);
         if (account.NextAt is not { } next)
-            return hasStreamers ? (Mark.Done, "Включена", queue) : (Mark.Nothing, "Включена, но публиковать нечего", "");
-        return (Mark.Done, next <= state.Now ? "Следующий клип уходит сейчас"
+            return hasStreamers ? (Flow.Goes, Mark.Done, "Включена", queue) : (Flow.NoStreamer, Mark.Nothing, "Включена, но публиковать нечего", "");
+        return (Flow.Goes, Mark.Done, next <= state.Now ? "Следующий клип уходит сейчас"
             : $"Следующий клип уйдёт {(next.Date == state.Now.Date ? "сегодня" : next.Date == state.Now.Date.AddDays(1) ? "завтра" : Russian.Day(next, state.Now))} в {Russian.Time(next)}", queue);
     }
 
@@ -123,7 +137,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     private static (Mark, string Title, string Below) State(PublishState state, List<AccountCard> cards, List<AccountCard> on, bool paused)
     {
         if (state.Common.Stopped is { } reason) // ONCE-6: the accounts and the limits before "Продолжить"
-            return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {c.Whose}, {Limits(c.Settings)}.").Prepend($"{reason.TrimEnd('.')}."))
+            return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {c.Whose}, {Limits(c.Settings)}{(c.Flow == Flow.Stopped ? ". Остановлен и сам, продолжить его можно ниже" : "")}.").Prepend($"{reason.TrimEnd('.')}."))
                 + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : "нет ключа Zernio")}." : ""));
         if (!state.HasKey)
             return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", "Начните с ключа Zernio.") : (Mark.Error, "Клипы не уходят: нет ключа Zernio", "Вставьте ключ ниже.");
@@ -133,9 +147,18 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
                 : "Принятые клипы никуда не уходят. Включается она у каждого аккаунта отдельно.");
         if (state.Problem is { } problem)
             return (Mark.NeedsYou, "Клипы сейчас не уходят", $"{problem.TrimEnd('.')}. Программа попробует снова сама.");
-        if (on.FindAll(c => c.Settings.Stopped is not null) is { Count: > 0 } stopped)
-            return (Mark.NeedsYou, $"Ждёт вас: {Names(stopped)}", "Причина и «Продолжить» — ниже, у аккаунта.");
-        return paused ? (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.") : (Mark.Done, "Публикация включена", $"Принятые клипы выходят в {Names(on)}.");
+        List<AccountCard> Of(Flow flow) => on.FindAll(c => c.Flow == flow);
+        var others = Of(Flow.Goes) is { Count: > 0 } going ? $" Принятые клипы выходят в {Names(going)}." : "";
+        if (Of(Flow.Stopped) is { Count: > 0 } stopped)
+            return (Mark.NeedsYou, $"Ждёт вас: {Names(stopped)}", "Причина и «Продолжить» — ниже, у аккаунта." + others);
+        if (Of(Flow.Lost) is { Count: > 0 } lost)
+            return (Mark.Error, $"Больше не подключён: {Names(lost)}", "Клипы туда не уходят. Подключите аккаунт снова или выберите стримеру другой." + others);
+        if (paused)
+            return (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.");
+        if (Of(Flow.Problem) is { Count: > 0 } held)
+            return (Mark.NeedsYou, $"Клипы сейчас не уходят в {Names(held)}", "Причина — ниже, у аккаунта." + others);
+        return others != "" ? (Mark.Done, "Публикация включена", others.TrimStart())
+            : (Mark.Nothing, "Публикация включена, но публиковать нечего", $"Выберите ниже, чьи клипы идут в {Names(on)}.");
     }
 
     /// <summary>PSET-1: of the account whose name the user has read.</summary>
@@ -166,10 +189,12 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
 
     public static Saved SaveGap(Database database, string account, string text) => Number(database, account, text, s => s.GapMinutes, _ => (1, 1440, ""), (s, n) => s with { GapMinutes = n });
 
-    public static Saved SaveFrom(Database database, string account, string text) => Number(database, account, text, s => s.FromHour, s => (0, s.ToHour - 1, ""), (s, n) => s with { FromHour = n });
+    public static Saved SaveFrom(Database database, string account, string text) => Number(database, account, text, s => s.FromHour, s => (0, s.ToHour - 1, ""), (s, n) => s with { FromHour = n },
+        s => $"Начало можно от 0 до {s.ToHour - 1}: конец сейчас в {s.ToHour}:00. Чтобы начинать позже, сначала измените конец");
 
     public static Saved SaveTo(Database database, string account, string text) =>
-        Number(database, account, text, s => s.ToHour, s => (s.FromHour + 1, 24, "Конец должен быть позже начала."), (s, n) => s with { ToHour = n });
+        Number(database, account, text, s => s.ToHour, s => (s.FromHour + 1, 24, ""), (s, n) => s with { ToHour = n },
+            s => $"Конец можно от {s.FromHour + 1} до 24: начало сейчас в {s.FromHour}:00. Чтобы заканчивать раньше, сначала измените начало");
 
     /// <summary>PSET-6.</summary>
     public static Saved SaveShelf(Database database, string text) => OrRefused(() =>
@@ -184,14 +209,15 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     public static Saved SaveAfter(Database database, string account, string text) => Change(database, account, s => s with { After = text }, "Сохранено");
 
     /// <summary>UI-8: the nearest number allowed.</summary>
-    private static Saved Number(Database database, string account, string text, Func<PublishSettings, int> of, Func<PublishSettings, (int Least, int Most, string Why)> limits, Func<PublishSettings, int, PublishSettings> with) => OrRefused(() =>
+    /// <param name="refusal">If given, nothing is changed instead: an hour that was not asked for could send a clip at a wrong time.</param>
+    private static Saved Number(Database database, string account, string text, Func<PublishSettings, int> of, Func<PublishSettings, (int Least, int Most, string Why)> limits, Func<PublishSettings, int, PublishSettings> with, Func<PublishSettings, string>? refusal = null) => OrRefused(() =>
     {
         Saved? saved = null;
         PublishSettings.Change(database, account, s =>
         {
             var (least, most, why) = limits(s);
             saved = Saved.Of(text, of(s), least, most, why);
-            return with(s, saved.Value);
+            return refusal is null || saved.Words == "Сохранено" ? with(s, saved.Value) : throw new RefusedException(refusal(s));
         });
         return saved!;
     });

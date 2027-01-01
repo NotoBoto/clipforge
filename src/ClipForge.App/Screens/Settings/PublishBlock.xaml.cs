@@ -10,8 +10,8 @@ namespace ClipForge.App.Screens.Settings;
 
 internal partial class PublishBlock : UserControl
 {
-    private ScreenState? last;
-    private bool isAgreed, isAtWork, hasLooked;
+    private readonly HashSet<Button> atWork = [];
+    private bool isAgreed, hasLooked;
 
     public PublishBlock()
     {
@@ -33,8 +33,7 @@ internal partial class PublishBlock : UserControl
     {
         if (Desk is null || state.Publish is not { } publish)
             return;
-        last = state;
-        Desk.Changed = () => Show(last);
+        Desk.Changed = ShowLast;
         Visibility = Visibility.Visible;
         if (!hasLooked && publish.HasKey && Desk.Accounts is null)
         {
@@ -48,7 +47,7 @@ internal partial class PublishBlock : UserControl
         Fit(Streamers, now.Streamers.Select(s => s.Id), _ => new PublishStreamer { Save = SaveAsync });
         foreach (var (row, place) in now.Streamers.Zip(Streamers.Children.Cast<PublishStreamer>()))
             place.Show(row);
-        Fit(Cards, now.Cards.Select(c => c.Id), id => new PublishCard(id) { Save = SaveAsync, Allow = card => AllowAsync(card.Id, card.Name, card.Settings.On), Agree = Agree, Fold = { IsExpanded = now.Cards.Count == 1 } });
+        Fit(Cards, now.Cards.Select(c => c.Id), id => new PublishCard(id) { Save = SaveAsync, Allow = AllowAsync, Agree = Agree, Fold = { IsExpanded = now.Cards.Count == 1 } });
         foreach (var (card, place) in now.Cards.Zip(Cards.Children.Cast<PublishCard>()))
             place.Show(card, isAgreed);
         if (now.Equals(DataContext))
@@ -58,6 +57,13 @@ internal partial class PublishBlock : UserControl
         Resume.Visibility = Seen(now.Resume != "");
         KeyWords.Text = now.HasKey ? "Ключ сохранён и зашифрован, показать его нельзя. Чтобы заменить, вставьте новый." : "Создайте ключ в кабинете Zernio и вставьте сюда. Программа проверит его и сохранит зашифрованным.";
         DeleteKey.Visibility = Seen(now.HasKey && KeyQuestion.Visibility != Visibility.Visible);
+    }
+
+    /// <summary>What the window has read last, and not what was shown last: while a field has the focus, the window reads and does not show.</summary>
+    private void ShowLast()
+    {
+        if (Window.GetWindow(this) is MainWindow { Last: { } state })
+            Show(state);
     }
 
     /// <summary>One control for each id, in this order. Those that stay are not touched: the focus and what is typed are in them.</summary>
@@ -81,24 +87,21 @@ internal partial class PublishBlock : UserControl
 
     private static Visibility Seen(bool isSeen) => isSeen ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>One press at a time; the button is not disabled: the focus would be lost (UI-7).</summary>
-    private async Task WorkAsync(Button? by, string words, Func<MainWindow, Task> work)
+    /// <summary>One press of each button at a time, and its words say so; it is not disabled: the focus would be lost (UI-7). No button waits for another one.</summary>
+    private async Task WorkAsync(Button by, string words, Func<MainWindow, Task> work)
     {
-        if (isAtWork || Window.GetWindow(this) is not MainWindow window)
+        if (Window.GetWindow(this) is not MainWindow window || !atWork.Add(by))
             return;
-        isAtWork = true;
-        var former = by?.Content;
-        if (by is not null)
-            by.Content = words;
+        var former = by.Content;
+        by.Content = words;
         try
         {
             await work(window);
         }
         finally
         {
-            if (by is not null)
-                by.Content = former;
-            isAtWork = false;
+            by.Content = former;
+            atWork.Remove(by);
         }
     }
 
@@ -108,7 +111,7 @@ internal partial class PublishBlock : UserControl
     {
         var saved = await window.SaveAsync(null, change);
         window.Say(saved?.Words ?? "Не сохранено: ошибка программы.");
-        Show(last!); // a switch that was not obeyed goes back
+        ShowLast(); // a switch that was not obeyed goes back
         return saved is { IsRefused: false };
     }
 
@@ -148,19 +151,20 @@ internal partial class PublishBlock : UserControl
         KeyQuestion.BringIntoView();
     }
 
-    private async void OnDeleteKey(object sender, RoutedEventArgs e) => await WorkAsync(null, "", async window =>
+    /// <summary>The emergency stop: waits for no answer of Zernio, and the key goes even if nothing could be written to the base.</summary>
+    private async void OnDeleteKey(object sender, RoutedEventArgs e)
     {
+        var window = (MainWindow)Window.GetWindow(this);
         Close();
         Key.Focus();
         // Off first: with another key the publishing would go on by itself.
-        if (!await SaveAsync(window, Engine.Screens.PublishBlock.TurnAllOff))
-            return;
+        var isOff = await SaveAsync(window, Engine.Screens.PublishBlock.TurnAllOff);
         var error = await Desk!.DeleteKeyAsync();
         Put(KeyError, error);
         SaveKey.Focus(); // as above
         await window.RefreshAsync();
-        window.Say(error is null ? "Ключ удалён, публикация выключена" : "Ключ не удалён, публикация выключена");
-    });
+        window.Say($"{(error is null ? "Ключ удалён" : "Ключ не удалён")}, {(isOff ? "публикация выключена" : "но выключить публикацию не получилось: выключите её у аккаунтов сами")}");
+    }
 
     private async void OnConnect(object sender, RoutedEventArgs e) => await WorkAsync(Connect, "Открываем…", async _ =>
     {
@@ -180,23 +184,23 @@ internal partial class PublishBlock : UserControl
 
     private async void OnResume(object sender, RoutedEventArgs e)
     {
-        var on = Now.Cards.FindAll(c => c.Settings.On);
         Heading.Focus(); // the button is about to go
-        await AllowAsync(null, string.Join(", ", on.Select(c => c.Name)), on.Count > 0);
+        await AllowAsync(Resume, null);
     }
 
     /// <param name="account">Null: the common stop.</param>
-    private Task AllowAsync(string? account, string names, bool isOn) => WorkAsync(null, "", async window =>
+    private Task AllowAsync(Button by, string? account) => WorkAsync(by, "Продолжаем…", async window =>
     {
         var error = await Desk!.AllowAsync(account);
-        await window.RefreshAsync();
-        window.Say(error ?? (isOn ? $"Публикация продолжается в {names}" : "Остановка снята. Публикация выключена"));
+        await window.SaveAsync(null, _ => new(0, null, "")); // changes nothing, but reads for certain: what is said must be true now
+        ShowLast();
+        window.Say(error ?? Now.Resumed(account));
     });
 
     private void Agree(bool agreed)
     {
         isAgreed = agreed;
-        Show(last!);
+        ShowLast();
     }
 
     private void Close()

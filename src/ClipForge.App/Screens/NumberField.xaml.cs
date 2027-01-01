@@ -47,6 +47,12 @@ internal partial class NumberField : UserControl
     /// <summary>Saves the text; the limits are those of the engine.</summary>
     public Func<Database, string, Saved>? Save { get; set; }
 
+    /// <summary>What is in the field is what is in the base.</summary>
+    public bool IsSaved => Input.Text == shown;
+
+    /// <summary>A save has ended, well or not.</summary>
+    public event Action? Settled;
+
     /// <summary>What is typed and not saved yet stays.</summary>
     public void Show(int value) => Show($"{value}");
 
@@ -87,6 +93,7 @@ internal partial class NumberField : UserControl
         else
             Input.Text = shown = isLost ? former : isText ? text : $"{saved!.Value}";
         Input.IsReadOnly = false;
+        Settled?.Invoke();
         if (saved is null)
             window.Say("Не сохранено: ошибка программы.");
         else if (saved.IsRefused)

@@ -174,7 +174,7 @@ public sealed partial class KeepingTests : IDisposable
                         Window.StartExplorer($"/select,\"{file}\"");
                 }
             """],
-        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""",
+        ["MainWindow.xaml.cs"] = ["""Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();""", "Browser { get; init; } = page => Process.Start(PageOf(page))?.Dispose();",
             "new RecordingScreen(id, StartExplorer)",
             """
                 internal void StartExplorer(string arguments)

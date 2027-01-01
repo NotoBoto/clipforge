@@ -48,7 +48,7 @@ public partial class WindowTests
         ShowInTaskbar = false,
         Change = session.Change,
         Publishing = session.Publishing,
-        Explorer = opened.Add,
+        Browser = opened.Add,
         Data = @"D:\Primer\clipforge",
     };
 
@@ -124,7 +124,7 @@ public partial class WindowTests
 
         Click(block.Connect);
         await Until(() => opened.Count == 1);
-        Assert.AreEqual($"\"{new Uri(service.At.Old, "/login")}\"", opened[0]);
+        Assert.AreEqual($"{new Uri(service.At.Old, "/login")}", opened[0]);
         service.Instead["GET accounts"] = (200, TwoAccounts);
         Click(block.Again);
         await Until(() => block.Cards.Children.Count == 2);
@@ -162,9 +162,12 @@ public partial class WindowTests
         await Until(() => Saved().PerDay == 4 && !one.PerDay.Input.IsReadOnly);
         block.Heading.Focus();
         await PutAsync(one.Gap, "90", () => Saved().GapMinutes == 90);
-        await PutAsync(one.To, "9", () => Saved().ToHour == 11);
-        Assert.AreEqual("Можно от 11 до 24. Сохранено: 11. Конец должен быть позже начала.", window.SaidWords.Text);
-        await PutAsync(one.From, "23", () => one.From.Input.Text == "10" && window.SaidWords.Text == "Можно от 0 до 10. Сохранено: 10");
+        // An hour is never replaced by another one.
+        await PutAsync(one.To, "9", () => window.SaidWords.Text == "Не сохранено. Конец можно от 11 до 24: начало сейчас в 10:00. Чтобы заканчивать раньше, сначала измените начало.");
+        await PutAsync(one.From, "22", () => window.SaidWords.Text == "Не сохранено. Начало можно от 0 до 21: конец сейчас в 22:00. Чтобы начинать позже, сначала измените конец.");
+        Assert.AreEqual(("10", "22", 10, 22), (one.From.Input.Text, one.To.Input.Text, Saved().FromHour, Saved().ToHour));
+        await PutAsync(one.To, "24", () => Saved().ToHour == 24);
+        await PutAsync(one.From, "22", () => Saved().FromHour == 22);
         await PutAsync(two.PerDay, "2", () => Saved("a4").PerDay == 2);
         Assert.AreEqual((4, 90, 120), (Saved().PerDay, Saved().GapMinutes, Saved("a4").GapMinutes));
         await PutAsync(block.Shelf, "100", () => Common().ShelfDays == 90); // one for all
@@ -172,14 +175,16 @@ public partial class WindowTests
         // The text: the example while it is typed, the warning, and a refused one is not lost.
         one.Before.Input.Text = "Смот";
         Assert.AreEqual(("Смот\n[подпись от нейросети]", "", "[подпись от нейросети]"), (one.Example.Text, Saved().Before, two.Example.Text));
+        Assert.StartsWith("Ещё не сохранено, клипы выходят с прежним текстом.", one.ExampleTitle.Text);
         await PutAsync(one.Before, "Смотри стрим", () => one.Example.Text == "Смотри стрим\n[подпись от нейросети]" && Saved().Before == "Смотри стрим");
-        Assert.IsFalse(one.Warning.IsVisible);
+        Assert.AreEqual((false, "Под клипом будет:"), (one.Warning.IsVisible, one.ExampleTitle.Text));
         await PutAsync(one.After, new string('я', 2100), () => one.Warning.IsVisible && Saved().After.Length == 2100);
         Assert.StartsWith("Для подписи осталось знаков: 87.", one.WarningWords.Text);
         var tooLong = new string('ж', 2201);
         await PutAsync(one.After, tooLong, () => window.SaidWords.Text?.StartsWith("Не сохранено.") == true);
         Assert.AreEqual(("Не сохранено. Свой текст длиннее 2200 знаков: TikTok такой не примет.", tooLong, new string('я', 2100)), (window.SaidWords.Text, one.After.Input.Text, Saved().After));
-        await PutAsync(one.After, "#пример", () => Saved().After == "#пример");
+        Assert.StartsWith("Ещё не сохранено, клипы выходят с прежним текстом.", one.ExampleTitle.Text);
+        await PutAsync(one.After, "#пример", () => Saved().After == "#пример" && one.ExampleTitle.Text == "Под клипом будет:");
         Assert.AreEqual("", Saved("a4").After);
 
         // Another account for a streamer with a queue: first the question; "Esc" and "Оставить" change nothing.
@@ -257,7 +262,7 @@ public partial class WindowTests
         var block = await OpenPublishingAsync(window);
         await Until(() => block.AccountWords.Text == "Имена аккаунтов узнать не получилось. Нет связи с Zernio.");
         var (one, two) = (CardOf(block, "a1"), CardOf(block, "a4"));
-        Assert.AreEqual((true, false, "Продолжить публикацию в аккаунт …a1, аккаунт …a4"), (block.Resume.IsVisible, block.Resume.IsEnabled, NameOf(block.Resume)));
+        Assert.AreEqual((true, false, "Продолжить публикацию в аккаунт …a1"), (block.Resume.IsVisible, block.Resume.IsEnabled, NameOf(block.Resume)));
         window.UpdateLayout();
         Assert.AreEqual((false, true, true, false), (one.Fold.IsExpanded, two.Fold.IsExpanded, two.Resume.IsVisible, two.Resume.IsEnabled)); // the stopped one is open
 
@@ -271,13 +276,13 @@ public partial class WindowTests
         await Until(() => block.Resume.IsEnabled && two.Resume.IsEnabled);
 
         // Two buttons for two stops: the common one leaves the other in its place.
-        Assert.AreEqual(("Продолжить публикацию в @invented_two", "Продолжить публикацию в @invented_two"), (NameOf(block.Resume), NameOf(two.Resume)));
+        Assert.AreEqual(("Снять общую остановку", "Продолжить публикацию в @invented_two"), (NameOf(block.Resume), NameOf(two.Resume)));
         Click(block.Resume);
-        await Until(() => !block.Resume.IsVisible && window.SaidWords.Text == "Публикация продолжается в @invented_two");
+        await Until(() => !block.Resume.IsVisible && window.SaidWords.Text == "Остановка снята, но клипы пока не уходят. Причина — в блоке «Публикация»");
         Assert.AreEqual((true, "Ждёт вас: @invented_two"), (two.Resume.IsVisible, block.State.Text));
         Assert.IsNotNull(bench.Look(d => PublishSettings.Read(d.Connection, "a4")).Stopped);
         Click(two.Resume);
-        await Until(() => !two.Resume.IsVisible && block.State.Text == "Публикация включена");
+        await Until(() => !two.Resume.IsVisible && block.State.Text == "Публикация включена" && window.SaidWords.Text == "Публикация продолжается в @invented_two");
         Assert.AreEqual((null, null), (bench.Look(d => PublishSettings.Read(d.Connection, "a4")).Stopped, bench.Look(d => PublishCommon.Read(d.Connection)).Stopped));
 
         // The names are asked once for the session.
@@ -288,6 +293,120 @@ public partial class WindowTests
         await Until(() => block.Cards.Children.Count == 2);
         Assert.HasCount(calls, service.Calls);
         Assert.IsEmpty(service.Posts);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>UI-7, UI-8: while a text field has the focus the window reads and does not show; the block must not then draw what was before.</summary>
+    [TestMethod]
+    public void Set8_NothingOldIsDrawnWhileAFieldHasTheFocus() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        AddStreamers(bench);
+        using var service = new FakeZernio();
+        TaskCompletionSource? gate = null;
+        await using var session = OpenForPublishing(bench, service, () => gate?.Task ?? Task.CompletedTask);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        await session.Publishing.LookAsync();
+        var window = OfSettings(session, []);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 1);
+        var card = CardOf(block, "a1");
+        PublishSettings Saved() => bench.Look(d => PublishSettings.Read(d.Connection, "a1"));
+
+        // Turned on, and a field takes the focus before the save ends.
+        Toggle(card.Consent);
+        Toggle(card.Switch);
+        card.Before.Input.Focus();
+        await Until(() => window.SaidWords.Text == "Публикация в @invented включена");
+        Assert.AreEqual((true, true, true), (Saved().On, card.Switch.IsChecked == true, card.Before.Input.IsFocused));
+        Assert.StartsWith("Публикация включена", block.State.Text);
+
+        // A number is saved, the focus is in the next field, and only then the names come.
+        gate = new();
+        Click(block.Again);
+        card.PerDay.Input.Text = "6";
+        Leave(card.PerDay.Input, card.Gap.Input);
+        card.Gap.Input.Focus();
+        await Until(() => Saved().PerDay == 6 && !card.PerDay.Input.IsReadOnly);
+        gate.SetResult();
+        await Until(() => (string)block.Again.Content == "Обновить список");
+        Assert.AreEqual(("6", 6, true), (card.PerDay.Input.Text, Saved().PerDay, card.Gap.Input.IsFocused));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>The deletion of the key is the emergency stop: no answer that is waited for holds it, and a key on its way does not come after it.</summary>
+    [TestMethod]
+    public void Set8_TheKeyGoesWhileZernioIsSilent() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        AddStreamers(bench);
+        using var service = new FakeZernio();
+        TaskCompletionSource? gate = null;
+        await using var session = OpenForPublishing(bench, service, () => gate?.Task ?? Task.CompletedTask);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        await session.Publishing.LookAsync();
+        using (var database = bench.Folder.Open())
+        {
+            PublishSettings.Change(database, "a1", s => s with { On = true });
+            PublishSettings.Stop(database.Connection, "a1", "Причина");
+        }
+
+        List<string> opened = [];
+        var window = OfSettings(session, opened);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 1 && CardOf(block, "a1").Resume.IsEnabled);
+        gate = new();
+        Click(block.Connect);
+        block.Key.Password = FakeZernio.Key;
+        Click(block.SaveKey);
+        Assert.AreEqual(("Открываем…", "Проверяем…"), (block.Connect.Content, block.SaveKey.Content));
+
+        // «Продолжить» does not wait for them either.
+        Click(CardOf(block, "a1").Resume);
+        await Until(() => bench.Look(d => PublishSettings.Read(d.Connection, "a1")).Stopped is null);
+
+        Click(block.DeleteKey);
+        Click(block.DropKey);
+        await Until(() => window.SaidWords.Text == "Ключ удалён, публикация выключена");
+        Assert.AreEqual((false, false), (session.Publisher.HasKey, bench.Look(d => PublishSettings.Read(d.Connection, "a1")).On));
+        gate.SetResult();
+        await Until(() => (string)block.Connect.Content == "Подключить TikTok" && (string)block.SaveKey.Content == "Сохранить ключ");
+        await Task.Delay(200);
+        Assert.AreEqual((false, 0), (session.Publisher.HasKey, opened.Count));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>KEY-2: only the sites that are known are opened, and the address comes whole: commas and "&amp;" too.</summary>
+    [TestMethod]
+    public void Set8_WhatIsOpenedInTheBrowser() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        using var service = new FakeZernio();
+        await using var session = OpenForPublishing(bench, service);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        List<string> opened = [];
+        var window = OfSettings(session, opened);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Connect.IsEnabled);
+        foreach (var bad in new[] { "http://tiktok.com.invented.example/login", "http://invented.example/?to=www.tiktok.com", "http://www.tiktok.com@invented.example/", "http://login.tiktok.com/" })
+        {
+            service.Instead["GET connect/tiktok"] = (200, $$"""{"authUrl": "{{bad}}"}""");
+            Click(block.Connect);
+            await Until(() => (string)block.Connect.Content == "Подключить TikTok");
+            Assert.AreEqual($"Zernio прислал ссылку на незнакомый сайт: {new Uri(bad).Host}. Программа её не открыла.", block.ConnectError.Text);
+        }
+
+        Assert.IsEmpty(opened);
+        const string Page = "http://www.tiktok.com/v2/auth/authorize/?client_key=invented&scope=user.info.basic,video.publish,video.upload&redirect_uri=http%3A%2F%2Finvented.example%2Fback&state=a%2Cb";
+        service.Instead["GET connect/tiktok"] = (200, $$"""{"authUrl": "{{Page}}"}""");
+        Click(block.Connect);
+        await Until(() => opened.Count == 1);
+        var start = MainWindow.PageOf(opened[0]);
+        Assert.AreEqual((Page, "", true, ""), (start.FileName, start.Arguments, start.UseShellExecute, block.ConnectError.Text)); // nothing divides it: it is no argument
+        Assert.AreEqual(("zernio.com", "api.zernio.com"), (ZernioAddress.Real.Old.Host, ZernioAddress.Real.Api.Host));
         window.MayClose = true;
         window.Close();
     });

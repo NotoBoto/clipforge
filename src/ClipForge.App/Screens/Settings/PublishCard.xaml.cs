@@ -20,12 +20,17 @@ internal partial class PublishCard : UserControl
         After.Save = (database, text) => Words.SaveAfter(database, account, text);
         Before.Input.TextChanged += (_, _) => ShowExample(); // at once: while a field has the focus, nothing else is redrawn
         After.Input.TextChanged += (_, _) => ShowExample();
+        Before.Settled += ShowExample;
+        After.Settled += ShowExample;
     }
 
     /// <summary>Saves, says what came of it and shows the cards again.</summary>
     public required Func<Func<Database, Saved>, Task> Save { get; init; }
 
-    public required Func<AccountCard, Task> Allow { get; init; }
+    /// <param name="by">The button.</param>
+    public delegate Task Allowing(Button by, string account);
+
+    public required Allowing Allow { get; init; }
 
     public required Action<bool> Agree { get; init; }
 
@@ -58,13 +63,14 @@ internal partial class PublishCard : UserControl
         if (DataContext is null)
             return;
         (Example.Text, WarningWords.Text) = Words.Example(Now.Settings, Before.Input.Text, After.Input.Text);
+        ExampleTitle.Text = Before.IsSaved && After.IsSaved ? "Под клипом будет:" : "Ещё не сохранено, клипы выходят с прежним текстом. Если сохранится, под клипом будет:";
         Warning.Visibility = Seen(WarningWords.Text != "");
     }
 
     private async void OnResume(object sender, RoutedEventArgs e)
     {
         ((UIElement)Fold.Template.FindName("HeaderSite", Fold)).Focus(); // the button is about to go
-        await Allow(Now);
+        await Allow(Resume, Now.Id);
     }
 
     private void OnConsent(object sender, RoutedEventArgs e) => Agree(Consent.IsChecked == true);

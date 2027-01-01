@@ -164,6 +164,11 @@ internal partial class MainWindow : Window
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
 
+    /// <summary>KEY-2: opens this page. Through the shell and not explorer.exe, which divides its arguments at the commas.</summary>
+    public Action<string> Browser { get; init; } = page => Process.Start(PageOf(page))?.Dispose();
+
+    internal static ProcessStartInfo PageOf(string page) => new(page) { UseShellExecute = true };
+
     /// <summary>UI-7: what is under the hands of the person is not redrawn; the next look comes in a second.</summary>
     private bool IsBusy => FocusManager.GetFocusedElement(this) is TextBoxBase or PasswordBox || Mouse.LeftButton == MouseButtonState.Pressed;
 
@@ -207,6 +212,18 @@ internal partial class MainWindow : Window
         catch (Win32Exception) // UI-10: a step may be going, so the program stays
         {
             Say("Не открыто: Windows не смогла запустить Проводник.");
+        }
+    }
+
+    private void OpenPage(string page)
+    {
+        try
+        {
+            Browser(page);
+        }
+        catch (Win32Exception) // as above
+        {
+            Say("Не открыто: Windows не смогла запустить браузер.");
         }
     }
 
@@ -370,7 +387,7 @@ internal partial class MainWindow : Window
                 Section.Overview => new OverviewScreen(id => OpenRecording(Section.Overview, id), () => OpenClips(), folder => StartExplorer($"\"{folder}\""),
                     () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
                 Section.Channels => new ChannelsScreen(OpenChannel, adding),
-                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound, Publishing),
+                Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound, Publishing, OpenPage),
                 _ => throw new InvalidOperationException(),
             }));
     }
