@@ -147,6 +147,7 @@ jobs:
           dotnet test ClipForge.slnx --no-build --blame-crash --blame-crash-dump-type mini --results-directory "$env:RUNNER_TEMP\test-results" -- RunConfiguration.TreatNoTestsAsError=true
       - name: Stacks of a crash
         if: failure()
+        timeout-minutes: 5
         # The message of the crash names the thread to look for: "Thread: … [0x…]". cdb and its SOS are in the image; no symbols
         # are downloaded. The dump is never uploaded: the repository is public.
         run: |
@@ -157,6 +158,7 @@ jobs:
             "==== Read from the process itself"
             Get-Content "$env:RUNNER_TEMP\stacks.txt" | Select-String -NotMatch "NatVis|ModLoad" | ForEach-Object Line
           }
+          exit 0 # the step only tells: what failed is already red
       - name: Self-test of the format check
         shell: bash
         run: sh tools/test/format_check_test.sh
