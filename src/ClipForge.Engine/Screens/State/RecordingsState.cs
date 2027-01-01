@@ -49,6 +49,9 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
     /// <summary>All rows of the table, also of streams whose recording is in <see cref="Items"/>.</summary>
     public IReadOnlyList<StreamItem> Streams { get; init; } = [];
 
+    /// <summary>NOTE-9: <see cref="Notices.SeenChat"/>.</summary>
+    public string? SeenChat { get; init; }
+
     /// <summary>When it was read.</summary>
     public DateTimeOffset At { get; init; }
 
@@ -99,6 +102,7 @@ public sealed record RecordingsState(IReadOnlyList<RecordingItem> Items)
             }))
         {
             Streams = streams,
+            SeenChat = Notices.SeenChat(connection),
             At = database.Clock.GetLocalNow(),
         };
 

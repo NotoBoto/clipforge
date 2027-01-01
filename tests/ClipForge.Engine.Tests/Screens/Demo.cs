@@ -2,6 +2,8 @@ using System.Windows.Threading;
 using ClipForge.App;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
 
@@ -11,6 +13,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// The window to be tried by hand: <c>ClipForge.Engine.Tests.exe show</c>. Invented recordings in a new folder next to the program, gone at the exit,
 /// imitations of the steps; no network, no video card, no helpers. <c>show camera &lt;folder&gt; &lt;video&gt;</c> makes
 /// a folder with one frame of every 20 seconds of this video, <c>show camera &lt;folder&gt;</c> opens the screen of the camera there; the folder stays, and the draft with it.
+/// <c>show sound</c>: one recording that fails in some seconds, and again after every "Повторить".
 /// </summary>
 internal static class Demo
 {
@@ -92,14 +95,30 @@ internal static class Demo
         return Run(folder, FillAsync(folder).GetAwaiter().GetResult(), isCamera: false);
     }
 
-    private static int Run(string folder, Bench bench, bool isCamera)
+    /// <summary>NOTE-1: an affair that comes while the user looks.</summary>
+    public static int RunSound()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
+        var bench = new Bench(folder);
+        bench.FillAsync().GetAwaiter().GetResult();
+        bench.Behaviors[StepName.Speech] = async (_, _, cancel) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3), cancel); // three attempts
+            return new StepResult.Failed("программа закончилась с ошибкой");
+        };
+        return Run(folder, bench, isCamera: false, state => state with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) });
+    }
+
+    /// <param name="invent">What is not asked of Twitch here.</param>
+    private static int Run(string folder, Bench bench, bool isCamera, Func<ScreenState, ScreenState>? invent = null)
     {
         var session = Session.Open(folder, bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay })!;
         Console.WriteLine($"process {Environment.ProcessId}, {folder}");
         var thread = new Thread(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            var window = new MainWindow(session.Read)
+            Tray? icon = null;
+            var window = new MainWindow(new Attention(() => invent is null ? session.Read() : invent(session.Read()), session.Change, Sound.Play, TimeProvider.System).Look)
             {
                 CheckKey = session.Twitch.LookAsync,
                 Change = session.Change,
@@ -108,8 +127,10 @@ internal static class Demo
                 Data = folder,
                 Cameras = session.Cameras,
                 Autostart = WindowTests.Invented([]), // the switch works, Windows knows nothing of it
+                Seen = state => icon?.Show(state),
+                PlaySound = Sound.Play,
             };
-            using var tray = new Tray(window.Open, () =>
+            using var tray = icon = new Tray(window.Open, window.OpenOverview, () =>
             {
                 window.MayClose = true;
                 window.Close();

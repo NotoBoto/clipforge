@@ -11,12 +11,13 @@ internal partial class SettingsScreen : UserControl, IScreen
     /// <param name="data">The path of the data folder.</param>
     /// <param name="openFolder">Opens this folder in Explorer.</param>
     /// <param name="deleteVideo">The user has agreed to this question.</param>
-    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo)
+    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo, Action playSound)
     {
         InitializeComponent();
         Startup.Autostart = autostart;
         (Folders.DataContext, Folders.Open) = (new DataFolder(data), openFolder);
         Disk.DeleteVideo = deleteVideo;
+        Sound.Play = playSound;
         Twitch.Check = checkKey;
         _ = Task.Run(() => checkKey(false));
     }
@@ -28,6 +29,7 @@ internal partial class SettingsScreen : UserControl, IScreen
     {
         Disk.Show(state);
         Startup.Show();
+        Sound.Show(state.Sound);
         ClipLength.Show(state.ClipLength);
         Twitch.Show(state.Key, state.Channels is { Polls: true });
     }

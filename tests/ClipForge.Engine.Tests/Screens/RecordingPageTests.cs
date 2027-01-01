@@ -177,7 +177,7 @@ public class RecordingPageTests
         CollectionAssert.AreEqual(new[]
         {
             "Проверить ещё раз", "Продолжить обработку", "Всё равно обработать", "Вернуть в очередь", "Отметить камеру", "Освободить место",
-            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза", "Открыть место на диске",
+            "Открыть папку данных", "Повторить", "Удалить файл ещё раз", "Снять паузу", "Не обрабатывать эту запись", "Пауза", "Открыть место на диске", "Понятно",
         }, ((ScreenAction)~0).Each().Select(ScreenActions.Of).ToList());
         foreach (var said in Rows().Select(r => RecordingPage.Of(new ScreenState(Going(r.Item), Paused: r.Paused), Id)! is var page ? (page with { Deletion = null }).ToString() + page.Deletion?.Title + page.Deletion?.Text + string.Join('\n', RecordingWords.Of(Going(r.Item), r.Item).Boxes) : ""))
         {

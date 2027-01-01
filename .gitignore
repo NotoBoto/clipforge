@@ -44,6 +44,8 @@
 *.opus
 # Small test media lives only under test-media/ and is added on purpose.
 !/test-media/**
+# The sound of the application (NOTE-4).
+!/src/ClipForge.App/notify.wav
 
 # ── AI models ─────────────────────────────────────────────────────────
 **/models/**

@@ -11,6 +11,9 @@
     <InternalsVisibleTo Include="ClipForge.Engine.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="notify.wav" LogicalName="notify.wav" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ClipForge.Engine\ClipForge.Engine.csproj" />
   </ItemGroup>
 </Project>

@@ -56,6 +56,8 @@ public partial class WindowTests
                 Look("disk");
                 Click(Offers(screen)[0]);
                 Look("question");
+                screen.Sound.BringIntoView();
+                Look("sound");
                 window.Scroll.ScrollToEnd();
                 Look("end");
                 state = OverviewTests.State(OverviewTests.Numbered(1, RecordingPageTests.Item(StepName.Speech, StepState.Cancelled) with { VideoBytes = null, UnknownBytes = 24L << 30 }));
@@ -279,6 +281,8 @@ public partial class WindowTests
     public void Set3_WithWindowsOnlyTheIconComes(bool hasFolder, bool byHand, string shown)
     {
         using var bench = new Bench();
+        using (var database = bench.Folder.Open()) // nothing really sounds in the tests
+            database.Write(t => CommonSettings.Change(t, bench.Folder.Clock, s => s with { Sound = false }));
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ClipForge.Engine.Tests.exe"), byHand ? ["app"] : ["app", Autostart.Quiet]) { RedirectStandardOutput = true };
         start.Environment["CLIPFORGE_DATA"] = hasFolder ? bench.Folder.Data.Root : "";
         start.Environment.Remove("CLIPFORGE_SECRETS");
