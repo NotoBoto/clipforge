@@ -1,6 +1,8 @@
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Screens;
+using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
 using Microsoft.Data.Sqlite;
 
@@ -208,6 +210,8 @@ public sealed class ClipStatesInQueueTests : IDisposable
         Change(d => ClipStates.Decline(d, failed!.Value, ClipState.Making));
         Assert.AreEqual((RecordingState.Finished, 0L), (bench.Row().State, Unfinished()));
         Assert.IsEmpty(bench.Row().Next());
+        Assert.IsEmpty(bench.Look(d => RecordingWords.Failed(RecordingsState.Read(d).Items.Single()))); // nor on the screens
+        Assert.AreEqual(Mark.Done, bench.Look(d => RecordingPage.Of(new ScreenState(RecordingsState.Read(d)), Bench.First)!.Steps[^1].Mark));
         bench.Started.Clear();
         Assert.AreEqual(0, (await bench.DoAsync("run")).Code);
         Assert.IsEmpty(bench.Started);
