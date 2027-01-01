@@ -611,7 +611,8 @@ public partial class WindowTests
         using var bench = new Bench();
         await bench.FillAsync();
         await bench.DoAsync("run");
-        var (state, tries) = (new ScreenState(bench.Look(RecordingsState.Read)), 0);
+        var secrets = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "keys")).FullName;
+        var (state, tries, checks) = (new ScreenState(bench.Look(RecordingsState.Read)) { Key = OverviewTests.NoKey with { Path = secrets } }, 0, 0);
         var window = new MainWindow(() => state, Palette.Light)
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -619,6 +620,11 @@ public partial class WindowTests
             ShowActivated = false,
             ShowInTaskbar = false,
             Data = bench.Folder.Data.Root,
+            CheckKey = pressed =>
+            {
+                checks += pressed ? 1 : 0;
+                return Task.CompletedTask;
+            },
             Explorer = _ =>
             {
                 tries++;
@@ -634,9 +640,16 @@ public partial class WindowTests
         Fails(() => window.Press(ScreenAction.OpenData));
         Fails(() => window.Press(ScreenAction.OpenLogs));
         window.Sections.SelectedIndex = 2;
-        var folders = ((App.Screens.SettingsScreen)window.Place.Content).Folders;
-        Fails(() => Click(folders.OpenFolder));
-        Fails(() => Click(folders.OpenLogs));
+        var settings = (App.Screens.SettingsScreen)window.Place.Content;
+        Fails(() => Click(settings.Folders.OpenFolder));
+        Fails(() => Click(settings.Folders.OpenLogs));
+        Fails(() => Click(settings.Twitch.OpenFolder));
+        Assert.AreEqual(0, checks);
+        Directory.Delete(secrets);
+        var before = tries;
+        Click(settings.Twitch.OpenFolder); // SET-6: the folder has gone, the block looks again
+        await Until(() => checks == 1);
+        Assert.AreEqual(before, tries);
         state = Overviews().Single(o => o.Name == "delete-key").State;
         window.Sections.SelectedIndex = 0;
         await Until(() => Buttons(window).Any(b => b.Content is "Открыть папку"));
@@ -647,9 +660,9 @@ public partial class WindowTests
         void Fails(Action press)
         {
             window.Say(null);
-            var before = tries;
+            var was = tries;
             press();
-            Assert.AreEqual((before + 1, true, "Не открыто: Windows не смогла запустить Проводник."), (tries, window.Said.IsVisible, window.SaidWords.Text));
+            Assert.AreEqual((was + 1, true, "Не открыто: Windows не смогла запустить Проводник."), (tries, window.Said.IsVisible, window.SaidWords.Text));
         }
     });
 

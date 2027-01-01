@@ -18,7 +18,7 @@ internal partial class SettingsScreen : UserControl, IScreen
         (Folders.DataContext, Folders.Open) = (new DataFolder(data), openFolder);
         Disk.DeleteVideo = deleteVideo;
         Sound.Play = playSound;
-        Twitch.Check = checkKey;
+        (Twitch.Check, Twitch.Open) = (checkKey, openFolder);
         _ = Task.Run(() => checkKey(false));
     }
 
