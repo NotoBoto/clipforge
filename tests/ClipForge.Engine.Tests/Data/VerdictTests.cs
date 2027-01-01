@@ -173,4 +173,20 @@ public class VerdictTests
     [DataRow(CheckPart.Music, FindingCategory.Music, FindingKind.Note, "В клипе есть музыка, с 0:12")]
     public void Chk3_TheWordsOfTheSpecification(CheckPart part, FindingCategory category, FindingKind kind, string words) =>
         Assert.AreEqual(words, ClipWords.Of(new Finding(part, category, kind, 12.9, 75, "…")));
+
+    /// <summary>What the build does not have is said after everything that was found (CHK-2).</summary>
+    [TestMethod]
+    public void Chk3_WhatIsNotCheckedIsTheLast()
+    {
+        var found = new Dictionary<CheckPart, Finding>
+        {
+            [CheckPart.File] = new(CheckPart.File, FindingCategory.TooQuiet, FindingKind.Refusal),
+            [CheckPart.Speech] = new(CheckPart.Speech, FindingCategory.NotChecked, FindingKind.Doubt),
+            [CheckPart.Frames] = new(CheckPart.Frames, FindingCategory.NotChecked, FindingKind.Doubt),
+        };
+        var answers = Answers("A").Select(a => found.TryGetValue(a.Part, out var finding) ? a with { Findings = [finding] } : a);
+        var verdict = Verdict.Of(answers, "A", Versions, Swearing.NoSwearing)!;
+        CollectionAssert.AreEqual(new[] { FindingCategory.TooQuiet, FindingCategory.NotChecked }, verdict.Reasons.Select(r => r.Category).ToList());
+        Assert.AreEqual("Не проверено: речь, кадры. Посмотрите и послушайте сами", Engine.Screens.ClipWords.Of(verdict.Reasons[1]));
+    }
 }

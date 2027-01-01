@@ -97,6 +97,7 @@ public sealed partial class KeepingTests : IDisposable
     /// The screens of a recording (REC-6) and of clips are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
+    /// FileCheck gives the MP4 to ffprobe and ffmpeg, which only read it (TECH-1).
     /// ICheck only names the clips a part looks at (`run.Clips`), not their files.
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
@@ -129,7 +130,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs", "FileCheck.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
