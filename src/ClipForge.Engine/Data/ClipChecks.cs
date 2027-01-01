@@ -122,6 +122,11 @@ public static class ClipChecks
         [.. InChecking(connection, recording).Where(c => Lacks(connection, c, part, version))
             .OrderBy(c => connection.Scalar<long?>($"SELECT rowid FROM checks WHERE clip_id = $clip AND part = $part AND error = '{Begun}'", ("$clip", c.ToString()), ("$part", part.ToString())) ?? 0)];
 
+    /// <summary>A process died while the part was at a clip.</summary>
+    internal static bool HasBegun(SqliteConnection connection, string recording, CheckPart part) => connection.Scalar<long>(
+        $"SELECT EXISTS (SELECT 1 FROM checks JOIN clips ON clips.id = clip_id WHERE recording_id = $id AND {AreInChecking} AND part = $part AND error = '{Begun}')",
+        ("$id", recording), ("$part", part.ToString())) != 0;
+
     internal static bool Lacks(SqliteConnection connection, Guid clip, CheckPart part, string version)
     {
         var sha256 = connection.Scalar<string>("SELECT sha256 FROM clips WHERE id = $id", ("$id", clip.ToString()));

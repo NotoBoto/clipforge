@@ -1,5 +1,6 @@
 using ClipForge.Engine.Checks;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Montage;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 using ClipForge.Engine.Screens;
@@ -216,6 +217,93 @@ public sealed class CheckStepsTests : IDisposable
         };
         await RunAsync();
         Assert.AreEqual(6, bench.Count(StepName.CheckFrames));
+        Assert.AreEqual("Waiting Waiting", States());
+    }
+
+    /// <summary>The same between the reading of the queue and the start: the look at the card is there.</summary>
+    [TestMethod]
+    public async Task Chk5_AClipThatCameBackBeforeTheStart()
+    {
+        await bench.FillAsync();
+        bench.Behaviors[StepName.CheckFrames] = (_, start, _) => Task.FromResult<StepResult?>(start <= 4 ? new StepResult.Failed("программа закончилась с кодом 1") : null);
+        var isBack = false;
+        bench.Card = () =>
+        {
+            if (!isBack && bench.Row().Steps.Any(s => s is { Name: StepName.CheckFrames, State: StepState.Queued, Attempts: 2 }))
+            {
+                isBack = true;
+                Change(d =>
+                {
+                    ClipStates.Decline(d, ClipStates.Find(d.Connection, Ids()[0]));
+                    ClipStates.Return(d, Ids()[0]);
+                });
+            }
+
+            return new(900, 45);
+        };
+        await RunAsync();
+        Assert.AreEqual(5, bench.Count(StepName.CheckFrames));
+        Assert.AreEqual("Waiting Waiting", States());
+    }
+
+    /// <summary>GPU-4: the guard has closed the program of a part.</summary>
+    [TestMethod]
+    public async Task Gpu4_AStopOfTheCardIsNotAnAttempt()
+    {
+        await bench.FillAsync();
+        var stops = 0;
+        bench.Finds = (part, _) => part == CheckPart.Frames && stops++ < 2
+            ? throw new ProgramFailedException("python", new(ProgramEnd.CardStopped, null, "видеокарта не отвечает")) : [];
+        await RunAsync();
+        Assert.AreEqual(1L, bench.Step(StepName.CheckFrames).Attempts);
+        Assert.AreEqual("Waiting Waiting", States());
+    }
+
+    /// <summary>CHK-6: our own process died on the first clip in the first part of the last step: the other part is asked before it goes there again.</summary>
+    [TestMethod]
+    public async Task Chk6_ThePartTheProcessDiedInGoesLast()
+    {
+        await bench.FillAsync();
+        await RunAsync();
+        Change(d =>
+        {
+            d.Connection.Execute("UPDATE clips SET state = 'Checking', safety = 'not_checked'");
+            d.Connection.Execute("DELETE FROM checks WHERE part IN ('Donations', 'Speech')");
+            d.Write(t => ClipChecks.Begin(t, Ids()[0], CheckPart.Donations, Clip(Ids()[0]).Sha256, "v1"));
+            d.Connection.Execute("UPDATE steps SET state = 'Running', attempts = 1 WHERE name = 'CheckWords'");
+        });
+        Forget();
+        await RunAsync();
+        CollectionAssert.AreEqual(new[] { (CheckPart.Speech, Ids()[0]), (CheckPart.Speech, Ids()[1]), (CheckPart.Donations, Ids()[1]), (CheckPart.Donations, Ids()[0]) }, bench.Asked);
+    }
+
+    /// <summary>CHK-6, CMD-6: «Повторить» of a failed check leaves the cancelled montage of the other clip cancelled.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Chk6_ARepeatDoesNotBringTheCancelledBack(bool onlyStopped)
+    {
+        await bench.FillAsync();
+        using var stop = new CancellationTokenSource();
+        bench.Behaviors[StepName.Render] = async (_, start, _) =>
+        {
+            if (start == 2)
+                await stop.CancelAsync();
+            stop.Token.ThrowIfCancellationRequested();
+            return null;
+        };
+        Assert.AreEqual(4, (await bench.DoAsync("run", stop.Token)).Code);
+        bench.Behaviors.Clear();
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Bench.First}")).Code);
+        bench.Finds = (_, _) => throw new InvalidOperationException();
+        await RunAsync(1);
+        bench.Finds = null;
+        Change(d => Queue.Retry(d, bench.Around.Steps, Bench.First, onlyStopped));
+        await RunAsync();
+        Assert.AreEqual("Waiting Making", States());
+        Assert.AreEqual(RecordingState.Cancelled, bench.Row().State);
+        Assert.AreEqual(0, (await bench.DoAsync($"retry {Bench.First}")).Code); // now it is the cancelled one that is meant
+        await RunAsync();
         Assert.AreEqual("Waiting Waiting", States());
     }
 

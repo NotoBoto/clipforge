@@ -176,7 +176,8 @@ public static class Queue
             UPDATE steps SET state = 'Queued', attempts = 0, gpu_stops = 0, space_stops = 0, round = 0, reason = NULL, finished_at = NULL
             """;
         var which = onlyStopped ? "state IN ('Failed', 'Unavailable', 'Cancelled', 'WaitsAfterRestore')" : "state <> 'Done'";
-        database.Connection.Execute($"{again} WHERE recording_id = $id AND {which} AND ($video OR {Steps.AreChecks}) AND NOT {OfDeletedClip} AND NOT {IsIdle}", ("$id", recording), ("$video", !found.VideoDeleted));
+        database.Connection.Execute($"{again} WHERE recording_id = $id AND {which} AND ($video OR {Steps.AreChecks}) AND NOT ($checks AND state = 'Cancelled') AND NOT {OfDeletedClip} AND NOT {IsIdle}",
+            ("$id", recording), ("$video", !found.VideoDeleted), ("$checks", checks)); // CHK-6: what the user has cancelled is not brought back by a failed check
         if (checks) // CHK-6: only what has failed, with a new round of questions
         {
             database.Connection.Execute("DELETE FROM checks WHERE error IS NOT NULL AND clip_id IN (SELECT id FROM clips WHERE recording_id = $id)", ("$id", recording));

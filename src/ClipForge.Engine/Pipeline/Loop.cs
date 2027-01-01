@@ -281,6 +281,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
                 return;
             }
 
+            // CHK-5: a clip may have come back after the row was read, and then these are new attempts.
+            if (row.Name.IsCheck())
+                row = row with { Attempts = database.Connection.Scalar<long>("SELECT attempts FROM steps WHERE id = $id", ("$id", row.Id)) - 1 };
             Say(row, "начат");
             (result, var full) = await WatchAsync(step, job, cancel);
             if (result is StepResult.Done done)
