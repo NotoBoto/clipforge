@@ -11,7 +11,7 @@ namespace ClipForge.Engine.Tests.Twitch;
 /// <summary>Twitch for a whole session, without the network: a key is always good, the answers are of what is put here. Also SRC-3.</summary>
 internal sealed class InventedTwitch : IRecordingSource
 {
-    public sealed record Recording(string Id, string User, DateTimeOffset Began, int Seconds, string Type = "archive");
+    public sealed record Recording(string Id, string User, DateTimeOffset Began, int Seconds, string Type = "archive", string? Stream = null);
 
     public ConcurrentDictionary<string, string> Users { get; } = new(); // the number → the name
     public ConcurrentDictionary<string, DateTimeOffset> Live { get; } = new(); // the number of the channel → since
@@ -76,7 +76,7 @@ internal sealed class InventedTwitch : IRecordingSource
                 "videos" => Rows(twitch.Recordings.Where(v => values["id"].Contains(v.Id) || (values["user_id"].Contains(v.User) && v.Type == "archive")).Select(v => new
                 {
                     id = v.Id,
-                    stream_id = v.Type == "archive" ? $"8{v.Id}" : null,
+                    stream_id = v.Type == "archive" ? v.Stream ?? $"8{v.Id}" : null,
                     user_id = v.User,
                     user_login = twitch.Users.GetValueOrDefault(v.User),
                     title = "Играем в настольные игры",

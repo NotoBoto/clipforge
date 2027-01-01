@@ -28,6 +28,13 @@ public partial class WindowTests
         await bench.DoAsync("run");
         using var database = bench.Folder.Open();
         database.Write(_ => { database.Connection.Execute("UPDATE recordings SET title = 'Готовим и болтаем', length_s = $length, stream_started_at = '2026-12-25T16:05:00.000Z'", ("$length", CameraLength)); });
+        PutFrames(bench);
+        return bench;
+    }
+
+    /// <summary>Instead of FFmpeg: a frame for every scene of a recording of <see cref="CameraLength"/>.</summary>
+    private static void PutFrames(Bench bench)
+    {
         var root = bench.Folder.Data.Root;
         for (var i = 0; i < 8; i++)
             File.WriteAllBytes(Path.Combine(root, $"{900 + 1800 * i}.bgr"), Drawing(i % 4 == 2, i % 4 != 3));
@@ -40,7 +47,6 @@ public partial class WindowTests
             @copy /y "{root}\%at%.bgr" "%~1" >nul
             """.ReplaceLineEndings("\r\n"));
         File.WriteAllText(Path.Combine(root, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new { ffmpeg = Path.Combine(root, "copy.cmd") }));
-        return bench;
     }
 
     /// <summary>A made-up streamer in a window or on the whole frame, or only a made-up page.</summary>

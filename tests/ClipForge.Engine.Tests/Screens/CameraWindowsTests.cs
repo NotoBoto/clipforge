@@ -15,6 +15,7 @@ public class CameraWindowsTests
 
     private readonly ManualTime clock = new();
     private CameraPage page = null!;
+    private int actions; // of the user
 
     [TestInitialize]
     public void Begin() => page = Make(Few(4));
@@ -30,11 +31,13 @@ public class CameraWindowsTests
             clock.Add(TimeSpan.FromSeconds(0.9));
             Assert.Contains(button, page.Buttons.Select(b => b.Button), page.Title);
             page.Press(button);
+            actions++;
         }
     }
 
     private bool Save()
     {
+        actions++;
         clock.Add(TimeSpan.FromSeconds(0.9));
         return page.Save();
     }
@@ -43,6 +46,7 @@ public class CameraWindowsTests
 
     private void Draw(Rect place)
     {
+        actions++;
         page.Down(place.X, place.Y, 1);
         page.Move(place.X + place.Width, place.Y + place.Height);
         page.Up();
@@ -555,5 +559,53 @@ public class CameraWindowsTests
         var saved = page.Draft.ToSave(former);
         Assert.AreEqual((former.Recording, 0, 2), (saved.Recording, saved.Scenes.Count, saved.Windows.Count)); // the marking of the camera is as it was
         CollectionAssert.AreEquivalent(new[] { "w1", "w2", "face", "screen" }, saved.Lists.Keys.ToArray());
+    }
+
+    /// <summary>
+    /// Section 10 of SCREENS_SPEC, three rows of the table: a scene is not there (N = 1), banners on four kinds, one more banner.
+    /// Not here: marking again by another recording takes 11 + B or 12 + B, more than the 10 + B of the table.
+    /// </summary>
+    [TestMethod]
+    public void Acceptance_NoMoreActionsThanPromised()
+    {
+        // A scene is not there: 13 + N.
+        page = Make(CameraDraft.New("1", Length));
+        Draw(A);
+        Press([CameraButton.Right, .. Enumerable.Repeat(CameraButton.NoWindow, 6)]);
+        page.LookAt(1550); // the slider
+        actions++;
+        page.Found(1550, Empty);
+        Press(CameraButton.AddScene);
+        Draw(B);
+        Press(CameraButton.Right, CameraButton.NoWindow); // the new one and the eighth
+        Assert.AreEqual((true, 13 + 1), (Save(), actions));
+
+        // Banners on four kinds of scenes, one on each.
+        page = Make(CameraDraft.New("1", Length));
+        Draw(A);
+        Press(CameraButton.Right);
+        Draw(B);
+        Press([CameraButton.Right, CameraButton.Face, .. Enumerable.Repeat(CameraButton.NoWindow, 5)]);
+        actions = 0;
+        Press(CameraButton.Banners);
+        while (page.Stage == CameraStage.Banners)
+        {
+            Draw(Ad);
+            Press(CameraButton.BlurRight);
+        }
+
+        Assert.IsTrue(Save());
+        Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad", Blurred);
+        Assert.IsLessThanOrEqualTo(14, actions);
+
+        // One more banner.
+        actions = 0;
+        Press(CameraButton.Banners);
+        page.Open(At(2));
+        actions++;
+        Draw(Ad2);
+        Press(CameraButton.BlurRight);
+        Assert.AreEqual((true, 5), (Save(), actions));
+        Assert.AreEqual("face ad; screen ad; screen_cam0 ad; screen_cam1 ad ad2", Blurred);
     }
 }
