@@ -85,7 +85,7 @@ public class ClipsPageTests
         };
         return state with
         {
-            Accounts = [new("acc_0001", "primer_klipy")],
+            Accounts = [new("acc_0001", "primer_kanal_klipy_video")],
             Publish = new(new(7, at, null), true, null, [new("c1", "primer_kanal_2", "acc_0001", 1)], [new(new("acc_0001", true, 4, 120, 10, 22, "", "", null), null, 1, at.AddHours(2))], at),
             Recordings = state.Recordings with
             {
@@ -95,7 +95,7 @@ public class ClipsPageTests
                         .Select(c => c.Id == Id(15) ? c with { Release = Gone(15, caption, ReleaseState.Queued).Release } : c),
                         .. i.Channel != "primer_kanal_2" ? [] : new[]
                         {
-                            Gone(21, "Паяем провод", ReleaseState.Unknown, "Сервис не ответил"), Gone(22, "Ручка нашлась", ReleaseState.Out, url: "https://www.tiktok.com/@primer_klipy/video/1"),
+                            Gone(21, "Паяем провод", ReleaseState.Unknown, "Сервис не ответил"), Gone(22, "Ручка нашлась", ReleaseState.Out, url: "https://www.tiktok.com/@primer_kanal_klipy_video/video/1"),
                             Gone(23, "Шкала светится", ReleaseState.NotOut, "Вышел срок годности: клип слишком долго ждал в очереди") is var old ? old with { Stored = old.Stored! with { Plan = ("acc_0001", $"Шкала светится\n{after}", null) } } : null!,
                         }],
                 })],

@@ -56,8 +56,8 @@ public class ClipPublicationTests
         PublishSettings.Choose(bench.Base, bench.Channel, "a4");
         bench.Set(s => s with { On = true }, "a4");
         Assert.AreEqual((Goes, "@invented_two", "подпись", Two), Seen());
-        Assert.AreEqual((Goes, "аккаунт …a4, выбранный для channel_one; он больше не подключён", "подпись", "Принять и опубликовать в TikTok"), Seen([Known[0]]));
-        Assert.AreEqual("аккаунт …a4, выбранный для channel_one; имя сейчас узнать не удалось", new ClipsPage(clock, memory, ClipList.Waiting, bench.Clips[0]).Look(Read(bench, null, publisher)).Clip!.Publication!.Account);
+        Assert.AreEqual((Goes, "…a4, выбранный для channel_one; он больше не подключён", "подпись", "Принять и опубликовать в аккаунт стримера channel_one"), Seen([Known[0]]));
+        Assert.AreEqual("…a4, выбранный для channel_one; имя сейчас узнать не удалось", new ClipsPage(clock, memory, ClipList.Waiting, bench.Clips[0]).Look(Read(bench, null, publisher)).Clip!.Publication!.Account);
 
         Assert.AreEqual((Goes, "@invented_two, нужен новый вход", "подпись", Two), Seen([Known[1] with { NeedsLogin = true }]));
 
@@ -97,11 +97,69 @@ public class ClipPublicationTests
         bench.Set(s => s with { Before = "ещё" }, "a4");
         Assert.AreEqual(ClipOutcome.PublicationChanged, Do(bench, late, order));
         var now = late.Look(Read(bench, Known, publisher));
-        Assert.AreEqual("Ничего не отправлено: изменился текст для TikTok или аккаунт. Посмотрите на клип ещё раз.", now.Foot.Said);
+        Assert.AreEqual("Ничего не сделано: изменилось то, что будет с клипом в TikTok. Посмотрите на него ещё раз.", now.Foot.Said);
         Assert.AreEqual((ClipState.Waiting, null, "ещё\nподпись", false), (bench.Shown(0).State, bench.Of(0), now.Clip!.Publication!.Text, late.CanAccept));
         clock.Add(ClipsPage.Hold);
         Assert.AreEqual(ClipOutcome.Done, Do(bench, late, late.Right()));
         Assert.AreEqual(("a4", "ещё\nподпись"), (bench.Of(0)!.Account, bench.Of(0)!.Text));
+    }
+
+    /// <summary>ONCE-7, PSCR-2: «никуда не уйдёт» is a promise too, and so is «выйдет»: if the other clip has left the queue or stood in it meanwhile, nothing is done.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Pub8_TheOtherClipOfTheMomentHasMovedMeanwhile(bool leaves)
+    {
+        using var bench = new PublishBench();
+        var publisher = bench.Start();
+        bench.Base.Connection.Execute("UPDATE clips SET start_s = 110, end_s = 140");
+        if (leaves)
+            bench.Accept(1);
+        var (page, clip) = Open(bench, publisher);
+        Assert.AreEqual(!leaves, clip.Publication!.Goes);
+        var order = page.Right();
+        if (leaves)
+            Releases.Withdraw(bench.Base, bench.Clips[1]);
+        else
+            bench.Accept(1);
+        Assert.AreEqual(ClipOutcome.PublicationChanged, Do(bench, page, order));
+        Assert.AreEqual((ClipState.Waiting, null), (bench.Shown(0).State, bench.Of(0)));
+        Assert.AreEqual(leaves, page.Look(Read(bench, Known, publisher)).Clip!.Publication!.Goes);
+        Assert.IsFalse(page.CanAccept);
+        clock.Add(ClipsPage.Hold);
+        Assert.AreEqual(ClipOutcome.Done, Do(bench, page, page.Right()));
+        Assert.AreEqual(leaves ? ReleaseState.Queued : ReleaseState.NotOut, bench.Of(0)!.State); // the reason stays in the journal
+    }
+
+    /// <summary>QUE-5: the clip has begun to go since the last look.</summary>
+    [TestMethod]
+    public void Pub8_TooLateToTakeBack()
+    {
+        using var bench = new PublishBench();
+        var publisher = bench.Start();
+        var (first, _) = Open(bench, publisher);
+        Do(bench, first, first.Right());
+        first.Look(Read(bench, Known, publisher));
+        var (opened, _) = Open(bench, publisher, ClipList.Accepted);
+        var orders = new[] { (first, first.Undo(isKey: true)), (opened, opened.Return()) };
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Sending', step = 1");
+        foreach (var (page, order) in orders)
+        {
+            Assert.AreEqual(ClipOutcome.HasGone, Do(bench, page, order));
+            Assert.AreEqual("Клип уже отправлен в TikTok. Убрать его можно только там.", page.Look(Read(bench, Known, publisher)).Foot.Said);
+        }
+    }
+
+    /// <summary>ACC-7: the names are asked for again while one is not known or there is something wrong with an account.</summary>
+    [TestMethod]
+    public void Pub8_WhenTheNamesAreAskedFor()
+    {
+        using var bench = new PublishBench();
+        var publisher = bench.Start();
+        foreach (var (known, needs) in new (TikTokAccount[]?, bool)[] { (null, true), ([], true), ([Known[0]], false), ([Known[0] with { NeedsLogin = true }], true), ([Known[0] with { Name = "" }], true) })
+            Assert.AreEqual(needs, ClipPublication.NeedsNames(Read(bench, known, publisher)));
+        PublishSettings.Choose(bench.Base, bench.Channel, null);
+        Assert.IsFalse(ClipPublication.NeedsNames(Read(bench, null, publisher)));
     }
 
     /// <summary>QUE-2, QUE-4, QUE-5: when it goes, why it stands, out of the queue and back.</summary>

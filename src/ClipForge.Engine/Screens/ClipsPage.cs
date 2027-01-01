@@ -14,8 +14,8 @@ public enum ClipList { Waiting, NotReady, Accepted, Declined }
 /// Publish: «Опубликовать» at an accepted clip. Withdraw: out of the queue. CameOut, DidNot: ONCE-5, the answer of the user; <see cref="PublishDesk.ResolveAsync"/> does it.</summary>
 public enum ClipDeed { Accept, Decline, Undo, Return, Compare, Check, Publish, Withdraw, CameOut, DidNot }
 
-/// <summary>What came of it. FileChanged: CLIP-3, the clip is in Checking now. Changed: it is not what was on the screen any more. PublicationChanged: its text or account is not (TEXT-3, ACC-2).</summary>
-public enum ClipOutcome { Done, FileChanged, Changed, PublicationChanged, FileBusy, NotSaved }
+/// <summary>What came of it. FileChanged: CLIP-3, the clip is in Checking now. Changed: it is not what was on the screen any more. PublicationChanged: where it goes, or whether it does, is not (TEXT-3, ACC-2, ONCE-7). HasGone: QUE-5.</summary>
+public enum ClipOutcome { Done, FileChanged, Changed, PublicationChanged, HasGone, FileBusy, NotSaved }
 
 /// <param name="Shown">The clip as it was on the screen.</param>
 /// <param name="Release">The one the user answers about.</param>
@@ -484,7 +484,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
             var now = ClipStates.Find(database.Connection, id);
             return order.Deed == ClipDeed.Accept && now.State == ClipState.Checking ? ClipOutcome.FileChanged
                 : order.Deed is ClipDeed.Accept or ClipDeed.Publish && now.State == order.Shown.State && (now.TextToPublish, now.AccountToPublish) != (order.Shown.TextToPublish, order.Shown.AccountToPublish)
-                    ? ClipOutcome.PublicationChanged : ClipOutcome.Changed;
+                    ? ClipOutcome.PublicationChanged
+                : order.Deed != ClipDeed.Accept && ClipPublication.HasGone(Releases.Of(database.Connection, id)) ? ClipOutcome.HasGone : ClipOutcome.Changed;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -493,7 +494,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
     }
 
     /// <summary>What is on the screen after it; the caller looks again, at a state read later.</summary>
-    public void Finish(ClipOrder order, ClipOutcome outcome)
+    /// <param name="why">Of NotSaved, a ready sentence.</param>
+    public void Finish(ClipOrder order, ClipOutcome outcome, string? why = null)
     {
         var id = order.Shown.Id;
         if (order.Deed == ClipDeed.Compare)
@@ -514,14 +516,18 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
                 key = ""; // 0.9 s anew
                 return;
             case ClipOutcome.PublicationChanged:
-                said = "Ничего не отправлено: изменился текст для TikTok или аккаунт. Посмотрите на клип ещё раз.";
+                said = "Ничего не сделано: изменилось то, что будет с клипом в TikTok. Посмотрите на него ещё раз.";
+                key = "";
+                return;
+            case ClipOutcome.HasGone:
+                said = $"{Releases.AlreadyGone}. Убрать его можно только там.";
                 key = "";
                 return;
             case ClipOutcome.FileBusy:
                 said = "Клип не принят: его файл занят другой программой.";
                 return;
             case ClipOutcome.NotSaved:
-                said = "Не сохранено: ошибка программы.";
+                said = why is null ? "Не сохранено: ошибка программы." : $"{char.ToUpperInvariant(why[0])}{why[1..]}";
                 return;
         }
 

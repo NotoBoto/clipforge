@@ -31,7 +31,7 @@ internal partial class ClipsScreen : UserControl, IScreen
     private Guid? playing, prepared; // prepared: compared too (CLIP-3)
     private int opening; // grows with every clip that is to be opened
     private bool isOpened; // the player has the clip that is shown, not yet the former one
-    private (ClipOrder Order, ClipOutcome Outcome)? done;
+    private (ClipOrder Order, ClipOutcome Outcome, string? Why)? done;
     private double? dragFrom;
     private bool isLeft, hasMoved, isFilling, hasAskedNames;
 
@@ -127,13 +127,13 @@ internal partial class ClipsScreen : UserControl, IScreen
             return;
         this.state = state;
         memory.Speed ??= state.ClipSpeed;
-        if (done is var (order, outcome))
+        if (done is var (order, outcome, why))
         {
             done = null;
-            page.Finish(order, outcome);
+            page.Finish(order, outcome, why);
         }
 
-        if (!hasAskedNames && state is { Accounts: null, Publish: { HasKey: true } publish } && publish.Streamers.Any(s => s.Account is not null))
+        if (!hasAskedNames && ClipPublication.NeedsNames(state))
         {
             hasAskedNames = true;
             _ = Window.Publishing?.LookAsync(); // ACC-2: they come with one of the next states
@@ -218,7 +218,7 @@ internal partial class ClipsScreen : UserControl, IScreen
             Controls.Visibility = PlayerPlace.Visibility = If(clip.ClipFile is not null);
             Nothing.Text = clip.Nothing;
             ToRight.Background = (Brush)new BrushConverter().ConvertFrom(clip.HasArrow ? "#1A6B3F" : "#7D4A00")!;
-            ToRightWords.Text = clip.HasArrow ? "Принять" : "Только кнопкой";
+            ToRightWords.Text = clip.HasArrow ? clip.Publication is { Goes: true } ? "Принять и в TikTok" : "Принять" : "Только кнопкой";
             AutomationProperties.SetName(Card, $"{clip.Title}. Пробел — пауза" + (clip.CanDecline ? ", стрелка влево — отклонить" : "") + (clip.HasArrow ? $", стрелка вправо — {char.ToLowerInvariant(clip.Yes[0])}{clip.Yes[1..]}" : ""));
             DrawTicks(clip);
             DrawPublication(clip);
@@ -417,14 +417,15 @@ internal partial class ClipsScreen : UserControl, IScreen
         bool isSaved;
         if (order.Release is { } release)
         {
-            done = (order, await window.Publishing!.ResolveAsync(release, order.Deed == ClipDeed.CameOut) is null ? ClipOutcome.Done : ClipOutcome.Changed);
+            var error = await window.Publishing!.ResolveAsync(release, order.Deed == ClipDeed.CameOut);
+            done = (order, error is null ? ClipOutcome.Done : ClipOutcome.NotSaved, error);
             isSaved = true;
-            await window.RefreshAsync();
+            await window.SaveAsync(null, _ => new Saved(0, null, "")); // a read that began after the answer, unlike that of RefreshAsync
         }
         else
             isSaved = await window.SaveAsync(null, database =>
             {
-                done = (order, ClipsPage.Do(database, order));
+                done = (order, ClipsPage.Do(database, order), null);
                 return new Saved(0, null, "");
             }) is not null;
         if (isLeft)

@@ -94,7 +94,7 @@
                             <TextBlock Text="Отклонить" Foreground="White" FontWeight="SemiBold" FontSize="18" />
                         </Border>
                         <Border x:Name="ToRight" CornerRadius="6" Padding="12,6" Margin="12,20" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0">
-                            <TextBlock x:Name="ToRightWords" Foreground="White" FontWeight="SemiBold" FontSize="18" />
+                            <TextBlock x:Name="ToRightWords" TextWrapping="Wrap" Foreground="White" FontWeight="SemiBold" FontSize="18" />
                         </Border>
                     </Grid>
                 </UserControl>

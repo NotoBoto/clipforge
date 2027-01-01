@@ -17,7 +17,10 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
     public bool Goes { get; init; }
 
     /// <summary>With the account: in a small window the rest may be below the edge.</summary>
-    public string Accept => Goes ? $"Принять и опубликовать в {(Account.StartsWith('@') ? Account.Split(',')[0] : "TikTok")}" : JustAccept;
+    public string Accept => Goes ? $"Принять и опубликовать в {Where}" : JustAccept;
+
+    /// <summary>The account in short: its name, or whose it is.</summary>
+    public string Where { get; init; } = "";
     public bool CanAsk { get; init; }
     public bool CanWithdraw { get; init; }
 
@@ -38,7 +41,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
         var isAccepted = stored is { State: ClipState.Accepted, HasEdit: false };
         if (release is not null && (HasGone(release) || (isAccepted && release.State == ReleaseState.Queued)))
         {
-            var account = Name(state, item, release.Account);
+            var (account, place) = (Name(state, item, release.Account), Short(state, item, release.Account));
             var (mark, words) = release.State switch
             {
                 ReleaseState.Queued => (Mark.Waits, $"В очереди. {Wait(state, release)}".TrimEnd()),
@@ -48,8 +51,9 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
                 _ => (Mark.NeedsYou, "Неясно, вышел ли. Посмотрите в TikTok и ответьте: сама программа его больше не отправит."),
             };
             return new(mark, words + (release is { State: ReleaseState.Sent or ReleaseState.Unknown, Reason: { } reason } ? $" {Sentence(reason)}" : ""), account, OrNone(release.Text),
-                release.State == ReleaseState.Unknown ? $"Неясно, вышел ли в {account}" : $"{words} {account}")
+                release.State == ReleaseState.Unknown ? $"Неясно, вышел ли в {place}" : $"{words} {char.ToUpperInvariant(place[0])}{place[1..]}")
             {
+                Where = place,
                 CanWithdraw = release.State == ReleaseState.Queued,
                 Asks = release.State == ReleaseState.Unknown ? release.Id : null,
                 Url = release.Url ?? "",
@@ -59,11 +63,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
         if (!isAccepted && !(isMine && hasFile))
             return null;
         var former = isAccepted && release is { State: ReleaseState.NotOut, Reason: var cause } ? Sentence(cause is null ? "не вышел" : cause.StartsWith("не вышел", StringComparison.Ordinal) ? cause : $"не вышел: {(cause[0] is >= 'А' and <= 'Я' ? char.ToLowerInvariant(cause[0]) : cause[0])}{cause[1..]}") : "";
-        // The engine refuses these two only when the clip is asked for, and the user has to know before that.
-        var why = stored.WhyNotPublished ?? (stored.TextToPublish is null ? null
-            : !hasFile ? "Файла клипа нет"
-            : stored.TextToPublish.Length > PublishSettings.LongestText ? Releases.TooLong
-            : item.Clips.Any(c => c.Id != clip.Id && c.Release is { State: not ReleaseState.NotOut } && c.Start < clip.End && c.End > clip.Start) ? Releases.SameMoment : null);
+        var why = stored.WhyNotPublished ?? (stored.TextToPublish is not null && !hasFile ? "Файла клипа нет" : null);
         if (why is null && stored.TextToPublish is null)
             return former == "" ? null : new(Mark.Error, former, Note: former);
         if (why is not null)
@@ -75,6 +75,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
             Name(state, item, stored.AccountToPublish!), OrNone(stored.TextToPublish), former == "" ? "Не отправлен" : former)
         {
             Goes = true,
+            Where = Short(state, item, stored.AccountToPublish!),
             CanAsk = isAccepted,
         };
     }
@@ -97,12 +98,19 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
             : $"Уйдёт {(next.Date == publish.Now.Date ? "сегодня" : next.Date == publish.Now.Date.AddDays(1) ? "завтра" : Russian.Day(next, publish.Now))} в {Russian.Time(next)}.";
     }
 
+    /// <summary>ACC-7: a name is not known, or there is something wrong with an account: what Zernio says now may be another thing.</summary>
+    public static bool NeedsNames(ScreenState state) => state.Publish is { HasKey: true } publish
+        && publish.Streamers.Any(s => s.Account is { } id && state.Accounts?.FirstOrDefault(a => a.Id == id) is not { Name: not "", NeedsLogin: false });
+
+    private static string Short(ScreenState state, RecordingItem item, string id) =>
+        state.Accounts?.FirstOrDefault(a => a.Id == id) is { Name: not "" } found ? $"@{found.Name}" : $"аккаунт стримера {item.Channel}";
+
     /// <summary>ACC-2. Without a name the end of the number, as in the settings.</summary>
     private static string Name(ScreenState state, RecordingItem item, string id)
     {
         var found = state.Accounts?.FirstOrDefault(a => a.Id == id);
         return found is { Name: not "" } ? $"@{found.Name}{(found.NeedsLogin ? ", нужен новый вход" : "")}"
-            : $"аккаунт …{id[^Math.Min(4, id.Length)..]}, выбранный для {item.Channel}; {(state.Accounts is not null && found is null ? "он больше не подключён" : "имя сейчас узнать не удалось")}";
+            : $"…{id[^Math.Min(4, id.Length)..]}, выбранный для {item.Channel}; {(state.Accounts is not null && found is null ? "он больше не подключён" : "имя сейчас узнать не удалось")}";
     }
 
     private static string OrNone(string? text) => string.IsNullOrEmpty(text) ? "Без подписи" : text;

@@ -550,6 +550,12 @@ public partial class WindowTests
         await window.RefreshAsync();
         Assert.AreEqual((true, true, false, false, false), (screen.CameOut.IsVisible, screen.DidNot.IsVisible, screen.Publish.IsVisible, screen.Withdraw.IsVisible, screen.Foot.Return.IsVisible));
         await Ready();
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Out'"); // somebody was quicker: the words of the publisher, and the newest state
+        Click(screen.DidNot);
+        await Until(() => screen.Foot.Said.Text == "Исход этого клипа уже известен." && !screen.DidNot.IsVisible);
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Unknown'");
+        await window.RefreshAsync();
+        await Ready();
         Click(screen.CameOut);
         await Until(() => bench.Of(0) is { State: ReleaseState.Out } && !screen.CameOut.IsVisible);
         bench.Base.Connection.Execute("UPDATE releases SET url = 'https://www.tiktok.com/@invented/video/1'");
