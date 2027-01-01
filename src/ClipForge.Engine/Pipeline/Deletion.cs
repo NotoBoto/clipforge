@@ -115,9 +115,9 @@ internal static class Deletion
         Journal.Write(transaction, database.Clock, target.Entry);
     }
 
-    /// <summary>DEL-5. What the user cancelled before is here too: `retry` will not bring it back any more.</summary>
+    /// <summary>DEL-5, but for the checks: they do not need the video (KEEP-7). What the user cancelled before is here too: `retry` will not bring it back any more.</summary>
     private static IEnumerable<StepRow> Unfinished(RecordingRow recording) => recording.NoClipsReason is not null ? []
-        : recording.Steps.Where(s => s.State != StepState.Done && !s.ClipDeleted);
+        : recording.Steps.Where(s => s.State != StepState.Done && !s.ClipDeleted && !s.Name.IsCheck());
 
     /// <summary>A link or a junction below the data folder may lead anywhere, so nothing is deleted through it.</summary>
     private static void RefuseLinks(DataFolder folder, string file)

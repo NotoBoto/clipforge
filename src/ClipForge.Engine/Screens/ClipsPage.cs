@@ -1,4 +1,5 @@
 using System.Globalization;
+using ClipForge.Engine.Checks;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens.State;
@@ -52,14 +53,17 @@ public sealed record ClipGroup(string Heading, string Lead, Same<ClipLine> Rows)
 
 /// <summary>INB-2: one clip, large.</summary>
 /// <param name="Count">Empty: it was opened from a list.</param>
-/// <param name="File">Null: there is nothing to show, <paramref name="Nothing"/> says why.</param>
+/// <param name="ClipFile">Null: there is nothing to show, <paramref name="Nothing"/> says why.</param>
 /// <param name="Accept">INB-4: the words of the separate button; empty: there is none.</param>
 public sealed record BigClip(Guid Id, string Recording, string Title, string Below, string Why, string Score, double Length, string Count, bool HasOthers,
     Mark Mark, string State, string Heading, bool IsDoubt, Same<ReasonLine> Reasons, Same<NoteLine> Notes, string? ClipFile, string Nothing, string Accept,
-    bool HasArrow, bool CanDecline, bool CanMark, bool CanReturn, bool CanShowInFolder)
+    bool HasArrow, bool CanDecline, bool CanMark, bool CanReturn, bool CanShowInFolder, string? Sha256)
 {
     /// <summary>INB-4: the buttons of the clip and its state; another one begins the 0.9 s anew.</summary>
-    internal string Key => $"{Id} {State} {HasArrow} {Accept} {CanDecline} {CanReturn} {CanMark}";
+    internal string Key => $"{Id} {State} {HasArrow} {Accept} {CanDecline} {CanReturn} {CanMark} {Sha256}";
+
+    /// <summary>CLIP-3: false: what is played is not what would be accepted. The first hash of an old clip does not count.</summary>
+    public bool IsSameFile(BigClip? former) => Id == former?.Id && ClipFile == former.ClipFile && (former.Sha256 ?? Sha256) == Sha256;
     internal string ReasonKey => $"{Id} {State} {Heading} {string.Join('\n', Reasons.Select(r => r.Text))}";
 }
 
@@ -197,7 +201,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
         }
 
         order = waiting.ConvertAll(e => e.Clip.Id);
-        var former = clip?.Id;
+        var former = clip;
         clip = big is null ? null : Big(big);
         var rows = clip is not null ? new([]) : shown switch
         {
@@ -205,7 +209,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
             ClipList.Waiting => new([]),
             _ => new Same<ClipGroup>(all.Where(e => ListOf(e) == shown).Select(Line).ToList() is { Count: > 0 } lines ? [new("", "", new(lines))] : []),
         };
-        if (clip?.Id != former)
+        if (clip?.IsSameFile(former) != true)
             Film = Film.Opening;
         if (clip?.ReasonKey is var reasons && reasons != reasonKey)
             (reasonKey, seenFrom, sawTop, isRead, isHinted) = (reasons ?? "", null, false, false, false);
@@ -243,7 +247,7 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
                 hasFile ? "" : stored.Verdict?.Reasons.Any(f => f.Category == FindingCategory.FileBroken) == true
                     ? "Файл клипа повреждён, показать нечего." : "Файла клипа нет, показать нечего.",
                 !isMine || !hasFile ? "" : stored.State switch { ClipState.Doubt => "Принять, несмотря на сомнение", ClipState.Refused => "Принять, хотя клип не прошёл проверку", _ => "" },
-                isMine && hasFile && stored.State == ClipState.Waiting, CanBeDeclined(entry), isMine, CanReturn(entry), hasFile);
+                isMine && hasFile && stored.State == ClipState.Waiting, CanBeDeclined(entry), isMine, CanReturn(entry), hasFile, stored.Sha256);
         }
     }
 
@@ -427,8 +431,8 @@ public sealed class ClipsPage(TimeProvider clock, ClipsMemory memory, ClipList? 
             {
                 case ClipDeed.Accept: ClipStates.Accept(database, order.Shown, order.Marks); break;
                 case ClipDeed.Decline: ClipStates.Decline(database, order.Shown, order.Marks); break;
-                // shortcut: the versions of the parts are not known here, so a clip undone to Checking gets its result from the check itself; give them when the check is written (4.4).
-                case ClipDeed.Undo: ClipStates.Undo(database, id, new Dictionary<CheckPart, string>()); break;
+                case ClipDeed.Undo or ClipDeed.Return when ClipStates.Find(database.Connection, id) is var now && (now.State != order.Shown.State || now.Sha256 != order.Shown.Sha256): return ClipOutcome.Changed;
+                case ClipDeed.Undo: ClipStates.Undo(database, id, CheckStep.Versions(new Surroundings().Steps, database.Folder)); break;
                 case ClipDeed.Return: ClipStates.Return(database, id); break;
                 // A clip made before the update gets its first hash here: that is not another file.
                 case ClipDeed.Compare: return ClipStates.CompareFile(database, id) || order.Shown is { State: ClipState.Checking, Sha256: null } ? ClipOutcome.Done : ClipOutcome.FileChanged;

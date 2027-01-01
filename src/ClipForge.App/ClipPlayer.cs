@@ -41,12 +41,14 @@ internal sealed class WindowsClipPlayer : ClipPlayer
         public string? File { get; set; }
         public bool HasPicture { get; set; }
         public long OpenedAt { get; set; }
+        public double From { get; set; }
+        public bool HasPlayed { get; set; }
 
         public void Close()
         {
             View.Close();
             View.Source = null;
-            (File, HasPicture, OpenedAt) = (null, false, 0);
+            (File, HasPicture, OpenedAt, From, HasPlayed) = (null, false, 0, 0, false);
         }
     }
 
@@ -85,7 +87,14 @@ internal sealed class WindowsClipPlayer : ClipPlayer
 
     public override double At => now.View.Position.TotalSeconds;
 
-    public override double Speed { set => now.View.SpeedRatio = other.View.SpeedRatio = value; }
+    public override double Speed
+    {
+        set
+        {
+            if (now.View.SpeedRatio != value) // the same value again throws a clip that stands to its beginning
+                now.View.SpeedRatio = other.View.SpeedRatio = value;
+        }
+    }
 
     public override void Open(string file, double at, bool play)
     {
@@ -94,7 +103,7 @@ internal sealed class WindowsClipPlayer : ClipPlayer
         if (now.File != file || at > 0)
         {
             now.Close();
-            now.File = file;
+            (now.File, now.From) = (file, at);
             now.View.Source = new Uri(file);
             now.View.Position = TimeSpan.FromSeconds(at);
         }
@@ -121,8 +130,11 @@ internal sealed class WindowsClipPlayer : ClipPlayer
 
     public override void Play()
     {
+        var at = At;
         now.View.Play();
-        IsPlaying = true;
+        if (!now.HasPlayed && at > 0) // the first time it would begin with the beginning
+            Seek(at);
+        (now.HasPlayed, IsPlaying) = (true, true);
     }
 
     public override void Pause()
@@ -155,8 +167,11 @@ internal sealed class WindowsClipPlayer : ClipPlayer
             if (one is { File: not null, HasPicture: false } && IsSeen(one))
             {
                 one.HasPicture = true;
-                if (one == now)
-                    Turn();
+                if (one != now)
+                    continue;
+                if (one.From > 0 && !IsPlaying) // one that stands forgets the place that was set before it was opened
+                    Seek(one.From);
+                Turn();
             }
 
         if (now is not { File: not null, HasPicture: false } && other is not { File: not null, HasPicture: false })

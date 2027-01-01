@@ -304,6 +304,21 @@ public class ClipsPageTests
     }
 
     [TestMethod]
+    public void Clip3_AnotherFileUnderTheSameClipIsSeenAnew()
+    {
+        var state = Full();
+        var page = Ready(state, 0, ClipList.NotReady, opened: 12);
+        page.Look(state = Change(state, 12, c => c with { Sha256 = null }));
+        page.Film = Film.Seen;
+        page.Look(state = Change(state, 12, c => c with { Sha256 = "AA" }));
+        Assert.AreEqual(Film.Seen, page.Film); // the first hash of an old clip
+
+        page = Ready(state, 5);
+        page.Look(Change(state, 5, c => c with { Sha256 = "BB" }));
+        Assert.AreEqual((Film.Opening, false), (page.Film, page.CanDecide));
+    }
+
+    [TestMethod]
     public void Clip3_AnotherFile_AndAnOldScreen()
     {
         var state = Full();
@@ -437,6 +452,7 @@ public class ClipsPageTests
         Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Accept, ClipMark.Start));
         Assert.AreEqual((ClipState.Accepted, 1), (Now().Stored!.State, Now().Stored!.Marks.Count));
         Assert.AreEqual(ClipOutcome.Changed, ClipsPage.Do(database, new(ClipDeed.Decline, old, []))); // by an old screen
+        Assert.AreEqual((ClipOutcome.Changed, ClipOutcome.Changed), (ClipsPage.Do(database, new(ClipDeed.Undo, old, [])), ClipsPage.Do(database, new(ClipDeed.Return, old, []))));
         Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Undo));
         Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Decline));
         Assert.AreEqual(ClipOutcome.Done, Do(ClipDeed.Undo));

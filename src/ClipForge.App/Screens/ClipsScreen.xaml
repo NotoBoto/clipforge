@@ -70,13 +70,13 @@
             <WrapPanel x:Name="Tabs" AutomationProperties.Name="Списки клипов" VerticalAlignment="Center" />
         </WrapPanel>
 
-        <Grid x:Name="Big">
+        <Grid x:Name="Big" KeyboardNavigation.TabNavigation="Local">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition />
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="Stage" VerticalAlignment="Top">
-                <UserControl x:Name="Card" Focusable="True" Cursor="Hand" Background="Black" FocusVisualStyle="{DynamicResource Focus}"
+                <UserControl x:Name="Card" TabIndex="1" Focusable="True" Cursor="Hand" Background="Black" FocusVisualStyle="{DynamicResource Focus}"
                              MouseLeftButtonDown="OnCardDown" MouseMove="OnCardMove" MouseLeftButtonUp="OnCardUp" LostMouseCapture="OnCardLost">
                     <Grid>
                         <ContentControl x:Name="PlayerPlace" Focusable="False" IsHitTestVisible="False" />
@@ -146,7 +146,7 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <Button x:Name="Force" HorizontalAlignment="Left" Margin="0,2,0,0" Click="OnForce" AutomationProperties.Name="{Binding Accept}">
+                        <Button x:Name="Force" TabIndex="2" HorizontalAlignment="Left" Margin="0,2,0,0" Click="OnForce" AutomationProperties.Name="{Binding Accept}">
                             <TextBlock Text="{Binding Accept}" TextAlignment="Center" />
                         </Button>
                     </StackPanel>

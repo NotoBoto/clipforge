@@ -8,7 +8,8 @@ using ClipForge.Engine.Screens;
 namespace ClipForge.Engine.Pipeline;
 
 /// <summary>
-/// `status`: only reads. Of a clip it shows no caption and no reason: those are words of the model about the stream (LOG-2).
+/// `status`: only reads. Of a clip it shows no caption, not why it was chosen and no phrase the check has found: those are words of the stream
+/// or of the model about it (LOG-2).
 /// </summary>
 internal static class Status
 {
@@ -32,7 +33,7 @@ internal static class Status
             if (recording.VideoDeleted)
                 output.WriteLine("  видео удалено" + Leftover(video, database.Folder.Video(recording.Id), $"delete video {recording.Id}"));
             if (recording.NoClipsReason is null)
-                foreach (var step in recording.Steps.Where(s => s.State != StepState.Done))
+                foreach (var step in recording.Steps.Where(s => s.State != StepState.Done && (s.Counts || !s.Name.IsCheck())))
                     output.WriteLine($"  {Words.Of(step.Name)}{(step.Clip is { } clip ? $" клипа {clip}" : "")}: {Words.Of(step.State)}"
                         + (step.Reason is null ? "" : $" ({step.Reason})") + (step.Attempts > 0 ? $", попыток {step.Attempts}" : ""));
             if (Answers.Unreadable(database.Folder.Answers(recording.Id)) is { } bad)
@@ -59,21 +60,33 @@ internal static class Status
     }
 
     private static List<string> Clips(Database database, RecordingRow recording) => database.Connection.Query(
-        "SELECT id, start_s, end_s, score, safety, state, file_deleted_at IS NOT NULL FROM clips WHERE recording_id = $id ORDER BY rowid",
+        "SELECT id, start_s, end_s, score, file_deleted_at IS NOT NULL FROM clips WHERE recording_id = $id ORDER BY rowid",
         r =>
         {
             var bounds = $"{Time(r.GetDouble(1))}–{Time(r.GetDouble(2))}";
             var score = r.GetDouble(3).ToString("0.#", CultureInfo.InvariantCulture);
             var render = recording.Steps.Single(s => s.Name == StepName.Render && s.Clip == r.GetGuid(0));
             var file = database.Folder.Clip(r.GetGuid(0));
-            var state = r.GetInt64(6) != 0 ? "удалён" + Leftover(render, file, $"delete clip {r.GetString(0)}")
-                : render.State != StepState.Done ? "не готов"
+            var state = r.GetInt64(4) != 0 ? "удалён" + Leftover(render, file, $"delete clip {r.GetString(0)}")
+                : render.State != StepState.Done ? recording.Steps.Any(s => s.Clip == r.GetGuid(0) && s.State == StepState.Failed) ? "не собрался"
+                    : render.State == StepState.Cancelled ? "монтаж отменён" : "собирается"
                 : File.Exists(file) ? "готов"
                 : "был готов, но файла нет"; // deleted by hand, or after the copy that was restored (DB-8)
-            // UPD-3: the result or the decision; the reason is not here yet (4.4а).
-            var safety = r.GetString(4) == "not_checked" ? ", проверку безопасности не проходил" : $", {ClipWords.Of(Enum.Parse<ClipState>(r.GetString(5))).ToLowerInvariant()}";
-            return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {state}{safety}";
+            return $"  клип {r.GetString(0)}: {bounds}, балл {score}, {state}{Check(database, recording, r.GetGuid(0))}";
         }, ("$id", recording.Id));
+
+    /// <summary>UPD-3: the state and the reasons, without the phrases.</summary>
+    private static string Check(Database database, RecordingRow recording, Guid id)
+    {
+        var clip = ClipStates.Find(database.Connection, id);
+        // Said before, and why is in the line of its step; nobody waits for a deleted one (KEEP-1).
+        if (clip.State == ClipState.Making || clip is { FileDeleted: true, DecidedFrom: null })
+            return "";
+        var errors = recording.CheckErrors.Where(e => e.Clip == id).Select(e => e.Reason).Distinct().ToList();
+        var words = ClipWords.Of(clip.State, recording.Steps.Any(s => s.Name.IsCheck() && s.State == StepState.Running), errors.Count > 0 ? string.Join("; ", errors) : null);
+        return $", {char.ToLowerInvariant(words[0])}{words[1..]}"
+            + (clip.Verdict is { Reasons.Count: > 0 } verdict ? $": {string.Join("; ", verdict.Reasons.Select(f => ClipWords.Of(f with { Phrase = null })))}" : "");
+    }
 
     /// <summary>DEL-4: the base says "deleted", the file is still here.</summary>
     private static string Leftover(StepRow step, string file, string command) =>

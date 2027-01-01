@@ -31,14 +31,20 @@ public partial class WindowTests
         public double Now { get; set; }
         public double Rate { get; private set; }
         public bool Fails { get; set; }
+
+        /// <summary>The picture comes only with <see cref="Picture"/>.</summary>
+        public bool IsSlow { get; set; }
         public override double At => Now;
         public override double Speed { set => Rate = value; }
 
         public override void Open(string file, double at, bool play)
         {
             (File, Now, IsPlaying, Ready) = (file, at, play && !Fails, null);
-            Dispatcher.BeginInvoke(() => (Fails ? Failed : Seen)());
+            if (!IsSlow)
+                Dispatcher.BeginInvoke(() => (Fails ? Failed : Seen)());
         }
+
+        public void Picture() => Seen();
 
         public override void Prepare(string file) => Ready = file;
         public override void Play() => IsPlaying = true;
@@ -233,8 +239,11 @@ public partial class WindowTests
         screen = (ClipsScreen)window.Place.Content;
         Assert.IsTrue(player.IsPlaying && !screen.Force.IsEnabled);
         window.Hide();
+        Assert.IsNull(player.File); // and another program may replace it
         window.Show();
-        Assert.IsFalse(player.IsPlaying);
+        await Until(() => player.File == folder.Data.Clip(ids[2]));
+        Assert.AreEqual((false, 7.0), (player.IsPlaying, player.Now));
+        await Task.Delay(50);
         player.End(30);
         Assert.IsTrue(screen.Over.IsVisible && !screen.NotPlayed.IsVisible);
         Click(screen.Again);
@@ -271,13 +280,7 @@ public partial class WindowTests
         window.MayClose = true;
         window.Close();
 
-        void Press(Key key, bool isRepeat = false)
-        {
-            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-            if (isRepeat)
-                typeof(KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(e, [true]);
-            ((UIElement)FocusManager.GetFocusedElement(window)).RaiseEvent(e);
-        }
+        void Press(Key key, bool isRepeat = false) => PressIn(window, key, isRepeat);
 
         static void Hold(byte key, Action act)
         {
@@ -286,6 +289,115 @@ public partial class WindowTests
             Assert.IsTrue(SetKeyboardState(keys));
             act();
             Assert.IsTrue(SetKeyboardState(new byte[256]));
+        }
+    });
+
+    /// <returns>True: the button or the clip under the focus does not get it.</returns>
+    private static bool PressIn(MainWindow window, Key key, bool isRepeat = false)
+    {
+        var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        if (isRepeat)
+            typeof(KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(e, [true]);
+        ((UIElement)FocusManager.GetFocusedElement(window)).RaiseEvent(e);
+        return e.Handled;
+    }
+
+    /// <summary>INB-2, INB-4: a late picture of the former clip, the swipe, a held "Enter", the separate button.</summary>
+    [TestMethod]
+    public void Inb4_OnlyWhatWasSeenIsDecided() => OnWindowThread(async () =>
+    {
+        using var folder = new TestFolder();
+        var ids = FillClips(folder);
+        using var gate = new ManualResetEventSlim(true);
+        ScreenState Read()
+        {
+            using var database = Database.OpenToRead(folder.Data, folder.Clock)!;
+            return new ScreenState(RecordingsState.Read(database));
+        }
+
+        ClipState Of(int n) => Read().Recordings.Items.Single().Clips.Single(c => c.Id == ids[n]).Stored!.State;
+        var (clock, player) = (new ManualTime(), new DrawnPlayer { IsSlow = true });
+        var window = MakeClips(Read, clock, player, change: what =>
+        {
+            gate.Wait();
+            using var database = Database.Open(folder.Data, folder.Clock);
+            return what(database);
+        });
+        window.Show();
+        await window.RefreshAsync();
+        await Until(() => window.Last is not null);
+        window.Sections.SelectedIndex = 1;
+        var screen = (ClipsScreen)window.Place.Content;
+        await Until(() => player.File == folder.Data.Clip(ids[0]));
+        Assert.AreEqual("Ждут вас 3, открыт", System.Windows.Automation.AutomationProperties.GetName(screen.Tabs.Children[0]));
+
+        gate.Reset(); // the second clip is still compared with the checked file
+        PressIn(window, Key.Down);
+        player.Picture(); // of the first one
+        await After();
+        Assert.IsLessThan(1, screen.Foot.Yes.Opacity);
+        PressIn(window, Key.Right);
+        PressIn(window, Key.Space);
+        Assert.IsFalse(player.IsPlaying);
+        gate.Set();
+        await Until(() => player.File == folder.Data.Clip(ids[1]));
+        await After();
+        PressIn(window, Key.Right); // no picture yet
+        await Task.Delay(100);
+        Assert.AreEqual((ClipState.Waiting, ClipState.Waiting), (Of(0), Of(1)));
+        player.Picture();
+        player.IsSlow = false;
+
+        // The swipe: too short, the clip has changed under the hand, a click, to the right, to the left.
+        Swipe(80);
+        screen.Grab(100);
+        screen.Pull(250);
+        Assert.AreEqual(1, screen.ToRight.Opacity);
+        PressIn(window, Key.Up);
+        await Until(() => player.File == folder.Data.Clip(ids[0]));
+        await After();
+        screen.LetGo(250);
+        await Task.Delay(100);
+        Assert.AreEqual((ClipState.Waiting, ClipState.Waiting, 0), (Of(0), Of(1), screen.ToRight.Opacity));
+        Assert.IsTrue(player.IsPlaying);
+        Swipe(3);
+        Assert.IsFalse(player.IsPlaying);
+        Swipe(120);
+        await Until(() => Of(0) == ClipState.Accepted && player.File == folder.Data.Clip(ids[1]));
+        Swipe(-120); // 0.9 s have not passed
+        await Task.Delay(100);
+        Assert.AreEqual(ClipState.Waiting, Of(1));
+        await After();
+        Swipe(-120);
+        await Until(() => Of(1) == ClipState.Declined && player.File == folder.Data.Clip(ids[2]));
+
+        // A doubt: not by the swipe, and its button is the next stop of "Tab" after the clip.
+        await After();
+        Swipe(300);
+        await Until(() => screen.Hint.Text != "");
+        clock.Add(ClipsPage.Reading);
+        await Until(() => screen.Force.IsEnabled);
+        Assert.IsTrue(screen.Card.MoveFocus(new(FocusNavigationDirection.Next)));
+        Assert.AreSame(screen.Force, FocusManager.GetFocusedElement(window));
+        Assert.IsTrue(PressIn(window, Key.Enter, isRepeat: true));
+        Assert.IsFalse(PressIn(window, Key.Enter));
+        Click(screen.Force);
+        await Until(() => Of(2) == ClipState.Accepted);
+        window.MayClose = true;
+        window.Close();
+
+        async Task After()
+        {
+            await Task.Delay(50);
+            clock.Add(ClipsPage.Hold);
+            await Task.Delay(100);
+        }
+
+        void Swipe(double by)
+        {
+            screen.Grab(100);
+            screen.Pull(100 + by);
+            screen.LetGo(100 + by);
         }
     });
 

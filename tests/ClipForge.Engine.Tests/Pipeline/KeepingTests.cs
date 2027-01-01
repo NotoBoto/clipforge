@@ -60,11 +60,17 @@ public sealed partial class KeepingTests : IDisposable
         bench.Behaviors[StepName.Render] = (_, start, _) =>
             Task.FromResult<StepResult?>(start == 1 ? new StepResult.Error("нарочно") : null);
         await bench.DoAsync("run");
-        Assert.IsTrue(bench.Look(d => d.Connection.Query("SELECT safety FROM clips", r => r.GetString(0))) is ["not_checked", "not_checked"]);
+        Change("UPDATE clips SET state = 'Unchecked', safety = 'not_checked' WHERE state = 'Waiting'"); // as after the update (UPD-1)
         var clips = (await bench.DoAsync("status")).Output.Split('\n').Where(l => l.StartsWith("  клип ", StringComparison.Ordinal)).ToList();
         Assert.HasCount(2, clips);
-        Assert.Contains("не готов, проверку безопасности не проходил", clips[0]);
-        Assert.Contains(" готов, проверку безопасности не проходил", clips[1]);
+        Assert.EndsWith(", не собрался", clips[0].TrimEnd());
+        Assert.EndsWith(" готов, не проверен", clips[1].TrimEnd());
+
+        void Change(string sql)
+        {
+            using var database = bench.Folder.Open();
+            database.Connection.Execute(sql);
+        }
     }
 
     /// <summary>UPD-1, CLIP-1: only the result of <see cref="Verdict.Of"/> takes the place of "not checked", and only one file writes it and the state of a clip; the default is in the schema.</summary>
@@ -91,6 +97,7 @@ public sealed partial class KeepingTests : IDisposable
     /// The screens of a recording (REC-6) and of clips are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
+    /// ICheck only names the clips a part looks at (`run.Clips`), not their files.
     /// VideoStep is here for recordings.video_path, a column of the same name; ChannelFields for the number of clips in a profile.
     /// </summary>
     [TestMethod]
@@ -122,7 +129,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs" });
         Assert.IsEmpty(Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name));
     }
 
@@ -139,10 +146,10 @@ public sealed partial class KeepingTests : IDisposable
             """],
         // The screen of clips (INB-2, REC-6): gives the path to the player of Windows and to explorer.exe.
         ["ClipsPage.cs"] = ["Clip.ClipFile is not null && Stored.Verdict", ": clip.ClipFile is null ? ", "hasFile ? item.ClipFile : null,\n                hasFile", "entry.HasFile ? item.ClipFile : null,\n            CanWatch", "(next.Clip.Id, next.Clip.ClipFile!)",
-            "Find(last.Clip)"],
+            "Find(last.Clip)", "Id == former?.Id && ClipFile == former.ClipFile"],
         ["ClipPlayer.cs"] = [],
         ["ClipsScreen.xaml.cs"] = [
-            "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
+            "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null || !isOpened)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
             """
                     if (clip?.ClipFile is not { } file)
                     {

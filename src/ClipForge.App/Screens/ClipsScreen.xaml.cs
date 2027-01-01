@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -28,6 +29,8 @@ internal partial class ClipsScreen : UserControl, IScreen
     private ScreenState state = null!;
     private ClipsView? view;
     private Guid? playing, prepared; // prepared: compared too (CLIP-3)
+    private int opening; // grows with every clip that is to be opened
+    private bool isOpened; // the player has the clip that is shown, not yet the former one
     private (ClipOrder Order, ClipOutcome Outcome)? done;
     private double? dragFrom;
     private bool isLeft, hasMoved, isFilling;
@@ -66,6 +69,8 @@ internal partial class ClipsScreen : UserControl, IScreen
         player.Seen = OnSeen;
         player.Failed = () =>
         {
+            if (!isOpened)
+                return;
             page.Film = Film.Failed;
             Gate();
         };
@@ -94,16 +99,26 @@ internal partial class ClipsScreen : UserControl, IScreen
     /// <summary>INB-2, UI-12: before another screen takes the place.</summary>
     public void Leave()
     {
-        if (playing is { } clip && page.Film == Film.Seen)
-            memory.Place = (clip, player.At);
+        Free();
         isLeft = true;
         timer.Stop();
-        player.Close();
         if (System.Windows.Window.GetWindow(this) is not { } window)
             return;
         window.PreviewKeyDown -= OnKey;
         window.IsVisibleChanged -= OnWindow;
         window.SizeChanged -= OnSize;
+    }
+
+    /// <summary>Both files are free, and the place in the clip is kept.</summary>
+    private void Free()
+    {
+        if (isOpened && playing is { } clip && page.Film == Film.Seen)
+            memory.Place = (clip, player.At);
+        opening++;
+        isOpened = false;
+        prepared = null;
+        page.Film = Film.Opening;
+        player.Close();
     }
 
     public void Show(ScreenState state)
@@ -125,13 +140,14 @@ internal partial class ClipsScreen : UserControl, IScreen
     {
         var focused = FocusManager.GetFocusedElement(Window) as FrameworkElement;
         var isMine = focused is not null && (IsAncestorOf(focused) || Foot.IsAncestorOf(focused));
-        var former = view?.Clip?.Id;
+        var former = view?.Clip;
         var now = page.Look(state);
         for (var i = 0; i < Tabs.Children.Count; i++)
         {
             var (tab, list) = ((Button)Tabs.Children[i], (ClipList)i);
             var count = list switch { ClipList.Waiting => now.Waiting, ClipList.NotReady => now.NotReady, _ => 0 };
             (tab.Content, tab.Tag) = (ClipsPage.Of(list) + (count > 0 ? $" {count}" : ""), list == now.List ? "Now" : null);
+            AutomationProperties.SetName(tab, tab.Content + (list == now.List ? ", открыт" : ""));
         }
 
         Big.Visibility = If(now.Clip is not null);
@@ -147,7 +163,7 @@ internal partial class ClipsScreen : UserControl, IScreen
             EmptyPlace.Visibility = If(now.Empty is not null);
         }
 
-        (Foot.Said.Text, Foot.Decided.Text, Foot.NoCamera.Text) = (now.Foot.Said, now.Foot.Text, now.Foot.NoCamera);
+        Foot.NoCamera.Text = now.Foot.NoCamera;
         Foot.Decided.ToolTip = now.Foot.Text;
         Foot.Camera.Content = now.Foot.Camera;
         Foot.Decided.Visibility = Foot.Undo.Visibility = If(now.Foot.Text != "");
@@ -157,9 +173,12 @@ internal partial class ClipsScreen : UserControl, IScreen
         Foot.Return.Visibility = If(now.Clip is { CanReturn: true });
         Foot.Folder.Visibility = If(now.Clip is { CanShowInFolder: true } and { CanMark: false, CanReturn: true, Mark: Mark.Done });
         Foot.Visibility = If(now.Clip is not null || now.Foot is not { Text: "", Said: "" });
+        Say(Foot.Said, now.Foot.Said);
+        Say(Foot.Decided, now.Foot.Text);
         view = now;
-        if (now.Clip?.Id != former || playing != now.Clip?.Id)
+        if (now.Clip is null ? former is not null || playing is not null : playing != now.Clip.Id || !now.Clip.IsSameFile(former))
         {
+            EndDrag();
             Window.Scroll.ScrollToTop();
             OpenClip(now.Clip);
             (now.Clip is null ? Heading : (UIElement)Card).Focus(); // INB-4: not on a button of the next clip
@@ -202,9 +221,19 @@ internal partial class ClipsScreen : UserControl, IScreen
         var marks = page.Marks;
         foreach (ToggleButton chip in Marks.Children)
             chip.IsChecked = marks.Contains((ClipMark)Marks.Children.IndexOf(chip));
-        Hint.Text = page.Hint;
+        Say(Hint, page.Hint);
         WhyNot.SetResourceReference(Border.BorderBrushProperty, page.Hint == "" ? clip.IsDoubt ? "WarnSoft" : "BadSoft" : clip.IsDoubt ? "Warn" : "Bad");
         DrawSpeed();
+    }
+
+    /// <summary>A screen reader is told too.</summary>
+    private static void Say(TextBlock place, string words)
+    {
+        if (place.Text == words)
+            return;
+        place.Text = words;
+        if (words != "")
+            UIElementAutomationPeer.CreatePeerForElement(place).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void DrawTicks(BigClip clip)
@@ -268,7 +297,7 @@ internal partial class ClipsScreen : UserControl, IScreen
             return;
         }
 
-        var (at, failed) = (Math.Clamp(player.At, 0, clip.Length), page.Film == Film.Failed);
+        var (at, failed) = (isOpened ? Math.Clamp(player.At, 0, clip.Length) : 0, page.Film == Film.Failed);
         var ended = page.Film == Film.Seen && !player.IsPlaying && at >= clip.Length - 0.1;
         Bar.Value = ended ? 1 : at / clip.Length;
         Time.Text = $"{Clock(ended ? clip.Length : at)} / {Clock(clip.Length)}";
@@ -282,9 +311,11 @@ internal partial class ClipsScreen : UserControl, IScreen
         static string Clock(double s) => $"{(int)s / 60}:{(int)s % 60:00}";
     }
 
-    private async void OpenClip(BigClip? clip)
+    private async void OpenClip(BigClip? clip, bool play = true)
     {
         playing = clip?.Id;
+        isOpened = false; // what the player says from here on is about the former clip
+        var mine = ++opening;
         if (clip?.ClipFile is not { } file)
         {
             prepared = null;
@@ -293,22 +324,30 @@ internal partial class ClipsScreen : UserControl, IScreen
         }
 
         player.Pause();
-        var at = memory.Place is { } place && place.Clip == clip.Id ? place.At : 0;
-        memory.Place = null;
+        if (!Window.IsVisible) // opened when it is shown again
+            return;
+        if (memory.Place?.Clip != clip.Id)
+            memory.Place = null;
+        var at = memory.Place?.At ?? 0;
         if (prepared != clip.Id && !await IsSameAsync(clip.Id)) // CLIP-3: before it is shown
             return;
-        if (isLeft || playing != clip.Id)
+        if (isLeft || mine != opening)
             return;
         prepared = null;
+        isOpened = true;
         player.Speed = memory.Speed!.Value;
-        player.Open(file, at, play: Window.IsVisible && at < clip.Length - 0.1);
+        player.Open(file, at, play: play && at < clip.Length - 0.1);
     }
 
     private async void OnSeen()
     {
+        if (!isOpened)
+            return;
         page.Film = Film.Seen;
+        memory.Place = null;
+        var mine = opening;
         Gate();
-        if (page.Next is var (id, file) && id != prepared && await IsSameAsync(id) && !isLeft && page.Next?.Id == id && page.Film == Film.Seen)
+        if (page.Next is var (id, file) && id != prepared && await IsSameAsync(id) && !isLeft && mine == opening && page.Next?.Id == id)
         {
             player.Prepare(file);
             prepared = id;
@@ -466,7 +505,7 @@ internal partial class ClipsScreen : UserControl, IScreen
 
     private void PlayOrPause()
     {
-        if (view?.Clip?.ClipFile is null)
+        if (view?.Clip?.ClipFile is null || !isOpened)
             return;
         if (Over.IsVisible)
             PlayAgain();
@@ -500,11 +539,13 @@ internal partial class ClipsScreen : UserControl, IScreen
         Gate();
     }
 
-    /// <summary>INB-2: in the tray the clip stands, and stays so when the window comes back.</summary>
+    /// <summary>INB-2: in the tray the clip stands, its file is free, and it still stands when the window comes back.</summary>
     private void OnWindow(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (!Window.IsVisible)
-            player.Pause();
+            Free();
+        else if (view?.Clip is { } clip)
+            OpenClip(clip, play: false);
         Gate();
     }
 
@@ -584,15 +625,23 @@ internal partial class ClipsScreen : UserControl, IScreen
     private void OnCardDown(object sender, MouseButtonEventArgs e)
     {
         Card.Focus();
-        (dragFrom, hasMoved) = (e.GetPosition(Stage).X, false);
         Card.CaptureMouse();
+        Grab(e.GetPosition(Stage).X);
     }
 
-    private void OnCardMove(object sender, MouseEventArgs e)
+    private void OnCardMove(object sender, MouseEventArgs e) => Pull(e.GetPosition(Stage).X);
+
+    private void OnCardUp(object sender, MouseButtonEventArgs e) => LetGo(e.GetPosition(Stage).X);
+
+    private void OnCardLost(object sender, MouseEventArgs e) => EndDrag();
+
+    internal void Grab(double x) => (dragFrom, hasMoved) = (x, false);
+
+    internal void Pull(double x)
     {
         if (dragFrom is not { } from || view?.Clip is not { } clip)
             return;
-        var by = e.GetPosition(Stage).X - from;
+        var by = x - from;
         hasMoved |= Math.Abs(by) > 6;
         if (!hasMoved || !clip.CanDecline)
             return;
@@ -602,13 +651,12 @@ internal partial class ClipsScreen : UserControl, IScreen
         ToRight.Opacity = by > 20 && clip.CanMark ? Math.Min(1, by / Swipe) : 0;
     }
 
-    private void OnCardUp(object sender, MouseButtonEventArgs e)
+    internal void LetGo(double x)
     {
         if (dragFrom is not { } from)
             return;
-        var by = e.GetPosition(Stage).X - from;
+        var by = x - from;
         EndDrag();
-        Card.ReleaseMouseCapture();
         if (!hasMoved)
             PlayOrPause();
         else if (by < -Swipe)
@@ -617,11 +665,11 @@ internal partial class ClipsScreen : UserControl, IScreen
             Run(page.Right());
     }
 
-    private void OnCardLost(object sender, MouseEventArgs e) => EndDrag();
-
+    /// <summary>Also when the clip has changed under the hand: the rest of the gesture is not about the new one.</summary>
     private void EndDrag()
     {
         dragFrom = null;
+        Card.ReleaseMouseCapture();
         Card.RenderTransform = null;
         ToLeft.Opacity = ToRight.Opacity = 0;
     }

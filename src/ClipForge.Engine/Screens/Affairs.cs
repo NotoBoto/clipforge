@@ -187,6 +187,7 @@ internal static class Affairs
         const string notGiven = "Twitch не отдал запись", notReady = "Запись так и не готова", still = "Запись не скачана: стрим ещё идёт";
         return (said.Mark, said.Can) switch
         {
+            (Mark.Error, _) when said.Title.EndsWith(RecordingWords.NotChecked, StringComparison.Ordinal) => new(0, "checks", "Проверка клипов не закончилась", said.Title, why),
             (Mark.Error, _) => said.Title.StartsWith("Клип", StringComparison.Ordinal) ? new(0, "clips", "Клипы не собрались", said.Title, why) : new(0, said.Title, said.Title, said.Title, why),
             (Mark.NeedsYou, ScreenAction.Continue) => new(1, Restored, said.Title, said.Title, "Копия не помнит, что было потом, поэтому сама программа не продолжает."),
             (Mark.NeedsYou, ScreenAction.CheckAgain | ScreenAction.OpenData) => new(2, said.Title, said.Title, said.Title,
