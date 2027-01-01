@@ -1,6 +1,7 @@
 using System.Windows.Threading;
 using ClipForge.App;
 using ClipForge.Engine.Cameras;
+using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
@@ -8,6 +9,7 @@ using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Twitch;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -16,6 +18,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// imitations of the steps; no network, no video card, no helpers. <c>show camera &lt;folder&gt; &lt;video&gt;</c> makes
 /// a folder with one frame of every 20 seconds of this video, <c>show camera &lt;folder&gt;</c> opens the screen of the camera there; the folder stays, and the draft with it.
 /// <c>show sound</c>: one recording that fails in some seconds, and again after every "Повторить".
+/// <c>show channels</c>: four channels and an invented Twitch.
 /// </summary>
 internal static class Demo
 {
@@ -111,10 +114,35 @@ internal static class Demo
         return Run(folder, bench, isCamera: false, state => state with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) });
     }
 
-    /// <param name="invent">What is not asked of Twitch here.</param>
-    private static int Run(string folder, Bench bench, bool isCamera, Func<ScreenState, ScreenState>? invent = null)
+    /// <summary>Task 3.11: an ordinary channel, one from before the update, a lost one and a new one without a camera.</summary>
+    public static int RunChannels()
     {
-        var session = Session.Open(folder, bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay })!;
+        var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
+        var bench = FillAsync(folder).GetAwaiter().GetResult();
+        var now = DateTimeOffset.UtcNow;
+        using (var database = bench.Folder.Open())
+        {
+            foreach (var profile in new[] { """{"name": "severny_veter", "camera": "no_window"}""", """{"name": "propavshiy_kanal", "camera": "no_camera"}""", """{"name": "noviy_kanal"}""" })
+                Channel.Set(database, Profile.Parse(profile));
+            database.Write(_ =>
+            {
+                database.Connection.Execute("UPDATE channels SET name = 'primer_studio', profile = replace(profile, 'channel_one', 'primer_studio') WHERE name = 'channel_one'");
+                database.Connection.Execute("UPDATE channels SET watched = 0, search_from = NULL WHERE name = 'severny_veter'"); // as the update leaves it
+                database.Connection.Execute("UPDATE channels SET gone = 1 WHERE name = 'propavshiy_kanal'"); // it takes an hour of answers
+            });
+        }
+
+        InventedTwitch twitch = new() { Users = { ["1"] = "primer_studio", ["2"] = "severny_veter", ["4"] = "noviy_kanal" }, Live = { ["1"] = now.AddHours(-1) } };
+        foreach (var (id, user, days, seconds) in new[] { ("2000000001", "1", 9, 7200), ("2000000002", "2", 2, 9000), ("2000000004", "4", 1, 15000), ("2000000005", "4", 3, 300) })
+            twitch.Recordings.Enqueue(new(id, user, now.AddDays(-days), seconds));
+        return Run(folder, bench, isCamera: false, twitch: twitch);
+    }
+
+    /// <param name="invent">What is not asked of Twitch here.</param>
+    private static int Run(string folder, Bench bench, bool isCamera, Func<ScreenState, ScreenState>? invent = null, InventedTwitch? twitch = null)
+    {
+        var around = bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay };
+        var session = Session.Open(folder, twitch is null ? around : twitch.In(around, Path.Combine(folder, "keys")))!;
         Console.WriteLine($"process {Environment.ProcessId}, {folder}");
         var thread = new Thread(() =>
         {
@@ -127,6 +155,7 @@ internal static class Demo
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
+                Hand = twitch is null ? null : session.Hand,
                 Autostart = WindowTests.Invented([]), // the switch works, Windows knows nothing of it
                 Seen = state => icon?.Show(state),
                 PlaySound = Sound.Play,

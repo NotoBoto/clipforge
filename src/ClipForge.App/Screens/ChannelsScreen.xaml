@@ -22,7 +22,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                <StackPanel x:Name="Who" VerticalAlignment="Center" Margin="0,0,20,0">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
                                     <ContentControl Style="{DynamicResource Marked}" Content="{Binding Live}" />
                                 </StackPanel>
@@ -35,6 +35,7 @@
                         </Button>
                         <DataTemplate.Triggers>
                             <DataTrigger Binding="{Binding (app:Columns.IsNarrow), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Who" Property="Grid.ColumnSpan" Value="3" />
                                 <Setter TargetName="Camera" Property="Grid.Column" Value="0" />
                                 <Setter TargetName="Camera" Property="Grid.ColumnSpan" Value="3" />
                                 <Setter TargetName="Camera" Property="Grid.Row" Value="1" />
