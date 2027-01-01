@@ -122,7 +122,9 @@ public class WatchingBaseTests
             "notices: matter",
             "recordings: id channel_id added_at stream_started_at length_s downloaded_at download_age_s silent_chunks chat video_path chat_path "
                 + "alerts_path video_deleted_at profile_speech profile_selection no_clips_reason title max_length_s",
-            "settings: id paused max_length_s recordings_limit_gb sound without_chat swearing delete_videos delete_declined declined_days deletion_answer updated_at clip_speed",
+            "releases: id clip_id recording_id channel_id start_s end_s sha256 text account state step asked_at sent_at changed_at post_id url reason",
+            "settings: id paused max_length_s recordings_limit_gb sound without_chat swearing delete_videos delete_declined declined_days deletion_answer updated_at clip_speed "
+                + "publish publish_account publish_per_day publish_gap_min publish_from publish_to text_before text_after publish_stopped",
             "steps: id recording_id clip_id name state attempts gpu_stops space_stops round reason begun started_at finished_at",
             "streams: id channel_id stream_id title started_at ended_at last_length_s state rejected recording_id search_since wait_since "
                 + "was_not_ready after_restore cancelled",

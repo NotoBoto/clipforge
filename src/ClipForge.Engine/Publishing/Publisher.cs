@@ -12,7 +12,7 @@ namespace ClipForge.Engine.Publishing;
 /// </summary>
 public sealed class Publisher : IDisposable
 {
-    private static readonly TimeSpan Look = TimeSpan.FromSeconds(20), AfterFailure = TimeSpan.FromMinutes(15),
+    private static readonly TimeSpan Look = TimeSpan.FromMinutes(1), AfterFailure = TimeSpan.FromMinutes(15),
         Patience = TimeSpan.FromHours(1); // as long as the service may be "still going" and as long as the address is waited for
 
     private readonly DataFolder folder;
