@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Sources;
+using ClipForge.Engine.Twitch;
 
 namespace ClipForge.Engine.Tests.Twitch;
 
@@ -21,11 +22,29 @@ internal sealed class InventedTwitch : IRecordingSource
     /// <summary>SRC-3 about every recording; null: open to everybody.</summary>
     public volatile Exception? Closed;
 
-    /// <summary>A session with this Twitch: an invented key in a folder of its own.</summary>
+    public const string NoConnection = "net_svyazi", Failure = "sboy_twitch";
+
+    /// <summary>By the address; null: the ordinary answer.</summary>
+    public Func<string, HttpResponseMessage?> Answer { get; init; } = _ => null;
+
+    /// <summary>Some channels; the names of two more spoil the answer.</summary>
+    public static InventedTwitch Some()
+    {
+        InventedTwitch twitch = new()
+        {
+            Users = { ["1"] = "primer_studio", ["2"] = "kofe_i_kod", ["3"] = "lampovo_live" },
+            Answer = address => address.EndsWith(NoConnection, StringComparison.Ordinal) ? throw new HttpRequestException("no network")
+                : address.EndsWith(Failure, StringComparison.Ordinal) ? new(HttpStatusCode.ServiceUnavailable) : null,
+        };
+        twitch.Recordings.Enqueue(new("2000000001", "2", DateTimeOffset.UtcNow.AddDays(-2), 15000));
+        return twitch;
+    }
+
+    /// <summary>A session with this Twitch: the copy of an invented key in a folder of its own, as after the first start.</summary>
     public Surroundings In(Surroundings around, string secrets)
     {
         Directory.CreateDirectory(secrets);
-        File.WriteAllText(Path.Combine(secrets, "twitch.json"), """{"client_id": "invented", "client_secret": "invented"}""");
+        new KeyFiles(secrets).Save(new("invented", "invented"));
         return around with { Secrets = secrets, Network = () => new Handler(this), Source = (_, _) => this };
     }
 
@@ -46,6 +65,8 @@ internal sealed class InventedTwitch : IRecordingSource
         {
             if (twitch.IsDown)
                 throw new HttpRequestException("down");
+            if (twitch.Answer(request.RequestUri!.AbsoluteUri) is { } other)
+                return Task.FromResult(other);
             var values = request.RequestUri!.Query.TrimStart('?').Split('&').Select(p => p.Split('=')).ToLookup(p => p[0], p => p[^1]);
             object answer = request.RequestUri.AbsolutePath.Split('/')[^1] switch
             {
@@ -63,7 +84,7 @@ internal sealed class InventedTwitch : IRecordingSource
                     type = v.Type,
                     duration = $"{v.Seconds / 3600}h{v.Seconds / 60 % 60}m{v.Seconds % 60}s",
                 })),
-                var other => throw new InvalidOperationException(other),
+                var what => throw new InvalidOperationException(what),
             };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8, "application/json") });
         }

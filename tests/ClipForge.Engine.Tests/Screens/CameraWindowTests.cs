@@ -375,7 +375,7 @@ public partial class WindowTests
         using (var database = bench.Folder.Open())
             database.Write(_ => { database.Connection.Execute("UPDATE recordings SET video_deleted_at = '2026-12-26T12:00:00.000Z'"); });
         await window.RefreshAsync();
-        Assert.AreEqual("Кадров нет: видео этой записи удалено", screen.MessageTitle.Text);
+        await Until(() => screen.MessageTitle.Text == "Кадров нет: видео этой записи удалено"); // the timer may be reading already: then its next turn shows it
         Assert.IsFalse(screen.Work.IsVisible);
         Click(screen.GiveUpGone);
         await Until(() => desk.Read("channel_one")!.Draft is null && !screen.GiveUpGone.IsVisible);

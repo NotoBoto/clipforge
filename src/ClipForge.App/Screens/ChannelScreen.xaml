@@ -29,7 +29,10 @@
                             <StackPanel MaxWidth="640" HorizontalAlignment="Left">
                                 <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Style="{DynamicResource IfAny}" Text="{Binding Text}" TextWrapping="Wrap" />
-                                <Button x:Name="Button" Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnBox" HorizontalAlignment="Left" Margin="0,12,0,0" />
+                                <WrapPanel Margin="0,4,0,0">
+                                    <Button Style="{DynamicResource IfWords}" Content="{Binding AddWords}" Click="OnAll" Margin="0,8,8,0" />
+                                    <Button x:Name="Button" Style="{DynamicResource IfWords}" Content="{Binding ButtonWords}" Click="OnBox" Margin="0,8,0,0" />
+                                </WrapPanel>
                             </StackPanel>
                         </DockPanel>
                     </Border>

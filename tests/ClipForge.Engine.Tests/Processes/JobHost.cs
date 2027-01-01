@@ -16,6 +16,8 @@ internal static class JobHost
             return Screens.Demo.Run();
         if (args is ["show", "sound"])
             return Screens.Demo.RunSound();
+        if (args is ["show", "add"])
+            return Screens.Demo.RunAdd();
         if (args is ["show", "channels"])
             return Screens.Demo.RunChannels();
         if (args is ["app" or "app-there", ..])

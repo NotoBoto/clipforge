@@ -49,6 +49,7 @@ internal partial class MainWindow : Window
     private readonly Stack<Stop> back = [], forward = [];
     private Stop? here;
     private readonly Dictionary<string, ChannelDraft> drafts = []; // by our id of the channel
+    private readonly NewChannelDraft adding = new();
 
     /// <summary>UI-12: WPF gives these commands Backspace and Alt with arrows too; one Backspace too many in a number would leave the screen.</summary>
     static MainWindow()
@@ -121,6 +122,9 @@ internal partial class MainWindow : Window
 
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
+
+    /// <summary>CHN-1: what was typed; the answer is the name of the new channel (null: nothing changed) and what to say.</summary>
+    public Func<string, Task<(string? Name, string Words)>> AddChannel { get; init; } = _ => Task.FromResult<(string?, string)>((null, ""));
 
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
@@ -289,8 +293,8 @@ internal partial class MainWindow : Window
             Go(new(item.Section, () => item.Section switch
             {
                 Section.Overview => new OverviewScreen((id, atClips) => OpenRecording(Section.Overview, id, atClips), folder => Explorer($"\"{folder}\""),
-                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel),
-                Section.Channels => new ChannelsScreen(OpenChannel),
+                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
+                Section.Channels => new ChannelsScreen(OpenChannel, adding),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => Explorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound),
                 _ => throw new InvalidOperationException(),
             }));
@@ -317,6 +321,26 @@ internal partial class MainWindow : Window
             Choose(Section.Channels);
             OpenSection();
         }
+    }
+
+    /// <summary>CHN-1, CHN-3: the screen of a channel that has just been added; what was read before does not know it.</summary>
+    public async Task OpenNewAsync(string name)
+    {
+        var from = Place.Content;
+        await one.WaitAsync();
+        try
+        {
+            last = await Task.Run(read);
+        }
+        finally
+        {
+            one.Release();
+        }
+
+        if (MayClose || Place.Content != from)
+            return;
+        OpenChannel(name);
+        FocusManager.SetFocusedElement(this, (Place.Content as ChannelScreen)?.Heading); // not Focus(): the window may be in the tray
     }
 
     /// <summary>Without opening it.</summary>

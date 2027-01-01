@@ -21,7 +21,8 @@ public sealed record ChannelsState(IReadOnlyList<ChannelItem> Items, CheckResult
     /// <summary>SET-6: the watched channels are being checked.</summary>
     public bool Polls => Check == CheckResult.Good && Items.Any(c => c.Watched);
 
-    /// <returns>Null: the first check has not ended yet.</returns>
-    internal static ChannelsState? Read(SqliteConnection connection, Watching.LastLook? last) => last is null ? null
-        : new([.. WatchedChannel.Read(connection).Select(c => new ChannelItem(c.Name, c.Watched, last.Live.Contains(c.Id), c.Gone))], last.Check);
+    /// <returns>Null: the first check has not ended yet; that there are no channels is known without it (OVR-2).</returns>
+    internal static ChannelsState? Read(SqliteConnection connection, Watching.LastLook? last) => WatchedChannel.Read(connection) is var all && last is null
+        ? all.Count == 0 ? new([]) : null
+        : new([.. all.Select(c => new ChannelItem(c.Name, c.Watched, last.Live.Contains(c.Id), c.Gone))], last.Check);
 }

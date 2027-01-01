@@ -86,7 +86,11 @@ public class OverviewTests
         state = state with { Channels = null };
         Says("Проверяем связь с Twitch…", "");
         state = state with { Channels = new([]) };
-        Says("Каналов пока нет", "");
+        var empty = Overview.From(state with { Paused = true, Broken = true, Key = NoKey }); // OVR-2: whatever else is true
+        Assert.AreEqual(("Добавьте первый канал", "Когда стрим на нём закончится, программа скачает запись и сделает из неё вертикальные клипы.", true, "Не найден ключ Twitch"),
+            (empty.Heading, empty.Below, empty.NoChannels, empty.Affairs.Single().Title));
+        state = state with { Channels = new([new("primer_studio", true, false, false)]) };
+        Assert.IsFalse(Overview.From(state).NoChannels);
         items.Add(Item(StepName.Speech, StepState.Queued));
         Says("Обработка скоро продолжится", "");
         state = state with { Broken = true, Paused = true };

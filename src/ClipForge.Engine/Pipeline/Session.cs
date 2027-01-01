@@ -145,6 +145,22 @@ public sealed class Session : IAsyncDisposable
         }
     }
 
+    /// <summary>CHN-1, not on the thread of the window.</summary>
+    /// <returns>The name of the new channel, null: nothing changed; and what to say.</returns>
+    public Task<(string? Name, string Words)> AddChannelAsync(string typed) => Hand.Run(async () => // the exit waits for it
+    {
+        try
+        {
+            return await NewChannel.AddAsync(typed, Folder, around.Clock, Twitch.GetAsync, () => Twitch.State, stop.Token);
+        }
+        catch (Exception e)
+        {
+            if (!stop.IsCancellationRequested)
+                log.Write("a new channel", e);
+            return (null, "Канал не добавлен: ошибка программы. Подробности — в техническом журнале, папка logs.");
+        }
+    });
+
     /// <summary>There is something new in the queue: the loop looks at once and not in a minute.</summary>
     public void Wake() => loop.Wake();
 

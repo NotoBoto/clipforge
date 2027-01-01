@@ -20,7 +20,11 @@ public enum ChannelButton { None, Watch, Unwatch, Last }
 
 /// <summary>A message on top of the screen of a channel with its button.</summary>
 /// <param name="Title">May be empty.</param>
-public sealed record ChannelBox(string Title, string Text, Mark Mark, ChannelButton Button, string ButtonWords);
+public sealed record ChannelBox(string Title, string Text, Mark Mark, ChannelButton Button, string ButtonWords)
+{
+    /// <summary>CHN-8: the button to the field of CHN-1; empty: there is none.</summary>
+    public string AddWords { get; init; } = "";
+}
 
 /// <summary>What the screen of a channel has opened or asked.</summary>
 /// <param name="Last">CHN-3; null: nothing to offer, or not known.</param>
@@ -87,7 +91,7 @@ public sealed record ChannelPage(string Name, MarkedWords Live, Same<ChannelBox>
                 yield return new("Программа не следит за этим каналом: новые стримы она не заметит.",
                     state.Recordings.Items.Any(i => i.Channel == it.Name && Overview.IsTaken(i)) ? WillFinish : "", Mark.NeedsYou, ChannelButton.Watch, "Следить");
             else if (it.Gone)
-                yield return new("Twitch больше не находит этот канал", "Его могли переименовать или удалить. Готовые записи и клипы на месте.", Mark.Error, ChannelButton.Unwatch, "Перестать следить за каналом");
+                yield return new("Twitch больше не находит этот канал", "Его могли переименовать или удалить. Готовые записи и клипы на месте.", Mark.Error, ChannelButton.Unwatch, "Перестать следить за каналом") { AddWords = "Добавить под новым именем" };
 
             // Meanwhile the program may have taken it by itself.
             var last = state.Recordings.Items.Any(i => i.Row.Id == open.Last?.Id) || state.Recordings.Streams.Any(s => s.Row.RecordingId is { } id && id == open.Last?.Id) ? null : open.Last;

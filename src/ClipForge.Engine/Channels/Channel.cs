@@ -13,19 +13,20 @@ public static class Channel
     internal const string VideoDeleted = "видео этой записи удалено и заново не скачивается";
 
     /// <summary>`channel set`: creates or changes a channel; the former and the new value go to the journal (CH-1, DB-6).</summary>
+    /// <param name="newAtTwitch">CHN-1: its number; only a new channel is made, and it is watched from this moment (WATCH-3).</param>
     /// <returns>False: nothing changed.</returns>
-    public static bool Set(Database database, Profile profile) => database.Write(transaction =>
+    public static bool Set(Database database, Profile profile, string? newAtTwitch = null) => database.Write(transaction =>
     {
         var connection = database.Connection;
         var (id, before) = connection.Query("SELECT id, profile FROM channels WHERE name = $name",
             r => (r.GetString(0), (string?)r.GetString(1)), ("$name", profile.Name)).SingleOrDefault();
         var after = profile.Within(CommonSettings.Read(connection).MaxLength).ToJson();
-        if (before == after)
+        if (before == after || (newAtTwitch is not null && WatchedChannel.Read(connection).Exists(c => c.Name == profile.Name || c.TwitchId == newAtTwitch)))
             return false;
 
         if (id is null)
-            connection.Execute("INSERT INTO channels (id, name, profile) VALUES ($id, $name, $profile)",
-                ("$id", id = Guid.NewGuid().ToString()), ("$name", profile.Name), ("$profile", after));
+            connection.Execute("INSERT INTO channels (id, name, profile, twitch_id, search_from) VALUES ($id, $name, $profile, $twitch, $from)",
+                ("$id", id = Guid.NewGuid().ToString()), ("$name", profile.Name), ("$profile", after), ("$twitch", newAtTwitch), ("$from", newAtTwitch is null ? null : database.Now()));
         Store(transaction, database.Clock, id, before, after);
         return true;
     });

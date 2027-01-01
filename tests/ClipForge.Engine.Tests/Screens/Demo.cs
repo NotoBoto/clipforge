@@ -16,6 +16,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// imitations of the steps; no network, no video card, no helpers. <c>show camera &lt;folder&gt; &lt;video&gt;</c> makes
 /// a folder with one frame of every 20 seconds of this video, <c>show camera &lt;folder&gt;</c> opens the screen of the camera there; the folder stays, and the draft with it.
 /// <c>show sound</c>: one recording that fails in some seconds, and again after every "Повторить".
+/// <c>show add</c>: an empty program and an imitation of Twitch, <see cref="InventedTwitch.Some"/>.
 /// <c>show channels</c>: four channels and an invented Twitch.
 /// </summary>
 internal static class Demo
@@ -112,6 +113,13 @@ internal static class Demo
         return Run(folder, bench, isCamera: false, state => state with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) });
     }
 
+    /// <summary>CHN-1, OVR-2. One of the channels has a recording to take.</summary>
+    public static int RunAdd()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
+        return Run(folder, new Bench(folder), isCamera: false, twitch: InventedTwitch.Some());
+    }
+
     /// <summary>Task 3.11: an ordinary channel, one from before the update, a lost one and a new one without a camera.</summary>
     public static int RunChannels()
     {
@@ -156,6 +164,7 @@ internal static class Demo
             {
                 CheckKey = session.Twitch.LookAsync,
                 Change = session.Change,
+                AddChannel = session.AddChannelAsync,
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,

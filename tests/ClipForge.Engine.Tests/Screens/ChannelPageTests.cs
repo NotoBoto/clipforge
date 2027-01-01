@@ -141,7 +141,7 @@ public class ChannelPageTests
         Assert.AreEqual("Записи, которые уже в очереди, обработаются до конца.", Page(State(One(watched: false), RecordingPageTests.Item(StepName.Speech, StepState.Queued))).Boxes.Single().Text);
         Assert.IsTrue(Page(State(One(), Done)).Watched);
 
-        Assert.AreEqual(new ChannelBox("Twitch больше не находит этот канал", "Его могли переименовать или удалить. Готовые записи и клипы на месте.", Mark.Error, ChannelButton.Unwatch, "Перестать следить за каналом"),
+        Assert.AreEqual(new ChannelBox("Twitch больше не находит этот канал", "Его могли переименовать или удалить. Готовые записи и клипы на месте.", Mark.Error, ChannelButton.Unwatch, "Перестать следить за каналом") { AddWords = "Добавить под новым именем" },
             Page(State(One(gone: true))).Boxes.Single());
         Assert.AreEqual(ChannelButton.Watch, Page(State(One(watched: false, gone: true))).Boxes.Single().Button);
         Assert.IsNull(ChannelPage.Of(State(One()), "other", new()));

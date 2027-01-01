@@ -55,6 +55,9 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
 {
     private const int InQueue = 4, InPast = 8;
 
+    /// <summary>OVR-2: nothing but the field for the first channel, and the affairs: without a key it cannot be added.</summary>
+    public bool NoChannels { get; init; }
+
     /// <summary>OVR-1: what the recording waits for by itself, by the title of its box (REC-1).</summary>
     private static readonly Dictionary<string, string> Waits = new()
     {
@@ -86,7 +89,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             Rows(past.Take(open.Past ? int.MaxValue : InPast).Select((row, n) => row(n == 0))), More(open.Past, past.Count - InPast, "остальные"),
             all.Items.Count + all.Streams.Count > 0 ? "" : "Записей пока нет." + (state.Channels is not { Polls: true } ? "" : " Первая появится здесь, когда закончится стрим и Twitch выложит запись."),
             Room(state.Disk),
-            state.Channels is not { } channels ? null : Watched(channels));
+            state.Channels is not { } channels ? null : Watched(channels))
+        { NoChannels = state.Channels is { Items.Count: 0 } };
 
         string? Wait(RecordingItem item) => RecordingWords.Of(all, item, state.Paused).Boxes.Select(b => Waits.GetValueOrDefault(b.Title)).FirstOrDefault(h => h is not null);
 
@@ -97,6 +101,8 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
         {
             var watches = state.Channels is { Polls: true };
             var what = now is null ? "" : string.Join(" · ", new[] { Row(state, now).Title, RecordingPage.Below(all, now.StartedAt, null) }.Where(s => s != ""));
+            if (state.Channels is { Items.Count: 0 })
+                return ("Добавьте первый канал", "Когда стрим на нём закончится, программа скачает запись и сделает из неё вертикальные клипы.");
             if (state.Broken)
                 return ("Обработка остановилась: ошибка программы", "Программа попробует снова через минуту. Подробности — в техническом журнале, папка logs.");
             if (state.Paused && all.IsGoing)
@@ -123,7 +129,6 @@ public sealed record Overview(string Heading, string Below, Same<Affair> Affairs
             return state.Channels switch
             {
                 null => (TwitchBlock.From(null).Title, ""), // the first seconds
-                { Items.Count: 0 } => ("Каналов пока нет", ""), // OVR-2: the field comes with 3.17
                 _ => ("Ждём новых стримов", "Каналы проверяются раз в минуту."),
             };
         }
