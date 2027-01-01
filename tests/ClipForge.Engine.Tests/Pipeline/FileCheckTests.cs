@@ -79,7 +79,7 @@ public sealed class FileCheckTests : IDisposable
         var around = bench.Around with
         {
             Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. CheckStep.All([new Held(real, () => held = new(bench.Folder.Data.Clip(clip), FileMode.Open, FileAccess.Read, FileShare.None)),
-                .. new ICheck[] { new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new SpeechCheck() }])],
+                .. new ICheck[] { new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new ImitationCheck(CheckPart.Speech, bench) }])],
         };
         using var output = new StringWriter();
         Assert.AreEqual(1, await Commands.RunAsync(["run"], bench.Folder.Data.Root, output, CancellationToken.None, around));
@@ -87,7 +87,7 @@ public sealed class FileCheckTests : IDisposable
         Assert.AreEqual(ClipState.Checking, bench.Look(d => ClipStates.Find(d.Connection, clip)).State);
         Assert.AreEqual("файл клипа занят другой программой", bench.Row().CheckErrors.Single().Reason);
         foreach (var command in new[] { $"retry {Bench.First}", "run" })
-            await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. new Surroundings().Steps.OfType<CheckStep>()] });
+            await Commands.RunAsync(command.Split(' '), bench.Folder.Data.Root, output, CancellationToken.None, bench.Around with { Steps = [.. bench.Around.Steps.Where(s => s is not CheckStep), .. CheckStep.All(new FileCheck(), new SubtitlesCheck(), new FramesCheck(), new DonationsCheck(), new ImitationCheck(CheckPart.Speech, bench))] });
         Assert.AreEqual(ClipState.Doubt, bench.Look(d => ClipStates.Find(d.Connection, clip)).State);
     }
 
