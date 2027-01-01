@@ -6,6 +6,7 @@ ALTER TABLE settings ADD COLUMN publish_per_day INTEGER NOT NULL DEFAULT 4 CHECK
 ALTER TABLE settings ADD COLUMN publish_gap_min INTEGER NOT NULL DEFAULT 120 CHECK (publish_gap_min BETWEEN 1 AND 1440);      -- PSET-3
 ALTER TABLE settings ADD COLUMN publish_from INTEGER NOT NULL DEFAULT 10 CHECK (publish_from BETWEEN 0 AND 23);               -- PSET-4, hours
 ALTER TABLE settings ADD COLUMN publish_to INTEGER NOT NULL DEFAULT 22 CHECK (publish_to BETWEEN 1 AND 24);
+ALTER TABLE settings ADD COLUMN publish_shelf_days INTEGER NOT NULL DEFAULT 7 CHECK (publish_shelf_days BETWEEN 1 AND 90);  -- PSET-6
 ALTER TABLE settings ADD COLUMN text_before TEXT NOT NULL DEFAULT '';                                          -- TEXT-1
 ALTER TABLE settings ADD COLUMN text_after TEXT NOT NULL DEFAULT '';
 ALTER TABLE settings ADD COLUMN publish_stopped TEXT;                                                          -- ONCE-6; set: nothing is sent until the user says so

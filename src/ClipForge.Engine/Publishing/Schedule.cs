@@ -6,6 +6,13 @@ internal static class Schedule
     /// <summary>TIME-3: a clip is seen a minute or two after it is sent, so the last one goes this long before the end of the hours.</summary>
     private static readonly TimeSpan BeforeEnd = TimeSpan.FromMinutes(15), Day = TimeSpan.FromDays(1);
 
+    /// <summary>TIME-4: a look comes once a minute, so the cancelling starts this long before the end of the hours.</summary>
+    private static readonly TimeSpan BeforeCancel = TimeSpan.FromMinutes(2), Patience = TimeSpan.FromHours(1);
+
+    /// <summary>TIME-4: a clip that is not seen by now must not be seen later.</summary>
+    public static bool IsLate(PublishSettings settings, DateTimeOffset sent, DateTimeOffset now, TimeZoneInfo zone) =>
+        now - sent > Patience || TimeZoneInfo.ConvertTime(now + BeforeCancel, zone).Hour is var hour && (hour < settings.FromHour || hour >= settings.ToHour);
+
     /// <param name="gone">All that went or may have gone: when it was sent and when its outcome became known.</param>
     /// <returns><paramref name="now"/>: right now.</returns>
     public static DateTimeOffset Next(PublishSettings settings, IReadOnlyCollection<(DateTimeOffset Sent, DateTimeOffset Known)> gone, DateTimeOffset now, TimeZoneInfo zone)

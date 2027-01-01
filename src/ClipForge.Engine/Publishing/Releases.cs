@@ -52,6 +52,7 @@ public static class Releases
 
     public const string SameMoment = "Этот момент уже ушёл или ждёт очереди в другом клипе",
         TooLong = "Текст длиннее 2200 знаков. Сократите свой текст в настройках",
+        TooOld = "Вышел срок годности: клип слишком долго ждал в очереди",
         AlreadyGone = "Клип уже отправлен в TikTok";
 
     private const string Columns =
@@ -121,6 +122,16 @@ public static class Releases
         return true;
     }
 
+    /// <summary>ONCE-7 and PSET-6, just before a sending: what may not go any more leaves the queue, the reason stays to be seen.</summary>
+    internal static void Weed(SqliteTransaction transaction, TimeProvider clock)
+    {
+        var now = clock.GetUtcNow();
+        var oldest = now - TimeSpan.FromDays(PublishSettings.Read(transaction.Connection!).ShelfDays);
+        foreach (var row in Queue(transaction.Connection!))
+            if ((IsSameMoment(transaction.Connection!, row) ? SameMoment : row.AskedAt <= oldest ? TooOld : null) is { } reason)
+                Save(transaction, clock, row with { State = ReleaseState.NotOut, ChangedAt = now, Reason = reason });
+    }
+
     internal static void Clear(SqliteTransaction transaction, TimeProvider clock, string reason)
     {
         foreach (var row in Queue(transaction.Connection!))
@@ -182,6 +193,10 @@ public static class Releases
 
     private static bool IsGone(Release? row) => row is { State: not (ReleaseState.Queued or ReleaseState.NotOut) };
 
+    private static bool IsSameMoment(SqliteConnection connection, Release row) =>
+        Read(connection, "recording_id = $recording AND clip_id <> $clip AND state <> 'NotOut' AND start_s < $end AND end_s > $start",
+            ("$recording", row.Recording), ("$clip", row.Clip.ToString()), ("$start", row.Start), ("$end", row.End)).Count > 0;
+
     /// <returns>Null: it is in the queue.</returns>
     private static string? Add(SqliteTransaction transaction, TimeProvider clock, Guid clip, string text, Actor actor)
     {
@@ -195,8 +210,7 @@ public static class Releases
                 Text = text,
             }, ("$id", clip.ToString())).Single();
         var problem = text.Length > PublishSettings.LongestText ? TooLong
-            : Read(connection, "recording_id = $recording AND clip_id <> $clip AND state <> 'NotOut' AND start_s < $end AND end_s > $start",
-                ("$recording", row.Recording), ("$clip", clip.ToString()), ("$start", row.Start), ("$end", row.End)).Count > 0 ? SameMoment
+            : IsSameMoment(connection, row) ? SameMoment
             : null;
         if (problem is not null)
             row = row with { State = ReleaseState.NotOut, Reason = problem };

@@ -34,8 +34,8 @@ internal sealed class ReleaseFile(DataFolder folder)
         var (rows, broken) = Read();
         var mine = Releases.Read(database.Connection, "step > 0 OR state = 'Queued'").ToDictionary(r => r.Id);
         var sent = mine.Values.Where(r => r.Step > 0).ToList();
-        var stopped = PublishSettings.Read(database.Connection).Stopped;
-        if (rows is null && sent.Count == 0 && stopped is null)
+        var before = PublishSettings.Read(database.Connection).Stopped;
+        if (rows is null && sent.Count == 0 && before is null)
         {
             Write([]); // the first use
             return null;
@@ -43,24 +43,32 @@ internal sealed class ReleaseFile(DataFolder folder)
 
         var lost = sent.Count(r => rows?.ContainsKey(r.Id) != true);
         var isOld = rows?.Keys.Any(id => !mine.ContainsKey(id)) == true; // the base writes first, so this one is from before
-        var wasStopped = stopped is not null;
-        stopped ??= rows is null ? "Файл отправок releases.jsonl пропал"
+        // Stopped by a refusal of the service, the file is looked at all the same: the user must be told about it too.
+        var stopped = before is not null && !before.StartsWith(Publisher.Refused, StringComparison.Ordinal) ? before
+            : rows is null ? "Файл отправок releases.jsonl пропал"
             : broken ? "Файл отправок releases.jsonl повреждён"
             : lost > 1 ? "В файле отправок releases.jsonl не хватает строк"
             : isOld ? "База старше файла отправок"
-            : null;
+            : before;
         database.Write(transaction =>
         {
-            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step) ?? [])
+            foreach (var row in rows?.Values.Where(r => !mine.TryGetValue(r.Id, out var known) || known.Step < r.Step).OrderBy(r => r.SentAt).ToList() ?? [])
             {
                 // Of the same clip and still in the queue: the one that went takes its place.
                 Releases.Drop(transaction, database.Clock, row.Clip, "клип уже уходил: строка в releases.jsonl", Actor.Program);
+                var state = row.State;
+                // A clip is sent again only when the former sending is known not to have gone, so a line that said it was lost.
+                if (state != ReleaseState.NotOut && Releases.Of(database.Connection, row.Clip) is { State: not ReleaseState.NotOut } other && other.Id != row.Id)
+                    if (other.SentAt > row.SentAt)
+                        state = ReleaseState.NotOut;
+                    else
+                        Releases.Save(transaction, database.Clock, other with { State = ReleaseState.NotOut, Reason = "не вышел: после этой отправки была новая" });
                 Releases.Save(transaction, database.Clock, mine.TryGetValue(row.Id, out var known)
-                    ? known with { State = row.State, Step = row.Step, SentAt = row.SentAt, ChangedAt = row.ChangedAt, PostId = row.PostId, Reason = null }
-                    : row);
+                    ? known with { State = state, Step = row.Step, SentAt = row.SentAt, ChangedAt = row.ChangedAt, PostId = row.PostId, Reason = null }
+                    : row with { State = state });
             }
 
-            if (stopped is null || wasStopped)
+            if (stopped is null || stopped == before)
                 return;
             Releases.Clear(transaction, database.Clock, stopped);
             Releases.Stop(database.Connection, stopped);

@@ -10,6 +10,9 @@ namespace ClipForge.Engine.Publishing;
 internal sealed class ZernioException(int? status, string? code = null, TimeSpan? wait = null, Exception? inner = null)
     : Exception($"Zernio: {status?.ToString(CultureInfo.InvariantCulture) ?? "no answer"} {code}".TrimEnd(), inner)
 {
+    /// <summary>For the user.</summary>
+    public string Short => $"{status} {code}".TrimEnd();
+
     public int? Status => status;
     public string? Code => code;
 
@@ -29,12 +32,17 @@ public sealed record TikTokAccount(string Id, string Name);
 /// <summary>The calls checked live in docs/stage01/16_zernio.md and 17_zernio_direct.md. One call — one attempt.</summary>
 internal sealed partial class Zernio(HttpClient http, ZernioAddress address, string key) : IRecipient
 {
+    public const string MorePages = "more_pages";
+    private const string NotJson = "not_json";
+
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30), UploadLimit = TimeSpan.FromMinutes(10);
 
     /// <summary>A profile that keeps nothing (decision of 24.12.2026), null: there is none. Also the check of the key.</summary>
-    public async Task<string?> ProfileAsync(CancellationToken cancel) =>
-        Items(await CallAsync(HttpMethod.Get, "profiles", null, null, cancel), "data")
-            .Where(p => Text(p, "effectiveContentRetention") == "none").Select(Id).FirstOrDefault();
+    public async Task<string?> ProfileAsync(CancellationToken cancel)
+    {
+        var answer = await CallAsync(HttpMethod.Get, "profiles", null, null, cancel);
+        return Items(answer, "data").Where(p => Text(p, "effectiveContentRetention") == "none").Select(Id).FirstOrDefault() ?? (HasMore(answer) ? throw new ZernioException(200, MorePages) : null);
+    }
 
     public async Task<string> NewProfileAsync(CancellationToken cancel) =>
         Id(await CallAsync(HttpMethod.Post, "profiles", new { name = "ClipForge", contentRetention = "none" }, Guid.NewGuid(), cancel));
@@ -43,9 +51,12 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
     public async Task<Uri> LinkAsync(string profile, CancellationToken cancel) => Address(Text(await SendAsync(
         new(HttpMethod.Get, new Uri(address.Old, $"connect/tiktok?profileId={profile}&scopes=posting")), Limit, cancel), "authUrl"));
 
-    public async Task<List<TikTokAccount>> AccountsAsync(string profile, CancellationToken cancel) =>
-        [.. Items(await CallAsync(HttpMethod.Get, $"accounts?profileId={profile}", null, null, cancel), "data")
+    public async Task<List<TikTokAccount>> AccountsAsync(string profile, CancellationToken cancel)
+    {
+        var answer = await CallAsync(HttpMethod.Get, $"accounts?profileId={profile}", null, null, cancel);
+        return HasMore(answer) ? throw new ZernioException(200, MorePages) : [.. Items(answer, "data")
             .Where(a => Text(a, "platform") == "tiktok" && Text(a, "status") == "connected").Select(a => new TikTokAccount(Id(a), Text(a, "username") ?? ""))];
+    }
 
     public async Task<Prepared> PrepareAsync(Stream video, string account, string text, CancellationToken cancel)
     {
@@ -81,12 +92,13 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         });
         var check = await CallAsync(HttpMethod.Post, "posts/validations", body, null, cancel);
         if (Field(check, "valid") is { ValueKind: JsonValueKind.False })
-            return new(body, $"Сервис не принял клип ({string.Join(", ", Items(check, "issues").Select(i => Code(Text(i, "code"))))})");
+            return new(body, $"Сервис не принял клип ({Codes(check, "issues")})");
         // Anything unclear stops, as in check 17: it is asked again later.
-        return Field(check, "valid") is { ValueKind: JsonValueKind.True } && Items(check, "destinations") is [var one] && Text(one, "platform") == "tiktok"
+        return Field(check, "valid") is { ValueKind: JsonValueKind.True } && Field(check, "issues") is { ValueKind: JsonValueKind.Array } && Items(check, "destinations") is [var one] && Text(one, "platform") == "tiktok"
             && Field(one, "tiktokDirectPost") is { } direct && Field(direct, "canPublish") is { ValueKind: JsonValueKind.True }
-            && Text(direct, "reason")?.Contains("draft", StringComparison.OrdinalIgnoreCase) != true
-            ? new(body, null)
+            && Text(direct, "reason") is { } reason && !string.IsNullOrWhiteSpace(reason) && !reason.Contains("draft", StringComparison.OrdinalIgnoreCase)
+            // No warning was ever seen in the probes, so none is known to be harmless.
+            ? new(body, null, Items(check, "issues").Count > 0 ? Codes(check, "issues") : null)
             : throw new ZernioException(200, "cannot_publish_now");
     }
 
@@ -98,17 +110,17 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
             // Not cancelled by the exit: a broken call would leave the outcome unknown.
             answer = await CallAsync(HttpMethod.Post, "posts", prepared.Body, release, CancellationToken.None);
         }
-        catch (ZernioException e) when (e.Status is 400 or 401 or 402 or 403 or 404 or 422 or 429)
+        catch (ZernioException e)
         {
-            return new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Status} {e.Code})");
-        }
-        catch (ZernioException e) // also 409: the same was sent already, or is being sent
-        {
-            return new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Status} {e.Code}), неясно, вышел ли клип");
+            var stops = e.Status is 401 or 402 or 403 or 404 or 429;
+            // What is not JSON was not said by the service itself. 409: the same was sent already, or is being sent.
+            return (stops || e.Status is 400 or 422) && e.Code != NotJson
+                ? new(Progress.NotOut, Reason: $"Сервис не принял клип ({e.Short})", Stops: stops, Wait: e.Wait)
+                : new(Progress.Unknown, Reason: e.Status is null ? "Сервис не ответил, неясно, вышел ли клип" : $"Ответ сервиса непонятен ({e.Short}), неясно, вышел ли клип", Stops: stops, Wait: e.Wait);
         }
 
         return Text(answer, "id") is { } post && Plain().IsMatch(post)
-            ? See(answer) with { Post = post }
+            ? See(answer) with { Post = post, Reason = Items(answer, "warnings").Count > 0 ? $"Сервис принял клип с предупреждением ({Codes(answer, "warnings")})" : null }
             : new(Progress.Unknown, Reason: "Сервис не назвал номер публикации, неясно, вышел ли клип");
     }
 
@@ -124,15 +136,16 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         }
     }
 
-    public async Task CancelAsync(string post, CancellationToken cancel)
+    public async Task<bool> CancelAsync(string post, CancellationToken cancel)
     {
         try
         {
             await CallAsync(HttpMethod.Delete, $"posts/{post}", null, Guid.NewGuid(), cancel);
+            return true;
         }
         catch (ZernioException e) when (e.Status is >= 400 and < 500 and not (401 or 429))
         {
-            // It will not stop it; the user is told that the clip may have gone anyway.
+            return false; // it will not stop it; the user is told that the clip may have gone anyway
         }
     }
 
@@ -173,6 +186,7 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
         {
             using var answer = await http.SendAsync(request, both.Token);
             var status = (int)answer.StatusCode;
+            var wait = answer.Headers.RetryAfter?.Delta ?? (answer.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
             JsonElement body = default;
             try
             {
@@ -181,11 +195,11 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
             }
             catch (JsonException)
             {
-                throw new ZernioException(status, "not_json");
+                throw new ZernioException(status, NotJson, wait);
             }
 
             return answer.IsSuccessStatusCode ? body
-                : throw new ZernioException(status, Field(body, "error") is { } error ? Code(Text(error, "code")) : null, answer.Headers.RetryAfter?.Delta);
+                : throw new ZernioException(status, Field(body, "error") is { } error ? Code(Text(error, "code")) : null, wait);
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !cancel.IsCancellationRequested)
         {
@@ -205,6 +219,10 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
     private static string? Text(JsonElement of, string name) => Field(of, name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
 
     private static List<JsonElement> Items(JsonElement of, string name) => Field(of, name) is { ValueKind: JsonValueKind.Array } field ? [.. field.EnumerateArray()] : [];
+
+    private static bool HasMore(JsonElement answer) => Field(answer, "pagination") is { } page && Field(page, "hasMore") is { ValueKind: JsonValueKind.True };
+
+    private static string Codes(JsonElement of, string name) => string.Join(", ", Items(of, name).Select(i => Code(Text(i, "code"))));
 
     /// <summary>It is shown and logged, so only a short word may be there.</summary>
     private static string Code(string? code) => code is { Length: <= 60 } && Plain().IsMatch(code) ? code : "?";
