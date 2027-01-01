@@ -48,7 +48,7 @@ internal static class SecondTranscript
             {
                 if (end is StepResult.Failed) // CHK-6: the program goes in order, so it is because of this clip
                     run.Begin(clip);
-                return end ?? new StepResult.Failed("распознавание ответило не о всех клипах");
+                return end ?? new StepResult.Failed("проверка ответила не о всех клипах");
             }
 
             ReadyFile.Commit(Of(clip), ReadyFile.CheckJson);
