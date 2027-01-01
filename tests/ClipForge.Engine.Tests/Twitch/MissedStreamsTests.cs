@@ -52,6 +52,21 @@ public sealed partial class WatchingTests
 
     private void Queue_(params int[] ids) => CollectionAssert.AreEqual(ids.Select(i => $"{i}").ToList(), InQueue(), string.Join(' ', InQueue()));
 
+    /// <summary>CHN-1: what ended before the button is not taken, what ended before the first check of the new channel is.</summary>
+    [TestMethod]
+    public async Task Chn1_ANewChannelIsWatchedFromTheButton()
+    {
+        users[1] = "channel_one";
+        Passed(101, Now.AddSeconds(-1));
+        Assert.AreEqual("channel_one", (await NewChannel.AddAsync("channel_one", bench.Folder.Data, bench.Folder.Clock, Ask, () => null, default)).Name);
+        Assert.AreEqual(Now, Bound);
+        Passed(102, Now.AddSeconds(30));
+        await Check(2);
+        Queue_(102);
+        await SearchIsOver();
+        Queue_(102);
+    }
+
     [TestMethod]
     public async Task Watch3_AWeekWithoutTheProgram()
     {

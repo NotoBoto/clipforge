@@ -1,0 +1,96 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using ClipForge.App;
+using ClipForge.App.Screens;
+using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Twitch;
+
+namespace ClipForge.Engine.Tests.Screens;
+
+/// <summary>CHN-1 and OVR-2 in the window with a real session.</summary>
+public partial class WindowTests
+{
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Ovr2_Chn1_TheFirstChannel(int width, int height) => OnWindowThread(async () =>
+    {
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+            {
+                using var bench = new Bench();
+                await using var session = Session.Open(bench.Folder.Data.Root, bench.Around with
+                {
+                    Wait = (_, cancel) => Task.Delay(Timeout.Infinite, cancel),
+                    Secrets = FakeTwitch.Secrets(bench.Folder.Data.Root),
+                    Network = () => new FakeTwitch(),
+                })!;
+                TaskCompletionSource? answer = null;
+                var window = new MainWindow(session.Read, palette, textScale)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -5000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    Width = width,
+                    Height = height,
+                    AddChannel = async typed =>
+                    {
+                        await (answer = new()).Task;
+                        return await session.AddChannelAsync(typed);
+                    },
+                };
+                window.Show();
+                await Until(() => Texts(window.Place).Any(t => t.Text == "Добавьте первый канал"));
+                var screen = (OverviewScreen)window.Place.Content;
+                var block = screen.First;
+                CollectionAssert.AreEqual(new[] { block.Go }, Buttons(window).ToList()); // nothing else is on the screen
+                CollectionAssert.AreEqual(new[] { "Добавьте первый канал", "Когда стрим на нём закончится, программа скачает запись и сделает из неё вертикальные клипы.", "Имя канала или ссылка", "Добавить" },
+                    Texts(window.Place).Select(t => t.Text).ToList());
+                Look("empty");
+
+                // UI-7: by the keyboard; the focus stays in the field, a second press does nothing.
+                const string typed = "https://www.twitch.tv/Lampovo";
+                block.Input.Text = typed;
+                Enter();
+                var first = answer;
+                Enter();
+                Assert.AreSame(first, answer);
+                Assert.AreEqual((true, false, "Проверяем на Twitch…"), (block.Input.IsReadOnly, block.Go.IsEnabled, block.Go.Content));
+                Assert.AreSame(block.Input, FocusManager.GetFocusedElement(window));
+                Look("waits");
+                answer!.SetResult();
+                await Until(() => block.Error.IsVisible);
+                Assert.AreEqual((typed, false, true, "Добавить"), (block.Input.Text, block.Input.IsReadOnly, block.Go.IsEnabled, block.Go.Content));
+                Assert.StartsWith("Twitch не знает такого канала.", block.Error.Text);
+                Assert.AreEqual(block.Error.Text, System.Windows.Automation.AutomationProperties.GetHelpText(block.Input));
+                Look("unknown");
+
+                block.Input.Text = "primer_studio";
+                Click(block.Go);
+                Assert.IsFalse(block.Error.IsVisible);
+                answer!.SetResult();
+                await Until(() => !block.IsVisible);
+                Assert.AreEqual(("", "Канал добавлен.", true), (block.Input.Text, window.SaidWords.Text, screen.Rest.IsVisible));
+                Assert.AreSame(screen.Heading, FocusManager.GetFocusedElement(window));
+                Look("added");
+                window.MayClose = true;
+                window.Close();
+
+                void Enter() => block.Input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+
+                void Look(string name)
+                {
+                    window.UpdateLayout();
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                        Shoot(window, Path.Combine(shots, $"add-{name}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    NothingIsCut(window);
+                    foreach (var button in Buttons(window))
+                        Assert.IsLessThanOrEqualTo(window.Shell.ActualWidth, button.TransformToAncestor(window.Shell).TransformBounds(new Rect(button.RenderSize)).Right, $"{name}: {button.Content}");
+                }
+            }
+    });
+}

@@ -25,6 +25,7 @@ internal partial class OverviewScreen : UserControl, IScreen
         (this.openRecording, this.openFolder, this.openSettings, this.press) = (openRecording, openFolder, openSettings, press);
         InitializeComponent();
         AffairList.ItemsSource = affairs;
+        First.Added = _ => Heading.Focus(); // the field is about to go
         ShowPause();
     }
 
@@ -50,6 +51,8 @@ internal partial class OverviewScreen : UserControl, IScreen
         if (now.Equals(DataContext)) // nothing new: nothing is redrawn
             return;
         DataContext = now;
+        First.Visibility = now.NoChannels ? Visibility.Visible : Visibility.Collapsed;
+        Rest.Visibility = Pause.Visibility = now.NoChannels ? Visibility.Collapsed : Visibility.Visible;
         var focused = Window.GetWindow(this) is { } window && FocusManager.GetFocusedElement(window) is Button button && AffairList.IsAncestorOf(button) ? button : null;
         RowList.Change(affairs, now.Affairs, a => a.Key);
         Body.Visibility = Visibility.Visible;

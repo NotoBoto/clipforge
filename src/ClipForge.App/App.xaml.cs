@@ -44,6 +44,7 @@ public partial class App : Application
         {
             CheckKey = session.Twitch.LookAsync,
             Change = session.Change,
+            AddChannel = session.AddChannelAsync,
             Do = session.Actions.DoAsync,
             DeleteVideo = session.Actions.DeleteVideoAsync,
             Data = session.Folder.Root,

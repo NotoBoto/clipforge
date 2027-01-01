@@ -114,6 +114,9 @@ internal partial class MainWindow : Window
     /// <summary>UI-8: a change of the base, called on another thread; null: it was not saved.</summary>
     public Func<Func<Database, Saved>, Saved?> Change { get; init; } = _ => null;
 
+    /// <summary>CHN-1: what was typed; the answer is the name of the new channel (null: nothing changed) and what to say.</summary>
+    public Func<string, Task<(string? Name, string Words)>> AddChannel { get; init; } = _ => Task.FromResult<(string?, string)>((null, ""));
+
     /// <summary>REC-6: starts explorer.exe with these arguments. It opens the player itself, so the player outlives this program (RUN-2).</summary>
     public Action<string> Explorer { get; init; } = arguments => Process.Start("explorer.exe", arguments)?.Dispose();
 

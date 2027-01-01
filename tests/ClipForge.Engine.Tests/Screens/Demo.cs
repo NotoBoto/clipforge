@@ -8,6 +8,7 @@ using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Montage;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Twitch;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -16,6 +17,7 @@ namespace ClipForge.Engine.Tests.Screens;
 /// imitations of the steps; no network, no video card, no helpers. <c>show camera &lt;folder&gt; &lt;video&gt;</c> makes
 /// a folder with one frame of every 20 seconds of this video, <c>show camera &lt;folder&gt;</c> opens the screen of the camera there; the folder stays, and the draft with it.
 /// <c>show sound</c>: one recording that fails in some seconds, and again after every "Повторить".
+/// <c>show add</c>: an empty program and an imitation of Twitch, <see cref="FakeTwitch"/>.
 /// </summary>
 internal static class Demo
 {
@@ -111,10 +113,17 @@ internal static class Demo
         return Run(folder, bench, isCamera: false, state => state with { Key = OverviewTests.Works, Channels = new([new("channel_one", true, false, false)]) });
     }
 
-    /// <param name="invent">What is not asked of Twitch here.</param>
-    private static int Run(string folder, Bench bench, bool isCamera, Func<ScreenState, ScreenState>? invent = null)
+    /// <summary>CHN-1, OVR-2. The folder of the secrets is invented too, with an encrypted key in it.</summary>
+    public static int RunAdd()
     {
-        var session = Session.Open(folder, bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay })!;
+        var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"show-{DateTime.Now:MMdd-HHmmss}")).FullName;
+        return Run(folder, new Bench(folder), isCamera: false, secrets: FakeTwitch.Secrets(folder));
+    }
+
+    /// <param name="invent">What is not asked of Twitch here.</param>
+    private static int Run(string folder, Bench bench, bool isCamera, Func<ScreenState, ScreenState>? invent = null, string? secrets = null)
+    {
+        var session = Session.Open(folder, bench.Around with { Clock = TimeProvider.System, Wait = Task.Delay, Secrets = secrets, Network = () => new FakeTwitch() })!;
         Console.WriteLine($"process {Environment.ProcessId}, {folder}");
         var thread = new Thread(() =>
         {
@@ -124,6 +133,7 @@ internal static class Demo
             {
                 CheckKey = session.Twitch.LookAsync,
                 Change = session.Change,
+                AddChannel = session.AddChannelAsync,
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
                 Data = folder,
