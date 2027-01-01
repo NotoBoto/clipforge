@@ -270,8 +270,8 @@ def blurs(job, scenes, labels, faces):
             )
         if label.startswith("screen_cam"):
             camera = job["cameras"][int(label.removeprefix("screen_cam"))]
-            others = {place for found in banners.values() for place in found} - set(places)
-            holes += [(place, scene["start"], scene["end"]) for place in others if on_place(camera, place)]
+            on_camera = {even(*p) for found in job["banners"].values() for p in found if on_place(camera, p)}
+            holes += [(place, scene["start"], scene["end"]) for place in on_camera - set(places)]
         start = max(round(scene["start"] - FADE, 3), scenes[0]["start"])
         end = min(round(scene["end"] + FADE, 3), scenes[-1]["end"])
         for place in places:
@@ -283,8 +283,10 @@ def blurs(job, scenes, labels, faces):
             else:
                 before.append((start, end))
     for place, a, b in holes:
+        own = [s for s, label in zip(scenes, labels, strict=True) if place in banners.get(label, [])]
         left = [part for x, y in spans.get(place, []) for part in ((x, min(y, a)), (max(x, b), y))]
-        spans[place] = [(x, y) for x, y in left if x < y]
+        # A piece without a scene of this place is a margin that went on behind the hole.
+        spans[place] = [(x, y) for x, y in left if x < y and any(x < s["end"] and s["start"] < y for s in own)]
     sigma = round(SIGMA * job["width"], 2)
     return [
         {"place": named(place), "start": start, "end": end, "sigma": sigma}

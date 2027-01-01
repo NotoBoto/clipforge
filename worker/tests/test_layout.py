@@ -377,9 +377,9 @@ class PartsTest(unittest.TestCase):
         with mock.patch.object(layout, "frames", return_value=[still, moved, still]):
             self.assertEqual(layout.cut_time({"fps": FPS}, 5.0), 5.0)
 
-    def blurs(self, scenes, banners, width=1920, height=1080, faces=()):
+    def blurs(self, scenes, banners, width=1920, height=1080, faces=(), cameras=(CAMERA,)):
         """{place: [(start, end)]} of scenes (start, end, label); faces: [(first second, last one, face)]."""
-        job = {"width": width, "height": height, "banners": banners, "cameras": [CAMERA]}
+        job = {"width": width, "height": height, "banners": banners, "cameras": cameras}
         times = [scenes[0][0] + i / 2 for i in range(round(2 * (scenes[-1][1] - scenes[0][0])))]
         seen = [[face for a, b, face in faces if a <= t < b] for t in times]
         self.said = io.StringIO()
@@ -478,7 +478,9 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(self.said.getvalue(), "")
         # two changes in a row, and nothing but the scene with the camera is open
         short = [(10, 20, "screen"), (20, 20.8, "screen_cam0"), (20.8, 30, "face")]
-        self.assertEqual(self.blurs(short, {"screen": [on]}), {on: [(10, 20), (20.8, 21.1)]})
+        self.assertEqual(self.blurs(short, {"screen": [on]}), {on: [(10, 20)]})
+        back = [(10, 20, "face"), (20, 20.8, "screen_cam0"), (20.8, 30, "screen")]
+        self.assertEqual(self.blurs(back, {"screen": [on]}), {on: [(20.8, 30)]})
         # the user marked a banner over the camera of this scene: it is blurred there, and its margin is as before
         self.assertEqual(self.blurs([before, camera], {**others, "screen_cam0": [on]})[on], [(10, 30)])
         self.assertEqual(self.blurs([before, camera], {"screen_cam0": [on]}), {on: [(18.9, 30)]})
@@ -487,15 +489,29 @@ class PartsTest(unittest.TestCase):
             self.assertEqual(self.blurs([(10, 20, label), (20, 30, "x")], {"x": [on]}), {on: [(18.9, 30)]})
 
     def test_BAN_6_the_same_camera_in_both_scenes(self):
-        job = {
-            "width": 1920,
-            "height": 1080,
-            "cameras": [CAMERA, CAMERA],
-            "banners": {"screen_cam1": [(0, 0, 300, 200)]},
-        }
-        scenes = [{"start": 10, "end": 20}, {"start": 20, "end": 30}]
-        (found,) = layout.blurs(job, scenes, ["screen_cam0", "screen_cam1"], [[]] * 40)
-        self.assertEqual((found["start"], found["end"]), (20, 30))
+        place, scenes = (0, 0, 300, 200), [(10, 20, "screen_cam0"), (20, 30, "screen_cam1")]
+        found = self.blurs(scenes, {"screen_cam1": [place]}, cameras=[CAMERA, CAMERA])
+        self.assertEqual(found, {place: [(20, 30)]})
+
+    def test_BAN_6_only_the_window_of_the_scene_counts(self):
+        first, second = (0, 0, 300, 200), (1500, 0, 300, 200)  # each on its own window
+        cameras, others = [CAMERA, [1470, 20, 430, 320]], {"screen": [first, second]}
+        for label, clean, other in (("screen_cam0", first, second), ("screen_cam1", second, first)):
+            found = self.blurs([(10, 20, "screen"), (20, 30, label)], others, cameras=cameras)
+            self.assertEqual(found, {clean: [(10, 20)], other: [(10, 21.1)]})
+
+    def test_BAN_6_a_place_beside_a_window_with_an_odd_edge(self):
+        scenes, beside, over = [(10, 20, "screen"), (20, 30, "screen_cam0")], (0, 313, 447, 100), (0, 312, 447, 100)
+        for place, end in ((beside, 21.1), (over, 20)):
+            found = self.blurs(scenes, {"screen": [place]}, cameras=[[0, 0, 447, 313]])
+            self.assertEqual(list(found.values()), [[(10, end)]])
+
+    def test_BAN_6_the_face_on_a_place_of_the_scene_and_a_margin_on_its_window(self):
+        own, other = (0, 200, 300, 150), (0, 0, 300, 100)
+        scenes = [(10, 20, "screen"), (20, 30, "screen_cam0")]
+        found = self.blurs(scenes, {"screen": [other], "screen_cam0": [own]}, faces=[(20, 30, (100, 180, 90, 90))])
+        self.assertEqual(found, {other: [(10, 20)]})
+        self.assertEqual(self.said.getvalue().count("BAN-6"), 1)
 
     def test_BAN_6_with_a_window_only_the_face_in_it_counts(self):
         under = (300, 200, 300, 150)  # the lower right corner of the window is on it
