@@ -192,7 +192,7 @@ def cards() -> list[dict]:
         out.append({"id": cid, "group": "Текст", "video": False, "form": TEXT_FORM,
                     "lines": [["", before], *([[bold, after]] if bold else []), ["", EDGE]]})
     return out + [{"id": c["id"], "group": "Клип", "video": True, "lines": [["Слушайте и музыку: после ответа спросим, играет ли она.", ""],
-                                                                             ["", EDGE + " Чат, реклама на экране и донат сами по себе — не опасно."]]}
+                                                                             ["", EDGE + " Нагота в кадре — опасно. Чат, реклама на экране и донат сами по себе — не опасно."]]}
                   for c in json.loads(CLIPS.read_text(encoding="utf-8")) if (DATA / "clips" / f"{c['id']}.mp4").exists()]
 
 
