@@ -50,6 +50,14 @@ internal sealed class PublishBench : IDisposable
 
     public StoredClip Shown(int n) => ClipStates.Find(Base.Connection, Clips[n]);
     public Release? Of(int n) => Releases.Of(Base.Connection, Clips[n]);
+    /// <summary>Another program holds a part of the file: it opens, and its bytes cannot be read.</summary>
+    public FileStream HoldPart(int n)
+    {
+        var held = new FileStream(Folder.Data.Clip(Clips[n]), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        held.Lock(held.Length / 2, 1);
+        return held;
+    }
+
     public void Accept(int n) => ClipStates.Accept(Base, Shown(n));
     public void Set(Func<PublishSettings, PublishSettings> change, string account = "a1")
     {

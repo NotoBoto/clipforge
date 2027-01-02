@@ -45,6 +45,9 @@ internal sealed class FakeZernio : IDisposable
     /// <summary>The leg of the post, as the next look shows it.</summary>
     public string Leg { get; set; } = $$"""{"status": "published", "platformPostUrl": "{{Address}}"}""";
 
+    /// <summary>Called when a request has come, before the answer.</summary>
+    public Action<string> OnCall { get; set; } = _ => { };
+
     public string? RetryAfter { get; set; }
 
     /// <summary>What is connected: the id, the login and the id of TikTok, which the service may leave out.</summary>
@@ -74,7 +77,19 @@ internal sealed class FakeZernio : IDisposable
 
             var name = $"{call.Request.HttpMethod} {call.Request.Url!.AbsolutePath.Replace("/v2/", "").Replace("/v1/", "").TrimStart('/')}";
             using var reader = new StreamReader(call.Request.InputStream);
-            Calls.Add((name, await reader.ReadToEndAsync(), call.Request.Headers["Idempotency-Key"], call.Request.Headers["Authorization"]));
+            string body;
+            try
+            {
+                body = await reader.ReadToEndAsync();
+            }
+            catch (HttpListenerException) // the program broke off
+            {
+                call.Response.Abort();
+                continue;
+            }
+
+            Calls.Add((name, body, call.Request.Headers["Idempotency-Key"], call.Request.Headers["Authorization"]));
+            OnCall(name);
             var (status, text) = Instead.TryGetValue(name, out var other) ? other
                 : call.Request.Headers["Authorization"] != $"Bearer {Key}" && name != "PUT storage" ? (401, Error("unauthorized"))
                 : Usual(name);

@@ -89,7 +89,7 @@ public sealed record ClipPublication(Mark Mark, string Words, string Account = "
         var before = state.Recordings.Items.SelectMany(item => item.Clips).Count(c => c.Release is { State: ReleaseState.Queued } other && other.Account == release.Account && other.AskedAt < release.AskedAt);
         return publish.Common.Stopped is not null || account?.Settings.Stopped is not null ? "Публикация остановлена и ждёт вас в «Настройках»."
             : account is { Settings.On: false } ? "Публикация в этот аккаунт выключена."
-            : !publish.HasKey ? "Клипы не уходят: нет ключа Zernio."
+            : !publish.HasKey ? publish.HasKeyFolder ? "Клипы не уходят: нет ключа Zernio." : "Клипы не уходят: не найдена папка ключей."
             : (publish.Problem ?? account?.Problem) is { } problem ? $"Сейчас клипы не уходят. {Sentence(problem)}"
             : state.Paused ? "Уйдёт, когда вы снимете паузу."
             : before > 0 ? $"Перед ним {Russian.Clips(before)}."

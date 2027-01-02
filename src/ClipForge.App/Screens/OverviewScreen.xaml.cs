@@ -10,9 +10,9 @@ namespace ClipForge.App.Screens;
 internal partial class OverviewScreen : UserControl, IScreen
 {
     private readonly Action<string> openRecording;
-    private readonly Action openClips;
+    private readonly Action<Guid?> openClips;
     private readonly Action<string> openFolder;
-    private readonly Action openSettings;
+    private readonly Action<bool> openSettings;
     private readonly Action<string?> openChannel;
     private readonly ObservableCollection<Affair> affairs = [];
     private readonly Action<ScreenAction, string> press;
@@ -21,10 +21,11 @@ internal partial class OverviewScreen : UserControl, IScreen
     private ScreenState? last;
 
     /// <param name="openRecording">Opens the screen of the row with this <see cref="OverviewRow.Id"/>.</param>
-    /// <param name="openClips">INB-9.</param>
+    /// <param name="openClips">INB-9; a clip: this one (NOTE-10).</param>
+    /// <param name="openSettings">True: at the block of publishing.</param>
     /// <param name="openChannel">By the name; null: all of them.</param>
     /// <param name="press">Does this with the recording or the stream; with none — about all of them.</param>
-    public OverviewScreen(Action<string> openRecording, Action openClips, Action<string> openFolder, Action openSettings, Action<ScreenAction, string> press, Action<string?> openChannel, NewChannelDraft adding)
+    public OverviewScreen(Action<string> openRecording, Action<Guid?> openClips, Action<string> openFolder, Action<bool> openSettings, Action<ScreenAction, string> press, Action<string?> openChannel, NewChannelDraft adding)
     {
         (this.openRecording, this.openClips, this.openFolder, this.openSettings, this.press, this.openChannel) = (openRecording, openClips, openFolder, openSettings, press, openChannel);
         InitializeComponent();
@@ -78,7 +79,7 @@ internal partial class OverviewScreen : UserControl, IScreen
 
     private void OnOpened(string id) => openRecording(id);
 
-    private void OnClips(object sender, RoutedEventArgs e) => openClips();
+    private void OnClips(object sender, RoutedEventArgs e) => openClips(null);
 
     private void OnNow(object sender, RoutedEventArgs e) => Open(((Overview)DataContext).Now!.Row);
 
@@ -120,7 +121,9 @@ internal partial class OverviewScreen : UserControl, IScreen
             press(ScreenAction.OpenData, "");
         else if (affair.Button == AffairButton.Channel)
             openChannel(affair.Channel);
+        else if (affair.Button == AffairButton.Clip)
+            openClips(affair.ClipId);
         else
-            openSettings();
+            openSettings(affair.Button == AffairButton.Publishing);
     }
 }
