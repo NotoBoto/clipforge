@@ -1,0 +1,34 @@
+using ClipForge.Engine.Channels;
+using ClipForge.Engine.Data;
+using ClipForge.Engine.Publishing;
+
+namespace ClipForge.Engine.Screens.State;
+
+/// <param name="Account">Where its clips go; null: nowhere.</param>
+/// <param name="Waiting">Its clips in the queue.</param>
+public sealed record StreamerState(string Id, string Name, string? Account, int Waiting);
+
+/// <param name="Problem">What the last look of the publisher has run into with this account only; null: nothing.</param>
+/// <param name="Waiting">Clips in its queue.</param>
+/// <param name="NextAt">Local time; null: nothing goes.</param>
+public sealed record AccountState(PublishSettings Settings, string? Problem = null, int Waiting = 0, DateTimeOffset? NextAt = null);
+
+/// <summary>SET-8: publishing as the base and the engine know it; the names of the accounts are only at Zernio (<see cref="PublishDesk"/>).</summary>
+/// <param name="Problem">What stands in the way of all the accounts; null: nothing.</param>
+/// <param name="Now">Local time.</param>
+public sealed record PublishState(PublishCommon Common, bool HasKey, string? Problem, IReadOnlyList<StreamerState> Streamers, IReadOnlyList<AccountState> Accounts, DateTimeOffset Now)
+{
+    /// <param name="known">The connected accounts, if they are known: a new one has no row in the base yet.</param>
+    public static PublishState Read(Database database, Publisher publisher, IReadOnlyList<TikTokAccount>? known)
+    {
+        var (connection, zone) = (database.Connection, database.Clock.LocalTimeZone);
+        var queue = Releases.Queue(connection, null);
+        var streamers = WatchedChannel.Read(connection).ConvertAll(c => new StreamerState(c.Id, c.Name, PublishSettings.AccountOf(connection, c.Id), queue.Count(r => r.Channel == c.Id)));
+        // Also one that publishes and is known to nobody: it must be possible to turn it off.
+        var ids = (known ?? []).Select(a => a.Id).Concat(streamers.Select(s => s.Account).OfType<string>()).Concat(PublishSettings.All(connection).Where(s => s.On).Select(s => s.Account)).Distinct();
+        return new(PublishCommon.Read(connection), publisher.HasKey, publisher.Problem, streamers,
+            [.. ids.Select(id => new AccountState(PublishSettings.Read(connection, id), publisher.ProblemOf(id), queue.Count(r => r.Account == id),
+                Releases.NextAt(database, id) is { } at ? TimeZoneInfo.ConvertTime(at, zone) : null))],
+            TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone));
+    }
+}

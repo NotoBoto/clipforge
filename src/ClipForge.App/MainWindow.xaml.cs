@@ -143,6 +143,9 @@ internal partial class MainWindow : Window
     /// <summary>For the screen of the camera: one for the whole session, or an answer that is still being saved could be lost.</summary>
     public CameraDesk? Cameras { get; init; }
 
+    /// <summary>The names of the accounts and the answers about the unclear clips (ONCE-5); null: nobody to ask.</summary>
+    public PublishDesk? Publishing { get; init; }
+
     /// <summary>SET-3; if not given, nothing outside the window is read or changed.</summary>
     public Autostart Autostart { get; init; } = new(_ => null, (_, _) => { }, "");
 

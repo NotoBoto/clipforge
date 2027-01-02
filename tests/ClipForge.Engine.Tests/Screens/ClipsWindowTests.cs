@@ -9,9 +9,12 @@ using System.Windows.Shapes;
 using ClipForge.App;
 using ClipForge.App.Screens;
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
+using ClipForge.Engine.Publishing;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
+using ClipForge.Engine.Tests.Publishing;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -60,7 +63,7 @@ public partial class WindowTests
     }
 
     private static MainWindow MakeClips(Func<ScreenState> read, ManualTime clock, DrawnPlayer player, Palette palette = Palette.Light, double textScale = 1,
-        Func<Func<Database, Saved>, Saved?>? change = null, Action<string>? explorer = null) => new(read, palette, textScale)
+        Func<Func<Database, Saved>, Saved?>? change = null, Action<string>? explorer = null, PublishDesk? publishing = null) => new(read, palette, textScale)
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -5000,
@@ -70,6 +73,7 @@ public partial class WindowTests
             Player = () => player,
             Change = change ?? (_ => null),
             Explorer = explorer ?? (_ => { }),
+            Publishing = publishing,
         };
 
     /// <summary>UI-3, UI-7; with CLIPFORGE_SHOTS these are the pictures for the comparison with the design.</summary>
@@ -80,6 +84,7 @@ public partial class WindowTests
     public void Inb_TheScreenOfClipsAtAnySize(int width, int height) => OnWindowThread(async () =>
     {
         var (full, jammed) = (ClipsPageTests.Full(), ClipsPageTests.Full(isJammed: true));
+        var tiktok = ClipsPageTests.Published(full);
         var hint = ClipsPageTests.Change(full, 1, c => c with { Verdict = c.Verdict! with { Notes = [new(CheckPart.Speech, FindingCategory.Threat, FindingKind.Note, 12, Phrase: "ну ты у меня ещё дождёшься")] } });
         foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
             foreach (var textScale in new[] { 1, 1.5 })
@@ -96,6 +101,9 @@ public partial class WindowTests
                     ("good", full, ClipList.Waiting, 1, false), ("hint", hint, ClipList.Waiting, 1, false), ("music-donations", full, ClipList.Waiting, 5, false), ("doubt-speech", full, ClipList.Waiting, 7, false),
                     ("refused-danger", full, ClipList.Waiting, 8, false), ("no-file", full, ClipList.Waiting, 9, false), ("not-ready", full, ClipList.NotReady, null, false),
                     ("not-ready-errors", jammed, ClipList.NotReady, null, false), ("accepted", full, ClipList.Accepted, null, false), ("declined", full, ClipList.Declined, null, false),
+                    ("tiktok-goes", tiktok, ClipList.Waiting, 1, false), ("tiktok-goes-doubt", tiktok, ClipList.Waiting, 3, false), ("tiktok-nowhere", tiktok, ClipList.Waiting, 5, false),
+                    ("tiktok-queue", tiktok, ClipList.Accepted, 15, true), ("tiktok-unclear", tiktok, ClipList.Accepted, 21, true), ("tiktok-out", tiktok, ClipList.Accepted, 22, true),
+                    ("tiktok-not-out", tiktok, ClipList.Accepted, 23, true), ("tiktok-accepted", tiktok, ClipList.Accepted, null, false),
                     ("opened-from-list", full, ClipList.Accepted, 15, true), ("empty-first", ClipsPageTests.State(), ClipList.Waiting, null, false),
                 })
                 {
@@ -484,6 +492,87 @@ public partial class WindowTests
             screen.Grab(100);
             screen.Pull(100 + by);
             screen.LetGo(100 + by);
+        }
+    });
+
+    /// <summary>docs/PUBLISH_SPEC.md, section 8, in the window: accept and publish, out of the queue, ask again, answer about the unclear.</summary>
+    [TestMethod]
+    public void Pub8_TheButtonsOfPublishing() => OnWindowThread(async () =>
+    {
+        using var bench = new PublishBench();
+        var publisher = bench.Start();
+        using var log = TechLog.ForStep(bench.Folder.Data.Logs, "desk");
+        PublishDesk desk = new(publisher, log, work => Task.Run(work), CancellationToken.None);
+        ScreenState Read()
+        {
+            using var database = Database.OpenToRead(bench.Folder.Data, bench.Folder.Clock)!;
+            return new(RecordingsState.Read(database)) { Publish = PublishState.Read(database, publisher, desk.Accounts), Accounts = desk.Accounts };
+        }
+
+        var (clock, player) = (new ManualTime(), new DrawnPlayer());
+        List<string> explorer = [];
+        var window = MakeClips(Read, clock, player, explorer: explorer.Add, publishing: desk, change: what =>
+        {
+            using var database = bench.Folder.Open();
+            return what(database);
+        });
+        window.Show();
+        window.OpenClips(ClipList.Waiting, bench.Clips[0]);
+        await Until(() => window.Place.Content is ClipsScreen);
+        var screen = (ClipsScreen)window.Place.Content;
+        string Account() => (screen.Publication.DataContext as ClipPublication)?.Account ?? "";
+
+        // The name is asked for once, when the screen is opened.
+        await Until(() => desk.Accounts is not null);
+        await window.RefreshAsync();
+        Assert.AreEqual(("@invented", "Принять и опубликовать в @invented", "Принять и опубликовать в @invented"), (Account(), screen.Foot.YesWords.Text, System.Windows.Automation.AutomationProperties.GetName(screen.Foot.Yes)));
+        var calls = bench.Service.Calls.Count;
+        await Ready();
+        Click(screen.Foot.Yes);
+        await Until(() => bench.Of(0) is { State: ReleaseState.Queued });
+
+        window.OpenClips(ClipList.Accepted, bench.Clips[0]);
+        screen = (ClipsScreen)window.Place.Content;
+        await Until(() => screen.Withdraw.IsVisible);
+        Click(screen.Withdraw); // 0.9 s have not passed
+        await Task.Delay(100);
+        Assert.IsNotNull(bench.Of(0));
+        await Ready();
+        Click(screen.Withdraw);
+        await Until(() => bench.Of(0) is null && screen.Publish.IsVisible);
+        Assert.IsFalse(screen.Publish.IsEnabled);
+        await Ready();
+        await Until(() => screen.Publish.IsEnabled);
+        Click(screen.Publish);
+        await Until(() => bench.Of(0) is { State: ReleaseState.Queued } && screen.Withdraw.IsVisible);
+
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Unknown', step = 1, sent_at = changed_at");
+        await window.RefreshAsync();
+        Assert.AreEqual((true, true, false, false, false), (screen.CameOut.IsVisible, screen.DidNot.IsVisible, screen.Publish.IsVisible, screen.Withdraw.IsVisible, screen.Foot.Return.IsVisible));
+        await Ready();
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Out'"); // somebody was quicker: the words of the publisher, and the newest state
+        Click(screen.DidNot);
+        await Until(() => screen.Foot.Said.Text == "Исход этого клипа уже известен." && !screen.DidNot.IsVisible);
+        bench.Base.Connection.Execute("UPDATE releases SET state = 'Unknown'");
+        await window.RefreshAsync();
+        await Ready();
+        Click(screen.CameOut);
+        await Until(() => bench.Of(0) is { State: ReleaseState.Out } && !screen.CameOut.IsVisible);
+        bench.Base.Connection.Execute("UPDATE releases SET url = 'https://www.tiktok.com/@invented/video/1'");
+        await window.RefreshAsync();
+        Click(screen.InTikTok);
+        CollectionAssert.AreEqual(new[] { "\"https://www.tiktok.com/@invented/video/1\"" }, explorer);
+        Assert.HasCount(calls, bench.Service.Calls); // nothing but the names was ever asked
+        window.MayClose = true;
+        window.Close();
+
+        async Task Ready()
+        {
+            await Until(() => player.File is not null);
+            player.Now = 1;
+            await Task.Delay(100);
+            clock.Add(ClipsPage.Hold);
+            await Task.Delay(100);
         }
     });
 
