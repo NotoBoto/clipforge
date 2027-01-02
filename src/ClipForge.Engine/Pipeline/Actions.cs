@@ -16,6 +16,7 @@ namespace ClipForge.Engine.Pipeline;
 public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, TechLog log)
 {
     private const string NotStopped = "Не получилось остановить обработку этой записи. Ничего не изменилось, попробуйте ещё раз.",
+        ChannelNotStopped = "Канал не удалён: не получилось остановить обработку его записи. Ничего не изменилось, попробуйте ещё раз.",
         NotPaused = "Пауза включена, но идущий шаг не закрылся и ещё работает. Новые шаги не начнутся.",
         NotDeleted = "Видео не удалено: с файлом или папкой на пути к нему что-то не так. Подробности — в техническом журнале, папка logs.",
         BehindLink = "Видео не удалено: на пути к нему стоит ссылка на другое место, а через ссылки программа не удаляет. Уберите её и попробуйте ещё раз.",
@@ -50,7 +51,7 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
                 database.Write(Notices.SeeChat);
                 return null;
             case ScreenAction.DoNotProcess:
-                return await loop.Helpers.WithoutAsync(recording, () => Queue.Cancel(database, recording)) ? null : NotStopped;
+                return await loop.Helpers.WithoutAsync([recording], () => Queue.Cancel(database, recording)) ? null : NotStopped;
             case ScreenAction.CheckAgain when WatchedStream.Read(database.Connection).Find(s => s.RecordingId == recording) is { State: StreamState.NotReady, Id: var id }: // WIN-5
                 StreamCommands.Do(database, id, action);
                 return null;
@@ -75,7 +76,47 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
         if (Delete(database, confirmed.Recording, confirmed: false) is { } refused) // before anything is stopped
             return refused;
         string? left = null;
-        return await loop.Helpers.WithoutAsync(confirmed.Recording, () => left = Delete(database, confirmed.Recording, confirmed: true)) ? left : NotStopped;
+        return await loop.Helpers.WithoutAsync([confirmed.Recording], () => left = Delete(database, confirmed.Recording, confirmed: true)) ? left : NotStopped;
+    });
+
+    /// <summary>CHN-9: what to ask, or why not.</summary>
+    /// <param name="channel">Our id.</param>
+    /// <returns>Null: the channel is not there, or the program has failed.</returns>
+    public async Task<ChannelDeletionQuestion?> AskDeleteChannelAsync(string channel)
+    {
+        ChannelDeletionQuestion? question = null;
+        await RunAsync(database =>
+        {
+            question = ChannelDeletion.Ask(database, channel);
+            return Task.FromResult<string?>(null);
+        });
+        return question;
+    }
+
+    /// <summary>DEL-6. Unlike the others it says what was done too: the screen is gone with the channel.</summary>
+    public Task<string?> DeleteChannelAsync(ChannelDeletionQuestion confirmed) => RunAsync(async database =>
+    {
+        if (ChannelDeletion.Ask(database, confirmed.Channel) is not { } now) // pressed twice
+            return null;
+        if (!now.IsSame(confirmed))
+            return ChannelDeletion.Changed;
+        if (now.Refusal is { } refusal) // before anything is stopped
+            return $"Канал не удалён. {refusal}";
+        var recordings = ChannelDeletion.Recordings(database.Connection, confirmed.Channel);
+        string? refused = null;
+        var (left, unknown) = (0, (Files: 0, Forgotten: 0));
+        if (!await loop.Helpers.WithoutAsync(recordings, () =>
+        {
+            around.OnDelete("before mark");
+            unknown = ChannelDeletion.Unknown(database, confirmed.Channel); // before its rows go
+            refused = ChannelDeletion.Delete(database, confirmed, recordings);
+            if (refused is null)
+                left = ChannelDeletion.Finish(database, around.OnDelete, log);
+        }))
+            return ChannelNotStopped;
+        return refused ?? (unknown.Files == 0 ? $"Канал «{now.Name}» удалён вместе с записями и клипами."
+                : $"Канал «{now.Name}» удалён. {ChannelDeletionQuestion.Left(unknown.Files, unknown.Forgotten)} Не нужны — удалите их сами.")
+            + (left == 0 ? "" : " Часть файлов пока занята или закрыта для удаления, программа удалит их сама.");
     });
 
     /// <summary>The exit: waits for the button that is at work; no other one begins.</summary>

@@ -537,7 +537,7 @@ public class ActionsTests
         Assert.AreEqual(what == "cancel", File.Exists(Video));
         using (var again = session.Helpers.Begin(Bench.First, CancellationToken.None))
             Assert.IsNotNull(again); // held only while the button works
-        using var stop = session.Helpers.WithoutAsync(Bench.Second, () => { });
+        using var stop = session.Helpers.WithoutAsync([Bench.Second], () => { });
         await stop;
         await helpers[2];
     }

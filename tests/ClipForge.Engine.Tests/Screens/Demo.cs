@@ -167,6 +167,8 @@ internal static class Demo
                 AddChannel = session.AddChannelAsync,
                 Do = session.Actions.DoAsync,
                 DeleteVideo = session.Actions.DeleteVideoAsync,
+                AskDeleteChannel = session.Actions.AskDeleteChannelAsync,
+                DeleteChannel = session.Actions.DeleteChannelAsync,
                 Data = folder,
                 Hand = twitch is null ? null : session.Hand,
                 Cameras = session.Cameras,

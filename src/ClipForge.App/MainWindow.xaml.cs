@@ -74,6 +74,7 @@ internal partial class MainWindow : Window
     private readonly Stack<Stop> back = [], forward = [];
     private Stop? here;
     private readonly Dictionary<string, ChannelDraft> drafts = []; // by our id of the channel
+    private readonly HashSet<string> deleted = []; // as above
     private readonly NewChannelDraft adding = new();
     private readonly ClipsMemory clips = new();
 
@@ -127,6 +128,12 @@ internal partial class MainWindow : Window
 
     /// <summary>WIN-4: the video of this question; the user has agreed.</summary>
     public Func<DeletionQuestion, Task<string?>> DeleteVideo { get; init; } = _ => Task.FromResult<string?>(null);
+
+    /// <summary>CHN-9, by our id: what to ask before the channel is deleted; null: not known.</summary>
+    public Func<string, Task<ChannelDeletionQuestion?>> AskDeleteChannel { get; init; } = _ => Task.FromResult<ChannelDeletionQuestion?>(null);
+
+    /// <summary>DEL-6: the user has agreed to this question. The answer: what became of it.</summary>
+    public Func<ChannelDeletionQuestion, Task<string?>> DeleteChannel { get; init; } = _ => Task.FromResult<string?>(null);
 
     /// <summary>NOTE-7: every state that was read, also when the window is in the tray.</summary>
     public Action<ScreenState> Seen { get; init; } = _ => { };
@@ -356,7 +363,7 @@ internal partial class MainWindow : Window
     /// <param name="channel">Our id: the name may change while this place is in the history (WATCH-7).</param>
     /// <param name="onlyBanners">CHN-4: "Отметить баннеры".</param>
     internal void OpenCamera(CameraDesk desk, string channel, bool onlyBanners = false, Section from = Section.Overview) =>
-        Go(new(from, () => new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannelOf(channel) }));
+        Go(new(from, () => deleted.Contains(channel) ? null : new CameraScreen(desk, channel, onlyBanners) { Leave = () => OpenChannelOf(channel) }));
 
     /// <summary>CHN-5: the place of the donations.</summary>
     /// <param name="channel">Our id.</param>
@@ -439,6 +446,15 @@ internal partial class MainWindow : Window
     public async Task OpenNewAsync(string name)
     {
         var from = Place.Content;
+        await ReadAsync();
+        if (MayClose || Place.Content != from)
+            return;
+        OpenChannel(name);
+        FocusManager.SetFocusedElement(this, (Place.Content as ChannelScreen)?.Heading); // not Focus(): the window may be in the tray
+    }
+
+    private async Task ReadAsync()
+    {
         await one.WaitAsync();
         try
         {
@@ -448,11 +464,18 @@ internal partial class MainWindow : Window
         {
             one.Release();
         }
+    }
 
-        if (MayClose || Place.Content != from)
+    /// <summary>DEL-6. Whatever was about the channel gives way to the list of them, here and in the history.</summary>
+    internal async Task DeleteChannelAsync(ChannelDeletionQuestion question)
+    {
+        await ActAsync(question, () => DeleteChannel(question));
+        await ReadAsync(); // the refresh may have been skipped
+        if (MayClose || last!.Broken || last.Profiles.Any(p => p.Channel.Id == question.Channel))
             return;
-        OpenChannel(name);
-        FocusManager.SetFocusedElement(this, (Place.Content as ChannelScreen)?.Heading); // not Focus(): the window may be in the tray
+        deleted.Add(question.Channel);
+        if (Place.Content is ChannelScreen or RecordingScreen or CameraScreen or DonationScreen && here!.Make() is null)
+            OpenChannelOf(null);
     }
 
     /// <summary>Without opening it.</summary>

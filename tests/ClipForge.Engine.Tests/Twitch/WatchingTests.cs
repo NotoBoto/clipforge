@@ -893,6 +893,33 @@ public sealed partial class WatchingTests : IDisposable
         Assert.HasCount(downloaded ? 2 : 1, Rows());
     }
 
+    /// <summary>DEL-6, WATCH-3: nothing that passed before is taken, also after a start; a cancel from the former life holds nothing now.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Del6_TheChannelAddedAgainBeginsAnew(bool isStillLive)
+    {
+        await Stream();
+        Assert.AreEqual(0, (await bench.DoAsync($"cancel {Video}")).Code);
+        Change(d => ChannelDeletion.Delete(d, ChannelDeletion.Ask(d, Channel_("channel_one").Id)!, [$"{Video}"]));
+        if (isStillLive)
+            live[1] = 70000;
+        await Check(3);
+        Assert.IsEmpty(Rows());
+        Assert.IsEmpty(InQueue());
+
+        Watch();
+        watching = Start();
+        await SearchIsOver();
+        if (isStillLive)
+        {
+            live.Clear();
+            await Check(3);
+        }
+
+        CollectionAssert.AreEqual(isStillLive ? new[] { $"{Video}" } : [], InQueue()); // it goes on after the channel was added: an ordinary stream
+    }
+
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]

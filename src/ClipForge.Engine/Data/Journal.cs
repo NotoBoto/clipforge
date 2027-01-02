@@ -39,6 +39,8 @@ public enum JournalEvent
     ReleaseChanged,
     PublishingChanged,
     PublishingAllowed,
+    ChannelDeleted,
+    RecordingDeleted,
 }
 
 /// <summary>Scores, Settings and Details are JSON.</summary>

@@ -119,6 +119,7 @@ public class WatchingBaseTests
             "clips: id recording_id candidate_id start_s end_s first_score first_reason score reason chat_bursts donations model requests_version "
                 + "min_length_s design caption video_path sheet_path file_deleted_at safety max_length_s "
                 + "state decided_from sha256 term_from marks edit",
+            "deletions: recording_id clip_id",
             "journal: id at actor event channel_id recording_id candidate_id clip_id reason scores settings details",
             "notices: matter",
             "recordings: id channel_id added_at stream_started_at length_s downloaded_at download_age_s silent_chunks chat video_path chat_path "
