@@ -74,7 +74,7 @@ jobs:
     # Skipped only on a clear "documents only": if "Changes" itself failed, the build runs.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
     steps:
