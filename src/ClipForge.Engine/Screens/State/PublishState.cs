@@ -34,9 +34,6 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
     /// <summary>NOTE-10: the matters the user has been told about; <see cref="Attention"/> puts them here.</summary>
     public IReadOnlySet<string> Told { get; init; } = new HashSet<string>();
 
-    /// <summary>When a clip was last sent to any account, as in the base; null: never.</summary>
-    public string? LastSent { get; init; }
-
     /// <summary>NOTE-10: for so long the address of a clip is waited for (TIME-4), and a refusal may be about that only.</summary>
     internal static readonly TimeSpan Patience = TimeSpan.FromHours(1);
 
@@ -57,6 +54,6 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
                     ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Patience))).Min(r => (DateTimeOffset?)r.ChangedAt),
             })],
             TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone))
-        { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases"), HasKeyFolder = publisher.HasKeyFolder };
+        { HasKeyFolder = publisher.HasKeyFolder };
     }
 }

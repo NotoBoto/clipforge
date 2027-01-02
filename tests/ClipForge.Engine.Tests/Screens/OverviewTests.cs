@@ -179,6 +179,8 @@ public class OverviewTests
             AffairButton.Publishing, "", Publish("Доступ Zernio к этому аккаунту TikTok истёк. Подключите его снова"), Publish(on: false));
         yield return ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", who + "В очереди 2 клипа. Проверьте в кабинете Zernio этот аккаунт и права ключа." + then, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("Zernio ответил ошибкой (403 forbidden)"), Publish("TikTok сейчас не принимает клипы"));
+        yield return ("Zernio отказывает в доступе к аккаунту TikTok", who + "В очереди 2 клипа. Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт и права ключа.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Asked(hours: 1), Asked(hours: 0));
         yield return ("Клипы не уходят в TikTok: Zernio не принял ключ", "Вставьте новый ключ в настройках." + then, Mark.Error, true, none, AffairButton.Publishing, "", Publish(noKey), Publish(waiting: 0));
         yield return ("Клипы не уходят в TikTok: нет ключа Zernio", "Клипы ждут в очереди. Вставьте ключ в настройках.", Mark.Error, true, none, AffairButton.Publishing, "", Publish(hasKey: false), Publish(hasKey: false, waiting: 0));
         yield return ("Клипы не уходят в TikTok: не найдена папка ключей", "Клипы ждут в очереди. Сам ключ программа не трогала. Проверьте переменную Windows CLIPFORGE_SECRETS и папку, которую она называет, и запустите ClipForge заново.", Mark.Error, true, none,
@@ -187,6 +189,9 @@ public class OverviewTests
             AffairButton.Publishing, "", Publish($"{Zernio.Plan} (402 payment_required)"), Publish(waiting: 0));
         yield return ("Клипы не уходят в TikTok: в Zernio слишком много аккаунтов", "Профилей или аккаунтов там больше, чем программа умеет показать. Уберите лишние в кабинете Zernio." + then, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("В Zernio профилей или аккаунтов больше, чем программа умеет показать. Уберите лишние"), Publish(waiting: 0));
+
+        ScreenState Asked(int hours) => Publish("Zernio ответил ошибкой (403 forbidden)").Publish is var asked
+            ? fine with { Accounts = [new("acc_0001", "primer_clips")], Publish = asked! with { Accounts = [asked.Accounts[0] with { AskedSince = asked.Now.AddHours(-hours) }] } } : null!;
 
         ScreenState NoFolder(int waiting) => Publish(hasKey: false, waiting: waiting) is var state ? state with { Publish = state.Publish! with { HasKeyFolder = false } } : null!;
 

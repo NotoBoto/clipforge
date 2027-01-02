@@ -62,7 +62,7 @@ public partial class WindowTests
         yield return ("not-ready-several", late with { Recordings = late.Recordings with { Streams = [Late(7), Late(8)] } }, "Работа ждёт вас");
         yield return ("no-connection", late with { Channels = late.Channels with { Check = CheckResult.NoConnection } }, "Нет связи с Twitch");
         yield return ("check-failed", late with { Channels = late.Channels with { Check = CheckResult.Failed } }, "Проверить каналы не получилось");
-        foreach (var (name, title) in new[] { ("stopped", "Публикация в TikTok остановлена и ждёт вас"), ("denied", "Клипы не уходят в аккаунт TikTok: Zernio отказывает"), ("account-stopped", "Публикация в аккаунт TikTok остановлена и ждёт вас"), ("unclear", "Неясно, вышел ли клип в TikTok"), ("expired", "Доступ к аккаунту TikTok истёк"),
+        foreach (var (name, title) in new[] { ("stopped", "Публикация в TikTok остановлена и ждёт вас"), ("no-answer", "Zernio отказывает в доступе к аккаунту TikTok"), ("no-folder", "Клипы не уходят в TikTok: не найдена папка ключей"), ("denied", "Клипы не уходят в аккаунт TikTok: Zernio отказывает"), ("account-stopped", "Публикация в аккаунт TikTok остановлена и ждёт вас"), ("unclear", "Неясно, вышел ли клип в TikTok"), ("expired", "Доступ к аккаунту TikTok истёк"),
             ("key", "Клипы не уходят в TikTok: Zernio не принял ключ"), ("plan", "Клипы не уходят в TikTok: не хватает тарифа Zernio") })
             yield return ($"publish-{name}", OverviewTests.Cases().Single(c => c.Title == title).State, "Ждём новых стримов");
         yield return ("clips", ClipsPageTests.Full(), Overview.From(ClipsPageTests.Full()).Heading);

@@ -7,7 +7,7 @@ namespace ClipForge.Engine.Screens;
 internal static class PublishAffairs
 {
     /// <summary>What a look before a sending has run into. The names are stored in the base (<see cref="Data.Notices"/>).</summary>
-    private enum Need { Key, Plan, Pages, Lost, Expired, Denied }
+    private enum Need { Key, Plan, Pages, Lost, Expired, Denied, NoAnswer }
 
     /// <summary>How <see cref="Publisher.ProblemOf"/> begins; the tests take these words from the real one.</summary>
     private static readonly (string Words, Need Need)[] Problems =
@@ -51,9 +51,9 @@ internal static class PublishAffairs
             yield break;
         }
 
-        foreach (var group in Found(publish).Where(f => f.IsShown).GroupBy(f => IsCommon(f.Need) ? $"publish {f.Need}" : $"publish {f.Need} {f.Account.Settings.Account}"))
+        foreach (var group in Found(publish).GroupBy(f => IsCommon(f.Need) ? $"publish {f.Need}" : $"publish {f.Need} {f.Account.Settings.Account}"))
         {
-            var (account, need, _, _) = group.First();
+            var (account, need, _) = group.First();
             var who = Who(state, account.Settings.Account) + (account.Waiting == 0 ? "" : $" В очереди {Russian.Clips(account.Waiting)}.");
             const string then = "Дальше программа продолжит сама.",
                 maybeNew = "Подключится прежним — программа продолжит сама. Не помогло — в Zernio он теперь новый: выберите новый стримеру и включите. Клипы из очереди тогда останутся принятыми, отправить их можно у клипа: «Опубликовать».";
@@ -63,16 +63,13 @@ internal static class PublishAffairs
                 Need.Plan => ("Клипы не уходят в TikTok: не хватает тарифа Zernio", $"На бесплатном — до двух аккаунтов TikTok. Уберите лишний или оплатите тариф в кабинете Zernio: программа сама ничего не оплачивает. {then}"),
                 Need.Pages => ("Клипы не уходят в TikTok: в Zernio слишком много аккаунтов", $"Профилей или аккаунтов там больше, чем программа умеет показать. Уберите лишние в кабинете Zernio. {then}"),
                 Need.Denied => ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", $"{who} Проверьте в кабинете Zernio этот аккаунт и права ключа. {then}"),
+                Need.NoAnswer => ("Zernio отказывает в доступе к аккаунту TikTok", $"{who} Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт и права ключа."),
                 Need.Lost => ("Аккаунт TikTok не подключён", $"{who} Подключите его снова в настройках и нажмите «Обновить список». {maybeNew}"),
                 _ => ("Доступ к аккаунту TikTok истёк", $"{who} В настройках нажмите «Подключить TikTok», войдите в этот же аккаунт и нажмите «Обновить список». {maybeNew}"),
             };
             yield return Make(group.Key, title, text) with { Matters = new(group.Select(f => f.Matter)) };
         }
     }
-
-    /// <summary>Not shown, for a clip has gone to another account since; but this one has not tried yet, and the same refusal there is not a new matter.</summary>
-    public static IEnumerable<string> Remembered(ScreenState state) =>
-        state.Publish is { Common.Stopped: null, HasKey: true } publish ? Found(publish).Where(f => !f.IsShown).Select(f => f.Matter) : [];
 
     /// <summary>NOTE-1: the key, the plan and the list are one for all the accounts.</summary>
     public static string Together(string matter) => matter.Split(' ') is ["publish", nameof(Need.Key) or nameof(Need.Plan) or nameof(Need.Pages), ..] words ? $"publish {words[1]}" : matter;
@@ -90,28 +87,24 @@ internal static class PublishAffairs
     /// What every account waits for. The publisher forgets the problem while it tries again, in the closed hours, on a pause and at a restart; the user does not get it solved by that.
     /// The only place that decides which refusal before a sending is a matter.
     /// </summary>
-    private static IEnumerable<(AccountState Account, Need Need, string Matter, bool IsShown)> Found(PublishState publish)
+    private static IEnumerable<(AccountState Account, Need Need, string Matter)> Found(PublishState publish)
     {
         foreach (var account in publish.Accounts.Where(a => a.Settings is { On: true, Stopped: null }))
         {
+            var isAskedLong = account.AskedSince <= publish.Now - PublishState.Patience;
             Need? now = Problems.Where(p => Says(p.Words)).Select(p => (Need?)p.Need).FirstOrDefault();
-            if (now is Need.Denied && account.AskedSince > publish.Now - PublishState.Patience) // maybe only to the question about a clip that has gone
-                now = null;
+            if (now is Need.Denied && account.AskedSince is not null) // maybe only to the question about a clip that has gone
+                now = isAskedLong ? Need.NoAnswer : null;
             if (now is { } need && (IsCommon(need) || HasWork(need)))
-                yield return (account, need, Told(need) ?? $"{Begins(need)}{publish.LastSent}", true);
-            else if (!Says(Passed))
-                foreach (var old in Enum.GetValues<Need>().Where(HasWork))
-                    if (Told(old) is { } matter)
-                    {
-                        yield return (account, old, matter, !IsCommon(old) || matter == $"{Begins(old)}{publish.LastSent}");
-                        break;
-                    }
+                yield return (account, need, Matter(need));
+            else
+                foreach (var old in Enum.GetValues<Need>().Where(n => HasWork(n) && publish.Told.Contains(Matter(n)) && (n is Need.NoAnswer || !Says(Passed))).Take(1))
+                    yield return (account, old, Matter(old));
 
             bool Says(string words) => account.Problem?.StartsWith(words, StringComparison.Ordinal) == true;
-            bool HasWork(Need need) => account.Waiting > 0 || (account.AskedSince is not null && need is not (Need.Lost or Need.Expired));
-            // A later sending to this account shows that the matter was over, and one to any account does so for a common matter.
-            string Begins(Need need) => $"publish {need} {account.Settings.Account} {account.LastSent} ";
-            string? Told(Need need) => publish.Told.FirstOrDefault(m => m.StartsWith(Begins(need), StringComparison.Ordinal));
+            bool HasWork(Need need) => need is Need.NoAnswer ? isAskedLong : account.Waiting > 0 || (account.AskedSince is not null && need is not (Need.Lost or Need.Expired));
+            // A later sending to this account shows that the matter was over; one to another account does not: the plan may be short for this one only.
+            string Matter(Need need) => $"publish {need} {account.Settings.Account} {(need is Need.NoAnswer ? "" : account.LastSent)}";
         }
     }
 

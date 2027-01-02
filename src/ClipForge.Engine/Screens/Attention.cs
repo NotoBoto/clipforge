@@ -27,7 +27,6 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
         var now = Affairs.Of(state, null, out _).Where(a => a.Stops).SelectMany(a => a.Matters).ToHashSet();
         var isNew = now.GroupBy(Affairs.Together).Any(one => !one.Any(told.Contains));
         now.UnionWith(told.Where(m => IsNotKnown(m, state)));
-        now.UnionWith(PublishAffairs.Remembered(state));
         if (now.SetEquals(told))
             return state;
         told = now; // even if it is not saved: one sound now, one more after a restart

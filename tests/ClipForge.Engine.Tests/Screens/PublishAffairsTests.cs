@@ -11,7 +11,7 @@ namespace ClipForge.Engine.Tests.Screens;
 public class PublishAffairsTests
 {
     private const string Lost = "Аккаунт TikTok не подключён", Expired = "Доступ к аккаунту TikTok истёк", NoKey = "Клипы не уходят в TikTok: Zernio не принял ключ",
-        Denied = "Клипы не уходят в аккаунт TikTok: Zernio отказывает", Plan = "Клипы не уходят в TikTok: не хватает тарифа Zernio", OfAccount = "Публикация в аккаунт TikTok остановлена и ждёт вас", OfAll = "Публикация в TikTok остановлена и ждёт вас", Unclear = "Неясно, вышел ли клип в TikTok";
+        Denied = "Клипы не уходят в аккаунт TikTok: Zernio отказывает", NoAnswer = "Zernio отказывает в доступе к аккаунту TikTok", Plan = "Клипы не уходят в TikTok: не хватает тарифа Zernio", OfAccount = "Публикация в аккаунт TikTok остановлена и ждёт вас", OfAll = "Публикация в TikTok остановлена и ждёт вас", Unclear = "Неясно, вышел ли клип в TikTok";
 
     private readonly PublishBench bench = new();
     private readonly ManualTime clock = new();
@@ -267,17 +267,26 @@ public class PublishAffairsTests
         Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
     }
 
-    /// <summary>403 to the question alone does not hold the queue; it is told when it does not pass with the hour of TIME-4.</summary>
+    /// <summary>403 to the questions alone does not hold the queue, so it is not said that the clips do not go; told when it does not pass with the hour of TIME-4, once for all the sendings.</summary>
     [TestMethod]
-    public async Task Note10_ADeniedQuestionIsToldAfterAnHour()
+    public async Task Note10_DeniedQuestionsAreOneMatterWhileTheClipsGo()
     {
+        bench.Set(s => s with { GapMinutes = 90 });
         bench.Accept(0);
         Assert.AreEqual(("", 0), await StepAsync(2));
         bench.Service.Instead["GET posts/post1"] = bench.Service.Instead["DELETE posts/post1"] = (403, FakeZernio.Error("forbidden"));
         Assert.AreEqual(("", 0), await StepAsync(30));
-        Assert.AreEqual((Denied, 1), await StepAsync(35));
+        Assert.AreEqual((NoAnswer, 1), await StepAsync(35));
         Assert.DoesNotContain("В очереди", Overview.From(attention.Look()).Affairs.Single().Text);
-        Assert.AreEqual((Denied, 0), await StepAsync(1));
+        bench.Accept(1);
+        for (var i = 0; i < 5; i++)
+            Assert.AreEqual((NoAnswer, 0), await StepAsync(25));
+        Assert.AreEqual(2, bench.Service.Posts.Count());
+        Start();
+        Assert.AreEqual((NoAnswer, 0), Look(), "a restart, the publisher has not looked yet");
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
+        Assert.AreEqual(("", 0), await StepAsync(1));
     }
 
     /// <summary>TikTok is asked last: what stood before it is over, whatever it answers.</summary>
@@ -296,28 +305,33 @@ public class PublishAffairsTests
         Assert.AreEqual(("", 0), await StepAsync(1));
     }
 
-    /// <summary>The plan is paid and the first account has sent; the second one waits for its hours. If it is refused again, it is still the same matter.</summary>
+    /// <summary>The plan is enough for the first account and not for the second one: that the first has sent solves nothing for the other.</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Note10_ASendingToOneAccountEndsACommonMatter(bool isRefusedAgain)
+    public async Task Note10_ThePlanOfOneAccountStaysWhileAnotherSends()
     {
         bench.AddChannel("a2");
-        bench.Set(s => s with { On = true, ToHour = 13 }, "a2");
+        bench.Set(s => s with { On = true }, "a2");
         bench.Accept(0);
         bench.Accept(2);
         bench.Service.Instead["POST media/uploads"] = (402, FakeZernio.Error("payment_required"));
         Assert.AreEqual((Plan, 1), await StepAsync(2));
-        Assert.AreEqual((Plan, 0), await StepAsync(70), "the hours of the second one are closed");
         bench.Service.Instead.Clear();
-        Assert.AreEqual(("", 0), await StepAsync(16));
+        bench.Set(s => s with { FromHour = 20 }, "a2");
+        Assert.AreEqual((Plan, 0), await StepAsync(16));
         Assert.AreEqual("a1", string.Join(',', bench.PostedTo));
+        bench.Service.Instead["POST media/uploads"] = (402, FakeZernio.Error("payment_required"));
+        bench.Set(s => s with { FromHour = 10 }, "a2");
+        Assert.AreEqual((Plan, 0), await StepAsync(16), "the second one is refused again");
+        bench.Paused = true;
+        Assert.AreEqual((Plan, 0), await StepAsync(1));
+        Assert.IsNull(publisher.ProblemOf("a2"));
+        bench.Paused = false;
         Start();
-        Assert.AreEqual(("", 0), Look());
-        if (isRefusedAgain)
-            bench.Service.Instead["POST media/uploads"] = (402, FakeZernio.Error("payment_required"));
-        Assert.AreEqual((isRefusedAgain ? Plan : "", 0), await StepAsync(60 * 21));
-        Assert.AreEqual(isRefusedAgain ? 1 : 0, attention.Look().Publish!.Told.Count);
+        Assert.AreEqual((Plan, 0), Look(), "a restart, the publisher has not looked yet");
+        Assert.AreEqual((Plan, 0), await StepAsync(60 * 11), "the hours are closed");
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(("", 0), await StepAsync(60 * 12));
+        Assert.AreEqual("a1,a2", string.Join(',', bench.PostedTo));
     }
 
     /// <summary>ACC-7: connected under a new number. It is not solved until the user has chosen it, and the words say so.</summary>
