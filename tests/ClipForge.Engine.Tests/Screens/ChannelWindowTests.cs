@@ -627,7 +627,7 @@ public partial class WindowTests
     [DataRow(560, 480)]
     public void Chn9_TheQuestionIsNotCut(int width, int height) => OnWindowThread(async () =>
     {
-        ChannelDeletionQuestion full = new("", "primer_studio", 3, 12, 4, 33_715_000_000, true, null);
+        ChannelDeletionQuestion full = new("", "primer_studio", 3, 12, 4, 33_715_000_000, true, null) { Unknown = 3, UnknownClips = 2 };
         var state = State() with { Profiles = [ChannelPageTests.Of("primer_studio", Marked), ChannelPageTests.Of("noviy_kanal", watched: false)] };
         foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
             foreach (var textScale in new[] { 1, 1.5 })
@@ -656,7 +656,11 @@ public partial class WindowTests
                     Assert.AreEqual((question.MayDelete ? "Оставить" : "Понятно", question.MayDelete), ((string)screen.Keep.Content, screen.Delete.IsVisible));
                     NothingIsCut(window);
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                    {
+                        await Until(() => screen.Delete.IsEnabled || !question.MayDelete);
                         Shoot(window, Path.Combine(shots, $"delete-{look}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    }
+
                     Click(screen.Keep);
                     Assert.IsTrue(!screen.IsAsking && screen.Ask.IsVisible && !screen.Question.IsVisible);
                     window.MayClose = true;
@@ -688,8 +692,15 @@ public partial class WindowTests
         Assert.IsFalse(screen.IsAsking);
         Assert.HasCount(2, bench.Look(d => WatchedChannel.Read(d.Connection)));
 
+        // UI-9: the second press of a double click may fall on the red button. A question opened anew has a second of its own.
         Click(screen.Ask);
         await Until(() => screen.IsAsking);
+        await Task.Delay(600);
+        Click(screen.Keep);
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        Click(screen.Ask);
+        await Until(() => screen.IsAsking && screen.Delete.IsEnabled);
+        Assert.IsGreaterThan(900, since.ElapsedMilliseconds);
         Click(screen.Delete);
         await Until(() => window.Place.Content is not ChannelScreen && window.Said.IsVisible);
         Assert.AreEqual("channel_two", bench.Look(d => WatchedChannel.Read(d.Connection)).Single().Name);

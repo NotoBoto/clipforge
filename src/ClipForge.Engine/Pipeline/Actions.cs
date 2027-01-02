@@ -104,16 +104,18 @@ public sealed class Actions(DataFolder folder, Surroundings around, Loop loop, T
             return $"Канал не удалён. {refusal}";
         var recordings = ChannelDeletion.Recordings(database.Connection, confirmed.Channel);
         string? refused = null;
-        var left = 0;
+        var (left, unknown) = (0, (Files: 0, Forgotten: 0));
         if (!await loop.Helpers.WithoutAsync(recordings, () =>
         {
             around.OnDelete("before mark");
+            unknown = ChannelDeletion.Unknown(database, confirmed.Channel); // before its rows go
             refused = ChannelDeletion.Delete(database, confirmed, recordings);
             if (refused is null)
                 left = ChannelDeletion.Finish(database, around.OnDelete, log);
         }))
             return ChannelNotStopped;
-        return refused ?? $"Канал «{now.Name}» удалён вместе с записями и клипами."
+        return refused ?? (unknown.Files == 0 ? $"Канал «{now.Name}» удалён вместе с записями и клипами."
+                : $"Канал «{now.Name}» удалён. {ChannelDeletionQuestion.Left(unknown.Files, unknown.Forgotten)} Не нужны — удалите их сами.")
             + (left == 0 ? "" : " Часть файлов пока занята или закрыта для удаления, программа удалит их сама.");
     });
 

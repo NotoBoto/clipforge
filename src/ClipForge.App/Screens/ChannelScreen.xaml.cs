@@ -128,7 +128,7 @@ internal partial class ChannelScreen : UserControl, IScreen
     }
 
     /// <summary>UI-9: the focus is on the answer that changes nothing; null: back to the link.</summary>
-    private void ShowQuestion(ChannelDeletionQuestion? question)
+    private async void ShowQuestion(ChannelDeletionQuestion? question)
     {
         asked = question;
         Question.DataContext = question;
@@ -144,6 +144,12 @@ internal partial class ChannelScreen : UserControl, IScreen
         UpdateLayout();
         Keep.Focus();
         Question.BringIntoView(); // after the focus, which scrolls to the button only
+
+        // With large text the red button comes where the link was: the second press of a double click must not answer.
+        Delete.IsEnabled = false;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        if (ReferenceEquals(asked, question)) // otherwise it is another question, with a second of its own
+            Delete.IsEnabled = true;
     }
 
     private void OnKeep(object sender, RoutedEventArgs e) => ShowQuestion(null);

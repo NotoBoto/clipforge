@@ -93,6 +93,17 @@ public sealed class ChannelDeletionTests : IDisposable
         await bench.DoAsync($"add channel_one {Queued}");
         var stranger = Path.Combine(Data.Recording(Bench.First), "video.mp4.unknown-20261226-120000");
         File.WriteAllText(stranger, "чужой");
+        var frames = Data.AlertFrames(Bench.First);
+        string[] strangers = [stranger, Path.Combine(frames, "моё.docx"), Path.Combine(frames, "1.jpg"), Path.Combine(frames, "моё", "000001.jpg"), Path.Combine(ReadyFile.Part(frames), "моё.txt")];
+        foreach (var file in strangers[1..])
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "чужой");
+        }
+
+        File.WriteAllText(Path.Combine(ReadyFile.Part(frames), "000002.jpg"), "кадр");
+        foreach (var file in strangers)
+            Assert.Contains(Data.Relative(file), (await bench.DoAsync("status")).Output);
         foreach (var file in new[] { Data.Video(Queued), ReadyFile.Part(Data.Video(Bench.First)) }) // of a copy that was returned to, of a break
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -117,10 +128,12 @@ public sealed class ChannelDeletionTests : IDisposable
         rows = [.. rows.Select(r => r.StartsWith("settings: 1|0|", StringComparison.Ordinal) ? "settings: 1|1|" + r["settings: 1|0|".Length..] : r)];
         var question = (await session.Actions.AskDeleteChannelAsync(channel))!;
         Assert.AreEqual((2, 2, 0, true, null), (question.Recordings, question.Clips, question.Accepted, question.IsGoing, question.Refusal));
-        var size = FilesOn().Where(f => mine.Any(f.Key.Contains) && f.Key != Data.Relative(stranger)).Sum(f => f.Value.Length / 2);
+        var size = FilesOn().Where(f => mine.Any(f.Key.Contains) && !strangers.Select(Data.Relative).Contains(f.Key)).Sum(f => f.Value.Length / 2);
         Assert.AreEqual(size, question.Bytes);
         CollectionAssert.AreEqual(rows, bench.Look(Rows)); // a question changes nothing
-        Assert.AreEqual(Done, await session.Actions.DeleteChannelAsync(question));
+        Assert.AreEqual((5, 0), (question.Unknown, question.UnknownClips));
+        Assert.Contains("вернуть их нельзя. В папке данных останутся файлы, которых программа не знает: 5. Пропадут", question.Text);
+        Assert.AreEqual("Канал «channel_one» удалён. В папке данных останутся файлы, которых программа не знает: 5. Не нужны — удалите их сами.", await session.Actions.DeleteChannelAsync(question));
 
         var after = bench.Look(Rows);
         CollectionAssert.AreEqual(rows.Where(r => r.StartsWith("journal: ", StringComparison.Ordinal) || !mine.Any(r.Contains)).ToList(),
@@ -130,8 +143,8 @@ public sealed class ChannelDeletionTests : IDisposable
         Assert.IsTrue(added.All(r => r.StartsWith("journal: ", StringComparison.Ordinal) && r.Contains("|User|")));
         CollectionAssert.AreEqual(new[] { "RecordingDeleted", "RecordingDeleted", "ChannelDeleted" }, bench.Look(TestFolder.Events)[^3..]);
         Assert.IsEmpty(bench.Look(d => d.Connection.Query("PRAGMA foreign_key_check", r => r.GetString(0))));
-        CollectionAssert.AreEquivalent(files.Where(f => !mine.Any(f.Key.Contains) || f.Key == Data.Relative(stranger)).ToList(), FilesOn().ToList());
-        CollectionAssert.AreEqual(new[] { stranger }, Directory.GetFileSystemEntries(Data.Recording(Bench.First)));
+        CollectionAssert.AreEquivalent(files.Where(f => !mine.Any(f.Key.Contains) || strangers.Select(Data.Relative).Contains(f.Key)).ToList(), FilesOn().ToList());
+        CollectionAssert.AreEquivalent(new[] { stranger, frames, ReadyFile.Part(frames) }, Directory.GetFileSystemEntries(Data.Recording(Bench.First)));
         Assert.IsFalse(Directory.Exists(Data.Recording(Queued)));
         Assert.IsNull(await session.Actions.DeleteChannelAsync(question)); // pressed twice
         Assert.IsNull(await session.Actions.AskDeleteChannelAsync(channel));
@@ -261,6 +274,54 @@ public sealed class ChannelDeletionTests : IDisposable
             Directory.Delete(link); // the junction itself
     }
 
+    /// <summary>DEL-3: a link in the place of any folder of a recording is refused at once, although nothing of ours is behind it: later it would hold the deletion for ever.</summary>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("alerts")]
+    [DataRow("alerts.part")]
+    [DataRow("sheets")]
+    [DataRow("second")]
+    [DataRow("subs")]
+    public async Task Del6_AnEmptyLinkInThePlaceOfAFolderIsRefused(string what)
+    {
+        await bench.FillAsync();
+        var (link, target) = (Path.Combine(Data.Recording(Bench.First), what).TrimEnd('\\'), Path.Combine(outside, "target"));
+        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        await JunctionAsync(link, target);
+        using (var database = bench.Folder.Open())
+        {
+            var question = ChannelDeletion.Ask(database, Id("channel_one"))!;
+            Assert.IsFalse(question.MayDelete);
+            Assert.StartsWith("В папке данных на пути к его файлам стоит ссылка", question.Text);
+        }
+
+        Directory.Delete(link);
+    }
+
+    /// <summary>DEL-6, FILE-4: clips made after the copy are not known to the base: they stay, and both the question and the answer say so.</summary>
+    [TestMethod]
+    public async Task Del6_ClipsForgottenAfterAReturnToACopyStayAndAreNamed()
+    {
+        await bench.FillAsync();
+        string copy;
+        using (var database = bench.Folder.Open())
+            copy = Backup.Make(database, Backup.Daily);
+        await bench.DoAsync("run");
+        var clips = Directory.GetFiles(Data.Clips);
+        Assert.HasCount(2, clips);
+        Assert.AreEqual(0, (await bench.DoAsync($"restore {copy}")).Code);
+        await using var session = Open();
+        var question = (await session.Actions.AskDeleteChannelAsync(Id("channel_one")))!;
+        Assert.AreEqual((1, 0, 2), (question.Recordings, question.Clips, question.UnknownClips));
+        var left = $"В папке данных останутся файлы, которых программа не знает: {question.Unknown}, из них клипов: 2.";
+        Assert.Contains(left, question.Text);
+        Assert.AreEqual($"Канал «channel_one» удалён. {left} Не нужны — удалите их сами.", await session.Actions.DeleteChannelAsync(question));
+        Assert.HasCount(question.Unknown, FilesOn());
+        Assert.IsTrue(clips.All(File.Exists));
+        Assert.IsFalse(File.Exists(Data.Video(Bench.First)));
+    }
+
     /// <summary>A link that comes after the channel is gone from the base; and one among the frames of donations.</summary>
     [TestMethod]
     public async Task Del6_ALinkAfterTheMarkKeepsWhatIsBehindIt()
@@ -270,7 +331,8 @@ public sealed class ChannelDeletionTests : IDisposable
         var (home, moved, behind) = (Data.Recording(Bench.First), Path.Combine(outside, "moved"), Path.Combine(outside, "behind"));
         Directory.CreateDirectory(behind);
         File.WriteAllText(Path.Combine(behind, "чужое.txt"), "чужое");
-        await JunctionAsync(Path.Combine(Data.AlertFrames(Bench.First), "link"), behind);
+        var link = Path.Combine(Data.AlertFrames(Bench.First), "link");
+        await JunctionAsync(link, behind);
         var isFirst = true;
         await using var session = Open(Still with
         {
@@ -292,8 +354,9 @@ public sealed class ChannelDeletionTests : IDisposable
         Directory.Delete(home);
         Directory.Move(moved, home);
         await LookedAgain(session);
-        Assert.IsFalse(Directory.Exists(home));
+        CollectionAssert.AreEqual(new[] { Path.GetDirectoryName(link) }, Directory.GetFileSystemEntries(home)); // a stranger's link keeps its folder
         Assert.IsTrue(File.Exists(Path.Combine(behind, "чужое.txt")));
+        Directory.Delete(link);
         Assert.AreEqual(0, bench.Look(d => TestFolder.Count(d, "deletions")));
     }
 

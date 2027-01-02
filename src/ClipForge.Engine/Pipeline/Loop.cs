@@ -57,7 +57,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         TidyDaily();
         Recover();
         var isAsked = false;
-        TechLog? said = log; // once for a start: it is tried every minute
+        TechLog? said = log; // once for a start: it is tried every round
         while (true)
         {
             cancel.ThrowIfCancellationRequested();

@@ -108,7 +108,7 @@ internal static class Status
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. new[] { database.Folder.Recordings, database.Folder.Clips }.Where(Directory.Exists)
             .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            .Where(file => !known.Contains(file) && !known.Contains(Path.GetDirectoryName(file)!)) // alerts\ is known as a folder
+            .Where(file => !known.Contains(file) && !(known.Contains(Path.GetDirectoryName(file)!) && ChannelDeletion.Frame().IsMatch(Path.GetFileName(file)))) // alerts\ is known as a folder
             .Order(StringComparer.OrdinalIgnoreCase)];
     }
 }

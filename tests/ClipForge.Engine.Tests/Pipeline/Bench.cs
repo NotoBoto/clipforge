@@ -60,7 +60,7 @@ internal sealed class Imitation(StepName name, Bench bench) : IStep
             if (Path.GetExtension(part) is "" or ".part")
             {
                 Directory.CreateDirectory(part);
-                File.WriteAllText(Path.Combine(part, "1.jpg"), "кадр");
+                File.WriteAllText(Path.Combine(part, "000001.jpg"), "кадр");
             }
             else
                 File.WriteAllText(part, name switch

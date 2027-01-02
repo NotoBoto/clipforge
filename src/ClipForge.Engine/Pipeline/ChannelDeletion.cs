@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Publishing;
@@ -11,7 +12,7 @@ namespace ClipForge.Engine.Pipeline;
 /// DEL-6: a channel goes with its recordings, clips and files. One transaction takes it out of the base and leaves the numbers of its
 /// recordings and clips in the table deletions; <see cref="Finish"/> deletes their files, now or after any break.
 /// </summary>
-internal static class ChannelDeletion
+internal static partial class ChannelDeletion
 {
     internal const string Changed = "Канал не удалён: пока вопрос был открыт, записей или клипов стало другое число. Посмотрите на вопрос ещё раз.";
 
@@ -30,10 +31,33 @@ internal static class ChannelDeletion
         var (recordings, clips, accepted) = Of(database.Connection, channel);
         var files = recordings.Select(r => (Recording: r, Clip: (Guid?)null)).Concat(clips.Select(c => (c.Recording, Clip: (Guid?)c.Clip)))
             .SelectMany(o => Files(database.Folder, o.Recording, o.Clip)).Where(Path.Exists).ToList();
-        var behindLink = files.Exists(f => Deletion.LinkTo(database.Folder, f) is not null);
+        var behindLink = files.Concat(recordings.SelectMany(r => Homes(database.Folder, r))).Any(f => Deletion.LinkTo(database.Folder, f) is not null);
+        var unknown = behindLink ? default : Unknown(database, channel);
         return new(channel, name, recordings.Count, clips.Count(c => !c.Deleted), accepted, behindLink ? 0 : files.Sum(Size),
             Queue.Read(database).Exists(r => recordings.Contains(r.Id) && (r.CanCancel || r.State == RecordingState.InQueue)),
-            RefusalOf(database.Connection, channel) ?? (behindLink ? BehindLink : null));
+            RefusalOf(database.Connection, channel) ?? (behindLink ? BehindLink : null))
+        {
+            Unknown = unknown.Files,
+            UnknownClips = unknown.Forgotten,
+        };
+    }
+
+    /// <summary>
+    /// What stays on the disk: in the folders of the recordings every file but the program's own; in clips\ the clips of these recordings that
+    /// the base has forgotten after a return to a copy, known by the names of their sheets and subtitles.
+    /// </summary>
+    internal static (int Files, int Forgotten) Unknown(Database database, string channel)
+    {
+        var folder = database.Folder;
+        var (recordings, clips, _) = Of(database.Connection, channel);
+        var known = recordings.SelectMany(r => Files(folder, r, null)).Concat(clips.SelectMany(c => Files(folder, c.Recording, c.Clip))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var inside = recordings.Select(folder.Recording).Where(Directory.Exists)
+            .SelectMany(home => Directory.EnumerateFiles(home, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+            .Where(f => !known.Contains(f)).ToList();
+        var forgotten = inside.Where(f => Path.GetFileName(Path.GetDirectoryName(f)) is "sheets" or "second" or "subs")
+            .Select(f => Guid.TryParseExact(Path.GetFileNameWithoutExtension(f), "D", out var clip) ? folder.Clip(clip) : "").Distinct()
+            .Count(f => File.Exists(f) && !known.Contains(f));
+        return (inside.Count + forgotten, forgotten);
     }
 
     internal static List<string> Recordings(SqliteConnection connection, string channel) =>
@@ -138,32 +162,37 @@ internal static class ChannelDeletion
         return states.Count == 0 ? null : states.Contains(ReleaseState.Unknown) ? Unclear : Sending;
     }
 
-    /// <summary>The ready names and their .part. The frames of the donations are a folder, the others are files.</summary>
+    /// <summary>DON-2: as worker/clipforge_worker/alerts.py names a picture, by the second. Any other file there is not the program's (FILE-4).</summary>
+    [GeneratedRegex(@"^[0-9]{6}\.jpg\z")]
+    internal static partial Regex Frame();
+
+    /// <summary>The folders of a recording, the inner ones first.</summary>
+    private static string[] Homes(DataFolder folder, string recording) => [folder.AlertFrames(recording), ReadyFile.Part(folder.AlertFrames(recording)),
+        .. new[] { folder.Sheet(recording, default), folder.SecondTranscript(recording, default), folder.Subtitles(recording, default), folder.Video(recording) }.Select(f => Path.GetDirectoryName(f)!)];
+
+    /// <summary>The ready names and their .part, and the frames of the donations that are there.</summary>
     private static IEnumerable<string> Files(DataFolder folder, string recording, Guid? clip)
     {
         string[] ready = clip is { } id ? [folder.Clip(id), folder.Sheet(recording, id), folder.SecondTranscript(recording, id), folder.Subtitles(recording, id)]
-            : [folder.Video(recording), folder.Chat(recording), folder.Transcript(recording), folder.Alerts(recording), folder.AlertFrames(recording), folder.Answers(recording)];
-        return ready.SelectMany(f => new[] { f, ReadyFile.Part(f) });
+            : [folder.Video(recording), folder.Chat(recording), folder.Transcript(recording), folder.Alerts(recording), folder.Answers(recording)];
+        return ready.SelectMany(f => new[] { f, ReadyFile.Part(f) }).Concat(clip is null
+            ? Homes(folder, recording)[..2].Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).Where(f => Frame().IsMatch(Path.GetFileName(f))) : []);
     }
 
     private static void DeleteFiles(DataFolder folder, string recording, Guid? clip)
     {
-        var frames = folder.AlertFrames(recording);
         foreach (var file in Files(folder, recording, clip).Where(Path.Exists))
         {
             RefuseLink(file);
-            if (!Directory.Exists(file))
+            if (!Directory.Exists(file)) // FILE-4: a folder in the place of a file is somebody else's
                 File.Delete(file);
-            else if (file == frames || file == ReadyFile.Part(frames))
-                Directory.Delete(file, recursive: true); // a link inside goes itself, not what is behind it
-            // FILE-4: a folder in the place of a file is somebody else's.
         }
 
-        foreach (var home in new[] { folder.Sheet(recording, default), folder.SecondTranscript(recording, default), folder.Subtitles(recording, default), folder.Video(recording) }.Select(f => Path.GetDirectoryName(f)!).Where(Directory.Exists))
+        foreach (var home in Homes(folder, recording).Where(Directory.Exists))
         {
             RefuseLink(home);
             if (!Directory.EnumerateFileSystemEntries(home).Any())
-                Directory.Delete(home);
+                Directory.Delete(home); // only an empty one
         }
 
         void RefuseLink(string path)
@@ -177,7 +206,7 @@ internal static class ChannelDeletion
     {
         try
         {
-            return Directory.Exists(path) ? new DirectoryInfo(path).EnumerateFiles().Sum(f => f.Length) : new FileInfo(path).Length;
+            return Directory.Exists(path) ? 0 : new FileInfo(path).Length;
         }
         catch (IOException) // renamed or cleaned by the step that goes
         {
