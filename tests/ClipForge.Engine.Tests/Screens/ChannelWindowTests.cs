@@ -85,6 +85,8 @@ public partial class WindowTests
         ShowInTaskbar = false,
         Change = session.Change,
         Do = session.Actions.DoAsync,
+        AskDeleteChannel = session.Actions.AskDeleteChannelAsync,
+        DeleteChannel = session.Actions.DeleteChannelAsync,
         Hand = session.Hand,
         Cameras = session.Cameras,
     };
@@ -616,5 +618,91 @@ public partial class WindowTests
             window.MayClose = true;
             window.Close();
         }
+    });
+
+    /// <summary>CHN-9: the question and the refusals at every size; the focus is on what changes nothing.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(800, 640)]
+    [DataRow(560, 480)]
+    public void Chn9_TheQuestionIsNotCut(int width, int height) => OnWindowThread(async () =>
+    {
+        ChannelDeletionQuestion full = new("", "primer_studio", 3, 12, 4, 33_715_000_000, true, null);
+        var state = State() with { Profiles = [ChannelPageTests.Of("primer_studio", Marked), ChannelPageTests.Of("noviy_kanal", watched: false)] };
+        foreach (var palette in new[] { Palette.Light, Palette.Dark, Palette.Contrast })
+            foreach (var textScale in new[] { 1, 1.5 })
+                foreach (var (look, name, question) in new[]
+                {
+                    ("full", "primer_studio", full),
+                    ("empty", "noviy_kanal", full with { Name = "noviy_kanal", Recordings = 0, Clips = 0, Accepted = 0, IsGoing = false }),
+                    ("refused", "primer_studio", full with { Refusal = ChannelDeletion.Unclear }),
+                })
+                {
+                    var window = new MainWindow(() => state, palette, textScale)
+                    {
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -5000,
+                        ShowActivated = false,
+                        ShowInTaskbar = false,
+                        AskDeleteChannel = _ => Task.FromResult<ChannelDeletionQuestion?>(question),
+                    };
+                    (window.Width, window.Height) = (width, height);
+                    window.Show();
+                    var screen = await OpenChannelAsync(window, name);
+                    Click(screen.Ask);
+                    await Until(() => screen.IsAsking);
+                    window.UpdateLayout();
+                    Assert.AreSame(screen.Keep, FocusManager.GetFocusedElement(window));
+                    Assert.AreEqual((question.MayDelete ? "Оставить" : "Понятно", question.MayDelete), ((string)screen.Keep.Content, screen.Delete.IsVisible));
+                    NothingIsCut(window);
+                    if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
+                        Shoot(window, Path.Combine(shots, $"delete-{look}-{width}x{height}-{textScale * 100:0}-{palette}.png"));
+                    Click(screen.Keep);
+                    Assert.IsTrue(!screen.IsAsking && screen.Ask.IsVisible && !screen.Question.IsVisible);
+                    window.MayClose = true;
+                    window.Close();
+                }
+    });
+
+    /// <summary>CHN-9, DEL-6 with a real session: the channel goes, its places leave the history, the words say so.</summary>
+    [TestMethod]
+    public void Chn9_TheChannelIsDeletedFromItsScreen() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        await bench.FillAsync();
+        await bench.DoAsync("run");
+        using (var database = bench.Folder.Open())
+            Channel.Set(database, Profile.Parse("""{"name": "channel_two"}"""));
+        await using var session = OpenWith(bench, new());
+        var window = Of(session);
+        window.Show();
+        var screen = await OpenChannelAsync(window, "channel_one");
+        window.OpenCamera(session.Cameras, One(bench).Id);
+        screen = await OpenChannelAsync(window, "channel_one");
+
+        Click(screen.Ask);
+        await Until(() => screen.IsAsking);
+        NavigationCommands.BrowseBack.Execute(null, window); // UI-12: not away from a question
+        Assert.AreSame(screen, window.Place.Content);
+        screen.Keep.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape) { RoutedEvent = UIElement.KeyDownEvent });
+        Assert.IsFalse(screen.IsAsking);
+        Assert.HasCount(2, bench.Look(d => WatchedChannel.Read(d.Connection)));
+
+        Click(screen.Ask);
+        await Until(() => screen.IsAsking);
+        Click(screen.Delete);
+        await Until(() => window.Place.Content is not ChannelScreen && window.Said.IsVisible);
+        Assert.AreEqual("channel_two", bench.Look(d => WatchedChannel.Read(d.Connection)).Single().Name);
+        Assert.IsTrue(Texts(window).Any(t => t.Text == "Канал «channel_one» удалён вместе с записями и клипами."));
+        Assert.AreEqual("channel_two", Buttons(window).Select(b => b.DataContext).OfType<ChannelRow>().Single().Name);
+        Assert.AreEqual(2, window.Sections.SelectedIndex);
+        for (var i = 0; i < 5; i++)
+        {
+            NavigationCommands.BrowseBack.Execute(null, window);
+            Assert.IsFalse(window.Place.Content is ChannelScreen or CameraScreen or RecordingScreen);
+        }
+
+        window.MayClose = true;
+        window.Close();
     });
 }
