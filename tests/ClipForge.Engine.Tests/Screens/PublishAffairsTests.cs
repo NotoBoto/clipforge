@@ -267,14 +267,16 @@ public class PublishAffairsTests
         Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
     }
 
-    /// <summary>403 to the questions alone does not hold the queue, so it is not said that the clips do not go; told when it does not pass with the hour of TIME-4, once for all the sendings.</summary>
+    /// <summary>402 or 403 to the questions alone does not hold the queue, so it is not said that the clips do not go; told when it does not pass with the hour of TIME-4, once for all the sendings.</summary>
     [TestMethod]
-    public async Task Note10_DeniedQuestionsAreOneMatterWhileTheClipsGo()
+    [DataRow(402, "payment_required")]
+    [DataRow(403, "forbidden")]
+    public async Task Note10_DeniedQuestionsAreOneMatterWhileTheClipsGo(int status, string code)
     {
         bench.Set(s => s with { GapMinutes = 90 });
         bench.Accept(0);
         Assert.AreEqual(("", 0), await StepAsync(2));
-        bench.Service.Instead["GET posts/post1"] = bench.Service.Instead["DELETE posts/post1"] = (403, FakeZernio.Error("forbidden"));
+        bench.Service.Instead["GET posts/post1"] = bench.Service.Instead["DELETE posts/post1"] = (status, FakeZernio.Error(code));
         Assert.AreEqual(("", 0), await StepAsync(30));
         Assert.AreEqual((NoAnswer, 1), await StepAsync(35));
         Assert.DoesNotContain("В очереди", Overview.From(attention.Look()).Affairs.Single().Text);

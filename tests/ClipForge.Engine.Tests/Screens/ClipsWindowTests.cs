@@ -524,7 +524,7 @@ public partial class WindowTests
 
         // The name is asked for once, when the screen is opened.
         await Until(() => desk.Accounts is not null);
-        await window.RefreshAsync();
+        await ReadAnew();
         Assert.AreEqual(("@invented", "Принять и опубликовать в @invented", "Принять и опубликовать в @invented"), (Account(), screen.Foot.YesWords.Text, System.Windows.Automation.AutomationProperties.GetName(screen.Foot.Yes)));
         var calls = bench.Service.Calls.Count;
         await Ready();
@@ -547,24 +547,27 @@ public partial class WindowTests
         await Until(() => bench.Of(0) is { State: ReleaseState.Queued } && screen.Withdraw.IsVisible);
 
         bench.Base.Connection.Execute("UPDATE releases SET state = 'Unknown', step = 1, sent_at = changed_at");
-        await window.RefreshAsync();
+        await ReadAnew();
         Assert.AreEqual((true, true, false, false, false), (screen.CameOut.IsVisible, screen.DidNot.IsVisible, screen.Publish.IsVisible, screen.Withdraw.IsVisible, screen.Foot.Return.IsVisible));
         await Ready();
         bench.Base.Connection.Execute("UPDATE releases SET state = 'Out'"); // somebody was quicker: the words of the publisher, and the newest state
         Click(screen.DidNot);
         await Until(() => screen.Foot.Said.Text == "Исход этого клипа уже известен." && !screen.DidNot.IsVisible);
         bench.Base.Connection.Execute("UPDATE releases SET state = 'Unknown'");
-        await window.RefreshAsync();
+        await ReadAnew();
         await Ready();
         Click(screen.CameOut);
         await Until(() => bench.Of(0) is { State: ReleaseState.Out } && !screen.CameOut.IsVisible);
         bench.Base.Connection.Execute("UPDATE releases SET url = 'https://www.tiktok.com/@invented/video/1'");
-        await window.RefreshAsync();
+        await ReadAnew();
         Click(screen.InTikTok);
         CollectionAssert.AreEqual(new[] { "\"https://www.tiktok.com/@invented/video/1\"" }, explorer);
         Assert.HasCount(calls, bench.Service.Calls); // nothing but the names was ever asked
         window.MayClose = true;
         window.Close();
+
+        // Not RefreshAsync: it does nothing while the timer reads, and that may have begun before the change.
+        Task ReadAnew() => window.SaveAsync(null, _ => null!);
 
         async Task Ready()
         {

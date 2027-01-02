@@ -63,7 +63,7 @@ internal static class PublishAffairs
                 Need.Plan => ("Клипы не уходят в TikTok: не хватает тарифа Zernio", $"На бесплатном — до двух аккаунтов TikTok. Уберите лишний или оплатите тариф в кабинете Zernio: программа сама ничего не оплачивает. {then}"),
                 Need.Pages => ("Клипы не уходят в TikTok: в Zernio слишком много аккаунтов", $"Профилей или аккаунтов там больше, чем программа умеет показать. Уберите лишние в кабинете Zernio. {then}"),
                 Need.Denied => ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", $"{who} Проверьте в кабинете Zernio этот аккаунт и права ключа. {then}"),
-                Need.NoAnswer => ("Zernio отказывает в доступе к аккаунту TikTok", $"{who} Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт и права ключа."),
+                Need.NoAnswer => ("Zernio отказывает в доступе к аккаунту TikTok", $"{who} Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт, тариф и права ключа."),
                 Need.Lost => ("Аккаунт TikTok не подключён", $"{who} Подключите его снова в настройках и нажмите «Обновить список». {maybeNew}"),
                 _ => ("Доступ к аккаунту TikTok истёк", $"{who} В настройках нажмите «Подключить TikTok», войдите в этот же аккаунт и нажмите «Обновить список». {maybeNew}"),
             };
@@ -93,7 +93,7 @@ internal static class PublishAffairs
         {
             var isAskedLong = account.AskedSince <= publish.Now - PublishState.Patience;
             Need? now = Problems.Where(p => Says(p.Words)).Select(p => (Need?)p.Need).FirstOrDefault();
-            if (now is Need.Denied && account.AskedSince is not null) // maybe only to the question about a clip that has gone
+            if (now is (Need.Denied or Need.Plan) && account.AskedSince is not null) // maybe only to the question about a clip that has gone
                 now = isAskedLong ? Need.NoAnswer : null;
             if (now is { } need && (IsCommon(need) || HasWork(need)))
                 yield return (account, need, Matter(need));
