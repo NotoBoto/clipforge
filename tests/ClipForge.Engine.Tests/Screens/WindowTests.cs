@@ -97,7 +97,7 @@ public partial class WindowTests
                 foreach (var (name, now, heading) in Overviews())
                 {
                     state = now;
-                    await window.RefreshAsync();
+                    await ReadAnew(window);
                     await Until(() => Texts(window).Any(t => t.Text == heading));
                     window.UpdateLayout();
                     foreach (var button in Buttons(window).Where(b => name == "affairs" && b.Content is "Показать ещё 3" or "Показать").ToList())
@@ -175,7 +175,7 @@ public partial class WindowTests
                 })
                 {
                     key = now;
-                    await window.RefreshAsync();
+                    await ReadAnew(window);
                     await Until(() => Texts(window).Any(t => t.Text == Engine.Screens.TwitchBlock.From(now).Title));
                     window.UpdateLayout();
                     if (Environment.GetEnvironmentVariable("CLIPFORGE_SHOTS") is { Length: > 0 } shots)
@@ -466,7 +466,7 @@ public partial class WindowTests
 
         var why = (System.Windows.Controls.Primitives.ToggleButton)Buttons().Skip(2).First();
         why.IsChecked = true;
-        await window.RefreshAsync();
+        await ReadAnew(window);
         window.UpdateLayout();
         Assert.IsTrue(why.IsVisible && Texts(window).Any(t => t.Text == $"{Imitation.Bait}. Балл 90."), "a refresh does not close it");
 
@@ -475,7 +475,7 @@ public partial class WindowTests
         File.Delete(file); // the list does not know it yet: nothing is opened instead
         Click(Buttons().First());
         Assert.HasCount(2, asked);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         window.UpdateLayout();
         Assert.IsTrue(Texts(window).Any(t => t.Text == "Файла нет на диске"));
         Assert.AreEqual(5, Buttons().Count());
@@ -697,7 +697,7 @@ public partial class WindowTests
         cancel.SetResult("не вышло");
         await Until(() => window.Said.IsVisible);
         pause.SetResult(null);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         await Task.Delay(50);
         Assert.AreEqual((true, "не вышло"), (window.Said.IsVisible, window.SaidWords.Text));
         window.Press(ScreenAction.Pause); // at work no more: pressed anew
@@ -804,7 +804,7 @@ public partial class WindowTests
         items[0] = RecordingPageTests.With(items[0], r => r with { Chat = "yes" });
         items.Add(OverviewTests.Numbered(9, RecordingPageTests.Item(StepName.Render, StepState.Done)));
         state = state with { Recordings = state.Recordings with { Items = items, Going = new(3, new(9600, 15120)) } };
-        await window.RefreshAsync();
+        await ReadAnew(window);
         window.UpdateLayout();
         Assert.IsTrue(Texts(window).Any(t => WordsOf(t).StartsWith("Распознаётся речь: 2 ч 40 мин из 4 ч 12 мин")));
         Assert.AreSame(row, FocusManager.GetFocusedElement(window));
@@ -865,7 +865,7 @@ public partial class WindowTests
 
         var video = bench.Folder.Data.Video(Bench.First);
         Click(Named("Удалить видео"));
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.IsTrue(File.Exists(video));
         Click(((App.Screens.RecordingScreen)window.Place.Content).Delete);
         await Until(() => Shows("Видео записи удалено."));
@@ -984,7 +984,7 @@ public partial class WindowTests
         var row = Buttons(window).First(b => b.DataContext is OverviewRow { Id: "1000000002" });
         FocusManager.SetFocusedElement(window, row);
         state = Failed(1, 2, 3);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         window.UpdateLayout();
         Assert.IsTrue(Texts(window).Any(t => t.Text == "Речь не распозналась: 3 записи"));
         Assert.AreSame(row, FocusManager.GetFocusedElement(window));
@@ -1288,7 +1288,7 @@ public partial class WindowTests
         Assert.IsGreaterThanOrEqualTo(10, Rows());
         window.Sections.SelectedIndex = 3;
         Back(window);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.IsLessThan(10, few);
         Assert.AreEqual(few, Rows());
         window.MayClose = true;
