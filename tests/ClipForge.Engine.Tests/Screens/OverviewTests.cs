@@ -180,9 +180,9 @@ public class OverviewTests
         yield return ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", who + "В очереди 2 клипа. Проверьте в кабинете Zernio этот аккаунт и права ключа." + then, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("Zernio ответил ошибкой (403 forbidden)"), Publish("TikTok сейчас не принимает клипы"));
         yield return ("Клипы больше суток не уходят в TikTok", "Первая неудача — 4 января в 9:03. Нет связи с Zernio. Проверьте интернет. Если он работает, остаётся ждать: программа пробует снова сама.", Mark.Error, true, none,
-            AffairButton.Publishing, "", Standing("Нет связи с Zernio", 1440), Publish(waiting: 0));
+            AffairButton.Publishing, "", Standing("Нет связи с Zernio", 60), Publish(waiting: 0));
         yield return ("Клипы больше суток не уходят в аккаунт TikTok", who + "Первая неудача — 4 января в 9:03. TikTok сейчас не принимает клипы. Делать ничего не нужно, остаётся ждать: программа пробует снова сама. Можно посмотреть, нет ли предупреждений в самом TikTok.", Mark.Error, true, none,
-            AffairButton.Publishing, "", Standing("TikTok сейчас не принимает клипы", 1440), Standing("TikTok сейчас не принимает клипы", 1439));
+            AffairButton.Publishing, "", Standing("TikTok сейчас не принимает клипы", 60), Standing("TikTok сейчас не принимает клипы", 59));
         yield return ("Zernio отказывает в доступе к аккаунту TikTok", who + "В очереди 2 клипа. Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт, тариф и права ключа.", Mark.Error, true, none,
             AffairButton.Publishing, "", Asked(hours: 1), Asked(hours: 0));
         yield return ("Клипы не уходят в TikTok: Zernio не принял ключ", "Вставьте новый ключ в настройках." + then, Mark.Error, true, none, AffairButton.Publishing, "", Publish(noKey), Publish(waiting: 0));

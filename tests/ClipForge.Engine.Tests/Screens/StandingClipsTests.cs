@@ -142,17 +142,97 @@ public class StandingClipsTests
         Assert.AreEqual((All, 1), await WorkAsync(1, 10));
     }
 
-    /// <summary>The program was closed for three days: the day is that of its work, and it goes on from where it was.</summary>
+    /// <summary>The program works for a part of the day: the day is by the clock.</summary>
     [TestMethod]
-    public async Task Note10_ThePcThatWasOffIsNotAFailure()
+    [DataRow(8)]
+    [DataRow(3)]
+    public async Task Note10_AProgramThatWorksAPartOfTheDayTellsOnTheSecondDay(int hours)
     {
         bench.Accept(0);
         Refuse("GET profiles", 0);
-        Assert.AreEqual(("", 0), await WorkAsync(4));
-        bench.Folder.Clock.Time += TimeSpan.FromDays(3);
+        Assert.AreEqual(("", 0), await WorkAsync(hours));
+        Off(24 - hours);
+        Assert.AreEqual((All, 1), await WorkAsync(1));
+        Off(24);
+        Assert.AreEqual((All, 1), await WorkAsync(1));
+    }
+
+    /// <summary>One break in the evening; in the morning everything is well, or the network is not up at once.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Note10_ABreakInTheEveningIsNotADay(bool isLateInTheMorning)
+    {
+        bench.Folder.Clock.Time += TimeSpan.FromHours(8.5); // 20:30
+        bench.Accept(0);
+        Refuse("GET profiles", 0);
+        Assert.AreEqual(("", 0), await WorkAsync(0.5, 5));
+        Off(isLateInTheMorning ? 37.2 : 13.2); // 10:12
+        if (isLateInTheMorning)
+            Assert.AreEqual(("", 0), await WorkAsync(0.1, 2), "more than a day by the clock, but it was seen for some minutes only");
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(("", 0), await WorkAsync(1, 10));
+        Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
+    }
+
+    /// <summary>The PC was off for a day after the first failure: the first one after it is silent, an hour of them is not.</summary>
+    [TestMethod]
+    public async Task Note10_AnHourOfFailureAfterADayOff()
+    {
+        bench.Accept(0);
+        Refuse("GET profiles", 0);
+        Assert.AreEqual(("", 0), await WorkAsync(0.1, 2));
+        Off(24);
+        Assert.AreEqual(("", 0), await WorkAsync(0.1, 2));
+        Assert.AreEqual(("", 0), await WorkAsync(0.7, 5));
+        Assert.AreEqual((All, 1), await WorkAsync(0.7, 5));
+    }
+
+    /// <summary>A day of a pause after half an hour of failure: the pause is not a failure that was seen.</summary>
+    [TestMethod]
+    public async Task Note10_APauseIsNotAFailureThatWasSeen()
+    {
+        bench.Accept(0);
+        Refuse("GET profiles", 0);
+        await WorkAsync(0.5, 5);
+        bench.Paused = true;
+        Assert.AreEqual(("", 0), await WorkAsync(25));
+        bench.Paused = false;
+        Assert.AreEqual(("", 0), await WorkAsync(0.25, 5));
+        Assert.AreEqual((All, 1), await WorkAsync(1, 5));
+    }
+
+    /// <summary>The clock of the PC is set to another day and back.</summary>
+    [TestMethod]
+    [DataRow(-3)]
+    [DataRow(3)]
+    public async Task Note10_AClockThatIsSetToAnotherDay(int days)
+    {
+        bench.Accept(0);
+        Refuse("GET profiles", 0);
+        Assert.AreEqual(("", 0), await WorkAsync(0.5, 5));
+        bench.Folder.Clock.Time += TimeSpan.FromDays(days);
+        Assert.AreEqual(("", 0), await WorkAsync(0.25, 5));
+        bench.Folder.Clock.Time -= TimeSpan.FromDays(days);
+        Assert.AreEqual(("", 0), await WorkAsync(22));
+        Assert.AreEqual((All, 1), await WorkAsync(3));
+    }
+
+    /// <summary>Accepted before the clock was set back: nothing is written at every look, and it is told a day after the time it was accepted at.</summary>
+    [TestMethod]
+    public async Task Note10_AClipFromTheFutureIsCountedToo()
+    {
+        bench.Accept(0);
+        bench.Folder.Clock.Time -= TimeSpan.FromHours(1);
+        Refuse("GET profiles", 0);
+        Assert.AreEqual(("", 0), await WorkAsync(24.3));
+        Assert.AreEqual((All, 1), await WorkAsync(2));
+    }
+
+    private void Off(double hours)
+    {
+        bench.Folder.Clock.Time += TimeSpan.FromHours(hours);
         Start();
-        Assert.AreEqual(("", 0), await WorkAsync(20));
-        Assert.AreEqual((All, 1), await WorkAsync(1.5));
     }
 
     /// <summary>A clip accepted long ago and a program that has only begun to work.</summary>
@@ -166,12 +246,11 @@ public class StandingClipsTests
         Assert.AreEqual((All, 1), await WorkAsync(1));
     }
 
-    /// <summary>The limit, the gap, the hours, a pause and publishing that is off; the questions about the clip that has gone fail meanwhile.</summary>
+    /// <summary>The limit, the gap, the hours and publishing that is off; the questions about the clip that has gone fail meanwhile.</summary>
     [TestMethod]
     [DataRow("gap and hours")]
     [DataRow("gap")]
     [DataRow("limit")]
-    [DataRow("pause")]
     [DataRow("off")]
     public async Task Note10_OrdinaryWaitingOfManyHoursIsSilent(string why)
     {
@@ -182,17 +261,15 @@ public class StandingClipsTests
         await WorkAsync(0.1, 2);
         Assert.AreEqual(1, bench.Service.Posts.Count());
         bench.Accept(1);
-        if (why is "pause" or "off")
+        if (why == "off")
         {
             Refuse("GET profiles", 0);
             bench.Set(s => s with { PerDay = 4 });
             await WorkAsync(1);
-            bench.Paused = why == "pause";
-            bench.Set(s => s with { On = why != "off" });
+            bench.Set(s => s with { On = false });
             Assert.AreEqual(("", 0), await WorkAsync(26));
-            bench.Paused = false;
             bench.Set(s => s with { On = true });
-            Assert.AreEqual(("", 0), await WorkAsync(1), "the time without publishing does not count");
+            Assert.AreEqual(("", 0), await WorkAsync(1), "it begins anew");
             return;
         }
 

@@ -6,16 +6,17 @@ namespace ClipForge.Engine.Screens;
 
 /// <summary>
 /// NOTE-10: a clip that could have gone and has not for a day because of a failure, whatever it is. The count is in the base
-/// (<see cref="Notices"/>), a line for every account; only the time the program has worked counts, so neither a PC that was off nor one that slept is a failure.
+/// (<see cref="Notices"/>), a line for every account. The day is by the clock, but the program must have seen the failure itself for an hour of it:
+/// one break in the evening and a network that is not up yet in the morning are not a day of failure.
 /// </summary>
 internal static class StandingClips
 {
-    /// <summary>The matter the user is told about: "publish stands", the account, its last sending and the first failure.</summary>
+    /// <summary>The matter the user is told about: "publish stands", the account, and its last sending.</summary>
     public const string Key = "publish stands";
 
     private const string Counted = "publish failing";
 
-    private static readonly TimeSpan Long = TimeSpan.FromHours(24),
+    private static readonly TimeSpan Long = TimeSpan.FromHours(24), Seen = TimeSpan.FromHours(1),
         Step = TimeSpan.FromMinutes(10), // how often the count is written
         Gap = TimeSpan.FromHours(1); // between two looks: longer, and the program did not work
 
@@ -36,7 +37,7 @@ internal static class StandingClips
         ("", "Программа пробует снова сама. Если не проходит, посмотрите этот аккаунт в кабинете Zernio.", false, AffairButton.Publishing);
 
     /// <param name="Since">The first failure.</param>
-    /// <param name="Minutes">How long the program has worked since.</param>
+    /// <param name="Minutes">How long the program has seen a failure since.</param>
     /// <param name="At">Until when they are counted.</param>
     /// <param name="Reason">The last one in the words of the publisher; empty: only such as are told at once.</param>
     private sealed record Line(DateTimeOffset Since, int Minutes, DateTimeOffset At, string Reason);
@@ -48,8 +49,8 @@ internal static class StandingClips
     {
         var publish = state.Publish!;
         var standing = accounts.Select(a => (Account: a, Line: Read(publish, a)!)).Where(a => a.Line is not null)
-            .Select(a => (a.Account, a.Line, Matter: Matter(a.Account, a.Line)))
-            .Where(a => publish.Told.Contains(a.Matter) || (a.Line.Minutes >= Long.TotalMinutes && a.Line.Reason != "" && Failure(state, a.Account) is { } now && !PublishAffairs.IsToldAtOnce(now)))
+            .Select(a => (a.Account, a.Line, Matter: Matter(a.Account)))
+            .Where(a => publish.Told.Contains(a.Matter) || (publish.Now - a.Line.Since >= Long && a.Line.Minutes >= Seen.TotalMinutes && a.Line.Reason != "" && Failure(state, a.Account) is { } now && !PublishAffairs.IsToldAtOnce(now)))
             .Select(a => (a.Account, a.Line, a.Matter, Kind: Known.FirstOrDefault(k => a.Line.Reason.StartsWith(k.Words, StringComparison.Ordinal), Unknown)));
         foreach (var group in standing.GroupBy(a => a.Kind.IsCommon ? $"{Key} {a.Kind.Words}" : $"{Key} {a.Account.Settings.Account}"))
         {
@@ -74,16 +75,20 @@ internal static class StandingClips
         foreach (var account in publish.Accounts.Where(a => a.Settings is { On: true, Stopped: null }))
         {
             var failure = Failure(state, account);
-            if ((Read(publish, account) ?? (failure is null ? null : new(publish.Now, 0, publish.Now, ""))) is not { } line)
+            var former = Read(publish, account);
+            // Not before the clip was put into the queue: the clock of the PC may have been set back.
+            if ((former ?? (failure is null ? null : new(account.OldestAskedAt > publish.Now ? account.OldestAskedAt.Value : publish.Now, 0, publish.Now, ""))) is not { } line)
                 continue;
-            if (publish.Now - line.At is var passed && (passed >= Step || passed < TimeSpan.Zero))
-                line = state.Paused || passed < TimeSpan.Zero || passed > Gap ? line with { At = publish.Now }
-                    : line with { Minutes = line.Minutes + (int)passed.TotalMinutes, At = line.At.AddMinutes((int)passed.TotalMinutes) };
+            var passed = publish.Now - line.At;
+            if (passed < TimeSpan.Zero || passed > Gap || (passed >= Step && (state.Paused || !account.IsDue)))
+                line = line with { At = publish.Now };
+            else if (passed >= Step && failure is not null) // without it the publisher is trying again: the next look will tell
+                line = line with { Minutes = line.Minutes + (int)passed.TotalMinutes, At = line.At.AddMinutes((int)passed.TotalMinutes) };
             if (failure is not null && !PublishAffairs.IsToldAtOnce(failure))
                 line = line with { Reason = failure };
             yield return $"{Begins(account)}{Database.Stamp(line.Since)} {line.Minutes} {Database.Stamp(line.At)} {line.Reason}";
-            if (publish.Told.Contains(Matter(account, line)))
-                yield return Matter(account, line);
+            if (former is not null && publish.Told.Contains(Matter(account)))
+                yield return Matter(account);
         }
     }
 
@@ -100,5 +105,5 @@ internal static class StandingClips
 
     private static string Begins(AccountState account) => $"{Counted} {account.Settings.Account} {account.LastSent} ";
 
-    private static string Matter(AccountState account, Line line) => $"{Key} {account.Settings.Account} {account.LastSent} {Database.Stamp(line.Since)}";
+    private static string Matter(AccountState account) => $"{Key} {account.Settings.Account} {account.LastSent}";
 }
