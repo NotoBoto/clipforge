@@ -31,9 +31,12 @@ internal sealed class Autostart(Func<string, object?> read, Action<string, objec
         }
     }
 
-    /// <summary>SET-3: the program was moved, and Windows would start a file that is no longer there. A copy that is still there stays as it is.</summary>
+    /// <summary>SET-3: the program was moved, and Windows would start a file that is no longer there. A copy that is still there stays as it is.
+    /// Never to a folder app.previous and the like: the installation keeps a former build there (INST-4).</summary>
     public void Follow()
     {
+        if (Path.GetFileName(Path.GetDirectoryName(program))?.StartsWith("app.", StringComparison.OrdinalIgnoreCase) == true)
+            return;
         try
         {
             if (read(Run) is string former && former.StartsWith('"') && former.EndsWith($"\" {Quiet}", StringComparison.Ordinal)

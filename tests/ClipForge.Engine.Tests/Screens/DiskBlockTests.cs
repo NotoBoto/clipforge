@@ -137,5 +137,7 @@ public class DiskBlockTests
         }
 
         new Autostart(_ => "\"D:\\no such folder\\ClipForge.App.exe\" --tray", (_, _) => throw new UnauthorizedAccessException(), here).Follow();
+        // INST-4: the former build, opened by hand after a break between the renames.
+        new Autostart(_ => "\"D:\\no such folder\\ClipForge.App.exe\" --tray", (_, _) => Assert.Fail(), @"D:\Primer\app.previous\ClipForge.App.exe").Follow();
     }
 }

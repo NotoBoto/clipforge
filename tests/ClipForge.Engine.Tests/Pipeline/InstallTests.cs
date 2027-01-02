@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Tests.Data;
+using ClipForge.Engine.Tests.Processes;
 
 namespace ClipForge.Engine.Tests.Pipeline;
 
@@ -115,17 +116,167 @@ public sealed class InstallTests : IDisposable
         // A file of the program is open elsewhere: the folder cannot be moved.
         using (File.OpenRead(Path.Combine(App, "build.txt")))
             await InstallAsync(1, "three");
-        Assert.AreEqual("two", Build(App));
+        Assert.AreEqual(("two", "one"), (Build(App), Build(Previous))); // the way back is still there
+        CollectionAssert.AreEquivalent(new[] { "app", "app.previous", "base.previous.db" }, Names());
+
+        // The second rename fails: the first ones are taken back.
+        var coming = Path.Combine(Program, "app.new", DataPointer.FileName);
+        var refused = InstallAsync(1, "three");
+        await FakeStep.Until(() => File.Exists(coming), "the new build is copied");
+        using (new FileStream(coming, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            await refused;
+        Assert.AreEqual(("two", "one"), (Build(App), Build(Previous)));
 
         // Killed between the two renames.
         await InstallAsync(0, "three");
         Directory.Move(App, Path.Combine(Program, "app.new"));
         await InstallAsync(0, "four");
         Assert.AreEqual(("four", "two"), (Build(App), Build(Previous)));
+
+        // Killed after the first rename, and after the last one.
+        Directory.Move(Previous, Path.Combine(Program, "app.old"));
+        await RunAsync(1, "-From", empty);
+        Assert.AreEqual(("four", "two"), (Build(App), Build(Previous)));
+        File.Copy(Path.Combine(Program, "base.previous.db"), Path.Combine(Program, "base.new.db"));
+        File.WriteAllText(Path.Combine(Program, "base.previous.db"), "of the build before");
+        await RunAsync(1, "-From", empty);
+        Assert.IsGreaterThan(1000, new FileInfo(Path.Combine(Program, "base.previous.db")).Length);
+        CollectionAssert.AreEquivalent(new[] { "app", "app.previous", "base.previous.db" }, Names());
+
         Directory.Move(App, Path.Combine(Program, "app.new"));
         await RunAsync(0, "-Undo");
         Assert.AreEqual("two", Build(App));
     }
+
+    /// <summary>Rule 11: next to the folder of the program lies the data folder, and it is called app too.</summary>
+    [TestMethod]
+    public async Task Inst1_AWrongFolderOfTheProgramNeverTouchesData()
+    {
+        using var other = new Bench();
+        await bench.FillAsync();
+        await other.FillAsync();
+        var data = Path.Combine(Root, "data");
+        foreach (var name in new[] { "app", "app.previous", "app.new", "app.old" })
+        {
+            Copy(bench.Folder.Data.Root, Path.Combine(data, name));
+            Directory.CreateDirectory(Path.Combine(data, name, "recordings"));
+            File.WriteAllText(Path.Combine(data, name, "recordings", "video.mp4"), "видео");
+            var before = Files(data);
+            foreach (var mode in new string[][] { ["-From", Make("one")], ["-Undo"], ["-Undo", "-WithBase"] })
+                foreach (var folder in new[] { other.Folder.Data.Root, Path.Combine(data, name) })
+                {
+                    await RunAsync(1, [.. mode, "-Data", folder], data);
+                    CollectionAssert.AreEqual(before, Files(data), $"{name} {mode[0]}");
+                }
+
+            Directory.Delete(Path.Combine(data, name), recursive: true);
+        }
+
+        // Something else of the user, and data inside a program.
+        Directory.CreateDirectory(Path.Combine(data, "app"));
+        File.WriteAllText(Path.Combine(data, "app", "notes.txt"), "x");
+        await RunAsync(1, ["-From", Make("one"), "-Data", other.Folder.Data.Root], data);
+        Copy(Make("one"), Path.Combine(data, "app"));
+        Copy(bench.Folder.Data.Root, Path.Combine(data, "app", "my data"));
+        await RunAsync(1, ["-From", Make("two"), "-Data", other.Folder.Data.Root], data);
+        Assert.IsTrue(File.Exists(Path.Combine(data, "app", "my data", "clipforge.db")));
+        await RunAsync(1, ["-From", Make("two"), "-Data", other.Folder.Data.Root], bench.Folder.Data.Root);
+    }
+
+    [TestMethod]
+    public async Task Inst3_ABrokenReturnOfTheBaseIsRepeated()
+    {
+        await bench.FillAsync();
+        await InstallAsync(0, "one", "-Data", bench.Folder.Data.Root);
+        await InstallAsync(0, "two");
+        // As `restore` leaves it, killed before its last rename.
+        File.WriteAllText(Base + ".restore", "x");
+        var aside = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Backups, "replaced-20270101-120000")).FullName;
+        File.Move(Base, Path.Combine(aside, "clipforge.db"));
+        Assert.Contains("-Undo -WithBase", await InstallAsync(1, "three"));
+        await RunAsync(1, "-Undo");
+        await RunAsync(0, "-Undo", "-WithBase");
+        Assert.AreEqual(("one", 1), (Build(App), bench.Look(d => Queue.Read(d).Count)));
+        Assert.IsTrue(File.Exists(Path.Combine(aside, "clipforge.db")));
+    }
+
+    [TestMethod]
+    public async Task Inst1_OneProgramHasOneDataFolder()
+    {
+        using var other = new Bench();
+        await bench.FillAsync();
+        await other.FillAsync();
+        await InstallAsync(0, "one", "-Data", bench.Folder.Data.Root);
+        await InstallAsync(0, "two", "-Data", bench.Folder.Data.Root.ToUpperInvariant() + "\\");
+        Assert.Contains("расходятся", await InstallAsync(1, "three", "-Data", other.Folder.Data.Root));
+        Assert.Contains("расходятся", await RunAsync(1, "-Undo", "-Data", other.Folder.Data.Root));
+        File.WriteAllText(Path.Combine(Previous, DataPointer.FileName), other.Folder.Data.Root);
+        Assert.Contains("расходятся", await RunAsync(1, "-Undo")); // it would open other data
+        Assert.AreEqual(("two", "one"), (Build(App), Build(Previous)));
+    }
+
+    /// <summary>The command of the user has no paths. A copy of the script with invented folders, an invented repository and a stand-in for dotnet.</summary>
+    [TestMethod]
+    public async Task Inst1_TheUserWritesNoPaths()
+    {
+        await bench.FillAsync();
+        var (repository, here) = (Path.Combine(Root, "repository"), Path.Combine(Root, "here"));
+        var script = Path.Combine(Directory.CreateDirectory(Path.Combine(repository, "tools")).FullName, "install_app.ps1");
+        const string real = @"'C:\dev\clipforge-data\data'";
+        var words = File.ReadAllText(Script());
+        Assert.HasCount(2, words.Split(real));
+        File.WriteAllText(script, words.Replace(real, $"'{here}'"), new System.Text.UTF8Encoding(true));
+        Copy(bench.Folder.Data.Root, Path.Combine(here, "app"));
+        var tools = Directory.CreateDirectory(Path.Combine(Root, "stand-in")).FullName;
+        File.WriteAllText(Path.Combine(tools, "dotnet.cmd"), $"@xcopy /E /I /Y /Q \"{Make("one")}\" %4 >nul\r\n");
+
+        Assert.Contains("основной папки", await Here(1)); // not a repository
+        await Git("init", "-q", "-b", "stage-04-x");
+        await Git("-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+        Assert.Contains("основной папки", await Here(1));
+        Assert.Contains("основной папки", await Here(1, "-Undo"));
+        Assert.IsFalse(Directory.Exists(Path.Combine(here, "program")));
+        await Git("branch", "-m", "main");
+        await Here(0);
+        await Here(0);
+        Assert.AreEqual(Path.Combine(here, "app"), File.ReadAllText(Path.Combine(here, "program", "app", DataPointer.FileName)));
+        await Here(0, "-Undo");
+        Assert.AreEqual("one", Build(Path.Combine(here, "program", "app")));
+        foreach (var file in Directory.GetFiles(repository, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal); // git makes its own read-only, and the test could not clean up
+
+        Task<string> Here(int code, params string[] arguments) => StartAsync(code, script, arguments, start => start.Environment["PATH"] = $"{tools};{start.Environment["PATH"]}");
+
+        async Task Git(params string[] arguments)
+        {
+            using var git = Process.Start(new ProcessStartInfo("git", ["-C", repository, .. arguments]) { CreateNoWindow = true })!;
+            await git.WaitForExitAsync();
+            Assert.AreEqual(0, git.ExitCode);
+        }
+    }
+
+    /// <summary>Called in an open terminal, it leaves no variable: the variable comes before the file.</summary>
+    [TestMethod]
+    public async Task Inst1_TheVariableDoesNotStayInTheTerminal()
+    {
+        await bench.FillAsync();
+        var call = Path.Combine(Root, "call.ps1");
+        File.WriteAllText(call, "param($Script, $To, $From, $Data)\r\n& $Script -To $To -From $From -Data $Data\r\nWrite-Host \"[$env:CLIPFORGE_DATA]\"\r\n");
+        Assert.Contains("[]", await StartAsync(0, call, ["-Script", Script(), "-To", Program, "-From", Make("one"), "-Data", bench.Folder.Data.Root]));
+        Assert.AreEqual("one", Build(App));
+    }
+
+    private static void Copy(string from, string to)
+    {
+        foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+    }
+
+    private static string[] Files(string folder) => [.. Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Order()];
 
     private static string Build(string folder) => File.ReadAllText(Path.Combine(folder, "build.txt"));
 
@@ -156,15 +307,20 @@ public sealed class InstallTests : IDisposable
 
     private Task<string> InstallAsync(int code, string word, params string[] more) => RunAsync(code, ["-From", Make(word), .. more]);
 
-    private async Task<string> RunAsync(int code, params string[] arguments)
+    private Task<string> RunAsync(int code, params string[] arguments) => RunAsync(code, arguments, Program);
+
+    private static Task<string> RunAsync(int code, string[] arguments, string to) => StartAsync(code, Script(), ["-To", to, .. arguments]);
+
+    private static async Task<string> StartAsync(int code, string path, string[] arguments, Action<ProcessStartInfo>? change = null)
     {
-        var start = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Script(), "-To", Program, .. arguments])
+        var start = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path, .. arguments])
         {
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8, // the script sets it, whatever the language of Windows is
         };
         start.Environment.Remove("CLIPFORGE_DATA");
+        change?.Invoke(start);
         using var script = Process.Start(start)!;
         var output = await script.StandardOutput.ReadToEndAsync();
         await script.WaitForExitAsync();
