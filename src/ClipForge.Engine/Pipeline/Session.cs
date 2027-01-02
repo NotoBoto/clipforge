@@ -46,7 +46,7 @@ public sealed class Session : IAsyncDisposable
         watching = new Watching(folder, around, log, Twitch.GetAsync, loop.Wake);
         Twitch.OnAccepted = watching.Retry;
         Publisher = new Publisher(folder, around, log, () => loop.Paused);
-        Publishing = new PublishDesk(Publisher, log, Hand.Run, stop.Token);
+        Publishing = new PublishDesk(Publisher, around.Zernio, log, Hand.Run, stop.Token);
         // Without the folder of the secrets there is never a key: nothing to ask with.
         watch = Task.WhenAll(Task.Run(Twitch.RunAsync), around.Secrets is null ? Task.CompletedTask
             : Task.WhenAll(Task.Run(() => watching.RunAsync(stop.Token)), Task.Run(() => Publisher.RunAsync(stop.Token))));

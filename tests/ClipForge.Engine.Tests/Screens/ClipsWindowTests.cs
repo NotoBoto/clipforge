@@ -502,7 +502,7 @@ public partial class WindowTests
         using var bench = new PublishBench();
         var publisher = bench.Start();
         using var log = TechLog.ForStep(bench.Folder.Data.Logs, "desk");
-        PublishDesk desk = new(publisher, log, work => Task.Run(work), CancellationToken.None);
+        PublishDesk desk = new(publisher, bench.Service.At, log, work => Task.Run(work), CancellationToken.None);
         ScreenState Read()
         {
             using var database = Database.OpenToRead(bench.Folder.Data, bench.Folder.Clock)!;

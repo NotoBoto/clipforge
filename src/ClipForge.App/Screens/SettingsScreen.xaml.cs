@@ -11,19 +11,20 @@ internal partial class SettingsScreen : UserControl, IScreen
     /// <param name="data">The path of the data folder.</param>
     /// <param name="openFolder">Opens this folder in Explorer.</param>
     /// <param name="deleteVideo">The user has agreed to this question.</param>
-    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo, Action playSound)
+    public SettingsScreen(Func<bool, Task> checkKey, Autostart autostart, string data, Action<string> openFolder, Action<DeletionQuestion> deleteVideo, Action playSound, PublishDesk? publishing, Action<string> openPage)
     {
         InitializeComponent();
         Startup.Autostart = autostart;
         (Folders.DataContext, Folders.Open) = (new DataFolder(data), openFolder);
         Disk.DeleteVideo = deleteVideo;
         Sound.Play = playSound;
+        (Publish.Desk, Publish.Open) = (publishing, openPage);
         (Twitch.Check, Twitch.Open) = (checkKey, openFolder);
         _ = Task.Run(() => checkKey(false));
     }
 
     /// <summary>UI-9: a question waits for an answer.</summary>
-    public bool IsAsking => Disk.IsAsking;
+    public bool IsAsking => Disk.IsAsking || Publish.IsAsking;
 
     public void Show(ScreenState state)
     {
@@ -31,6 +32,7 @@ internal partial class SettingsScreen : UserControl, IScreen
         Startup.Show();
         Sound.Show(state.Sound);
         ClipLength.Show(state.ClipLength);
+        Publish.Show(state);
         Twitch.Show(state.Key, state.Channels is { Polls: true });
     }
 }

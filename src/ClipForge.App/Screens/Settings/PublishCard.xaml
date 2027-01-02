@@ -1,0 +1,101 @@
+<!-- SET-8: one account; folded, it says what goes on there. -->
+<UserControl x:Class="ClipForge.App.Screens.Settings.PublishCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:texts="clr-namespace:ClipForge.Engine.Screens;assembly=ClipForge.Engine"
+             xmlns:screens="clr-namespace:ClipForge.App.Screens"
+             x:ClassModifier="internal" Focusable="False" Margin="0,12,0,0">
+    <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8">
+        <Expander x:Name="Fold" Focusable="False" Foreground="{DynamicResource Ink}" Header="{Binding}" AutomationProperties.Name="{Binding Spoken}">
+            <Expander.Template>
+                <ControlTemplate TargetType="Expander">
+                    <StackPanel>
+                        <!-- The name is the one the screen reader of Windows looks for. -->
+                        <ToggleButton x:Name="HeaderSite" Foreground="{TemplateBinding Foreground}" FocusVisualStyle="{DynamicResource Focus}" Cursor="Hand"
+                                      IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                      Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" AutomationProperties.Name="{Binding Spoken}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border Background="Transparent" Padding="16,12">
+                                        <DockPanel>
+                                            <Viewbox DockPanel.Dock="Right" Width="{DynamicResource IconSize}" VerticalAlignment="Top" Margin="12,2,0,0">
+                                                <Path x:Name="Arrow" Style="{DynamicResource Icon}" Data="{DynamicResource IconDown}" Stroke="{DynamicResource Ink2}" RenderTransformOrigin="0.5,0.5" />
+                                            </Viewbox>
+                                            <ContentPresenter />
+                                        </DockPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Arrow" Property="RenderTransform">
+                                                <Setter.Value>
+                                                    <ScaleTransform ScaleY="-1" />
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter x:Name="Inside" Visibility="Collapsed" Margin="16,0,16,16" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True">
+                            <Setter TargetName="Inside" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Expander.Template>
+            <Expander.HeaderTemplate>
+                <DataTemplate>
+                    <StackPanel>
+                        <TextBlock Text="{Binding Name}" Style="{DynamicResource Heading2}" />
+                        <DockPanel Margin="0,4,0,0">
+                            <ContentControl Style="{DynamicResource Sign}" DockPanel.Dock="Left" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding Below}" Style="{DynamicResource Quiet}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </DataTemplate>
+            </Expander.HeaderTemplate>
+            <StackPanel>
+                <Button x:Name="Resume" Style="{DynamicResource Main}" HorizontalAlignment="Left" Margin="0,0,0,8" IsEnabled="{Binding CanResume}" Click="OnResume" AutomationProperties.Name="{Binding Resume}">
+                    <TextBlock Text="{Binding Resume}" />
+                </Button>
+                <screens:NumberField x:Name="PerDay" Title="Клипов в сутки" Hint="Не больше. Можно от 1 до 15: больше TikTok не принимает" Margin="0,14,0,0" />
+                <screens:NumberField x:Name="Gap" Title="Промежуток между клипами, минут" Hint="120 — раз в 2 часа. Можно от 1 минуты до суток, это 1440" Margin="0,14,0,0" />
+                <screens:NumberField x:Name="From" Title="Публиковать с, часов" Hint="Раньше этого часа клипы не уходят" Margin="0,14,0,0" />
+                <screens:NumberField x:Name="To" Title="Публиковать до, часов" Hint="Последний клип уходит не позже чем за 15 минут до этого часа. 24 — до полуночи" Margin="0,14,0,0" />
+
+                <screens:NumberField x:Name="Before" Title="Ваш текст перед подписью" Hint="Добавится к клипам этого аккаунта, которые вы примете после этого. Можно оставить пустым" Lines="2" Margin="0,24,0,0" />
+                <screens:NumberField x:Name="After" Title="Ваш текст после подписи" Hint="Например, хэштеги. Можно оставить пустым" Lines="2" Margin="0,14,0,0" />
+                <TextBlock x:Name="ExampleTitle" Style="{DynamicResource Quiet}" AutomationProperties.LiveSetting="Polite" Margin="0,14,0,6" />
+                <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="16,12">
+                    <TextBlock x:Name="Example" />
+                </Border>
+                <Border x:Name="Warning" Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,14,0,0">
+                    <DockPanel>
+                        <ContentControl DockPanel.Dock="Left" VerticalAlignment="Top" Focusable="False" Foreground="{DynamicResource Warn}">
+                            <Viewbox Width="{DynamicResource IconSize}" Margin="0,2,8,0">
+                                <Path Style="{DynamicResource Icon}" Data="{DynamicResource IconNeedsYou}" />
+                            </Viewbox>
+                        </ContentControl>
+                        <TextBlock x:Name="WarningWords" />
+                    </DockPanel>
+                </Border>
+
+                <CheckBox x:Name="Consent" Foreground="{DynamicResource Ink}" FocusVisualStyle="{DynamicResource Focus}" Margin="0,24,0,0" Click="OnConsent"
+                          IsEnabled="{Binding CanAgree}" AutomationProperties.Name="{x:Static texts:PublishBlock.Consent}">
+                    <TextBlock Text="{x:Static texts:PublishBlock.Consent}" Margin="4,0,0,0" />
+                </CheckBox>
+                <DockPanel Margin="0,24,0,0">
+                    <CheckBox x:Name="Switch" Style="{DynamicResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0" Click="OnSwitch" IsEnabled="{Binding CanSwitch}"
+                              AutomationProperties.Name="{Binding SwitchTitle}" AutomationProperties.HelpText="{Binding Switch}" />
+                    <StackPanel>
+                        <TextBlock Text="{Binding SwitchTitle}" FontWeight="SemiBold" />
+                        <TextBlock x:Name="SwitchWords" Style="{DynamicResource Quiet}" Text="{Binding Switch}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Expander>
+    </Border>
+</UserControl>

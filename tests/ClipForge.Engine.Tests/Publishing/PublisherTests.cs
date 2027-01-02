@@ -1249,9 +1249,13 @@ public class PublisherTests
         bench.Service.Leg = """{"status": "published", "platformPostUrl": null}""";
         await bench.StepAsync(Soon);
         Assert.AreEqual((ReleaseState.Out, null), (bench.Of(0)!.State, bench.Of(0)!.Url));
-        bench.Service.Leg = """{"status": "published", "platformPostUrl": "https://example.com/other"}""";
-        await bench.StepAsync(Soon);
-        Assert.IsNull(bench.Of(0)!.Url); // the window will open it: only TikTok
+        foreach (var bad in new[] { "https://example.com/other", """https://www.tiktok.com/@invented/video/1\",/select""" }) // with a quote it could end the argument of Explorer
+        {
+            bench.Service.Leg = $$"""{"status": "published", "platformPostUrl": "{{bad}}"}""";
+            await bench.StepAsync(Soon);
+            Assert.AreEqual((ReleaseState.Out, null), (bench.Of(0)!.State, bench.Of(0)!.Url)); // the window will open it: only TikTok
+        }
+
         bench.Service.Leg = $$"""{"status": "published", "platformPostUrl": "{{FakeZernio.Address}}"}""";
         await bench.StepAsync(Soon);
         Assert.AreEqual(FakeZernio.Address, bench.Of(0)!.Url);

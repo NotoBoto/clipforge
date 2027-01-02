@@ -47,6 +47,12 @@ internal partial class NumberField : UserControl
     /// <summary>Saves the text; the limits are those of the engine.</summary>
     public Func<Database, string, Saved>? Save { get; set; }
 
+    /// <summary>What is in the field is what is in the base.</summary>
+    public bool IsSaved => Input.Text == shown;
+
+    /// <summary>A save has ended, well or not.</summary>
+    public event Action? Settled;
+
     /// <summary>What is typed and not saved yet stays.</summary>
     public void Show(int value) => Show($"{value}");
 
@@ -81,13 +87,17 @@ internal partial class NumberField : UserControl
         Input.IsReadOnly = true; // not disabled: the focus would be lost (UI-7)
         var former = shown;
         var saved = await window.SaveAsync(Input, database => Save!(database, text));
-        if (saved is null && isText && !isUndo)
+        var isLost = saved is null or { IsRefused: true };
+        if (isLost && isText && !isUndo)
             Input.Text = text; // not lost: it is saved when the field is left again
         else
-            Input.Text = shown = saved is null ? former : isText ? text : $"{saved.Value}";
+            Input.Text = shown = isLost ? former : isText ? text : $"{saved!.Value}";
         Input.IsReadOnly = false;
+        Settled?.Invoke();
         if (saved is null)
             window.Say("Не сохранено: ошибка программы.");
+        else if (saved.IsRefused)
+            window.Say(saved.Words);
         else if (isText && saved.Before is null) // nothing in the base has changed
             return;
         else if (!isUndo || Input.Text != text)

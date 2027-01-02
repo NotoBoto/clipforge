@@ -1,0 +1,40 @@
+<!-- SET-8: a streamer and the account its clips go to. -->
+<UserControl x:Class="ClipForge.App.Screens.Settings.PublishStreamer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:ClipForge.App"
+             x:ClassModifier="internal" Focusable="False" KeyDown="OnKey">
+    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,8">
+        <StackPanel>
+            <DockPanel>
+                <Border>
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="DockPanel.Dock" Value="Right" />
+                            <Setter Property="Margin" Value="20,0,0,0" />
+                            <Style.Triggers>
+                                <Trigger Property="app:Columns.IsNarrow" Value="True">
+                                    <Setter Property="DockPanel.Dock" Value="Bottom" />
+                                    <Setter Property="Margin" Value="0,6,0,0" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <!-- No search by letters: a letter would change the account of a closed list. -->
+                    <ComboBox x:Name="Choice" IsTextSearchEnabled="False" MinHeight="36" MinWidth="260" SelectionChanged="OnChoice" PreviewKeyDown="OnChoiceKey" PreviewMouseWheel="OnWheel" />
+                </Border>
+                <TextBlock x:Name="Streamer" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </DockPanel>
+            <Border x:Name="Question" Background="{DynamicResource BadSoft}" CornerRadius="8" Padding="18,16" Margin="0,10,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="QuestionTitle" FontWeight="SemiBold" />
+                    <TextBlock x:Name="Consequences" Margin="0,8,0,0" />
+                    <WrapPanel Margin="0,12,0,-8">
+                        <Button x:Name="Keep" Content="Оставить" Margin="0,0,8,8" Click="OnKeep" AutomationProperties.HelpText="{Binding Text, ElementName=Consequences}" />
+                        <Button x:Name="Replace" Style="{DynamicResource Danger}" Content="Сменить аккаунт" Margin="0,0,8,8" Click="OnReplace" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</UserControl>
