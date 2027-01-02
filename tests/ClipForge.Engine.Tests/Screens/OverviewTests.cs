@@ -152,7 +152,8 @@ public class OverviewTests
         yield return ("Новый ключ Twitch не подошёл", "Twitch не принял новый ключ. Работает прежний.", Mark.NeedsYou, false, none, AffairButton.Settings, "", Key(Works with { File = KeyFile.Rejected }), fine);
 
         // NOTE-10. Where these words of the publisher come from: PublishAffairsTests.
-        const string who = "@primer_clips, стример primer_studio. ", then = " Дальше программа продолжит сама.";
+        const string who = "@primer_clips, стример primer_studio. ", then = " Дальше программа продолжит сама.",
+            maybeNew = " Подключится прежним — программа продолжит сама. Не помогло — в Zernio он теперь новый: выберите новый стримеру и включите. Клипы из очереди тогда останутся принятыми, отправить их можно у клипа: «Опубликовать».";
         ScreenState Publish(string? problem = null, int waiting = 2, string? stopped = null, string? all = null, bool hasKey = true, bool on = true) => fine with
         {
             Accounts = [new("acc_0001", "primer_clips")],
@@ -172,10 +173,12 @@ public class OverviewTests
             AffairButton.Clip, "", Released(ReleaseState.Unknown), Released(ReleaseState.Sent));
         yield return ("Неясно, вышли ли клипы в TikTok: 2 клипа", "Посмотрите в TikTok, там ли они, и ответьте у каждого клипа: «Вышел» или «Не вышел». Сама программа их больше не отправит.", Mark.NeedsYou, true, none,
             AffairButton.Clip, "", Released(ReleaseState.Unknown, ReleaseState.Unknown), Released(ReleaseState.Out, ReleaseState.NotOut));
-        yield return ("Аккаунт TikTok не подключён", who + "В очереди 2 клипа. Подключите его снова в настройках и нажмите «Обновить список»." + then, Mark.Error, true, none,
+        yield return ("Аккаунт TikTok не подключён", who + "В очереди 2 клипа. Подключите его снова в настройках и нажмите «Обновить список»." + maybeNew, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("Zernio не показывает этот аккаунт TikTok: он отключён"), Publish("Zernio не показывает этот аккаунт TikTok: он отключён", waiting: 0));
-        yield return ("Доступ к аккаунту TikTok истёк", who + "В очереди 2 клипа. В настройках нажмите «Подключить TikTok», войдите в этот же аккаунт и нажмите «Обновить список»." + then, Mark.Error, true, none,
+        yield return ("Доступ к аккаунту TikTok истёк", who + "В очереди 2 клипа. В настройках нажмите «Подключить TikTok», войдите в этот же аккаунт и нажмите «Обновить список»." + maybeNew, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("Доступ Zernio к этому аккаунту TikTok истёк. Подключите его снова"), Publish(on: false));
+        yield return ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", who + "В очереди 2 клипа. Проверьте в кабинете Zernio этот аккаунт и права ключа." + then, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish("Zernio ответил ошибкой (403 forbidden)"), Publish("TikTok сейчас не принимает клипы"));
         yield return ("Клипы не уходят в TikTok: Zernio не принял ключ", "Вставьте новый ключ в настройках." + then, Mark.Error, true, none, AffairButton.Publishing, "", Publish(noKey), Publish(waiting: 0));
         yield return ("Клипы не уходят в TikTok: нет ключа Zernio", "Клипы ждут в очереди. Вставьте ключ в настройках.", Mark.Error, true, none, AffairButton.Publishing, "", Publish(hasKey: false), Publish(hasKey: false, waiting: 0));
         yield return ("Клипы не уходят в TikTok: не хватает тарифа Zernio", "На бесплатном — до двух аккаунтов TikTok. Уберите лишний или оплатите тариф в кабинете Zernio: программа сама ничего не оплачивает." + then, Mark.Error, true, none,

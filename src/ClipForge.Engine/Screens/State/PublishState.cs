@@ -15,6 +15,9 @@ public sealed record AccountState(PublishSettings Settings, string? Problem = nu
 {
     /// <summary>When a clip was last sent there, as in the base; null: never.</summary>
     public string? LastSent { get; init; }
+
+    /// <summary>Since when the oldest of the clips that the service is still asked about waits for the answer; null: none is asked about.</summary>
+    public DateTimeOffset? AskedSince { get; init; }
 }
 
 /// <summary>SET-8: publishing as the base and the engine know it; the names of the accounts are only at Zernio (<see cref="PublishDesk"/>).</summary>
@@ -24,6 +27,12 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
 {
     /// <summary>NOTE-10: the matters the user has been told about; <see cref="Attention"/> puts them here.</summary>
     public IReadOnlySet<string> Told { get; init; } = new HashSet<string>();
+
+    /// <summary>When a clip was last sent to any account, as in the base; null: never.</summary>
+    public string? LastSent { get; init; }
+
+    /// <summary>NOTE-10: for so long the address of a clip is waited for (TIME-4), and a refusal may be about that only.</summary>
+    internal static readonly TimeSpan Patience = TimeSpan.FromHours(1);
 
     /// <param name="known">The connected accounts, if they are known: a new one has no row in the base yet.</param>
     public static PublishState Read(Database database, Publisher publisher, IReadOnlyList<TikTokAccount>? known)
@@ -36,7 +45,12 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
         return new(PublishCommon.Read(connection), publisher.HasKey, publisher.Problem, streamers,
             [.. ids.Select(id => new AccountState(PublishSettings.Read(connection, id), publisher.ProblemOf(id), queue.Count(r => r.Account == id),
                 Releases.NextAt(database, id) is { } at ? TimeZoneInfo.ConvertTime(at, zone) : null)
-            { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id", ("$id", id)) })],
-            TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone));
+            {
+                LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id", ("$id", id)),
+                AskedSince = Releases.Read(connection, "account = $id AND (state = 'Sent' OR state = 'Out' AND url IS NULL AND post_id IS NOT NULL AND changed_at > $since)",
+                    ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Patience))).Min(r => (DateTimeOffset?)r.ChangedAt),
+            })],
+            TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone))
+        { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases") };
     }
 }

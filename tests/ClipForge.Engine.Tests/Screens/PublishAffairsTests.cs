@@ -11,7 +11,7 @@ namespace ClipForge.Engine.Tests.Screens;
 public class PublishAffairsTests
 {
     private const string Lost = "Аккаунт TikTok не подключён", Expired = "Доступ к аккаунту TikTok истёк", NoKey = "Клипы не уходят в TikTok: Zernio не принял ключ",
-        Plan = "Клипы не уходят в TikTok: не хватает тарифа Zernio", OfAccount = "Публикация в аккаунт TikTok остановлена и ждёт вас", OfAll = "Публикация в TikTok остановлена и ждёт вас", Unclear = "Неясно, вышел ли клип в TikTok";
+        Denied = "Клипы не уходят в аккаунт TikTok: Zernio отказывает", Plan = "Клипы не уходят в TikTok: не хватает тарифа Zernio", OfAccount = "Публикация в аккаунт TikTok остановлена и ждёт вас", OfAll = "Публикация в TikTok остановлена и ждёт вас", Unclear = "Неясно, вышел ли клип в TikTok";
 
     private readonly PublishBench bench = new();
     private readonly ManualTime clock = new();
@@ -65,6 +65,10 @@ public class PublishAffairsTests
     [DataRow("GET accounts", 200, """{"data": []}""", Lost)]
     [DataRow("GET accounts", 200, """{"data": [{"id": "a1", "platform": "tiktok", "status": "connected", "username": "invented", "needsReconnection": true}]}""", Expired)]
     [DataRow("GET profiles", 401, "", NoKey)]
+    [DataRow("GET profiles", 403, "", Denied)]
+    [DataRow("GET accounts", 403, "", Denied)]
+    [DataRow("POST media/uploads", 403, "", Denied)]
+    [DataRow("POST posts/validations", 404, "", Denied)]
     [DataRow("POST media/uploads", 402, "", Plan)]
     [DataRow("POST media/uploads", 403, "profile_over_limit", Plan)]
     [DataRow("GET accounts", 200, """{"data": [], "pagination": {"hasMore": true}}""", "Клипы не уходят в TikTok: в Zernio слишком много аккаунтов")]
@@ -241,6 +245,106 @@ public class PublishAffairsTests
         Assert.AreEqual(($"{Lost}|{Lost}", 1), await StepAsync(16));
         bench.Service.Connected["a1"] = ("invented", null);
         Assert.AreEqual((Lost, 0), await StepAsync(16));
+    }
+
+    /// <summary>The question about a clip that has gone is refused; nothing else waits.</summary>
+    [TestMethod]
+    public async Task Note10_ARefusedQuestionIsOneSoundToo()
+    {
+        bench.Accept(0);
+        Assert.AreEqual(("", 0), await StepAsync(2));
+        Assert.AreEqual(ReleaseState.Sent, bench.Of(0)!.State);
+        bench.Service.Instead["GET posts/post1"] = (401, FakeZernio.Error("unauthorized"));
+        Assert.AreEqual((NoKey, 1), await StepAsync(1));
+        Start();
+        Assert.AreEqual((NoKey, 0), Look(), "a restart, the publisher has not looked yet");
+        bench.Service.Instead["GET posts/post1"] = (0, "");
+        Assert.AreEqual((NoKey, 0), await StepAsync(1), "no network");
+        bench.Service.Instead["GET posts/post1"] = (401, FakeZernio.Error("unauthorized"));
+        Assert.AreEqual((NoKey, 0), await StepAsync(1));
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(("", 0), await StepAsync(1));
+        Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
+    }
+
+    /// <summary>403 to the question alone does not hold the queue; it is told when it does not pass with the hour of TIME-4.</summary>
+    [TestMethod]
+    public async Task Note10_ADeniedQuestionIsToldAfterAnHour()
+    {
+        bench.Accept(0);
+        Assert.AreEqual(("", 0), await StepAsync(2));
+        bench.Service.Instead["GET posts/post1"] = bench.Service.Instead["DELETE posts/post1"] = (403, FakeZernio.Error("forbidden"));
+        Assert.AreEqual(("", 0), await StepAsync(30));
+        Assert.AreEqual((Denied, 1), await StepAsync(35));
+        Assert.DoesNotContain("В очереди", Overview.From(attention.Look()).Affairs.Single().Text);
+        Assert.AreEqual((Denied, 0), await StepAsync(1));
+    }
+
+    /// <summary>TikTok is asked last: what stood before it is over, whatever it answers.</summary>
+    [TestMethod]
+    [DataRow("GET accounts", 200, """{"data": []}""", Lost)]
+    [DataRow("GET profiles", 401, "", NoKey)]
+    [DataRow("POST media/uploads", 403, "", Denied)]
+    public async Task Note10_ALaterAnswerEndsIt(string call, int status, string body, string title)
+    {
+        bench.Accept(0);
+        bench.Service.Instead[call] = (status, body == "" ? FakeZernio.Error("code") : body);
+        Assert.AreEqual((title, 1), await StepAsync(2));
+        bench.Service.Instead.Clear();
+        bench.Service.Instead["POST posts/validations"] = (200, """{"valid": true, "issues": [], "destinations": [{"platform": "tiktok", "tiktokDirectPost": {"canPublish": false}}]}""");
+        Assert.AreEqual(("", 0), await StepAsync(16), publisher.ProblemOf("a1"));
+        Assert.AreEqual(("", 0), await StepAsync(1));
+    }
+
+    /// <summary>The plan is paid and the first account has sent; the second one waits for its hours. If it is refused again, it is still the same matter.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Note10_ASendingToOneAccountEndsACommonMatter(bool isRefusedAgain)
+    {
+        bench.AddChannel("a2");
+        bench.Set(s => s with { On = true, ToHour = 13 }, "a2");
+        bench.Accept(0);
+        bench.Accept(2);
+        bench.Service.Instead["POST media/uploads"] = (402, FakeZernio.Error("payment_required"));
+        Assert.AreEqual((Plan, 1), await StepAsync(2));
+        Assert.AreEqual((Plan, 0), await StepAsync(70), "the hours of the second one are closed");
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(("", 0), await StepAsync(16));
+        Assert.AreEqual("a1", string.Join(',', bench.PostedTo));
+        Start();
+        Assert.AreEqual(("", 0), Look());
+        if (isRefusedAgain)
+            bench.Service.Instead["POST media/uploads"] = (402, FakeZernio.Error("payment_required"));
+        Assert.AreEqual((isRefusedAgain ? Plan : "", 0), await StepAsync(60 * 21));
+        Assert.AreEqual(isRefusedAgain ? 1 : 0, attention.Look().Publish!.Told.Count);
+    }
+
+    /// <summary>ACC-7: connected under a new number. It is not solved until the user has chosen it, and the words say so.</summary>
+    [TestMethod]
+    public async Task Note10_ANewNumberOfTheAccount()
+    {
+        bench.Accept(0);
+        bench.Service.Connected.Clear();
+        Assert.AreEqual((Lost, 1), await StepAsync(2));
+        bench.Service.Connected["a9"] = ("invented", null);
+        known = [new("a9", "invented")];
+        Assert.AreEqual((Lost, 0), await StepAsync(16));
+        var text = Overview.From(attention.Look()).Affairs.Single().Text;
+        Assert.Contains("выберите новый стримеру и включите. Клипы из очереди тогда останутся принятыми", text);
+        Assert.DoesNotContain("Дальше программа продолжит сама", text);
+    }
+
+    /// <summary>The streamer of the clip, and not the one whose clips go to the account now.</summary>
+    [TestMethod]
+    public async Task Note10_AnUnclearClipNamesItsOwnStreamer()
+    {
+        bench.Accept(0);
+        bench.Service.Instead["POST posts"] = (500, "");
+        Assert.AreEqual((Unclear, 1), await StepAsync(2));
+        PublishSettings.Choose(bench.Base, bench.Channel, null);
+        bench.AddChannel("a1");
+        Assert.StartsWith("Аккаунт …a1, стример channel_one. ", Overview.From(attention.Look()).Affairs.Single().Text);
     }
 
     /// <summary>A return to a copy stops publishing always; who never used it is not told.</summary>
