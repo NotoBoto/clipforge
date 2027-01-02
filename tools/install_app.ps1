@@ -6,6 +6,7 @@
 # In -To: app (the program), app.previous, base.previous.db. -Data is needed only the first time: later data-folder.txt tells it.
 param([Parameter(Mandatory)][string]$To, [string]$From, [string]$Data, [switch]$Undo, [switch]$WithBase)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $script:lock, $script:prepared = $null, $false
 
 function Stop-Here([string]$Why) {

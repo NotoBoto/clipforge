@@ -161,7 +161,7 @@ public sealed class InstallTests : IDisposable
         {
             CreateNoWindow = true,
             RedirectStandardOutput = true,
-            StandardOutputEncoding = Console.OutputEncoding,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, // the script sets it, whatever the language of Windows is
         };
         start.Environment.Remove("CLIPFORGE_DATA");
         using var script = Process.Start(start)!;
