@@ -293,7 +293,7 @@ public sealed class Publisher : IDisposable
             if (video is null || Convert.ToHexString(await SHA256.HashDataAsync(video, stop)) != row.Sha256)
             {
                 // CLIP-3: another file is checked and accepted anew, and leaves the queue
-                await AloneAsync(database => Task.FromResult(ClipStates.CompareFile(database, row.Clip)));
+                await AloneAsync(database => Task.FromResult(Releases.Of(database.Connection, row.Clip)?.Id == row.Id && ClipStates.CompareFile(database, row.Clip))); // otherwise it was taken back or deleted meanwhile
                 return;
             }
 

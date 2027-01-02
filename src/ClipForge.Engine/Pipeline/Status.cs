@@ -52,6 +52,8 @@ internal static class Status
                 output.WriteLine(clip);
         }
 
+        if (ChannelDeletion.Left(database).Select(l => l.Recording).Distinct().Count() is > 0 and var left)
+            output.WriteLine($"удалённых записей, чьи файлы ещё не удалены: {left}; программа удалит их сама, когда файлы освободятся"); // DEL-6
         var strangers = Strangers(database, steps, recordings);
         if (strangers.Count > 0)
             output.WriteLine($"файлов, которых база не знает: {strangers.Count}; программа их не меняет и не удаляет");
@@ -102,6 +104,7 @@ internal static class Status
             .Concat(recordings.Select(r => database.Folder.Answers(r.Id)))
             .Concat(database.Connection.Query("SELECT recording_id, id FROM clips", r => database.Folder.SecondTranscript(r.GetString(0), r.GetGuid(1)))
                 .SelectMany(f => new[] { f, ReadyFile.Part(f) }))
+            .Concat(ChannelDeletion.Left(database).SelectMany(l => l.Files))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. new[] { database.Folder.Recordings, database.Folder.Clips }.Where(Directory.Exists)
             .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
