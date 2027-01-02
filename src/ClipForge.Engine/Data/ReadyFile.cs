@@ -22,7 +22,7 @@ public static class ReadyFile
         {
             foreach (var file in Directory.EnumerateFiles(part, "*", SearchOption.AllDirectories))
                 Flush(file);
-            Delete(path);
+            Patiently(() => Delete(path));
             Move(part, path);
             return;
         }
