@@ -31,22 +31,32 @@ trap { Stop-Here "Не получилось: $($_.Exception.Message) $script:sta
 
 function Get-Full([string]$Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path).TrimEnd('\') }
 function Remove-Folder([string]$Path) { if ([IO.Directory]::Exists($Path)) { [IO.Directory]::Delete($Path, $true) } }
-function Get-Size([string]$Folder) { $all = Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | Measure-Object Length -Sum; "$($all.Count) $($all.Sum)" }
+# What a build consists of; data-folder.txt is written here, and Python keeps its own copies next to the worker.
+function Get-Print([string]$Build) {
+  (Get-ChildItem -LiteralPath $Build -Recurse -File -Force | Where-Object { $_.Name -ne 'data-folder.txt' -and $_.Directory.Name -ne '__pycache__' } |
+    ForEach-Object { $_.FullName.Substring($Build.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash } | Sort-Object) -join "`n"
+}
 
 function Remove-NewBase { foreach ($file in 'base.new.db', 'base.new.part.db') { [IO.File]::Delete("$To\$file") } }
 function Get-Pointer([string]$Build) { if ([IO.File]::Exists("$Build\data-folder.txt")) { Get-Full ([IO.File]::ReadAllText("$Build\data-folder.txt").Trim()) } }
 
-# Rule 11: the script moves and deletes these folders whole, so each must be the program and hold no data. The data folder may be called app too.
+# What in a folder is not of a build of ClipForge: any name at its top that is not known, and a base however deep.
+# A new library of the program is added here; the tests compare the names with the build.
+function Get-Strange([string]$Folder) {
+  Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object Name | Where-Object {
+    $_ -notmatch '^(ClipForge\.(App|Cli|Engine)\..+|SQLitePCLRaw\..+|Microsoft\.Data\.Sqlite\.dll|System\.Security\.Cryptography\..+|Montage|runtimes|worker|data-folder\.txt)$' }
+  Get-ChildItem -LiteralPath $Folder -Recurse -Force -Filter 'clipforge.db*' | ForEach-Object FullName
+}
+
+# Rule 11: the script moves and deletes these folders whole, so each must be the program and nothing else. The data folder may be called app too.
+# A copying or a deleting that was broken off leaves only a part of a build, so only app must be whole.
 function Assert-Ours([string]$Folder) {
   if (-not [IO.Directory]::Exists($Folder)) { return }
-  $names = @(Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object Name)
-  # A copying or a deleting that was broken off leaves only some of them.
-  $known = @($names | Where-Object { $_ -match '^(ClipForge\.(App|Cli|Engine)\..+|SQLitePCLRaw\..+|Microsoft\.Data\.Sqlite\.dll|System\.Security\.Cryptography\..+|Montage|runtimes|worker|data-folder\.txt)$' })
-  $data = @($names | Where-Object { $_ -match '^(clipforge\.(db.*|lock)|releases\.jsonl|settings\.json|recordings|clips|backup)$' })
-  $isProgram = if ($Folder -eq $app) { $names -contains 'ClipForge.App.exe' } else { $known -or -not $names }
-  if ($data -or -not $isProgram -or (Get-ChildItem -LiteralPath $Folder -Recurse -Force -Filter 'clipforge.db')) {
-    Stop-Here "Папка $Folder — не программа ClipForge, или в ней лежат данные. Проверьте -To: нужна папка, в которой лежит программа. $script:state"
+  $strange = @(Get-Strange $Folder)
+  if ($strange) {
+    Stop-Here "В папке $Folder есть не только программа ClipForge: $(($strange | Select-Object -First 5) -join ', '). Проверьте -To: нужна папка, в которой лежит программа. Если это ваши файлы, перенесите их в другое место. $script:state"
   }
+  if ($Folder -eq $app -and -not [IO.File]::Exists("$app\ClipForge.App.exe")) { Stop-Here "В папке $Folder нет программы ClipForge. $script:state" }
 }
 
 # Finishes or takes back what was broken off, by what lies there. Order of an installation: app.previous -> app.old, app -> app.previous, app.new -> app.
@@ -97,11 +107,13 @@ function Assert-Closed {
 $repo = Split-Path $PSScriptRoot
 $isHere = -not $To
 if ($isHere) {
-  # The real program of the user: only what is merged, never a build of a worktree.
+  # The real program of the user: only from main, never a build of a worktree. Which commit it is, is printed before the build.
   if ($From -or $Data) { Stop-Here 'Вместе с -From или -Data укажите и папку программы: -To <папка>.' }
   if (-not [IO.Directory]::Exists("$repo\.git") -or (git -C $repo rev-parse --abbrev-ref HEAD) -ne 'main' -or (git -C $repo status --porcelain --untracked-files=no)) {
     Stop-Here 'Без -To скрипт запускают только из основной папки репозитория, на ветке main и без правок. Ничего не изменено.'
   }
+  $extra = git -C $repo -c core.quotePath=false status --porcelain --untracked-files=all -- src worker 'Directory.*' # they would get into the build
+  if ($extra) { Stop-Here "В исходниках лишние файлы, они попали бы в сборку:`n$($extra -join "`n")`nНичего не изменено." }
   $To = "$here\program"
 }
 $To = Get-Full $To
@@ -169,8 +181,13 @@ if ($Undo) {
 }
 
 if ($isHere) {
+  # Left by a start that was killed: its process is gone, and there is nothing but a part of a build.
+  foreach ($left in Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'clipforge-build-*') {
+    if ($left.Name -notmatch '^clipforge-build-(\d{1,9})$' -or (Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue) -or (Get-Strange $left.FullName)) { continue }
+    try { Remove-Folder $left.FullName } catch { Write-Host "Осталось лишнее: $($left.FullName)." }
+  }
   $From = $script:built = Join-Path ([IO.Path]::GetTempPath()) "clipforge-build-$PID"
-  Write-Host 'Собираю новую версию. Это займёт минуту-две.'
+  Write-Host "Собираю версию $(git -C $repo log -1 --format='%h от %cs'). Это займёт минуту-две."
   Push-Location $repo # global.json is looked for from the current folder
   try {
     foreach ($project in 'ClipForge.App', 'ClipForge.Cli') {
@@ -185,13 +202,28 @@ foreach ($file in 'ClipForge.App.exe', 'ClipForge.Cli.exe', 'ClipForge.Engine.dl
 }
 if ("$From\".StartsWith("$To\", 'OrdinalIgnoreCase') -or "$To\".StartsWith("$From\", 'OrdinalIgnoreCase')) { Stop-Here "Новая сборка должна лежать отдельно от папки программы. $script:state" }
 
+$strange = @(Get-Strange $From)
+if ($strange) { Stop-Here "В новой сборке есть незнакомое: $(($strange | Select-Object -First 5) -join ', '). $script:state" }
+
+# The same build once more would take the place of the former one, and its copy of the base the place of that one.
+$print = Get-Print $From
+if ([IO.Directory]::Exists($app) -and (Get-Print $app) -eq $print) {
+  if (-not (Get-Pointer $app)) { [IO.File]::WriteAllText("$app\data-folder.txt", $Data) }
+  Remove-NewBase
+  Remove-Folder $new
+  Exit-Lock
+  if ($script:built) { Remove-Folder $script:built }
+  Write-Host "Эта сборка уже стоит, второй раз не ставлю. Прежняя сборка и копия базы не тронуты. Запуск: $app\ClipForge.App.exe. Данные: $Data."
+  exit 0
+}
+
 # Everything that can fail for want of room goes first, next to the working program.
 [IO.Directory]::CreateDirectory($To) | Out-Null
 Remove-NewBase
 Remove-Folder $new
 $script:prepared = $true
 Copy-Item -LiteralPath $From -Destination $new -Recurse -Force
-if ((Get-Size $From) -ne (Get-Size $new)) { Stop-Here 'Скопировалось не всё. Прежняя сборка на месте и работает.' }
+if ((Get-Print $new) -ne $print) { Stop-Here 'Скопировалось не всё. Прежняя сборка на месте и работает.' }
 [IO.File]::WriteAllText("$new\data-folder.txt", $Data)
 Exit-Lock # `copy` takes it itself
 if ((Invoke-Cli $new 'copy', "$To\base.new.db") -ne 0) { Stop-Here 'Копия базы не сделана, причина выше. Прежняя сборка на месте и работает.' }

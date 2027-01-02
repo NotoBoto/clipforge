@@ -7,10 +7,12 @@ using ClipForge.Engine.Tests.Processes;
 
 namespace ClipForge.Engine.Tests.Pipeline;
 
-/// <summary>INST-1…INST-4: tools/install_app.ps1 on invented data, with the real program of the terminal. The word in build.txt tells the builds apart.</summary>
+/// <summary>INST-1…INST-4: tools/install_app.ps1 on invented data, with the real program of the terminal. The word in a file of theirs tells the builds apart.</summary>
 [TestClass]
 public sealed class InstallTests : IDisposable
 {
+    private const string Word = "ClipForge.App.word.txt";
+
     private readonly Bench bench = new();
     private readonly TestFolder place = new();
 
@@ -81,10 +83,10 @@ public sealed class InstallTests : IDisposable
         }
 
         // The program of this folder on some other data: the lock is free, the process is there.
-        File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), Path.Combine(App, "ping.exe"));
-        using (var other = Process.Start(new ProcessStartInfo(Path.Combine(App, "ping.exe"), ["-n", "600", "127.0.0.1"]) { CreateNoWindow = true })!)
+        File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), Path.Combine(App, "ClipForge.App.ping.exe"));
+        using (var other = Process.Start(new ProcessStartInfo(Path.Combine(App, "ClipForge.App.ping.exe"), ["-n", "600", "127.0.0.1"]) { CreateNoWindow = true })!)
         {
-            await InstallAsync(1, "three");
+            Assert.Contains("запущена", await InstallAsync(1, "three"));
             Assert.IsFalse(other.HasExited); // it is never closed for the user
             other.Kill();
             await other.WaitForExitAsync();
@@ -114,7 +116,7 @@ public sealed class InstallTests : IDisposable
         CollectionAssert.AreEquivalent(new[] { "app", "app.previous", "base.previous.db" }, Names());
 
         // A file of the program is open elsewhere: the folder cannot be moved.
-        using (File.OpenRead(Path.Combine(App, "build.txt")))
+        using (File.OpenRead(Path.Combine(App, Word)))
             await InstallAsync(1, "three");
         Assert.AreEqual(("two", "one"), (Build(App), Build(Previous))); // the way back is still there
         CollectionAssert.AreEquivalent(new[] { "app", "app.previous", "base.previous.db" }, Names());
@@ -185,6 +187,57 @@ public sealed class InstallTests : IDisposable
         await RunAsync(1, ["-From", Make("two"), "-Data", other.Folder.Data.Root], bench.Folder.Data.Root);
     }
 
+    /// <summary>Rule 11: what the user has put into a folder that will be deleted.</summary>
+    [TestMethod]
+    [DataRow("app.old", "mine.mp4")]
+    [DataRow("app", "mine.mp4")]
+    [DataRow("app.previous", @"d\clipforge.db.restore")]
+    [DataRow("app.previous", @"worker\d\clipforge.db.restore")]
+    public async Task Inst1_FilesOfTheUserAreNotDeleted(string folder, string file)
+    {
+        await bench.FillAsync();
+        await InstallAsync(0, "one", "-Data", bench.Folder.Data.Root);
+        var path = Path.Combine(Program, folder, file);
+        Directory.CreateDirectory(Path.Combine(Program, folder, "Montage"));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "x");
+        var before = Files(Program);
+        Assert.Contains(Path.GetFileName(file.Split('\\')[0] == "d" ? "d" : file), await InstallAsync(1, "two"));
+        await RunAsync(1, "-Undo");
+        CollectionAssert.AreEqual(before, Files(Program));
+    }
+
+    /// <summary>INST-1: otherwise the way back to the really former build would be lost.</summary>
+    [TestMethod]
+    public async Task Inst1_TheSameBuildIsNotInstalledTwice()
+    {
+        await bench.FillAsync();
+        await InstallAsync(0, "one", "-Data", bench.Folder.Data.Root);
+        await InstallAsync(0, "two");
+        var python = Directory.CreateDirectory(Path.Combine(App, "worker", "__pycache__")).FullName; // the program has worked
+        File.WriteAllText(Path.Combine(python, "a.pyc"), "x");
+        var copy = Path.Combine(Program, "base.previous.db");
+        var before = File.ReadAllBytes(copy);
+        using (var database = bench.Folder.Open())
+            Engine.Channels.Channel.AddRecording(database, "channel_one", Bench.Second);
+        Assert.Contains("уже стоит", await InstallAsync(0, "two"));
+        Kept();
+
+        // Killed after the last rename: what was begun is finished, and the builds stay as they are.
+        File.Move(copy, Path.Combine(Program, "base.new.db"));
+        File.WriteAllText(copy, "of the build before");
+        Copy(Make("zero"), Path.Combine(Program, "app.old"));
+        Assert.Contains("уже стоит", await InstallAsync(0, "two"));
+        Kept();
+
+        void Kept()
+        {
+            Assert.AreEqual(("two", "one"), (Build(App), Build(Previous)));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(copy));
+            CollectionAssert.AreEquivalent(new[] { "app", "app.previous", "base.previous.db" }, Names());
+        }
+    }
+
     [TestMethod]
     public async Task Inst3_ABrokenReturnOfTheBaseIsRepeated()
     {
@@ -230,6 +283,7 @@ public sealed class InstallTests : IDisposable
         File.WriteAllText(script, words.Replace(real, $"'{here}'"), new System.Text.UTF8Encoding(true));
         Copy(bench.Folder.Data.Root, Path.Combine(here, "app"));
         var tools = Directory.CreateDirectory(Path.Combine(Root, "stand-in")).FullName;
+        var temp = Directory.CreateDirectory(Path.Combine(Root, "temp")).FullName; // never the real one
         File.WriteAllText(Path.Combine(tools, "dotnet.cmd"), $"@xcopy /E /I /Y /Q \"{Make("one")}\" %4 >nul\r\n");
 
         Assert.Contains("основной папки", await Here(1)); // not a repository
@@ -239,7 +293,18 @@ public sealed class InstallTests : IDisposable
         Assert.Contains("основной папки", await Here(1, "-Undo"));
         Assert.IsFalse(Directory.Exists(Path.Combine(here, "program")));
         await Git("branch", "-m", "main");
-        await Here(0);
+        var stray = Path.Combine(Directory.CreateDirectory(Path.Combine(repository, "src")).FullName, "Stray.cs");
+        File.WriteAllText(stray, "");
+        Assert.Contains("Stray.cs", await Here(1)); // it would be compiled into the program
+        File.Delete(stray);
+
+        // Left by starts that were killed; only a part of a build is ours to delete.
+        var (left, strange, working) = (Left(999999999), Left(999999998), Left(Environment.ProcessId));
+        File.WriteAllText(Path.Combine(strange, "mine.mp4"), "x");
+        Assert.Contains(await Git("log", "-1", "--format=%h"), await Here(0));
+        Assert.AreEqual((false, true, true), (Directory.Exists(left), Directory.Exists(strange), Directory.Exists(working)));
+        Assert.HasCount(2, Directory.GetDirectories(temp, "clipforge-build-*"));
+        File.WriteAllText(Path.Combine(Make("one"), Word), "two");
         await Here(0);
         Assert.AreEqual(Path.Combine(here, "app"), File.ReadAllText(Path.Combine(here, "program", "app", DataPointer.FileName)));
         await Here(0, "-Undo");
@@ -247,13 +312,26 @@ public sealed class InstallTests : IDisposable
         foreach (var file in Directory.GetFiles(repository, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal); // git makes its own read-only, and the test could not clean up
 
-        Task<string> Here(int code, params string[] arguments) => StartAsync(code, script, arguments, start => start.Environment["PATH"] = $"{tools};{start.Environment["PATH"]}");
-
-        async Task Git(params string[] arguments)
+        Task<string> Here(int code, params string[] arguments) => StartAsync(code, script, arguments, start =>
         {
-            using var git = Process.Start(new ProcessStartInfo("git", ["-C", repository, .. arguments]) { CreateNoWindow = true })!;
+            start.Environment["PATH"] = $"{tools};{start.Environment["PATH"]}";
+            start.Environment["TEMP"] = start.Environment["TMP"] = temp;
+        });
+
+        string Left(int process)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(temp, $"clipforge-build-{process}")).FullName;
+            File.WriteAllText(Path.Combine(folder, "ClipForge.App.dll"), "");
+            return folder;
+        }
+
+        async Task<string> Git(params string[] arguments)
+        {
+            using var git = Process.Start(new ProcessStartInfo("git", ["-C", repository, .. arguments]) { CreateNoWindow = true, RedirectStandardOutput = true })!;
+            var output = await git.StandardOutput.ReadToEndAsync();
             await git.WaitForExitAsync();
             Assert.AreEqual(0, git.ExitCode);
+            return output.Trim();
         }
     }
 
@@ -280,7 +358,7 @@ public sealed class InstallTests : IDisposable
 
     private static string[] Files(string folder) => [.. Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Order()];
 
-    private static string Build(string folder) => File.ReadAllText(Path.Combine(folder, "build.txt"));
+    private static string Build(string folder) => File.ReadAllText(Path.Combine(folder, Word));
 
     private string[] Names() => [.. Directory.GetFileSystemEntries(Program).Select(p => Path.GetFileName(p))];
 
@@ -303,7 +381,19 @@ public sealed class InstallTests : IDisposable
         var native = Path.Combine("runtimes", "win-x64", "native", "e_sqlite3.dll");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, native))!);
         File.Copy(Path.Combine(AppContext.BaseDirectory, native), Path.Combine(folder, native));
-        File.WriteAllText(Path.Combine(folder, "build.txt"), word);
+        File.WriteAllText(Path.Combine(folder, Word), word);
+        // Whatever else is at the top of the real build, by its name only: a new library that the script does not know fails here.
+        var output = new DirectoryInfo(AppContext.BaseDirectory);
+        foreach (var project in new[] { "ClipForge.App", "ClipForge.Cli" })
+            foreach (var entry in new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Script())!, "..", "src", project, "bin", output.Parent!.Name, output.Name)).GetFileSystemInfos())
+                if (Path.Combine(folder, entry.Name) is var path && !Path.Exists(path))
+                {
+                    if (entry is DirectoryInfo)
+                        Directory.CreateDirectory(path);
+                    else
+                        File.WriteAllText(path, "");
+                }
+
         return folder;
     }
 
