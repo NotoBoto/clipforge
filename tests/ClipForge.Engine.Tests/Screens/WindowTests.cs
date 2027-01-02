@@ -1555,11 +1555,13 @@ public partial class WindowTests
                 finally
                 {
                     dispatcher.InvokeShutdown();
+                    Keyboard.ClearFocus(); // KeyboardDevice of the thread keeps the window that had the focus last
                 }
             });
             Dispatcher.Run();
             over.SetResult();
-            Thread.Sleep(Timeout.Infinite); // a window thread that ends can crash the process: dotnet/wpf#11785; to remove when it is fixed
+            // Join, not Sleep: it answers COM calls, or the finalizer waits for this thread forever and nothing unmanaged is freed.
+            Thread.CurrentThread.Join(); // a window thread that ends can crash the process: dotnet/wpf#11785; to remove when it is fixed
         });
         thread.IsBackground = true; // it does not hold the exit
         thread.SetApartmentState(ApartmentState.STA);
