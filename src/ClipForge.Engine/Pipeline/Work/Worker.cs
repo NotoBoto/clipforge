@@ -46,6 +46,10 @@ internal static class Worker
         {
             File.Delete(file);
         }
+        catch (DirectoryNotFoundException)
+        {
+            // the folder is gone with the file: nothing is left to clean
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             log?.Write("cleaning", e); // held by another program; the loop clears tmp\ before the next step and at the start (STEP-10)

@@ -1,3 +1,5 @@
+using System.IO;
+using System.Security;
 using ClipForge.Engine;
 using Microsoft.Win32;
 
@@ -29,17 +31,35 @@ internal sealed class Autostart(Func<string, object?> read, Action<string, objec
         }
     }
 
+    /// <summary>SET-3: the program was moved, and Windows would start a file that is no longer there. A copy that is still there stays as it is.</summary>
+    public void Follow()
+    {
+        try
+        {
+            if (read(Run) is string former && former.StartsWith('"') && former.EndsWith($"\" {Quiet}", StringComparison.Ordinal)
+                && former.IndexOf('"', 1) is > 1 and var end && !File.Exists(former[1..end]))
+                write(Run, Command);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or SecurityException)
+        {
+            // the switch in the settings shows that it is off
+        }
+    }
+
     private bool IsOffInWindows => read(Approved) is byte[] and [var state, ..] && state % 2 == 1;
+
+    /// <summary>Tests put a key of their own here.</summary>
+    internal static RegistryKey User { get; set; } = Registry.CurrentUser;
 
     public static Autostart OfWindows() => new(
         key =>
         {
-            using var values = Registry.CurrentUser.OpenSubKey(key);
+            using var values = User.OpenSubKey(key);
             return values?.GetValue(Product.Name);
         },
         (key, value) =>
         {
-            using var values = Registry.CurrentUser.CreateSubKey(key);
+            using var values = User.CreateSubKey(key);
             if (value is null)
                 values.DeleteValue(Product.Name, throwOnMissingValue: false);
             else

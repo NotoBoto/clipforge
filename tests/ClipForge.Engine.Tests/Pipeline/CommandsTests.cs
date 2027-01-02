@@ -1,4 +1,5 @@
 using ClipForge.Engine.Data;
+using ClipForge.Engine.Logs;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Tests.Data;
 
@@ -96,6 +97,79 @@ public sealed class CommandsTests : IDisposable
     }
 
     [TestMethod]
+    public async Task Cmd7_TheFileNextToTheProgram()
+    {
+        var (data, program) = (bench.Folder.Data.Root, Directory.CreateTempSubdirectory("clipforge test ").FullName);
+        var pointer = Path.Combine(program, DataPointer.FileName);
+        try
+        {
+            Assert.IsNull(DataPointer.Find(null, program));
+            File.WriteAllText(pointer, "no folder"); // the variable comes first, whatever it is
+            Assert.AreEqual(@"C:\no-such-folder-of-clipforge", DataPointer.Find(@"C:\no-such-folder-of-clipforge", program));
+
+            Refused("", "нет полного пути");
+            Refused("data", "нет полного пути");
+            Refused(@"C:\no-such-folder-of-clipforge", "Папки данных нет");
+            Refused(data, "нет базы ClipForge");
+            File.WriteAllText(bench.Folder.Data.Database, ""); // an empty file is no base either
+            Refused(data, "нет базы ClipForge");
+            File.Delete(bench.Folder.Data.Database);
+
+            await bench.FillAsync();
+            File.WriteAllText(pointer, $"{data}\r\n");
+            foreach (var variable in new[] { null, "", " " })
+                Assert.AreEqual(data, DataPointer.Find(variable, program));
+            File.Move(bench.Folder.Data.Database, bench.Folder.Data.Database + ".restore"); // DB-8 has words of its own
+            Assert.AreEqual(data, DataPointer.Find(null, program));
+        }
+        finally
+        {
+            Directory.Delete(program, recursive: true);
+        }
+
+        void Refused(string path, string words)
+        {
+            File.WriteAllText(pointer, path);
+            Assert.Contains(words, Assert.ThrowsExactly<RefusedException>(() => DataPointer.Find(null, program)).Message);
+        }
+    }
+
+    [TestMethod]
+    public async Task Inst1_ACopyOfTheBaseAsItIs()
+    {
+        var copy = Path.Combine(bench.Folder.Data.Root, "copy.db");
+        Assert.AreEqual(1, (await bench.DoAsync($"copy {copy}")).Code);
+        Assert.IsFalse(File.Exists(bench.Folder.Data.Database)); // no empty base appears
+        await bench.FillAsync();
+        bench.Folder.KillWhile(d => d.Connection.Execute("PRAGMA user_version=2")); // of an earlier program, and the change is still in -wal
+        Assert.AreEqual(0, (await bench.DoAsync($"copy {copy}")).Code);
+        foreach (var (file, mark) in new[] { (copy, Database.CopyMark), (bench.Folder.Data.Database, Database.BaseMark) })
+        {
+            using var connection = Database.Connect(file);
+            Assert.AreEqual((2L, mark), (Database.Version(connection), (int)connection.Scalar<long>("PRAGMA application_id")));
+        }
+
+        var before = File.ReadAllBytes(copy);
+        Assert.AreEqual(1, (await bench.DoAsync($"copy {copy}")).Code); // never over another file
+        Assert.AreEqual(1, (await bench.DoAsync("copy copy.db")).Code);
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(copy));
+    }
+
+    /// <summary>The folder went together with the file: nothing to say. A file that is held is still named.</summary>
+    [TestMethod]
+    public void Log1_CleaningWhatIsGoneIsSilent()
+    {
+        var logs = bench.Folder.Data.Logs;
+        using var log = TechLog.Daily(logs, bench.Folder.Clock);
+        Engine.Pipeline.Work.Worker.Delete(Path.Combine(bench.Folder.Data.Frames, "no", "1.json"), log);
+        Assert.IsFalse(Directory.Exists(logs) && Directory.GetFiles(logs).Any(f => new FileInfo(f).Length > 0));
+        var held = Path.Combine(bench.Folder.Data.Root, "held");
+        using (File.Create(held))
+            Engine.Pipeline.Work.Worker.Delete(held, log);
+        Assert.Contains("cleaning", SessionTests.ReadShared(Directory.GetFiles(logs).Single()));
+    }
+
+    [TestMethod]
     public async Task Cmd4_NextToRunOnlyStatusWorks()
     {
         await bench.FillAsync();
@@ -112,7 +186,7 @@ public sealed class CommandsTests : IDisposable
         var copy = Backup.Copies(bench.Folder.Data).Single(); // a whole one: only the lock can refuse
         var before = bench.Result();
         foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "run", "delete video 1000000001 --yes",
-            $"delete clip {Guid.Empty} --yes", $"restore {copy}",
+            $"delete clip {Guid.Empty} --yes", $"restore {copy}", $"copy {copy}2",
             $"channel set {Path.Combine(bench.Folder.Data.Root, "profile.json")}" })
         {
             var (code, output) = await bench.DoAsync(command);
@@ -139,7 +213,7 @@ public sealed class CommandsTests : IDisposable
         using (new FileStream(Path.Combine(bench.Folder.Data.Root, "clipforge.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             foreach (var command in new[] { "add channel_one 1000000002", "retry 1000000001", "cancel 1000000001", "delete video 1000000001 --yes",
-                $"delete clip {Guid.Empty} --yes", $"restore {copy}",
+                $"delete clip {Guid.Empty} --yes", $"restore {copy}", $"copy {copy}2",
                 $"channel set {Path.Combine(bench.Folder.Data.Root, "profile.json")}" })
             {
                 var (code, output) = await bench.DoAsync(command);
