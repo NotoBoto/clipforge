@@ -67,6 +67,7 @@ public sealed class Publisher : IDisposable
         await AskAsync(z => z.ProfileAsync(cancel), key);
         await AloneAsync(_ =>
         {
+            cancel.ThrowIfCancellationRequested(); // the key was deleted while this one waited for its turn
             ZernioKey.Save(secrets, key);
             // What the service asked to wait for is in the base and stays (rule 3).
             problem = null;

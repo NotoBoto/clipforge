@@ -67,6 +67,10 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             new(cards));
     }
 
+    /// <summary>The names the user reads on «Продолжить».</summary>
+    /// <param name="account">Null: the common stop; it lets go only those that are on.</param>
+    public List<TikTokAccount> ToResume(string? account) => Cards.FindAll(c => account is null ? c.Settings.On : c.Id == account).ConvertAll(c => new TikTokAccount(c.Id, c.To?[1..] ?? ""));
+
     /// <summary>After "Продолжить": only what goes on is said to go on.</summary>
     /// <param name="account">Null: the common stop was lifted.</param>
     public string Resumed(string? account)
@@ -119,11 +123,11 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         if (settings.Stopped is { } reason)
             return (Flow.Stopped, Mark.NeedsYou, "Остановлена и ждёт вас", $"{reason.TrimEnd('.')}. {queue} Сейчас задано: {Limits(settings)}.{(missing == "" ? "" : $" {missing}")}");
         if (isLost && !hasStreamers) // what is left of a former connection: nobody waits for it
-            return (settings.On ? Flow.NoStreamer : Flow.Off, Mark.Nothing, "Аккаунт больше не подключён", settings.On ? "Клипов для него нет, его можно выключить." : "");
+            return (settings.On ? Flow.NoStreamer : Flow.Off, Mark.Nothing, "Аккаунт не подключён", settings.On ? "Клипов для него нет, его можно выключить." : "");
         if (isLost)
-            return (Flow.Lost, Mark.Error, "Аккаунт больше не подключён", "Подключите его снова. Уже подключили, а он всё ещё здесь — значит, в Zernio он теперь новый: выберите новый стримеру и включите, числа и текст у него задаются заново.");
+            return (Flow.Lost, Mark.Error, "Аккаунт не подключён", "Так показала последняя проверка. Подключите его снова и нажмите «Обновить список». Не помогло — в Zernio он теперь новый: выберите новый стримеру и включите, числа и текст у него задаются заново.");
         if (isExpired) // ACC-7
-            return (Flow.Lost, Mark.Error, "Доступ к аккаунту истёк", "Нажмите «Подключить TikTok», войдите в этот же аккаунт, потом нажмите «Обновить список».");
+            return (Flow.Lost, Mark.Error, "Доступ к аккаунту истёк", "Так показала последняя проверка. Нажмите «Подключить TikTok», войдите в этот же аккаунт, потом нажмите «Обновить список».");
         if (!settings.On)
             return (Flow.Off, Mark.Nothing, "Выключена", account.Waiting == 0 ? "" : $"Очередь ждёт включения: {Russian.Clips(account.Waiting)}.");
         if (!state.HasKey || state.Common.Stopped is not null || state.Problem is not null)
@@ -157,7 +161,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         if (Of(Flow.Stopped) is { Count: > 0 } stopped)
             return (Mark.NeedsYou, $"Ждёт вас: {Names(stopped)}", "Причина и «Продолжить» — ниже, у аккаунта." + others);
         if (Of(Flow.Lost) is { Count: > 0 } lost)
-            return (Mark.Error, $"Нужно подключить снова: {Names(lost)}", "Клипы туда не уходят. Что сделать — ниже, у аккаунта." + others);
+            return (Mark.Error, $"Нужно подключить снова: {Names(lost)}", "Так показала последняя проверка. Что сделать — ниже, у аккаунта." + others);
         if (paused)
             return (Mark.Held, "Пауза: клипы не уходят", "Отправка продолжится, когда вы снимете паузу.");
         if (Of(Flow.Problem) is { Count: > 0 } held)

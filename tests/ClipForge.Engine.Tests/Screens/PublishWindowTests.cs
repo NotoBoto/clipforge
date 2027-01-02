@@ -420,12 +420,65 @@ public partial class WindowTests
         Click(block.Again);
         await Until(() => block.Cards.Children.Count == 3 && block.State.Text == "Нужно подключить снова: аккаунт …a1");
         Assert.AreEqual(("аккаунт …a1, не подключён", false, 4), ($"{StreamersOf(block)[0].Choice.SelectedItem}", Saved("a9").On, Saved("a9").PerDay));
-        Assert.StartsWith("Подключите его снова. Уже подключили,", ((AccountCard)CardOf(block, "a1").DataContext).Below);
+        Assert.StartsWith("Так показала последняя проверка. Подключите его снова", ((AccountCard)CardOf(block, "a1").DataContext).Below);
         Choose(StreamersOf(block)[0], "@invented");
         await Until(() => window.SaidWords.Text == "channel_one: выбран @invented. Публикация в него пока выключена");
         Toggle(CardOf(block, "a9").Switch);
         await Until(() => Saved("a9").On && block.State.Text == "Публикация включена"); // the former connection does not trouble any more
         Assert.AreEqual("Клипов для него нет, его можно выключить. Стример не выбран.", ((AccountCard)CardOf(block, "a1").DataContext).Below);
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>ONCE-6, ACC-7: the name is compared with the answer, also when the user has left the settings meanwhile; a lost account is asked about anew at the next opening.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)] // a stop of an account that is off: it would be turned on by the former name
+    public void Set8_LeavingDoesNotLetItGoOn(bool isOn) => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        AddStreamers(bench);
+        using var service = new FakeZernio();
+        TaskCompletionSource? gate = null;
+        await using var session = OpenForPublishing(bench, service, () => gate?.Task ?? Task.CompletedTask);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        await session.Publishing.LookAsync();
+        string? Stopped() => bench.Look(d => PublishSettings.Read(d.Connection, "a1")).Stopped;
+        using (var database = bench.Folder.Open())
+        {
+            PublishSettings.Choose(database, Engine.Channels.WatchedChannel.Read(database.Connection)[0].Id, "a1");
+            PublishSettings.Change(database, "a1", s => s with { On = isOn, PerDay = 2 });
+            PublishSettings.Stop(database.Connection, "a1", "Причина");
+        }
+
+        var window = OfSettings(session, []);
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 1 && CardOf(block, "a1").Resume.IsEnabled);
+        service.Instead["GET accounts"] = (200, TwoAccounts.Replace("\"invented\"", "\"invented_other\""));
+        gate = new();
+        Click(CardOf(block, "a1").Resume);
+        window.Sections.SelectedIndex = 0;
+        await Until(() => window.Place.Content is App.Screens.OverviewScreen);
+        gate.SetResult();
+        await Until(() => window.SaidWords.Text == "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз");
+        Assert.AreEqual("Причина", Stopped());
+
+        // The same name, and the user has left again: it goes on, and the words are about now.
+        block = await OpenPublishingAsync(window);
+        await Until(() => NameOf(CardOf(block, "a1").Resume) == "Продолжить публикацию в @invented_other");
+        gate = new();
+        Click(CardOf(block, "a1").Resume);
+        window.Sections.SelectedIndex = 0;
+        gate.SetResult();
+        await Until(() => window.SaidWords.Text == (isOn ? "Публикация продолжается в @invented_other" : "Остановка снята. Публикация выключена"));
+        Assert.IsNull(Stopped());
+
+        // Lost at the last question and connected again under the same number: known without the button.
+        service.Instead["GET accounts"] = (200, """{"data": []}""");
+        await session.Publishing.LookAsync();
+        service.Instead["GET accounts"] = (200, TwoAccounts);
+        block = await OpenPublishingAsync(window);
+        await Until(() => ((AccountCard)CardOf(block, "a1").DataContext).To == "@invented");
         window.MayClose = true;
         window.Close();
     });

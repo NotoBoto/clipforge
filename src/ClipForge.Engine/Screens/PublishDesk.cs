@@ -69,8 +69,22 @@ public sealed class PublishDesk(Publisher publisher, ZernioAddress service, Tech
             : (null, $"Zernio прислал ссылку на незнакомый сайт: {page.Host}. Программа её не открыла.");
     }
 
+    /// <summary>ONCE-6, ACC-7: another TikTok may be behind the same number by now, so the names are asked again and compared with those the user has read.</summary>
     /// <param name="account">Null: the common stop.</param>
-    public Task<string?> AllowAsync(string? account) => TryAsync(() => publisher.AllowAsync(account));
+    /// <param name="read">Of the accounts that go on, as they were at the press. Only the answer itself is compared: what is drawn may be old.</param>
+    public async Task<string?> AllowAsync(string? account, IReadOnlyList<TikTokAccount> read)
+    {
+        if (read.Count > 0)
+        {
+            await LookAsync();
+            if (Error != "")
+                return $"Не продолжено: имя аккаунта проверить не получилось. {Error}";
+            if (read.Any(r => Accounts?.Any(a => a.Id == r.Id && a.Name == r.Name) != true))
+                return "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз";
+        }
+
+        return await TryAsync(() => publisher.AllowAsync(account));
+    }
 
     /// <summary>The names belong to the former key; its question may still be on the way.</summary>
     private async Task ForgetAsync()

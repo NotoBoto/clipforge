@@ -35,7 +35,8 @@ internal partial class PublishBlock : UserControl
             return;
         Desk.Changed = ShowLast;
         Visibility = Visibility.Visible;
-        if (!hasLooked && publish.HasKey && Desk.Accounts is null)
+        // Once for the session; an account that was lost then may be connected again, so about it also at every opening.
+        if (!hasLooked && publish.HasKey && (Desk.Accounts is null || Words(state).Cards.Exists(c => c.Flow == Flow.Lost)))
         {
             hasLooked = true;
             _ = Desk.LookAsync(); // comes back here
@@ -43,7 +44,7 @@ internal partial class PublishBlock : UserControl
 
         Shelf.Show(publish.Common.ShelfDays);
         isAgreed &= publish.Common.AgreedAt is null;
-        var now = Engine.Screens.PublishBlock.From(publish, Desk.Accounts, Desk.IsAsked, Desk.Error, isAgreed, state.Paused);
+        var now = Words(state);
         Fit(Streamers, now.Streamers.Select(s => s.Id), _ => new PublishStreamer { Save = SaveAsync });
         foreach (var (row, place) in now.Streamers.Zip(Streamers.Children.Cast<PublishStreamer>()))
             place.Show(row);
@@ -58,6 +59,8 @@ internal partial class PublishBlock : UserControl
         KeyWords.Text = now.HasKey ? "Ключ сохранён и зашифрован, показать его нельзя. Чтобы заменить, вставьте новый." : "Создайте ключ в кабинете Zernio и вставьте сюда. Программа проверит его и сохранит зашифрованным.";
         DeleteKey.Visibility = Seen(now.HasKey && KeyQuestion.Visibility != Visibility.Visible);
     }
+
+    private Engine.Screens.PublishBlock Words(ScreenState state) => Engine.Screens.PublishBlock.From(state.Publish!, Desk!.Accounts, Desk.IsAsked, Desk.Error, isAgreed, state.Paused);
 
     /// <summary>What the window has read last, and not what was shown last: while a field has the focus, the window reads and does not show.</summary>
     private void ShowLast()
@@ -191,24 +194,13 @@ internal partial class PublishBlock : UserControl
     /// <param name="account">Null: the common stop.</param>
     private Task AllowAsync(Button by, string? account) => WorkAsync(by, "Продолжаем…", async window =>
     {
-        // ACC-7: another TikTok may be behind the same number by now, and the names are those of the last question.
-        string Read() => string.Join(", ", Now.Cards.Where(c => c.Settings.On && (account is null || c.Id == account)).Select(c => c.To ?? "?"));
-        var read = Read();
-        if (read != "")
-        {
-            await Desk!.LookAsync();
-            ShowLast();
-            if (Desk.Error != "" || Read() != read)
-            {
-                window.Say(Desk.Error != "" ? $"Не продолжено: имя аккаунта проверить не получилось. {Desk.Error}" : "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз");
-                return;
-            }
-        }
-
-        var error = await Desk!.AllowAsync(account);
+        var hadKey = Now.HasKey;
+        var error = await Desk!.AllowAsync(account, Now.ToResume(account)); // the names as they are at the press
         await window.SaveAsync(null, _ => new(0, null, "")); // changes nothing, but reads for certain: what is said must be true now
         ShowLast();
-        window.Say(error ?? Now.Resumed(account));
+        var now = Words(window.Last!); // not what is drawn: the user may have left the settings
+        if (now.HasKey || !hadKey) // the key was deleted meanwhile: the words of the deletion are the ones to stay
+            window.Say(error ?? now.Resumed(account));
     });
 
     private void Agree(bool agreed)
