@@ -29,10 +29,52 @@ public static partial class Backup
     {
         Directory.CreateDirectory(database.Folder.Backups);
         var part = Path.Combine(database.Folder.Backups, "clipforge.part.db");
+        Write(database.Connection, part);
+        var stem = Path.Combine(database.Folder.Backups, $"clipforge-{Database.FileStamp(database.Clock)}-{why}");
+        var path = $"{stem}.db";
+        for (var n = 2; File.Exists(path); n++)
+            path = $"{stem}-{n}.db";
+        ReadyFile.Move(part, path);
+
+        // An update that fails at every start must not push out the daily copies: one copy per former version is enough.
+        if (why.StartsWith(Upgrade, StringComparison.Ordinal))
+            foreach (var old in Copies(database.Folder).Where(p => p != path && OurName().Match(Path.GetFileName(p)).Groups[1].Value == why))
+                ReadyFile.Patiently(() => File.Delete(old));
+
+        // The new copy stays even if the clock went back and it looks the oldest.
+        foreach (var old in Copies(database.Folder).Where(p => p != path).SkipLast(Keep - 1))
+            ReadyFile.Patiently(() => File.Delete(old));
+        return path;
+    }
+
+    /// <summary>INST-1: a copy of the base as it is, before a new program updates it. The caller holds the lock of the folder.</summary>
+    public static void To(DataFolder folder, string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || Path.Exists(path) || !Directory.Exists(Path.GetDirectoryName(path)))
+            throw new RefusedException("нужен полный путь к новому файлу в папке, которая уже есть");
+        if (!Database.IsThere(folder))
+            throw new RefusedException("базы нет, копировать нечего");
+        try
+        {
+            using var connection = Database.Connect(folder.Database, SqliteOpenMode.ReadWrite);
+            if (connection.Scalar<long>("PRAGMA application_id") != Database.BaseMark)
+                throw new RefusedException("clipforge.db — не база ClipForge");
+            var part = ReadyFile.Part(path);
+            Write(connection, part);
+            ReadyFile.Move(part, path);
+        }
+        catch (SqliteException e) when (Database.Damaged(e) is { } refused)
+        {
+            throw refused;
+        }
+    }
+
+    private static void Write(SqliteConnection from, string part)
+    {
         Clean(part);
         using (var copy = Database.Connect(part))
         {
-            database.Connection.BackupDatabase(copy);
+            from.BackupDatabase(copy);
             // One file without a -wal of its own; the mark sits in the header itself.
             copy.Execute("PRAGMA journal_mode=DELETE");
             copy.Execute($"PRAGMA application_id={Database.CopyMark}");
@@ -41,21 +83,6 @@ public static partial class Backup
         }
 
         ReadyFile.Flush(part);
-        var stem = Path.Combine(database.Folder.Backups, $"clipforge-{Database.FileStamp(database.Clock)}-{why}");
-        var path = $"{stem}.db";
-        for (var n = 2; File.Exists(path); n++)
-            path = $"{stem}-{n}.db";
-        File.Move(part, path);
-
-        // An update that fails at every start must not push out the daily copies: one copy per former version is enough.
-        if (why.StartsWith(Upgrade, StringComparison.Ordinal))
-            foreach (var old in Copies(database.Folder).Where(p => p != path && OurName().Match(Path.GetFileName(p)).Groups[1].Value == why))
-                File.Delete(old);
-
-        // The new copy stays even if the clock went back and it looks the oldest.
-        foreach (var old in Copies(database.Folder).Where(p => p != path).SkipLast(Keep - 1))
-            File.Delete(old);
-        return path;
     }
 
     [GeneratedRegex(@"\Aclipforge-\d{8}-\d{6}-(daily|upgrade-v\d+)(-\d+)?\.db\z")]

@@ -17,13 +17,18 @@ public partial class App : Application
     private MainWindow? window;
     private Tray? tray;
 
+    /// <summary>CMD-7: where the program lies; tests give another folder.</summary>
+    internal string Program { get; init; } = AppContext.BaseDirectory;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var data = Environment.GetEnvironmentVariable("CLIPFORGE_DATA");
+        var variable = Environment.GetEnvironmentVariable("CLIPFORGE_DATA");
+        var data = variable;
         try
         {
             KillOnCloseJob.Enter(); // RUN-2
+            data = DataPointer.Find(variable, Program);
             session = Session.Open(data, new Surroundings { Secrets = Environment.GetEnvironmentVariable("CLIPFORGE_SECRETS") });
         }
         catch (Exception error)
@@ -40,6 +45,10 @@ public partial class App : Application
             return;
         }
 
+        var autostart = Autostart.OfWindows();
+        if (string.IsNullOrWhiteSpace(variable)) // the installed program, not one in development
+            autostart.Follow();
+
         window = new MainWindow(new Attention(session.Read, session.Change, Sound.Play, TimeProvider.System).Look)
         {
             CheckKey = session.Twitch.LookAsync,
@@ -53,7 +62,7 @@ public partial class App : Application
             Hand = session.Hand,
             Cameras = session.Cameras,
             Publishing = session.Publishing,
-            Autostart = Autostart.OfWindows(),
+            Autostart = autostart,
             Seen = state => tray?.Show(state),
             PlaySound = Sound.Play,
         };

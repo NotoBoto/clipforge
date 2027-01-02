@@ -91,6 +91,58 @@ public partial class WindowTests
         Cameras = session.Cameras,
     };
 
+    /// <summary>
+    /// <see cref="MainWindow.RefreshAsync"/> that cannot be skipped: it does nothing while the window is already reading, and that
+    /// look may have begun before what the test has just changed.
+    /// </summary>
+    private static async Task ReadAnew(MainWindow window)
+    {
+        window.Timer.Stop(); // it would take the turn between the two
+        await window.SaveAsync(null, _ => null!); // waits for the look that goes
+        await window.RefreshAsync();
+        window.Timer.Start();
+    }
+
+    /// <summary>The race itself: a look that began before the change is still going.</summary>
+    [TestMethod]
+    public void Ui7_ATestSeesWhatItHasChanged() => OnWindowThread(async () =>
+    {
+        var channel = "first";
+        using var go = new ManualResetEventSlim(true);
+        var reads = 0;
+        var window = Make(() =>
+        {
+            var state = State(channel);
+            Interlocked.Increment(ref reads);
+            go.Wait();
+            return state;
+        });
+        window.Show();
+        await Until(() => Shows("first"));
+        window.Timer.Stop();
+        await window.SaveAsync(null, _ => null!);
+        go.Reset();
+        var before = reads;
+        var old = window.RefreshAsync();
+        await Until(() => Volatile.Read(ref reads) > before);
+        channel = "second";
+        await window.RefreshAsync(); // skipped
+        Assert.IsTrue(Shows("first"));
+        var anew = ReadAnew(window);
+        go.Set();
+        await anew;
+        Assert.IsTrue(Shows("second"));
+        await old;
+        window.MayClose = true;
+        window.Close();
+
+        bool Shows(string name)
+        {
+            window.UpdateLayout();
+            return Texts(window).Any(t => t.Text == $"Обрабатывается стрим {name}");
+        }
+    });
+
     private static async Task<ChannelScreen> OpenChannelAsync(MainWindow window, string name)
     {
         window.Sections.SelectedIndex = 2;
@@ -166,14 +218,14 @@ public partial class WindowTests
         screen.CaptionCard.Input.Text = "длинный абзац";
         Leave(screen.CaptionCard.Input);
         await Until(() => window.SaidWords.Text == "Не сохранено: ошибка программы." && !screen.CaptionCard.Input.IsReadOnly);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.AreEqual("длинный абзац", screen.CaptionCard.Input.Text);
         Sql("DROP TRIGGER broken");
         Leave(screen.CaptionCard.Input);
         await Until(() => window.SaidWords.Text == "Сохранено" && Now().CaptionCard == "длинный абзац");
 
         // UI-12: a number and a link that are not finished.
-        await window.RefreshAsync();
+        await ReadAnew(window);
         screen.Link.Text = "twitch.tv/vid";
         screen.Clips.Input.Focus();
         Assert.IsTrue(screen.Clips.Input.IsKeyboardFocused);
@@ -273,8 +325,8 @@ public partial class WindowTests
 
         // Not known which one is the last: no button, and no second question before a minute has passed.
         await Until(() => !twitch.Looked.IsEmpty);
-        await window.RefreshAsync();
-        await window.RefreshAsync();
+        await ReadAnew(window);
+        await ReadAnew(window);
         Assert.IsFalse(Buttons(window).Any(b => b.Content is "Обработать последнюю запись"));
         Assert.HasCount(1, twitch.Looked);
         twitch.Closed = null;
@@ -284,11 +336,11 @@ public partial class WindowTests
         var put = Buttons(window).Single(b => b.Content is "Обработать последнюю запись");
         put.Focus();
         await session.Actions.DoAsync(ScreenAction.Resume); // the words of the message change, and the focus stays (UI-7)
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.IsFalse(Texts(screen).Any(t => t.Text.Contains("Программа на паузе: запись встанет")));
         Assert.AreNotSame(screen.Heading, FocusManager.GetFocusedElement(window));
         await session.Actions.DoAsync(ScreenAction.Pause);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Click(Buttons(window).Single(b => b.Content is "Обработать последнюю запись"));
         Click(Buttons(window).Single(b => b.Content is "Проверяем…")); // twice is once
         await Until(() => window.Said.IsVisible);
@@ -379,7 +431,7 @@ public partial class WindowTests
         await Until(() => window.Undo.IsVisible && camera.Work.IsVisible && !camera.GiveUp.IsVisible);
         bench.Folder.Clock.Time += TimeSpan.FromSeconds(0.9);
         Click(camera.Foot.Later);
-        await window.RefreshAsync();
+        await ReadAnew(window);
         camera = await OpenCamera();
         await UndoUnderTheCamera("Здесь окошка нет", answered: 2);
         // It would write over what is drawn after it was offered.

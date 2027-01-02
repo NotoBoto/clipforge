@@ -10,6 +10,7 @@ using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Pipeline;
+using Microsoft.Win32;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -293,6 +294,28 @@ public partial class WindowTests
         app.WaitForExit();
     }
 
+    /// <summary>CMD-7, SET-3: as Windows or a double click starts it, without the variable; the registry is a key of the test.</summary>
+    [TestMethod]
+    [DataRow(true, "MainWindow, False; True")]
+    [DataRow(false, "MessageWindow, True; False")]
+    public void Cmd7_TheInstalledProgramFindsItsData(bool hasBase, string shown)
+    {
+        using var bench = new Bench();
+        var program = Directory.CreateDirectory(Path.Combine(bench.Folder.Data.Root, "a program")).FullName;
+        File.WriteAllText(Path.Combine(program, DataPointer.FileName), bench.Folder.Data.Root);
+        if (hasBase)
+            using (var database = bench.Folder.Open())
+                database.Write(t => CommonSettings.Change(t, bench.Folder.Clock, s => s with { Sound = false }));
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ClipForge.Engine.Tests.exe"), ["app", Autostart.Quiet]) { RedirectStandardOutput = true };
+        start.Environment.Remove("CLIPFORGE_DATA");
+        start.Environment.Remove("CLIPFORGE_SECRETS");
+        start.Environment["CLIPFORGE_TEST_PROGRAM"] = program;
+        using var app = Process.Start(start)!;
+        Assert.AreEqual(shown, app.StandardOutput.ReadToEnd().Trim());
+        app.WaitForExit();
+        Assert.AreEqual(hasBase, File.Exists(bench.Folder.Data.Database));
+    }
+
     /// <summary>`app`: this program once more, on a desktop that nobody sees; there it is the application, says what window it has once it has started, and ends.</summary>
     internal static int RunApp(string[] args)
     {
@@ -310,12 +333,20 @@ public partial class WindowTests
 
         var thread = new Thread(() =>
         {
-            var app = new ClipForge.App.App();
+            // Never the real registry of the user. The record there leads to a file that is gone.
+            var key = $@"Software\ClipForge.Tests.{Guid.NewGuid()}";
+            Autostart.User = Registry.CurrentUser.CreateSubKey(key, true, RegistryOptions.Volatile);
+            using (var run = Autostart.User.CreateSubKey(Autostart.Run, true, RegistryOptions.Volatile))
+                run.SetValue(Product.Name, "\"D:\\no such folder\\ClipForge.App.exe\" --tray");
+            var program = Environment.GetEnvironmentVariable("CLIPFORGE_TEST_PROGRAM");
+            var app = new ClipForge.App.App { Program = program ?? AppContext.BaseDirectory };
             app.InitializeComponent();
             // Comes when the start is over or shows a message.
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
-                Console.WriteLine(string.Join("; ", app.Windows.Cast<Window>().Select(w => $"{w.GetType().Name}, {w.IsVisible}")));
+                Console.WriteLine(string.Join("; ", app.Windows.Cast<Window>().Select(w => $"{w.GetType().Name}, {w.IsVisible}"))
+                    + (program is null ? "" : $"; {Autostart.OfWindows().IsOn}"));
+                Registry.CurrentUser.DeleteSubKeyTree(key);
                 Environment.Exit(0);
             });
             app.Run();

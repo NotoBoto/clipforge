@@ -319,7 +319,7 @@ public class SessionTests
 
     private static string Refusal(string? data, TimeSpan? patience = null) => Assert.ThrowsExactly<RefusedException>(() => { _ = Session.Open(data, patience: patience); }).Message;
 
-    private static string ReadShared(string path)
+    internal static string ReadShared(string path)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return new StreamReader(file).ReadToEnd();

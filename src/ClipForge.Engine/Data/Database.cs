@@ -122,7 +122,7 @@ public sealed class Database : IDisposable
     internal static string FileStamp(TimeProvider clock) =>
         clock.GetLocalNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 
-    private static bool IsThere(DataFolder folder)
+    internal static bool IsThere(DataFolder folder)
     {
         if (!Directory.Exists(folder.Root))
             throw new RefusedException("папки данных нет");
@@ -136,7 +136,7 @@ public sealed class Database : IDisposable
         return true;
     }
 
-    private static RefusedException? Damaged(Exception e) => e is SqliteException { SqliteErrorCode: 11 or 26 } // SQLITE_CORRUPT, SQLITE_NOTADB
+    internal static RefusedException? Damaged(Exception e) => e is SqliteException { SqliteErrorCode: 11 or 26 } // SQLITE_CORRUPT, SQLITE_NOTADB
         ? new RefusedException($"база повреждена; вернитесь к копии командой {RestoreCommand}", e)
         : null;
 

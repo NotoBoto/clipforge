@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Processes;
 
@@ -99,7 +100,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
             await file.WriteAsync(Encoding.UTF8.GetBytes(text), cancel);
             file.Flush(flushToDisk: true);
         }
-        File.Move(part, path, overwrite: true);
+        ReadyFile.Move(part, path, overwrite: true);
     }
 
     public static IReadOnlyList<string> Arguments(string video, EditList sheet, string subtitles, string clip) =>

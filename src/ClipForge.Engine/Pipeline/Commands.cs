@@ -19,10 +19,11 @@ public static partial class Commands
         cancel <запись>                  снять с очереди незаконченную запись
         delete video <запись> [--yes]    удалить видео записи насовсем; без --yes — только показать, что будет удалено
         delete clip <клип> [--yes]       удалить файл клипа насовсем; без --yes — только показать, что будет удалено
+        copy <новый файл>                сделать копию базы, саму базу не меняя
         restore <копия>                  вернуть базу из копии; копии лежат в папке backup
         """;
 
-    /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
+    /// <param name="data">The data folder (CMD-3, CMD-7).</param>
     /// <returns>The exit code.</returns>
     public static async Task<int> RunAsync(IReadOnlyList<string> arguments, string? data, TextWriter output, CancellationToken cancel,
         Surroundings? around = null)
@@ -54,6 +55,7 @@ public static partial class Commands
                     ? Deletion.DeleteVideo(database, Number(arguments[2]), arguments.Count == 4, around.OnDelete, output)
                     : Deletion.DeleteClip(database, arguments[2], arguments.Count == 4, around.OnDelete, output))
                 ? Ok : Error), // DEL-2: code 0 only when the file is gone
+            ["copy", _] => _ => Task.FromResult(Ok), // made below: opening the base would update it (INST-1)
             // The return itself is made below: it needs the base closed (DB-8).
             ["restore", _] => Now(_ => output.WriteLine(
                 @"база возвращена из копии, прежняя отложена в backup\replaced-<дата>; незаконченные записи ждут retry или cancel, подробно — status")),
@@ -81,6 +83,13 @@ public static partial class Commands
             }
 
             using var only = Lock(folder);
+            if (arguments is ["copy", var to])
+            {
+                Backup.To(folder, to);
+                output.WriteLine("копия базы сделана");
+                return Ok;
+            }
+
             if (arguments is ["restore", var copy])
                 Restore.Run(folder, copy, around.Clock, around.OnRestoreRename);
             using var database = Database.Open(folder, around.Clock);
