@@ -391,12 +391,23 @@ internal partial class MainWindow : Window
         if (Sections.SelectedItem is MenuItem item)
             Go(new(item.Section, () => item.Section switch
             {
-                Section.Overview => new OverviewScreen(id => OpenRecording(Section.Overview, id), () => OpenClips(), folder => StartExplorer($"\"{folder}\""),
-                    () => Sections.SelectedItem = ItemOf(Section.Settings), Press, OpenChannel, adding),
+                Section.Overview => new OverviewScreen(id => OpenRecording(Section.Overview, id), clip => OpenClips(clip is null ? null : ClipList.Accepted, clip), folder => StartExplorer($"\"{folder}\""),
+                    OpenSettings, Press, OpenChannel, adding),
                 Section.Channels => new ChannelsScreen(OpenChannel, adding),
                 Section.Settings => new SettingsScreen(CheckKey, Autostart, Data, folder => StartExplorer($"\"{folder}\""), question => _ = ActAsync(question, () => DeleteVideo(question)), PlaySound, Publishing, OpenPage),
                 _ => throw new InvalidOperationException(),
             }));
+    }
+
+    /// <param name="atPublishing">NOTE-10: this block is in the middle of the screen of settings.</param>
+    private void OpenSettings(bool atPublishing)
+    {
+        Sections.SelectedItem = ItemOf(Section.Settings);
+        if (!atPublishing || Place.Content is not SettingsScreen screen)
+            return;
+        UpdateLayout();
+        Scroll.ScrollToVerticalOffset(screen.Publish.TranslatePoint(default, screen).Y);
+        screen.Publish.Heading.Focus();
     }
 
     /// <summary>INB-1.</summary>

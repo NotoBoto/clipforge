@@ -50,7 +50,7 @@ public class AttentionTests
     [TestMethod]
     public void Note1_EveryAffairSoundsOnceAndAgainOnlyIfItCameBack()
     {
-        foreach (var (title, _, _, stops, _, _, _, with, without) in OverviewTests.Cases())
+        foreach (var (title, _, _, stops, _, _, _, with, without) in OverviewTests.Cases().Where(c => !c.Title.StartsWith("Клипы больше суток", StringComparison.Ordinal))) // these are counted in the base: StandingClipsTests
         {
             Assert.AreEqual(0, Next(without), title);
             Assert.AreEqual(stops ? 1 : 0, Next(with), title);

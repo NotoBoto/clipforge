@@ -14,8 +14,10 @@ namespace ClipForge.Engine.Publishing;
 /// </summary>
 public sealed class Publisher : IDisposable
 {
-    private static readonly TimeSpan Look = TimeSpan.FromMinutes(1), AfterFailure = TimeSpan.FromMinutes(15),
+    private static readonly TimeSpan Look = TimeSpan.FromMinutes(1),
         Patience = TimeSpan.FromHours(1); // as long as the address is waited for
+
+    internal static readonly TimeSpan AfterFailure = TimeSpan.FromMinutes(15);
 
     /// <summary>How the reason of a stop begins when the service gave it, and not the file.</summary>
     internal const string Refused = "Zernio не даёт отправить клип";
@@ -52,6 +54,9 @@ public sealed class Publisher : IDisposable
     public string? ProblemOf(string account) => problems.GetValueOrDefault(account);
 
     public bool HasKey => Key is not null;
+
+    /// <summary>False: the variable of Windows is not seen or leads nowhere, so nobody knows whether there is a key.</summary>
+    public bool HasKeyFolder => Directory.Exists(secrets);
 
     private string? Key => secrets is null ? null : ZernioKey.Read(secrets);
 
@@ -495,7 +500,7 @@ public sealed class Publisher : IDisposable
     {
         try
         {
-            return new(folder.Clip(clip), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return new ClipFile(folder.Clip(clip), log);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -503,8 +508,29 @@ public sealed class Publisher : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            log.Write("the file of a clip", e);
-            throw new ZernioException(null, ClipHeld);
+            throw Held(log, e);
+        }
+    }
+
+    private static ZernioException Held(TechLog log, Exception e)
+    {
+        log.Write("the file of a clip", e);
+        return new(null, ClipHeld);
+    }
+
+    /// <summary>SEND-2: bytes that cannot be read are a failure of the file, not of the network that was to carry them. It is closed before the request to publish.</summary>
+    private sealed class ClipFile(string path, TechLog log) : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw Held(log, e);
+            }
         }
     }
 

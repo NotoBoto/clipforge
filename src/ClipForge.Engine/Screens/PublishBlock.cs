@@ -42,6 +42,8 @@ public sealed record AccountCard(string Id, string? To, string Name, Mark Mark, 
 public sealed record PublishBlock(Mark Mark, string Title, string Below, string Resume, bool CanResume, bool HasKey, string Accounts, int ShelfDays,
     string Choosing, Same<StreamerRow> Streamers, Same<AccountCard> Cards)
 {
+    public bool HasKeyFolder { get; init; } = true;
+
     public const string Consent = "Согласен: клипы, которые я приму, выходят в TikTok сами, сразу и видимыми всем, во все аккаунты, где я включу публикацию. Удалить вышедший ролик программа не может, это делаю я сам в TikTok. Соглашаюсь с правилами TikTok за все такие клипы всех стримеров.";
 
     private const string AskNames = "нажмите «Обновить список»";
@@ -55,7 +57,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var (mark, title, below) = State(state, cards, on, paused);
         return new(mark, title, below,
             state.Common.Stopped is null ? "" : on.FindAll(c => c.Flow != Flow.Stopped) is { Count: > 0 } resumed ? $"Продолжить публикацию в {Names(resumed)}" : "Снять общую остановку", on.TrueForAll(c => c.To is not null), state.HasKey,
-            !state.HasKey ? "Сначала сохраните ключ Zernio."
+            !state.HasKey ? First(state)
                 : isAsked ? "Спрашиваем у Zernio имена аккаунтов…"
                 : error != "" ? $"Имена аккаунтов узнать не получилось. {error}"
                 : known is [] ? "Подключённых аккаунтов пока нет."
@@ -64,7 +66,8 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             state.Common.ShelfDays,
             state.Streamers.Count == 0 ? "Стримеров пока нет. Добавьте канал в разделе «Каналы»." : cards.Count == 0 ? "Выбирать пока не из чего: сначала подключите аккаунт TikTok." : "Сюда выйдут клипы, которые вы примете. Одному аккаунту можно дать несколько стримеров.",
             new(state.Streamers.Select(s => new StreamerRow(s.Id, s.Name, s.Account, s.Waiting, Choices(s, known)))),
-            new(cards));
+            new(cards))
+        { HasKeyFolder = state.HasKeyFolder };
     }
 
     /// <summary>The names the user reads on «Продолжить».</summary>
@@ -101,13 +104,13 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var found = known?.FirstOrDefault(a => a.Id == settings.Account);
         var (name, to, isLost) = (Name(settings.Account, known), found is { Name: not "" } ? $"@{found.Name}" : null, known is not null && found is null);
         var isExpired = found is { NeedsLogin: true };
-        var missing = !state.HasKey ? "Сначала сохраните ключ Zernio."
+        var missing = !state.HasKey ? First(state)
             : isLost || isExpired ? "Сначала подключите этот аккаунт снова."
             : to is null ? $"Сначала нужно узнать имя аккаунта: {AskNames}."
             : "";
-        var (isAsking, streamers) = (state.Common.AgreedAt is null && !settings.On, state.Streamers.Where(s => s.Account == settings.Account).Select(s => s.Name).ToList());
-        var (flow, mark, title, below) = State(state, account, isLost, isExpired, missing, paused, streamers.Count > 0);
-        var whose = streamers.Count switch { 0 => "стример не выбран", 1 => $"стример {streamers[0]}", _ => $"стримеры {string.Join(", ", streamers)}" };
+        var isAsking = state.Common.AgreedAt is null && !settings.On;
+        var (flow, mark, title, below) = State(state, account, isLost, isExpired, missing, paused, state.Streamers.Any(s => s.Account == settings.Account));
+        var whose = Whose(state, settings.Account);
         return new(settings.Account, to, name, mark, title, $"{below} {char.ToUpper(whose[0])}{whose[1..]}.".TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
             settings.On ? "Принятые клипы выходят сами, сразу и видимыми всем. Если выключить, очередь остановится, но не сотрётся."
                 : missing != "" ? $"Включить нельзя. {missing}"
@@ -147,7 +150,9 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     {
         if (state.Common.Stopped is { } reason) // ONCE-6: the accounts and the limits before "Продолжить"
             return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {c.Whose}, {Limits(c.Settings)}{(c.Flow == Flow.Stopped ? ". Остановлен и сам, продолжить его можно ниже" : "")}.").Prepend($"{reason.TrimEnd('.')}."))
-                + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : "нет ключа Zernio")}." : ""));
+                + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : state.HasKeyFolder ? "нет ключа Zernio" : "не найдена папка ключей")}." : ""));
+        if (state is { HasKey: false, HasKeyFolder: false })
+            return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", $"Не найдена папка ключей. {PublishState.NoFolder}") : (Mark.Error, "Клипы не уходят: не найдена папка ключей", PublishState.NoFolder);
         if (!state.HasKey)
             return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", "Начните с ключа Zernio.") : (Mark.Error, "Клипы не уходят: нет ключа Zernio", "Вставьте ключ ниже.");
         if (on.Count == 0)
@@ -252,8 +257,17 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     }
 
     /// <summary>Without a name the end of the number tells one from another.</summary>
-    private static string Name(string id, IReadOnlyList<TikTokAccount>? known) =>
+    internal static string Name(string id, IReadOnlyList<TikTokAccount>? known) =>
         known?.FirstOrDefault(a => a.Id == id) is { Name: not "" } account ? $"@{account.Name}" : $"аккаунт …{id[^Math.Min(4, id.Length)..]}";
+
+    internal static string Whose(PublishState state, string account) => state.Streamers.Where(s => s.Account == account).Select(s => s.Name).ToList() switch
+    {
+        [] => "стример не выбран",
+        [var one] => $"стример {one}",
+        var several => $"стримеры {string.Join(", ", several)}",
+    };
+
+    private static string First(PublishState state) => state.HasKeyFolder ? "Сначала сохраните ключ Zernio." : "Сначала нужна папка ключей.";
 
     private static string Names(List<AccountCard> cards) => string.Join(", ", cards.Select(c => c.Name));
 

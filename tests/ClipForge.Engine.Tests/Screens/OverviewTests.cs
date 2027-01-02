@@ -1,6 +1,7 @@
 using ClipForge.Engine.Channels;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
+using ClipForge.Engine.Publishing;
 using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Pipeline;
@@ -149,6 +150,78 @@ public class OverviewTests
         yield return ("Ключ Twitch лежит открытым", "Ключ не удалось зашифровать, он лежит открытым.", Mark.NeedsYou, false, none, AffairButton.Settings, "",
             Key(Works with { File = KeyFile.Accepted, Copy = KeyCopy.NotSaved }), fine);
         yield return ("Новый ключ Twitch не подошёл", "Twitch не принял новый ключ. Работает прежний.", Mark.NeedsYou, false, none, AffairButton.Settings, "", Key(Works with { File = KeyFile.Rejected }), fine);
+
+        // NOTE-10. Where these words of the publisher come from: PublishAffairsTests.
+        const string who = "@primer_clips, стример primer_studio. ", then = " Дальше программа продолжит сама.",
+            maybeNew = " Подключится прежним — программа продолжит сама. Не помогло — в Zernio он теперь новый: выберите новый стримеру и включите. Клипы из очереди тогда останутся принятыми, отправить их можно у клипа: «Опубликовать».";
+        ScreenState Publish(string? problem = null, int waiting = 2, string? stopped = null, string? all = null, bool hasKey = true, bool on = true) => fine with
+        {
+            Accounts = [new("acc_0001", "primer_clips")],
+            Publish = PublishBlockTests.Ready with
+            {
+                HasKey = hasKey,
+                Common = PublishBlockTests.Agreed with { Stopped = all },
+                Accounts = [new((on ? PublishBlockTests.On : PublishBlockTests.Off) with { Stopped = stopped }, problem, waiting)],
+            },
+        };
+        const string noKey = "Zernio не принял ключ. Вставьте новый ключ в настройках", refused = "Zernio не даёт отправить клип. Сервис не принял клип (403 forbidden)";
+        yield return ("Публикация в TikTok остановлена и ждёт вас", "Файл отправок releases.jsonl пропал. Проверьте в настройках, куда идут клипы, и нажмите «Продолжить публикацию».", Mark.NeedsYou, true, none,
+            AffairButton.Publishing, "", Publish(all: "Файл отправок releases.jsonl пропал", waiting: 0), Publish(all: "Файл отправок releases.jsonl пропал", on: false));
+        yield return ("Публикация в аккаунт TikTok остановлена и ждёт вас", who + refused + ". Проверьте аккаунт в настройках и нажмите «Продолжить публикацию».", Mark.NeedsYou, true, none,
+            AffairButton.Publishing, "", Publish(stopped: refused), Publish(stopped: refused, on: false));
+        yield return ("Неясно, вышел ли клип в TikTok", who + "Посмотрите в TikTok, там ли он, и ответьте у клипа: «Вышел» или «Не вышел». Сама программа его больше не отправит.", Mark.NeedsYou, true, none,
+            AffairButton.Clip, "", Released(ReleaseState.Unknown), Released(ReleaseState.Sent));
+        yield return ("Неясно, вышли ли клипы в TikTok: 2 клипа", "Посмотрите в TikTok, там ли они, и ответьте у каждого клипа: «Вышел» или «Не вышел». Сама программа их больше не отправит.", Mark.NeedsYou, true, none,
+            AffairButton.Clip, "", Released(ReleaseState.Unknown, ReleaseState.Unknown), Released(ReleaseState.Out, ReleaseState.NotOut));
+        yield return ("Аккаунт TikTok не подключён", who + "В очереди 2 клипа. Подключите его снова в настройках и нажмите «Обновить список»." + maybeNew, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish("Zernio не показывает этот аккаунт TikTok: он отключён"), Publish("Zernio не показывает этот аккаунт TikTok: он отключён", waiting: 0));
+        yield return ("Доступ к аккаунту TikTok истёк", who + "В очереди 2 клипа. В настройках нажмите «Подключить TikTok», войдите в этот же аккаунт и нажмите «Обновить список»." + maybeNew, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish("Доступ Zernio к этому аккаунту TikTok истёк. Подключите его снова"), Publish(on: false));
+        yield return ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", who + "В очереди 2 клипа. Проверьте в кабинете Zernio этот аккаунт и права ключа." + then, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish("Zernio ответил ошибкой (403 forbidden)"), Publish("TikTok сейчас не принимает клипы"));
+        yield return ("Клипы больше суток не уходят в TikTok", "Первая неудача — 4 января в 9:03. Нет связи с Zernio. Проверьте интернет. Если он работает, остаётся ждать: программа пробует снова сама.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Standing("Нет связи с Zernio", 60), Publish(waiting: 0));
+        yield return ("Клипы больше суток не уходят в аккаунт TikTok", who + "Первая неудача — 4 января в 9:03. TikTok сейчас не принимает клипы. Делать ничего не нужно, остаётся ждать: программа пробует снова сама. Можно посмотреть, нет ли предупреждений в самом TikTok.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Standing("TikTok сейчас не принимает клипы", 60), Standing("TikTok сейчас не принимает клипы", 59));
+        yield return ("Zernio отказывает в доступе к аккаунту TikTok", who + "В очереди 2 клипа. Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт, тариф и права ключа.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Asked(hours: 1), Asked(hours: 0));
+        yield return ("Клипы не уходят в TikTok: Zernio не принял ключ", "Вставьте новый ключ в настройках." + then, Mark.Error, true, none, AffairButton.Publishing, "", Publish(noKey), Publish(waiting: 0));
+        yield return ("Клипы не уходят в TikTok: нет ключа Zernio", "Клипы ждут в очереди. Вставьте ключ в настройках.", Mark.Error, true, none, AffairButton.Publishing, "", Publish(hasKey: false), Publish(hasKey: false, waiting: 0));
+        yield return ("Клипы не уходят в TikTok: не найдена папка ключей", "Клипы ждут в очереди. Сам ключ программа не трогала. Проверьте переменную Windows CLIPFORGE_SECRETS и папку, которую она называет, и запустите ClipForge заново.", Mark.Error, true, none,
+            AffairButton.Publishing, "", NoFolder(2), NoFolder(0));
+        yield return ("Клипы не уходят в TikTok: не хватает тарифа Zernio", "На бесплатном — до двух аккаунтов TikTok. Уберите лишний или оплатите тариф в кабинете Zernio: программа сама ничего не оплачивает." + then, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish($"{Zernio.Plan} (402 payment_required)"), Publish(waiting: 0));
+        yield return ("Клипы не уходят в TikTok: в Zernio слишком много аккаунтов", "Профилей или аккаунтов там больше, чем программа умеет показать. Уберите лишние в кабинете Zernio." + then, Mark.Error, true, none,
+            AffairButton.Publishing, "", Publish("В Zernio профилей или аккаунтов больше, чем программа умеет показать. Уберите лишние"), Publish(waiting: 0));
+
+        ScreenState Standing(string reason, int minutes) => Publish(reason) is var state && new DateTimeOffset(2027, 1, 4, 9, 3, 0, state.Publish!.Now.Offset) is var since ? state with
+        {
+            Publish = state.Publish with
+            {
+                Accounts = [state.Publish.Accounts[0] with { IsDue = true, OldestAskedAt = since }],
+                Told = new HashSet<string> { $"publish failing acc_0001  {Database.Stamp(since)} {minutes} {Database.Stamp(state.Publish.Now)} {reason}" },
+            },
+        } : null!;
+
+        ScreenState Asked(int hours) => Publish("Zernio ответил ошибкой (403 forbidden)").Publish is var asked
+            ? fine with { Accounts = [new("acc_0001", "primer_clips")], Publish = asked! with { Accounts = [asked.Accounts[0] with { AskedSince = asked.Now.AddHours(-hours) }] } } : null!;
+
+        ScreenState NoFolder(int waiting) => Publish(hasKey: false, waiting: waiting) is var state ? state with { Publish = state.Publish! with { HasKeyFolder = false } } : null!;
+
+        ScreenState Released(params ReleaseState[] states) => Publish(waiting: 0) is var state && Item(StepName.Render, StepState.Done) is var item
+            ? state with
+            {
+                Recordings = state.Recordings with
+                {
+                    Items = [item with
+                    {
+                        Clips = [.. states.Select((to, n) => ClipsPageTests.Clip(n + 1, ClipState.Accepted, 80, "Тайный текст", 30, 100 * n) with
+                        {
+                            Release = new(ClipsPageTests.Id(n + 1), ClipsPageTests.Id(n + 1), "", "", 0, 30, "acc_0001", to, 1, RecordingPageTests.Now, RecordingPageTests.Now, null),
+                        })],
+                    }],
+                },
+            } : null!;
     }
 
     [TestMethod]

@@ -56,7 +56,7 @@ internal partial class PublishBlock : UserControl
         DataContext = now;
         Box.SetResourceReference(Border.BackgroundProperty, now.Mark switch { Mark.Error => "BadSoft", Mark.NeedsYou or Mark.Held => "WarnSoft", _ => "Sunken" });
         Resume.Visibility = Seen(now.Resume != "");
-        KeyWords.Text = now.HasKey ? "Ключ сохранён и зашифрован, показать его нельзя. Чтобы заменить, вставьте новый." : "Создайте ключ в кабинете Zernio и вставьте сюда. Программа проверит его и сохранит зашифрованным.";
+        KeyWords.Text = now.HasKey ? "Ключ сохранён и зашифрован, показать его нельзя. Чтобы заменить, вставьте новый." : !now.HasKeyFolder ? "Ключ здесь пока не сохранить: папка ключей не найдена." : "Создайте ключ в кабинете Zernio и вставьте сюда. Программа проверит его и сохранит зашифрованным.";
         DeleteKey.Visibility = Seen(now.HasKey && KeyQuestion.Visibility != Visibility.Visible);
     }
 
