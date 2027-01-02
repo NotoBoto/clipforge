@@ -13,8 +13,14 @@ public sealed record StreamerState(string Id, string Name, string? Account, int 
 /// <param name="NextAt">Local time; null: nothing goes.</param>
 public sealed record AccountState(PublishSettings Settings, string? Problem = null, int Waiting = 0, DateTimeOffset? NextAt = null)
 {
-    /// <summary>When a clip was last sent there, as in the base; null: never.</summary>
+    /// <summary>When a clip was last sent there, as in the base, without one that is being sent now; null: never.</summary>
     public string? LastSent { get; init; }
+
+    /// <summary>The first one of the queue may go now: neither the hours, nor the gap, nor the limit holds it. What the service asked to wait for does not count.</summary>
+    public bool IsDue { get; init; }
+
+    /// <summary>When the oldest clip of the queue was put there; null: the queue is empty.</summary>
+    public DateTimeOffset? OldestAskedAt { get; init; }
 
     /// <summary>Since when the oldest of the clips that the service is still asked about waits for the answer; null: none is asked about.</summary>
     public DateTimeOffset? AskedSince { get; init; }
@@ -49,7 +55,9 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
             [.. ids.Select(id => new AccountState(PublishSettings.Read(connection, id), publisher.ProblemOf(id), queue.Count(r => r.Account == id),
                 Releases.NextAt(database, id) is { } at ? TimeZoneInfo.ConvertTime(at, zone) : null)
             {
-                LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id", ("$id", id)),
+                LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id AND state <> 'Sending'", ("$id", id)),
+                IsDue = Releases.NextAt(database, id, database.Clock.GetUtcNow()) <= database.Clock.GetUtcNow(),
+                OldestAskedAt = Releases.Read(connection, "account = $id AND state IN ('Queued', 'Sending')", ("$id", id)).Min(r => (DateTimeOffset?)r.AskedAt),
                 AskedSince = Releases.Read(connection, "account = $id AND (state = 'Sent' OR state = 'Out' AND url IS NULL AND post_id IS NOT NULL AND changed_at > $since)",
                     ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Patience))).Min(r => (DateTimeOffset?)r.ChangedAt),
             })],

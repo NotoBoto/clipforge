@@ -239,7 +239,7 @@ public class PublishAffairsTests
         bench.Service.Instead["GET profiles"] = (401, FakeZernio.Error("unauthorized"));
         Assert.AreEqual((NoKey, 1), await StepAsync(2));
         Assert.AreEqual((NoKey, 0), await StepAsync(125), "the other one has come to the same");
-        Assert.AreEqual(2, attention.Look().Publish!.Told.Count);
+        Assert.AreEqual(2, attention.Look().Publish!.Told.Count(m => m.StartsWith("publish Key ", StringComparison.Ordinal)));
         bench.Service.Instead.Clear();
         bench.Service.Connected.Clear();
         Assert.AreEqual(($"{Lost}|{Lost}", 1), await StepAsync(16));

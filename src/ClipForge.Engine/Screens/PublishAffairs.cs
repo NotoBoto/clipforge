@@ -22,7 +22,7 @@ internal static class PublishAffairs
     ];
 
     /// <summary>The last answer before a sending: the key, the account and the plan have been good on the way to it.</summary>
-    private const string Passed = "TikTok сейчас не принимает клипы";
+    internal const string Passed = "TikTok сейчас не принимает клипы";
 
     public static IEnumerable<Affair> Of(ScreenState state)
     {
@@ -51,7 +51,8 @@ internal static class PublishAffairs
             yield break;
         }
 
-        foreach (var group in Found(publish).GroupBy(f => IsCommon(f.Need) ? $"publish {f.Need}" : $"publish {f.Need} {f.Account.Settings.Account}"))
+        var found = Found(publish).ToList();
+        foreach (var group in found.GroupBy(f => IsCommon(f.Need) ? $"publish {f.Need}" : $"publish {f.Need} {f.Account.Settings.Account}"))
         {
             var (account, need, _) = group.First();
             var who = Who(state, account.Settings.Account) + (account.Waiting == 0 ? "" : $" В очереди {Russian.Clips(account.Waiting)}.");
@@ -69,10 +70,16 @@ internal static class PublishAffairs
             };
             yield return Make(group.Key, title, text) with { Matters = new(group.Select(f => f.Matter)) };
         }
+
+        foreach (var affair in StandingClips.Of(state, on.FindAll(a => !found.Exists(f => f.Account == a)), account => Who(state, account)))
+            yield return affair;
     }
 
+    /// <summary>It is an affair at once, in words of its own.</summary>
+    public static bool IsToldAtOnce(string problem) => Problems.Any(p => problem.StartsWith(p.Words, StringComparison.Ordinal));
+
     /// <summary>NOTE-1: the key, the plan and the list are one for all the accounts.</summary>
-    public static string Together(string matter) => matter.Split(' ') is ["publish", nameof(Need.Key) or nameof(Need.Plan) or nameof(Need.Pages), ..] words ? $"publish {words[1]}" : matter;
+    public static string Together(string matter) => StandingClips.IsOne(matter) ? StandingClips.Key : matter.Split(' ') is ["publish", nameof(Need.Key) or nameof(Need.Plan) or nameof(Need.Pages), ..] words ? $"publish {words[1]}" : matter;
 
     /// <summary>A list that came after the matter began says that it is over.</summary>
     /// <param name="accounts">Null: the service has not answered.</param>

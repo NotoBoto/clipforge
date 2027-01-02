@@ -179,6 +179,10 @@ public class OverviewTests
             AffairButton.Publishing, "", Publish("Доступ Zernio к этому аккаунту TikTok истёк. Подключите его снова"), Publish(on: false));
         yield return ("Клипы не уходят в аккаунт TikTok: Zernio отказывает", who + "В очереди 2 клипа. Проверьте в кабинете Zernio этот аккаунт и права ключа." + then, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("Zernio ответил ошибкой (403 forbidden)"), Publish("TikTok сейчас не принимает клипы"));
+        yield return ("Клипы больше суток не уходят в TikTok", "Первая неудача — 4 января в 9:03. Нет связи с Zernio. Проверьте интернет. Если он работает, остаётся ждать: программа пробует снова сама.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Standing("Нет связи с Zernio", 1440), Publish(waiting: 0));
+        yield return ("Клипы больше суток не уходят в аккаунт TikTok", who + "Первая неудача — 4 января в 9:03. TikTok сейчас не принимает клипы. Делать ничего не нужно, остаётся ждать: программа пробует снова сама. Можно посмотреть, нет ли предупреждений в самом TikTok.", Mark.Error, true, none,
+            AffairButton.Publishing, "", Standing("TikTok сейчас не принимает клипы", 1440), Standing("TikTok сейчас не принимает клипы", 1439));
         yield return ("Zernio отказывает в доступе к аккаунту TikTok", who + "В очереди 2 клипа. Программа не может узнать, вышел ли отправленный клип; новые тоже могут не уйти. Проверьте в кабинете Zernio этот аккаунт, тариф и права ключа.", Mark.Error, true, none,
             AffairButton.Publishing, "", Asked(hours: 1), Asked(hours: 0));
         yield return ("Клипы не уходят в TikTok: Zernio не принял ключ", "Вставьте новый ключ в настройках." + then, Mark.Error, true, none, AffairButton.Publishing, "", Publish(noKey), Publish(waiting: 0));
@@ -189,6 +193,15 @@ public class OverviewTests
             AffairButton.Publishing, "", Publish($"{Zernio.Plan} (402 payment_required)"), Publish(waiting: 0));
         yield return ("Клипы не уходят в TikTok: в Zernio слишком много аккаунтов", "Профилей или аккаунтов там больше, чем программа умеет показать. Уберите лишние в кабинете Zernio." + then, Mark.Error, true, none,
             AffairButton.Publishing, "", Publish("В Zernio профилей или аккаунтов больше, чем программа умеет показать. Уберите лишние"), Publish(waiting: 0));
+
+        ScreenState Standing(string reason, int minutes) => Publish(reason) is var state && new DateTimeOffset(2027, 1, 4, 9, 3, 0, state.Publish!.Now.Offset) is var since ? state with
+        {
+            Publish = state.Publish with
+            {
+                Accounts = [state.Publish.Accounts[0] with { IsDue = true, OldestAskedAt = since }],
+                Told = new HashSet<string> { $"publish failing acc_0001  {Database.Stamp(since)} {minutes} {Database.Stamp(state.Publish.Now)} {reason}" },
+            },
+        } : null!;
 
         ScreenState Asked(int hours) => Publish("Zernio ответил ошибкой (403 forbidden)").Publish is var asked
             ? fine with { Accounts = [new("acc_0001", "primer_clips")], Publish = asked! with { Accounts = [asked.Accounts[0] with { AskedSince = asked.Now.AddHours(-hours) }] } } : null!;

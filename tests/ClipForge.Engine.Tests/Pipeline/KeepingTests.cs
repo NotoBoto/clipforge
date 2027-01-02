@@ -150,7 +150,7 @@ public sealed partial class KeepingTests : IDisposable
             // The screen of clips: says where a clip goes, asks for it again and takes it out of the queue.
             "RecordingsState.cs", "ClipPublication.cs", "ClipsPage.cs", "ClipsScreen.xaml.cs",
             // NOTE-10: the overview says that the publishing waits for the user.
-            "PublishAffairs.cs", "Affairs.cs", "Attention.cs", "OverviewScreen.xaml.cs",
+            "PublishAffairs.cs", "StandingClips.cs", "Affairs.cs", "Attention.cs", "OverviewScreen.xaml.cs",
             // DEL-6: takes the clips of a deleted channel out of the queue; the question only says "TikTok".
             "ChannelDeletion.cs", "ChannelDeletionQuestion.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
@@ -173,6 +173,7 @@ public sealed partial class KeepingTests : IDisposable
             "Find(last.Clip)", "Id == former?.Id && ClipFile == former.ClipFile"],
         ["ClipPlayer.cs"] = [],
         ["ClipPublication.cs"] = [],
+        ["StandingClips.cs"] = [], // NOTE-10: only the number of the clip whose file does not open
         ["PublishAffairs.cs"] = [], // NOTE-10: only the number of an unclear clip
         ["ClipsScreen.xaml.cs"] = [
             "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null || !isOpened)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
