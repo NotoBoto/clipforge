@@ -22,13 +22,38 @@ public static class ReadyFile
         {
             foreach (var file in Directory.EnumerateFiles(part, "*", SearchOption.AllDirectories))
                 Flush(file);
-            Delete(path);
-            Directory.Move(part, path);
+            Patiently(() => Delete(path));
+            Move(part, path);
             return;
         }
 
         Flush(part);
-        File.Move(part, path, overwrite: true);
+        Move(part, path, overwrite: true);
+    }
+
+    /// <summary>A file or a folder. Another program (an antivirus, an indexer, a copier) may hold a file for a moment after it was written.</summary>
+    internal static void Move(string from, string to, bool overwrite = false) => Patiently(() =>
+    {
+        if (Directory.Exists(from))
+            Directory.Move(from, to);
+        else
+            File.Move(from, to, overwrite);
+    });
+
+    /// <summary>FILE-2: for two seconds again while the file is held by another program; then its error, as it is.</summary>
+    internal static void Patiently(Action act)
+    {
+        for (var i = 0; ; i++)
+            try
+            {
+                act();
+                return;
+            }
+            // ERROR_SHARING_VIOLATION; ERROR_ACCESS_DENIED: also of a folder with a file that is held.
+            catch (Exception e) when (i < 20 && e is UnauthorizedAccessException or IOException { HResult: unchecked((int)0x80070020) or unchecked((int)0x80070005) })
+            {
+                Thread.Sleep(100);
+            }
     }
 
     public static string? CheckJson(string path)
@@ -74,16 +99,16 @@ public static class ReadyFile
             File.Delete(path);
     }
 
-    internal static void Flush(string path)
+    internal static void Flush(string path) => Patiently(() =>
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
         file.Flush(flushToDisk: true);
-    }
+    });
 
     /// <summary>A file or folder the base does not know, or an own video that was rejected, keeps its contents under another name (rule 11).</summary>
     internal static void PutAside(string path, TimeProvider clock)
     {
         if (Path.Exists(path))
-            Directory.Move(path, DataFolder.Free($"{path}.unknown-{Database.FileStamp(clock)}")); // moves files too
+            Move(path, DataFolder.Free($"{path}.unknown-{Database.FileStamp(clock)}"));
     }
 }

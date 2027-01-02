@@ -34,16 +34,16 @@ public static partial class Backup
         var path = $"{stem}.db";
         for (var n = 2; File.Exists(path); n++)
             path = $"{stem}-{n}.db";
-        File.Move(part, path);
+        ReadyFile.Move(part, path);
 
         // An update that fails at every start must not push out the daily copies: one copy per former version is enough.
         if (why.StartsWith(Upgrade, StringComparison.Ordinal))
             foreach (var old in Copies(database.Folder).Where(p => p != path && OurName().Match(Path.GetFileName(p)).Groups[1].Value == why))
-                File.Delete(old);
+                ReadyFile.Patiently(() => File.Delete(old));
 
         // The new copy stays even if the clock went back and it looks the oldest.
         foreach (var old in Copies(database.Folder).Where(p => p != path).SkipLast(Keep - 1))
-            File.Delete(old);
+            ReadyFile.Patiently(() => File.Delete(old));
         return path;
     }
 
@@ -61,7 +61,7 @@ public static partial class Backup
                 throw new RefusedException("clipforge.db — не база ClipForge");
             var part = ReadyFile.Part(path);
             Write(connection, part);
-            File.Move(part, path);
+            ReadyFile.Move(part, path);
         }
         catch (SqliteException e) when (Database.Damaged(e) is { } refused)
         {

@@ -148,6 +148,59 @@ public class ReadyFileTests
         }
     }
 
+    /// <summary>An antivirus, an indexer or a copier opens what has just been written, or what is replaced.</summary>
+    [TestMethod]
+    [DataRow(false, false, FileShare.ReadWrite, typeof(IOException))]
+    [DataRow(false, false, FileShare.Read, typeof(IOException))] // it does not even let the file be flushed
+    [DataRow(false, true, FileShare.ReadWrite, typeof(UnauthorizedAccessException))]
+    [DataRow(true, false, FileShare.ReadWrite, typeof(IOException))]
+    [DataRow(true, true, FileShare.ReadWrite, typeof(IOException))]
+    public void File2_AFileHeldForAMomentGetsItsName(bool isFolder, bool isFormer, FileShare share, Type error)
+    {
+        var path = Path.Combine(folder.Data.Root, isFolder ? "frames" : "x.json");
+        string In(string name) => isFolder ? Path.Combine(name, "1.jpg") : name;
+        var part = In(ReadyFile.Part(path));
+        foreach (var (file, text) in new[] { (part, "new"), (In(path), "former") }.Take(isFormer ? 2 : 1))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+        }
+
+        using var other = new FileStream(isFormer ? In(path) : part, FileMode.Open, FileAccess.Read, share);
+        var thrown = Assert.Throws<SystemException>(() => ReadyFile.Commit(path, _ => null)); // for good: the error as it is
+        Assert.AreEqual(error, thrown.GetType());
+        Assert.AreEqual((isFormer, "new"), (File.Exists(In(path)), Read(part)));
+
+        // Let go at the first refusal and not by time.
+        var (here, refusals) = (Environment.CurrentManagedThreadId, 0);
+        void LetGo(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+        {
+            if (Environment.CurrentManagedThreadId != here)
+                return;
+            refusals++;
+            other.Dispose();
+        }
+
+        AppDomain.CurrentDomain.FirstChanceException += LetGo;
+        try
+        {
+            ReadyFile.Commit(path, _ => null);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= LetGo;
+        }
+
+        Assert.IsGreaterThan(0, refusals);
+        Assert.AreEqual(("new", false), (Read(In(path)), Path.Exists(ReadyFile.Part(path))));
+
+        static string Read(string file)
+        {
+            using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return reader.ReadToEnd();
+        }
+    }
+
     [TestMethod]
     public void File4_AFinishedStepLeavesUnknownNeighboursAlone()
     {

@@ -91,7 +91,7 @@ public partial class WindowTests
             for (var i = 0; i < 3; i++)
             {
                 await PassAsync();
-                await window.RefreshAsync();
+                await ReadAnew(window);
             }
 
             Assert.AreEqual(1, sounds);
@@ -254,7 +254,7 @@ public partial class WindowTests
         window.UpdateLayout();
         Walk<ChannelScreen>("channel");
         window.Sections.SelectedIndex = 3;
-        await window.RefreshAsync();
+        await ReadAnew(window);
         window.UpdateLayout();
         Walk<SettingsScreen>("settings");
 
