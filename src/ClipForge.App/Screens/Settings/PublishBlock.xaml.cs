@@ -198,9 +198,9 @@ internal partial class PublishBlock : UserControl
         var error = await Desk!.AllowAsync(account, Now.ToResume(account)); // the names as they are at the press
         await window.SaveAsync(null, _ => new(0, null, "")); // changes nothing, but reads for certain: what is said must be true now
         ShowLast();
-        var now = Words(window.Last!); // not what is drawn: the user may have left the settings
-        if (now.HasKey || !hadKey) // the key was deleted meanwhile: the words of the deletion are the ones to stay
-            window.Say(error ?? now.Resumed(account));
+        var now = window.Last is { Publish: not null } last ? Words(last) : null; // not what is drawn: the user may have left the settings; null: the base was not read
+        if (now is null or { HasKey: true } || !hadKey) // the key was deleted meanwhile: the words of the deletion are the ones to stay
+            window.Say(error ?? now?.Resumed(account));
     });
 
     private void Agree(bool agreed)

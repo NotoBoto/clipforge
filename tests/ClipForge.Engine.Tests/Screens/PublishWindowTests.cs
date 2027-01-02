@@ -485,6 +485,32 @@ public partial class WindowTests
         window.Close();
     });
 
+    /// <summary>The base could not be read just after «Продолжить»: the answer is said all the same, and the program goes on.</summary>
+    [TestMethod]
+    public void Set8_GoingOnWhenTheBaseIsNotRead() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        using var service = new FakeZernio();
+        await using var session = OpenForPublishing(bench, service);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        using (var database = bench.Folder.Open())
+        {
+            PublishSettings.Change(database, "a1", s => s with { On = true });
+            PublishSettings.Stop(database.Connection, "a1", "Причина");
+        }
+
+        var isBroken = false;
+        var window = OfSettings(session, [], () => isBroken ? session.Read() with { Publish = null, Broken = true } : session.Read());
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 1 && CardOf(block, "a1").Resume.IsEnabled);
+        isBroken = true;
+        service.Instead["GET accounts"] = (200, TwoAccounts.Replace("\"invented\"", "\"invented_other\""));
+        Click(CardOf(block, "a1").Resume);
+        await Until(() => window.SaidWords.Text == "Не продолжено: имя аккаунта изменилось, посмотрите ещё раз");
+        window.MayClose = true;
+        window.Close();
+    });
+
     /// <summary>docs/PUBLISH_SPEC.md: both halves in one window: turned on in the settings, the name is on the screen of clips, accepted, and it goes to that account.</summary>
     [TestMethod]
     public void Pub_FromTheSettingsToAnAcceptedClip() => OnWindowThread(async () =>
