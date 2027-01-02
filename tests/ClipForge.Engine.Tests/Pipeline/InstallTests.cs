@@ -61,7 +61,9 @@ public sealed class InstallTests : IDisposable
         await InstallAsync(0, "two");
         using (var database = bench.Folder.Open())
             database.Connection.Execute("PRAGMA user_version=99"); // as the new build would have left it
-        Assert.Contains("-WithBase", await RunAsync(1, "-Undo"));
+        var asked = await RunAsync(1, "-Undo");
+        foreach (var word in (string[])["вернутся на проверку", "даже решённое до установки", "очередь публикации опустеет", "«Продолжить»", "второй раз не уйдут", "-WithBase"])
+            Assert.Contains(word, asked);
         Assert.AreEqual(("two", 99L), (Build(App), Version()));
 
         await RunAsync(0, "-Undo", "-WithBase");
