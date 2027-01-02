@@ -32,9 +32,13 @@ trap { Stop-Here "Не получилось: $($_.Exception.Message) $script:sta
 function Get-Full([string]$Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path).TrimEnd('\') }
 function Remove-Folder([string]$Path) { if ([IO.Directory]::Exists($Path)) { [IO.Directory]::Delete($Path, $true) } }
 # What a build consists of; data-folder.txt is written here, and Python keeps its own copies next to the worker.
+# Not Get-FileHash: started from PowerShell 7, Windows PowerShell does not find it.
 function Get-Print([string]$Build) {
-  (Get-ChildItem -LiteralPath $Build -Recurse -File -Force | Where-Object { $_.Name -ne 'data-folder.txt' -and $_.Directory.Name -ne '__pycache__' } |
-    ForEach-Object { $_.FullName.Substring($Build.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash } | Sort-Object) -join "`n"
+  $sha = [Security.Cryptography.SHA256]::Create()
+  (Get-ChildItem -LiteralPath $Build -Recurse -File -Force | Where-Object { $_.Name -ne 'data-folder.txt' -and $_.Directory.Name -ne '__pycache__' } | ForEach-Object {
+    $file = [IO.File]::OpenRead($_.FullName)
+    try { $_.FullName.Substring($Build.Length) + ' ' + [BitConverter]::ToString($sha.ComputeHash($file)) } finally { $file.Dispose() }
+  } | Sort-Object) -join "`n"
 }
 
 function Remove-NewBase { foreach ($file in 'base.new.db', 'base.new.part.db') { [IO.File]::Delete("$To\$file") } }
