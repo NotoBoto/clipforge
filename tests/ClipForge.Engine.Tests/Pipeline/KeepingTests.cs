@@ -48,10 +48,18 @@ public sealed partial class KeepingTests : IDisposable
             .Select(f => $"{f}: {File.ReadAllText(f)}")];
     }
 
-    /// <summary>DEL-1: no step and no loop can reach the code that deletes, only the command and the button (WIN-4).</summary>
+    /// <summary>DEL-1: no step and no loop can reach the code that deletes, only the command and the buttons (WIN-4, DEL-6).</summary>
     [TestMethod]
-    public void Del1_OnlyTheUserDeletes() => CollectionAssert.AreEquivalent(new[] { "Commands.cs", "Actions.cs" },
-        Sources().Where(s => s.Text.Contains("Deletion.", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
+    public void Del1_OnlyTheUserDeletes()
+    {
+        CollectionAssert.AreEquivalent(new[] { "Commands.cs", "Actions.cs" }, Calls(@"\bDeletion\.(?!LinkTo\()"));
+        CollectionAssert.AreEquivalent(new[] { "Actions.cs" }, Calls(@"\bChannelDeletion\.Delete\("));
+        // The loop ends what the user has begun: the files of the numbers that only Delete above writes down.
+        CollectionAssert.AreEquivalent(new[] { "Actions.cs", "Loop.cs" }, Calls(@"\bChannelDeletion\.Finish\("));
+        CollectionAssert.AreEquivalent(new[] { "ChannelDeletion.cs" }, Calls(@"INSERT\b[^;]*\bINTO deletions\b"));
+
+        string[] Calls(string code) => [.. Sources().Where(s => Regex.IsMatch(s.Text, code)).Select(s => s.Name)];
+    }
 
     [TestMethod]
     public async Task Safe1_EveryClipSaysItWasNotChecked()
@@ -131,7 +139,7 @@ public sealed partial class KeepingTests : IDisposable
         // The window starts nothing else.
         Assert.IsEmpty(sources.Where(s => s.Text.Contains("using System.Windows", StringComparison.Ordinal) && s.Text.Contains("Process.Start(", StringComparison.Ordinal)).Select(s => s.Name));
         CollectionAssert.IsSubsetOf(sources.Where(s => KnowsClipFiles().IsMatch(s.Text)).Select(s => s.Name).ToArray(),
-            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs", "Publisher.cs", "FileCheck.cs", "SecondTranscript.cs", "SpeechCheck.cs" });
+            new[] { "SelectionResult.cs", "Status.cs", "RenderStep.cs", "VideoStep.cs", "DataFolder.cs", "Deletion.cs", "ChannelDeletion.cs", "ChannelFields.cs", "ClipStates.cs", "ICheck.cs", "Publisher.cs", "FileCheck.cs", "SecondTranscript.cs", "SpeechCheck.cs" });
         // The only way out: the folder Publishing, and the places that lead to it. Only one line of it publishes.
         CollectionAssert.AreEquivalent(new[]
         {
@@ -141,6 +149,8 @@ public sealed partial class KeepingTests : IDisposable
             "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "PublishCard.xaml.cs", "PublishStreamer.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
             // The screen of clips: says where a clip goes, asks for it again and takes it out of the queue.
             "RecordingsState.cs", "ClipPublication.cs", "ClipsPage.cs", "ClipsScreen.xaml.cs",
+            // DEL-6: takes the clips of a deleted channel out of the queue; the question only says "TikTok".
+            "ChannelDeletion.cs", "ChannelDeletionQuestion.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
         CollectionAssert.AreEqual(new[] { "Publisher.cs" }, Sources().Where(s => s.Text.Contains("to.SendAsync(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
     }

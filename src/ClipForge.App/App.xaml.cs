@@ -56,6 +56,8 @@ public partial class App : Application
             AddChannel = session.AddChannelAsync,
             Do = session.Actions.DoAsync,
             DeleteVideo = session.Actions.DeleteVideoAsync,
+            AskDeleteChannel = session.Actions.AskDeleteChannelAsync,
+            DeleteChannel = session.Actions.DeleteChannelAsync,
             Data = session.Folder.Root,
             Hand = session.Hand,
             Cameras = session.Cameras,

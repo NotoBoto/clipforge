@@ -27,7 +27,7 @@ public enum RecordingState { NoClips, Failed, Unavailable, WaitsForUser, InQueue
 /// <param name="Chat">yes, empty, none; null — not decided yet.</param>
 public sealed record RecordingRow(string Id, string? NoClipsReason, string? Chat, bool VideoDeleted, IReadOnlyList<StepRow> Steps)
 {
-    /// <summary>WATCH-2: its stream goes on or its recording is not ready, so no step begins.</summary>
+    /// <summary>No step begins. WATCH-2: its stream goes on or its recording is not ready; DEL-6: files of its former life are still to be deleted.</summary>
     public bool Held { get; init; }
 
     /// <summary>CHK-6: what has failed with a clip, each as a failed step of this clip.</summary>
@@ -120,7 +120,8 @@ public static class Queue
         return database.Connection.Query(
             """
             SELECT id, no_clips_reason, chat, video_deleted_at, EXISTS (SELECT 1 FROM streams
-                WHERE streams.recording_id = recordings.id AND state IN ('Live', 'WaitsForRecording', 'NotReady')) FROM recordings
+                WHERE streams.recording_id = recordings.id AND state IN ('Live', 'WaitsForRecording', 'NotReady'))
+                OR EXISTS (SELECT 1 FROM deletions WHERE deletions.recording_id = recordings.id) FROM recordings
             WHERE $recording IS NULL OR id = $recording ORDER BY added_at, rowid
             """,
             r => new RecordingRow(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),

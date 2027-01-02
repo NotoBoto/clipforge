@@ -21,7 +21,7 @@ internal sealed class ChannelDraft
     public IReadOnlyList<WordRow>? Words { get; set; }
 }
 
-/// <summary>CHN-3…CHN-8.</summary>
+/// <summary>CHN-3…CHN-9.</summary>
 internal partial class ChannelScreen : UserControl, IScreen
 {
     private static readonly TimeSpan BeforeRepeat = TimeSpan.FromMinutes(1);
@@ -37,6 +37,7 @@ internal partial class ChannelScreen : UserControl, IScreen
     private ScreenState? last;
     private DateTimeOffset? askAt = DateTimeOffset.MinValue; // null: it is being asked, or there is nothing more to ask
     private bool isPutting;
+    private ChannelDeletionQuestion? asked;
 
     /// <param name="channel">Our id.</param>
     /// <param name="hand">Null: Twitch is not asked.</param>
@@ -55,6 +56,8 @@ internal partial class ChannelScreen : UserControl, IScreen
         Link.Text = draft.Link;
         ShowAnswer(draft.Answer);
     }
+
+    public bool IsAsking => asked is not null;
 
     private MainWindow Window => (MainWindow)System.Windows.Window.GetWindow(this);
 
@@ -111,6 +114,61 @@ internal partial class ChannelScreen : UserControl, IScreen
         if (answer.AskAgain)
             askAt = last!.Recordings.At + BeforeRepeat;
         open = open with { Last = answer.Offer }; // seen at the next look: the user may be typing now (UI-7)
+    }
+
+    /// <summary>CHN-9. What will go is counted on the disk, so it is asked for at the press and not every second.</summary>
+    private async void OnAsk(object sender, RoutedEventArgs e)
+    {
+        var window = Window;
+        window.Say(null);
+        if (await window.AskDeleteChannel(channel) is not { } question)
+            window.Say("Не получилось: ошибка программы. Подробности — в техническом журнале, папка logs.");
+        else if (IsVisible)
+            ShowQuestion(question);
+    }
+
+    /// <summary>UI-9: the focus is on the answer that changes nothing; null: back to the link.</summary>
+    private async void ShowQuestion(ChannelDeletionQuestion? question)
+    {
+        asked = question;
+        Question.DataContext = question;
+        (Question.Visibility, Ask.Visibility) = question is null ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        if (question is null)
+        {
+            Ask.Focus();
+            return;
+        }
+
+        Keep.Content = question.MayDelete ? "Оставить" : "Понятно";
+        Delete.Visibility = question.MayDelete ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLayout();
+        Keep.Focus();
+        Question.BringIntoView(); // after the focus, which scrolls to the button only
+
+        // With large text the red button comes where the link was: the second press of a double click must not answer.
+        Delete.IsEnabled = false;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        if (ReferenceEquals(asked, question)) // otherwise it is another question, with a second of its own
+            Delete.IsEnabled = true;
+    }
+
+    private void OnKeep(object sender, RoutedEventArgs e) => ShowQuestion(null);
+
+    private async void OnDelete(object sender, RoutedEventArgs e)
+    {
+        Question.IsEnabled = false; // it is being done: "back" and Esc do not take it away
+        await Window.DeleteChannelAsync(asked!);
+        Question.IsEnabled = true;
+        if (IsVisible) // it is still here: what was in the way is said, the numbers may be other ones now
+            ShowQuestion(null);
+    }
+
+    private void OnQuestionKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || asked is null)
+            return;
+        ShowQuestion(null);
+        e.Handled = true;
     }
 
     private void OnAll(object sender, RoutedEventArgs e) => openAll();

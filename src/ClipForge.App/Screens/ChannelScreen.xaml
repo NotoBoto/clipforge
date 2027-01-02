@@ -147,5 +147,19 @@
             <Button x:Name="Unwatch" Style="{DynamicResource Link}" Content="Перестать следить за каналом" Click="OnUnwatch" HorizontalAlignment="Left" />
             <TextBlock x:Name="WillFinish" Style="{DynamicResource Quiet}" />
         </StackPanel>
+
+        <StackPanel Margin="0,24,0,0" KeyDown="OnQuestionKey">
+            <Button x:Name="Ask" Style="{DynamicResource Link}" Content="Удалить канал" Click="OnAsk" HorizontalAlignment="Left" />
+            <Border x:Name="Question" Background="{DynamicResource BadSoft}" CornerRadius="8" Padding="18,16" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,8,0,0" />
+                    <WrapPanel Margin="0,12,0,-8">
+                        <Button x:Name="Keep" Content="Оставить" Click="OnKeep" Margin="0,0,8,8" AutomationProperties.HelpText="{Binding Text}" />
+                        <Button x:Name="Delete" Style="{DynamicResource Danger}" Content="Удалить канал" Click="OnDelete" Margin="0,0,8,8" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
     </StackPanel>
 </UserControl>
