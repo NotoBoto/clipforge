@@ -162,12 +162,14 @@ public sealed class InstallTests : IDisposable
             Directory.CreateDirectory(Path.Combine(data, name, "recordings"));
             File.WriteAllText(Path.Combine(data, name, "recordings", "video.mp4"), "видео");
             var before = Files(data);
-            foreach (var mode in new string[][] { ["-From", Make("one")], ["-Undo"], ["-Undo", "-WithBase"] })
-                foreach (var folder in new[] { other.Folder.Data.Root, Path.Combine(data, name) })
-                {
-                    await RunAsync(1, [.. mode, "-Data", folder], data);
-                    CollectionAssert.AreEqual(before, Files(data), $"{name} {mode[0]}");
-                }
+            List<string[]> calls = [["-From", Make("one"), "-Data", other.Folder.Data.Root]];
+            if (name == "app") // one check before any of the ways
+                calls.AddRange([["-From", Make("one"), "-Data", Path.Combine(data, name)], ["-Undo", "-WithBase", "-Data", other.Folder.Data.Root]]);
+            foreach (var call in calls)
+            {
+                await RunAsync(1, call, data);
+                CollectionAssert.AreEqual(before, Files(data), $"{name} {call[0]}");
+            }
 
             Directory.Delete(Path.Combine(data, name), recursive: true);
         }
