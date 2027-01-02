@@ -42,6 +42,8 @@ public sealed record AccountCard(string Id, string? To, string Name, Mark Mark, 
 public sealed record PublishBlock(Mark Mark, string Title, string Below, string Resume, bool CanResume, bool HasKey, string Accounts, int ShelfDays,
     string Choosing, Same<StreamerRow> Streamers, Same<AccountCard> Cards)
 {
+    public bool HasKeyFolder { get; init; } = true;
+
     public const string Consent = "Согласен: клипы, которые я приму, выходят в TikTok сами, сразу и видимыми всем, во все аккаунты, где я включу публикацию. Удалить вышедший ролик программа не может, это делаю я сам в TikTok. Соглашаюсь с правилами TikTok за все такие клипы всех стримеров.";
 
     private const string AskNames = "нажмите «Обновить список»";
@@ -55,7 +57,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var (mark, title, below) = State(state, cards, on, paused);
         return new(mark, title, below,
             state.Common.Stopped is null ? "" : on.FindAll(c => c.Flow != Flow.Stopped) is { Count: > 0 } resumed ? $"Продолжить публикацию в {Names(resumed)}" : "Снять общую остановку", on.TrueForAll(c => c.To is not null), state.HasKey,
-            !state.HasKey ? "Сначала сохраните ключ Zernio."
+            !state.HasKey ? First(state)
                 : isAsked ? "Спрашиваем у Zernio имена аккаунтов…"
                 : error != "" ? $"Имена аккаунтов узнать не получилось. {error}"
                 : known is [] ? "Подключённых аккаунтов пока нет."
@@ -64,7 +66,8 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             state.Common.ShelfDays,
             state.Streamers.Count == 0 ? "Стримеров пока нет. Добавьте канал в разделе «Каналы»." : cards.Count == 0 ? "Выбирать пока не из чего: сначала подключите аккаунт TikTok." : "Сюда выйдут клипы, которые вы примете. Одному аккаунту можно дать несколько стримеров.",
             new(state.Streamers.Select(s => new StreamerRow(s.Id, s.Name, s.Account, s.Waiting, Choices(s, known)))),
-            new(cards));
+            new(cards))
+        { HasKeyFolder = state.HasKeyFolder };
     }
 
     /// <summary>The names the user reads on «Продолжить».</summary>
@@ -101,7 +104,7 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         var found = known?.FirstOrDefault(a => a.Id == settings.Account);
         var (name, to, isLost) = (Name(settings.Account, known), found is { Name: not "" } ? $"@{found.Name}" : null, known is not null && found is null);
         var isExpired = found is { NeedsLogin: true };
-        var missing = !state.HasKey ? "Сначала сохраните ключ Zernio."
+        var missing = !state.HasKey ? First(state)
             : isLost || isExpired ? "Сначала подключите этот аккаунт снова."
             : to is null ? $"Сначала нужно узнать имя аккаунта: {AskNames}."
             : "";
@@ -147,7 +150,9 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     {
         if (state.Common.Stopped is { } reason) // ONCE-6: the accounts and the limits before "Продолжить"
             return (Mark.NeedsYou, "Публикация остановлена и ждёт вас", string.Join('\n', on.Select(c => $"{c.Name}: {c.Whose}, {Limits(c.Settings)}{(c.Flow == Flow.Stopped ? ". Остановлен и сам, продолжить его можно ниже" : "")}.").Prepend($"{reason.TrimEnd('.')}."))
-                + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : "нет ключа Zernio")}." : ""));
+                + (on.Find(c => c.To is null) is { } nameless ? $"\nПродолжить пока нельзя: {(state.HasKey ? $"неизвестно имя аккаунта. Для этого {AskNames} или выключите {nameless.Name}" : state.HasKeyFolder ? "нет ключа Zernio" : "не найдена папка ключей")}." : ""));
+        if (state is { HasKey: false, HasKeyFolder: false })
+            return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", $"Не найдена папка ключей. {PublishState.NoFolder}") : (Mark.Error, "Клипы не уходят: не найдена папка ключей", PublishState.NoFolder);
         if (!state.HasKey)
             return on.Count == 0 ? (Mark.Nothing, "Публикация выключена", "Начните с ключа Zernio.") : (Mark.Error, "Клипы не уходят: нет ключа Zernio", "Вставьте ключ ниже.");
         if (on.Count == 0)
@@ -261,6 +266,8 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
         [var one] => $"стример {one}",
         var several => $"стримеры {string.Join(", ", several)}",
     };
+
+    private static string First(PublishState state) => state.HasKeyFolder ? "Сначала сохраните ключ Zernio." : "Сначала нужна папка ключей.";
 
     private static string Names(List<AccountCard> cards) => string.Join(", ", cards.Select(c => c.Name));
 

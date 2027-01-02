@@ -53,6 +53,9 @@ public sealed class Publisher : IDisposable
 
     public bool HasKey => Key is not null;
 
+    /// <summary>False: the variable of Windows is not seen or leads nowhere, so nobody knows whether there is a key.</summary>
+    public bool HasKeyFolder => Directory.Exists(secrets);
+
     private string? Key => secrets is null ? null : ZernioKey.Read(secrets);
 
     /// <summary>KEY-1: saved only when the service takes it.</summary>

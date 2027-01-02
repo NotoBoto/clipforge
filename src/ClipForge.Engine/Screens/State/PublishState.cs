@@ -25,6 +25,12 @@ public sealed record AccountState(PublishSettings Settings, string? Problem = nu
 /// <param name="Now">Local time.</param>
 public sealed record PublishState(PublishCommon Common, bool HasKey, string? Problem, IReadOnlyList<StreamerState> Streamers, IReadOnlyList<AccountState> Accounts, DateTimeOffset Now)
 {
+    /// <summary>What to do without <see cref="HasKeyFolder"/>.</summary>
+    public const string NoFolder = "Сам ключ программа не трогала. Проверьте переменную Windows CLIPFORGE_SECRETS и папку, которую она называет, и запустите ClipForge заново.";
+
+    /// <summary>False: the key cannot be looked for, and it must not be said that there is none.</summary>
+    public bool HasKeyFolder { get; init; } = true;
+
     /// <summary>NOTE-10: the matters the user has been told about; <see cref="Attention"/> puts them here.</summary>
     public IReadOnlySet<string> Told { get; init; } = new HashSet<string>();
 
@@ -51,6 +57,6 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
                     ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Patience))).Min(r => (DateTimeOffset?)r.ChangedAt),
             })],
             TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone))
-        { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases") };
+        { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases"), HasKeyFolder = publisher.HasKeyFolder };
     }
 }

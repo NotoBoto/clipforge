@@ -185,6 +185,11 @@ public class ClipPublicationTests
         File.Move(bench.SecretFile, bench.SecretFile + "1");
         Assert.AreEqual("В очереди. Клипы не уходят: нет ключа Zernio. @invented", Row(0));
         File.Move(bench.SecretFile + "1", bench.SecretFile);
+        var folder = Path.GetDirectoryName(bench.SecretFile)!;
+        Directory.Move(folder, folder + "1");
+        var without = Row(0);
+        Directory.Move(folder + "1", folder);
+        Assert.AreEqual("В очереди. Клипы не уходят: не найдена папка ключей. @invented", without);
         bench.Base.Connection.Execute("UPDATE accounts SET stopped = 'причина' WHERE id = 'a1'");
         Assert.AreEqual("В очереди. Публикация остановлена и ждёт вас в «Настройках». @invented", Row(0));
         bench.Base.Connection.Execute("UPDATE accounts SET stopped = NULL");

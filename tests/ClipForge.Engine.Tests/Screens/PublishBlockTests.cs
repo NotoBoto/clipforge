@@ -94,6 +94,8 @@ public class PublishBlockTests
         {
             (Ready with { HasKey = false }, null, false, Mark.Nothing, "Публикация выключена|Начните с ключа Zernio."),
             (on with { HasKey = false, Problem = "Нет ключа Zernio" }, null, false, Mark.Error, "Клипы не уходят: нет ключа Zernio|Вставьте ключ ниже."),
+            (Ready with { HasKey = false, HasKeyFolder = false }, null, false, Mark.Nothing, $"Публикация выключена|Не найдена папка ключей. {PublishState.NoFolder}"),
+            (on with { HasKey = false, HasKeyFolder = false }, null, false, Mark.Error, $"Клипы не уходят: не найдена папка ключей|{PublishState.NoFolder}"),
             (Ready with { Accounts = [] }, [], false, Mark.Nothing, "Публикация выключена|Подключите аккаунт TikTok."),
             (Ready with { Streamers = [new("c1", "primer_studio", null, 0)] }, Known, false, Mark.Nothing, "Публикация выключена|Выберите ниже, какой стример в какой аккаунт публикуется."),
             (Ready, Known, false, Mark.Nothing, "Публикация выключена|Принятые клипы никуда не уходят. Включается она у каждого аккаунта отдельно."),

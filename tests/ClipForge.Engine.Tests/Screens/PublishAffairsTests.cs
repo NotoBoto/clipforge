@@ -367,4 +367,23 @@ public class PublishAffairsTests
         Assert.AreEqual(("Клипы не уходят в TikTok: нет ключа Zernio", 1), Look());
         Assert.AreEqual(("Клипы не уходят в TikTok: нет ключа Zernio", 0), Look());
     }
+
+    /// <summary>The key is whole, only its folder is not seen: it must not be said that there is no key.</summary>
+    [TestMethod]
+    public void Note10_WithoutTheFolderOfTheKeys()
+    {
+        bench.Accept(0);
+        var folder = Path.GetDirectoryName(bench.SecretFile)!;
+        Directory.Move(folder, folder + "-away");
+        try
+        {
+            Assert.AreEqual(("Клипы не уходят в TikTok: не найдена папка ключей", 1), Look());
+        }
+        finally
+        {
+            Directory.Move(folder + "-away", folder);
+        }
+
+        Assert.AreEqual(("", 0), Look());
+    }
 }

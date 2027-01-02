@@ -46,7 +46,8 @@ internal static class PublishAffairs
         if (!publish.HasKey)
         {
             if (on.Exists(a => a.Waiting > 0))
-                yield return Make("publish nokey", "Клипы не уходят в TikTok: нет ключа Zernio", "Клипы ждут в очереди. Вставьте ключ в настройках.");
+                yield return !publish.HasKeyFolder ? Make("publish nofolder", "Клипы не уходят в TikTok: не найдена папка ключей", $"Клипы ждут в очереди. {PublishState.NoFolder}")
+                    : Make("publish nokey", "Клипы не уходят в TikTok: нет ключа Zernio", "Клипы ждут в очереди. Вставьте ключ в настройках.");
             yield break;
         }
 
