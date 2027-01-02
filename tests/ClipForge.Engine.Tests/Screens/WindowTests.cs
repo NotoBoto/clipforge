@@ -12,6 +12,7 @@ using ClipForge.Engine.Screens;
 using ClipForge.Engine.Screens.State;
 using ClipForge.Engine.Tests.Data;
 using ClipForge.Engine.Tests.Pipeline;
+using ClipForge.Engine.Tests.Publishing;
 
 namespace ClipForge.Engine.Tests.Screens;
 
@@ -61,6 +62,9 @@ public partial class WindowTests
         yield return ("not-ready-several", late with { Recordings = late.Recordings with { Streams = [Late(7), Late(8)] } }, "Работа ждёт вас");
         yield return ("no-connection", late with { Channels = late.Channels with { Check = CheckResult.NoConnection } }, "Нет связи с Twitch");
         yield return ("check-failed", late with { Channels = late.Channels with { Check = CheckResult.Failed } }, "Проверить каналы не получилось");
+        foreach (var (name, title) in new[] { ("stopped", "Публикация в TikTok остановлена и ждёт вас"), ("account-stopped", "Публикация в аккаунт TikTok остановлена и ждёт вас"), ("unclear", "Неясно, вышел ли клип в TikTok"), ("expired", "Доступ к аккаунту TikTok истёк"),
+            ("key", "Клипы не уходят в TikTok: Zernio не принял ключ"), ("plan", "Клипы не уходят в TikTok: не хватает тарифа Zernio") })
+            yield return ($"publish-{name}", OverviewTests.Cases().Single(c => c.Title == title).State, "Ждём новых стримов");
         yield return ("clips", ClipsPageTests.Full(), Overview.From(ClipsPageTests.Full()).Heading);
         yield return ("clips-paused", ClipsPageTests.Full() with { Paused = true }, "Пауза: записи не обрабатываются");
         foreach (var last in OverviewTests.LastOnes())
@@ -929,6 +933,39 @@ public partial class WindowTests
         state = ClipsPageTests.State();
         await window.RefreshAsync();
         await Until(() => !Buttons(window).Any(b => b.Content is string words && words.StartsWith("Разобрать")));
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>NOTE-10: to the block of publishing at once, and to the very clip that is unclear.</summary>
+    [TestMethod]
+    [DataRow(1120, 740)]
+    [DataRow(560, 480)]
+    public void Note10_TheButtonsLeadToWhereItIsSolved(int width, int height) => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        using var service = new FakeZernio();
+        await using var session = OpenForPublishing(bench, service);
+        var state = OverviewTests.Cases().Single(c => c.Title == "Публикация в TikTok остановлена и ждёт вас").State;
+        var window = OfSettings(session, [], () => state);
+        (window.Width, window.Height) = (width, height);
+        window.Show();
+        await Until(() => Buttons(window).Any(b => b.Content is "Открыть настройки"));
+        Click(Buttons(window).Single(b => b.Content is "Открыть настройки"));
+        var block = ((App.Screens.SettingsScreen)window.Place.Content).Publish;
+        window.UpdateLayout();
+        Assert.IsTrue(block.Heading.IsFocused);
+        await Until(() => block.TranslatePoint(default, window.Scroll).Y is >= 0 and < 60);
+        Assert.AreEqual(3, window.Sections.SelectedIndex);
+
+        state = ClipsPageTests.Published(ClipsPageTests.Full());
+        Back(window);
+        await Until(() => Buttons(window).Any(b => b.Content is "Открыть клип"));
+        Click(Buttons(window).Single(b => b.Content is "Открыть клип"));
+        var screen = (App.Screens.ClipsScreen)window.Place.Content;
+        window.UpdateLayout();
+        Assert.AreEqual((true, true, 1), (screen.CameOut.IsVisible, screen.DidNot.IsVisible, window.Sections.SelectedIndex));
+        Assert.IsTrue(Texts(window).Any(t => t.Text == "Паяем провод"));
         window.MayClose = true;
         window.Close();
     });

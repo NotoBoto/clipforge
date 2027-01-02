@@ -94,7 +94,7 @@ public sealed partial class KeepingTests : IDisposable
 
     /// <summary>
     /// Whoever begins to work with the files of the clips is added here on purpose, after a look at rule 6.
-    /// The screens of a recording (REC-6) and of clips are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
+    /// The screens of a recording (REC-6) and of clips, and the affairs of publishing (NOTE-10), are not in the list: only their lines in <see cref="OnTheScreen"/> may know the files. They look
     /// whether the file is there and give its path to explorer.exe.
     /// ClipStates only reads the MP4 to count its hash (CLIP-3).
     /// Publisher sends it out (docs/PUBLISH_SPEC.md): only an accepted clip, which PublisherTests hold.
@@ -141,6 +141,8 @@ public sealed partial class KeepingTests : IDisposable
             "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "PublishCard.xaml.cs", "PublishStreamer.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
             // The screen of clips: says where a clip goes, asks for it again and takes it out of the queue.
             "RecordingsState.cs", "ClipPublication.cs", "ClipsPage.cs", "ClipsScreen.xaml.cs",
+            // NOTE-10: the overview says that the publishing waits for the user.
+            "PublishAffairs.cs", "Affairs.cs", "Attention.cs", "OverviewScreen.xaml.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
         CollectionAssert.AreEqual(new[] { "Publisher.cs" }, Sources().Where(s => s.Text.Contains("to.SendAsync(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
     }
@@ -161,6 +163,7 @@ public sealed partial class KeepingTests : IDisposable
             "Find(last.Clip)", "Id == former?.Id && ClipFile == former.ClipFile"],
         ["ClipPlayer.cs"] = [],
         ["ClipPublication.cs"] = [],
+        ["PublishAffairs.cs"] = [], // NOTE-10: only the number of an unclear clip
         ["ClipsScreen.xaml.cs"] = [
             "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null || !isOpened)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
             """

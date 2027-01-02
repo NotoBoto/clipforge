@@ -10,6 +10,7 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
 {
     private static readonly TimeSpan OneSound = TimeSpan.FromSeconds(10);
 
+    private readonly Dictionary<string, object?> lists = []; // by matter: the accounts that were known when it was first seen
     private HashSet<string>? told;
     private long? soundedAt;
 
@@ -21,6 +22,8 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
         told ??= change(d => Notices.Read(d.Connection));
         if (told is null)
             return state;
+        if (state.Publish is { } publish)
+            state = state with { Publish = publish with { Told = StillTold(state.Accounts) } };
         var now = Affairs.Of(state, null, out _).Where(a => a.Stops).SelectMany(a => a.Matters).ToHashSet();
         var isNew = now.GroupBy(Affairs.Together).Any(one => !one.Any(told.Contains));
         now.UnionWith(told.Where(m => IsNotKnown(m, state)));
@@ -47,6 +50,14 @@ public sealed class Attention(Func<ScreenState> read, Func<Func<Database, HashSe
         CommonSettings.Change(transaction, database.Clock, s => s with { Sound = sound });
         return new Saved(sound ? 1 : 0, null, "");
     });
+
+    /// <summary>NOTE-10: without what a newer answer of Zernio has shown to be over.</summary>
+    private HashSet<string> StillTold(IReadOnlyList<Publishing.TikTokAccount>? accounts)
+    {
+        foreach (var gone in lists.Keys.Except(told!).ToList())
+            lists.Remove(gone);
+        return [.. told!.Where(m => lists.TryAdd(m, accounts) || ReferenceEquals(lists[m], accounts) || !PublishAffairs.IsOver(m, accounts))];
+    }
 
     /// <summary>After a start Twitch has not answered yet, and a step is on its way to the same check: such a matter is not gone, and must not be new again later.</summary>
     private static bool IsNotKnown(string matter, ScreenState state) =>

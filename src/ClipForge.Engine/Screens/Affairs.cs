@@ -6,7 +6,7 @@ using ClipForge.Engine.Screens.State;
 namespace ClipForge.Engine.Screens;
 
 /// <summary>Where a button of an affair leads.</summary>
-public enum AffairButton { None, Settings, Folder, Channel }
+public enum AffairButton { None, Settings, Folder, Channel, Publishing, Clip }
 
 /// <summary>OVR-3: one thing that waits for the user.</summary>
 /// <param name="Key">The same while it is the same affair, whatever its words are.</param>
@@ -32,13 +32,16 @@ public sealed record Affair(string Key, string Title, string Text, Mark Mark, bo
     public string CancelWords => Can.HasFlag(ScreenAction.DoNotProcess) && About.Count == 1 ? ScreenActions.Of(ScreenAction.DoNotProcess) : "";
 
     /// <summary>The words on <see cref="Button"/>; empty: there is none.</summary>
-    public string ButtonWords => Button switch { AffairButton.Settings => "Открыть настройки", AffairButton.Folder => "Открыть папку", AffairButton.Channel => Channel is null ? "Открыть каналы" : "Открыть канал", _ => "" };
+    public string ButtonWords => Button switch { AffairButton.Settings or AffairButton.Publishing => "Открыть настройки", AffairButton.Clip => "Открыть клип", AffairButton.Folder => "Открыть папку", AffairButton.Channel => Channel is null ? "Открыть каналы" : "Открыть канал", _ => "" };
 
     /// <summary>What <see cref="AffairButton.Folder"/> opens; null: the data folder.</summary>
     public string? Folder { get; init; }
 
     /// <summary>What <see cref="AffairButton.Channel"/> opens, or whose camera is marked; null: all of them, or the one of the recording.</summary>
     public string? Channel { get; init; }
+
+    /// <summary>What <see cref="AffairButton.Clip"/> opens.</summary>
+    public Guid? ClipId { get; init; }
 
     /// <summary>The recordings and streams it is about.</summary>
     public Same<OverviewRow> About { get; init; } = new([]);
@@ -87,7 +90,7 @@ internal static class Affairs
         var recordings = found.GroupBy(f => f.Kind.Key == Camera && !manyCameras ? $"{Camera} {f.ChannelId}" : f.Kind.Key)
             .Select(g => (g.First().Kind.Place, Affair: Together(g.Key, [.. g.DistinctBy(f => f.Row.Id)]))).OrderBy(a => a.Place).ToLookup(a => a.Place < SpacePlace, a => a.Affair);
         // What does not stop the work is below everything that does.
-        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk), .. Chat(all)]).OrderBy(a => !a.Stops)];
+        return [.. ((IEnumerable<Affair>)[.. OfTwitch(state), .. recordings[true], .. Lost(state.Channels), .. PublishAffairs.Of(state), .. recordings[false], .. found.Exists(f => f.Kind.Key == Full) ? [] : Limit(state.Disk), .. Chat(all)]).OrderBy(a => !a.Stops)];
 
         IEnumerable<Found> Find(RecordingsState all, RecordingItem item, bool paused)
         {
@@ -209,7 +212,7 @@ internal static class Affairs
         && (matter == Check(Space, i, s) || matter == Check(Full, i, s) || matter == Check(SwearWords, i, s))));
 
     /// <summary>NOTE-1: the place and the limit are one for all the steps that wait for them.</summary>
-    internal static string Together(string matter) => matter.Split(' ')[0] is (Space or Full) and var one ? one : matter;
+    internal static string Together(string matter) => matter.Split(' ')[0] is (Space or Full) and var one ? one : PublishAffairs.Together(matter);
 
     /// <summary>NOTE-9: the recordings after the last one with a chat; those that are not asked for it yet do not count.</summary>
     private static IEnumerable<Affair> Chat(RecordingsState all)

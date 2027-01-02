@@ -11,13 +11,20 @@ public sealed record StreamerState(string Id, string Name, string? Account, int 
 /// <param name="Problem">What the last look of the publisher has run into with this account only; null: nothing.</param>
 /// <param name="Waiting">Clips in its queue.</param>
 /// <param name="NextAt">Local time; null: nothing goes.</param>
-public sealed record AccountState(PublishSettings Settings, string? Problem = null, int Waiting = 0, DateTimeOffset? NextAt = null);
+public sealed record AccountState(PublishSettings Settings, string? Problem = null, int Waiting = 0, DateTimeOffset? NextAt = null)
+{
+    /// <summary>When a clip was last sent there, as in the base; null: never.</summary>
+    public string? LastSent { get; init; }
+}
 
 /// <summary>SET-8: publishing as the base and the engine know it; the names of the accounts are only at Zernio (<see cref="PublishDesk"/>).</summary>
 /// <param name="Problem">What stands in the way of all the accounts; null: nothing.</param>
 /// <param name="Now">Local time.</param>
 public sealed record PublishState(PublishCommon Common, bool HasKey, string? Problem, IReadOnlyList<StreamerState> Streamers, IReadOnlyList<AccountState> Accounts, DateTimeOffset Now)
 {
+    /// <summary>NOTE-10: the matters the user has been told about; <see cref="Attention"/> puts them here.</summary>
+    public IReadOnlySet<string> Told { get; init; } = new HashSet<string>();
+
     /// <param name="known">The connected accounts, if they are known: a new one has no row in the base yet.</param>
     public static PublishState Read(Database database, Publisher publisher, IReadOnlyList<TikTokAccount>? known)
     {
@@ -28,7 +35,8 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
         var ids = (known ?? []).Select(a => a.Id).Concat(streamers.Select(s => s.Account).OfType<string>()).Concat(PublishSettings.All(connection).Where(s => s.On).Select(s => s.Account)).Distinct();
         return new(PublishCommon.Read(connection), publisher.HasKey, publisher.Problem, streamers,
             [.. ids.Select(id => new AccountState(PublishSettings.Read(connection, id), publisher.ProblemOf(id), queue.Count(r => r.Account == id),
-                Releases.NextAt(database, id) is { } at ? TimeZoneInfo.ConvertTime(at, zone) : null))],
+                Releases.NextAt(database, id) is { } at ? TimeZoneInfo.ConvertTime(at, zone) : null)
+            { LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id", ("$id", id)) })],
             TimeZoneInfo.ConvertTime(database.Clock.GetUtcNow(), zone));
     }
 }

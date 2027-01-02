@@ -105,9 +105,9 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
             : isLost || isExpired ? "Сначала подключите этот аккаунт снова."
             : to is null ? $"Сначала нужно узнать имя аккаунта: {AskNames}."
             : "";
-        var (isAsking, streamers) = (state.Common.AgreedAt is null && !settings.On, state.Streamers.Where(s => s.Account == settings.Account).Select(s => s.Name).ToList());
-        var (flow, mark, title, below) = State(state, account, isLost, isExpired, missing, paused, streamers.Count > 0);
-        var whose = streamers.Count switch { 0 => "стример не выбран", 1 => $"стример {streamers[0]}", _ => $"стримеры {string.Join(", ", streamers)}" };
+        var isAsking = state.Common.AgreedAt is null && !settings.On;
+        var (flow, mark, title, below) = State(state, account, isLost, isExpired, missing, paused, state.Streamers.Any(s => s.Account == settings.Account));
+        var whose = Whose(state, settings.Account);
         return new(settings.Account, to, name, mark, title, $"{below} {char.ToUpper(whose[0])}{whose[1..]}.".TrimStart(), settings, settings.Stopped is null ? "" : $"Продолжить публикацию в {name}", isAsking, missing == "",
             settings.On ? "Принятые клипы выходят сами, сразу и видимыми всем. Если выключить, очередь остановится, но не сотрётся."
                 : missing != "" ? $"Включить нельзя. {missing}"
@@ -252,8 +252,15 @@ public sealed record PublishBlock(Mark Mark, string Title, string Below, string 
     }
 
     /// <summary>Without a name the end of the number tells one from another.</summary>
-    private static string Name(string id, IReadOnlyList<TikTokAccount>? known) =>
+    internal static string Name(string id, IReadOnlyList<TikTokAccount>? known) =>
         known?.FirstOrDefault(a => a.Id == id) is { Name: not "" } account ? $"@{account.Name}" : $"аккаунт …{id[^Math.Min(4, id.Length)..]}";
+
+    internal static string Whose(PublishState state, string account) => state.Streamers.Where(s => s.Account == account).Select(s => s.Name).ToList() switch
+    {
+        [] => "стример не выбран",
+        [var one] => $"стример {one}",
+        var several => $"стримеры {string.Join(", ", several)}",
+    };
 
     private static string Names(List<AccountCard> cards) => string.Join(", ", cards.Select(c => c.Name));
 
