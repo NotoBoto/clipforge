@@ -276,19 +276,23 @@ public sealed class ChannelDeletionTests : IDisposable
 
     /// <summary>DEL-3: a link in the place of any folder of a recording is refused at once, although nothing of ours is behind it: later it would hold the deletion for ever.</summary>
     [TestMethod]
-    [DataRow("")]
-    [DataRow("alerts")]
-    [DataRow("alerts.part")]
-    [DataRow("sheets")]
-    [DataRow("second")]
-    [DataRow("subs")]
-    public async Task Del6_AnEmptyLinkInThePlaceOfAFolderIsRefused(string what)
+    [DataRow("", false)]
+    [DataRow("alerts", false)]
+    [DataRow("alerts.part", false)]
+    [DataRow("sheets", false)]
+    [DataRow("second", false)]
+    [DataRow("subs", false)]
+    [DataRow("", true)]
+    [DataRow("alerts", true)]
+    public async Task Del6_AnEmptyLinkInThePlaceOfAFolderIsRefused(string what, bool isBroken)
     {
         await bench.FillAsync();
         var (link, target) = (Path.Combine(Data.Recording(Bench.First), what).TrimEnd('\\'), Path.Combine(outside, "target"));
         Directory.CreateDirectory(target);
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
         await JunctionAsync(link, target);
+        if (isBroken)
+            Directory.Delete(target);
         using (var database = bench.Folder.Open())
         {
             var question = ChannelDeletion.Ask(database, Id("channel_one"))!;

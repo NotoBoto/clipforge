@@ -29,9 +29,11 @@ internal static partial class ChannelDeletion
         if (database.Connection.Scalar<string>("SELECT name FROM channels WHERE id = $id", ("$id", channel)) is not { } name)
             return null;
         var (recordings, clips, accepted) = Of(database.Connection, channel);
-        var files = recordings.Select(r => (Recording: r, Clip: (Guid?)null)).Concat(clips.Select(c => (c.Recording, Clip: (Guid?)c.Clip)))
+        // The folders first: one that is a link may be broken, and then it cannot be listed.
+        var behindLink = recordings.SelectMany(r => Homes(database.Folder, r)).Any(IsBehindLink);
+        var files = behindLink ? [] : recordings.Select(r => (Recording: r, Clip: (Guid?)null)).Concat(clips.Select(c => (c.Recording, Clip: (Guid?)c.Clip)))
             .SelectMany(o => Files(database.Folder, o.Recording, o.Clip)).Where(Path.Exists).ToList();
-        var behindLink = files.Concat(recordings.SelectMany(r => Homes(database.Folder, r))).Any(f => Deletion.LinkTo(database.Folder, f) is not null);
+        behindLink |= files.Exists(IsBehindLink);
         var unknown = behindLink ? default : Unknown(database, channel);
         return new(channel, name, recordings.Count, clips.Count(c => !c.Deleted), accepted, behindLink ? 0 : files.Sum(Size),
             Queue.Read(database).Exists(r => recordings.Contains(r.Id) && (r.CanCancel || r.State == RecordingState.InQueue)),
@@ -40,6 +42,8 @@ internal static partial class ChannelDeletion
             Unknown = unknown.Files,
             UnknownClips = unknown.Forgotten,
         };
+
+        bool IsBehindLink(string path) => Deletion.LinkTo(database.Folder, path) is not null;
     }
 
     /// <summary>
@@ -181,6 +185,8 @@ internal static partial class ChannelDeletion
 
     private static void DeleteFiles(DataFolder folder, string recording, Guid? clip)
     {
+        foreach (var home in Homes(folder, recording)) // before they are listed
+            RefuseLink(home);
         foreach (var file in Files(folder, recording, clip).Where(Path.Exists))
         {
             RefuseLink(file);
