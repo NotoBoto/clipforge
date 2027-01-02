@@ -1154,6 +1154,47 @@ public class PublisherTests
         Assert.HasCount(1, bench.Service.Posts);
     }
 
+    /// <summary>It opens, but its bytes cannot be read: from the beginning, or only when they are sent to the storage.</summary>
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("POST media/uploads")]
+    public async Task Send2_AFileHeldInPartIsSaidToo(string? since)
+    {
+        File.WriteAllBytes(bench.Folder.Data.Clip(bench.Clips[0]), new byte[1_000_000]);
+        bench.Base.Connection.Execute("UPDATE clips SET sha256 = $sha WHERE id = $id", ("$sha", ClipStates.Sha256(bench.Folder.Data.Clip(bench.Clips[0]))), ("$id", bench.Clips[0].ToString()));
+        bench.Accept(0);
+        FileStream? held = since is null ? bench.HoldPart(0) : null;
+        bench.Service.OnCall = call => held ??= call == since ? bench.HoldPart(0) : null;
+        var publisher = await bench.StepAsync(Soon);
+        Assert.IsNotNull(held);
+        Assert.AreEqual("Файл клипа занят другой программой или не читается", publisher.ProblemOf("a1"));
+        Assert.AreEqual(ReleaseState.Queued, bench.Of(0)!.State);
+        bench.Service.OnCall = _ => { };
+        held.Dispose();
+        await bench.StepAsync(TimeSpan.FromMinutes(14), publisher);
+        Assert.IsEmpty(bench.Service.Posts);
+        await bench.StepAsync(TimeSpan.FromMinutes(1), publisher);
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
+    /// <summary>ONCE-5: after the request to publish nothing is a failure of the file, and nothing is sent again.</summary>
+    [TestMethod]
+    public async Task Send2_AFileHeldAfterTheRequestChangesNothing()
+    {
+        bench.Accept(0);
+        FileStream? held = null;
+        bench.Service.OnCall = call => held ??= call == "POST posts" ? bench.HoldPart(0) : null;
+        bench.Service.Instead["POST posts"] = (0, "");
+        var publisher = await bench.StepAsync(Soon);
+        using (held)
+            await bench.StepAsync(TimeSpan.FromHours(1), publisher);
+        Assert.IsNotNull(held);
+        Assert.AreEqual(ReleaseState.Unknown, bench.Of(0)!.State);
+        Assert.Contains("неясно, вышел ли клип", bench.Of(0)!.Reason!);
+        Assert.IsNull(publisher.ProblemOf("a1"));
+        Assert.HasCount(1, bench.Service.Posts);
+    }
+
     /// <summary>ACC-6: the program pays for nothing and says what the service refused.</summary>
     [TestMethod]
     [DataRow("GET connect/tiktok", 402, "payment_required")]

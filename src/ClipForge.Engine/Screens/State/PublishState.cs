@@ -22,6 +22,9 @@ public sealed record AccountState(PublishSettings Settings, string? Problem = nu
     /// <summary>When the oldest clip of the queue was put there; null: the queue is empty.</summary>
     public DateTimeOffset? OldestAskedAt { get; init; }
 
+    /// <summary>A clip that stood before all of the queue was taken out of it, and the publisher may still speak of it: it tries the next one within <see cref="Publisher.AfterFailure"/>.</summary>
+    public bool HasFirstLeft { get; init; }
+
     /// <summary>Since when the oldest of the clips that the service is still asked about waits for the answer; null: none is asked about.</summary>
     public DateTimeOffset? AskedSince { get; init; }
 }
@@ -58,6 +61,11 @@ public sealed record PublishState(PublishCommon Common, bool HasKey, string? Pro
                 LastSent = connection.Scalar<string>("SELECT max(sent_at) FROM releases WHERE account = $id AND state <> 'Sending'", ("$id", id)),
                 IsDue = Releases.NextAt(database, id, database.Clock.GetUtcNow()) <= database.Clock.GetUtcNow(),
                 OldestAskedAt = Releases.Read(connection, "account = $id AND state IN ('Queued', 'Sending')", ("$id", id)).Min(r => (DateTimeOffset?)r.AskedAt),
+                HasFirstLeft = connection.Scalar<long>(
+                    """
+                    SELECT count(*) FROM journal WHERE event = 'ReleaseWithdrawn' AND at > $since AND json_extract(details, '$.release.Account') = $id
+                        AND julianday(json_extract(details, '$.release.ChangedAt')) <= (SELECT min(julianday(asked_at)) FROM releases WHERE account = $id AND state IN ('Queued', 'Sending'))
+                    """, ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Publisher.AfterFailure))) > 0,
                 AskedSince = Releases.Read(connection, "account = $id AND (state = 'Sent' OR state = 'Out' AND url IS NULL AND post_id IS NOT NULL AND changed_at > $since)",
                     ("$id", id), ("$since", Database.Stamp(database.Clock.GetUtcNow() - Patience))).Min(r => (DateTimeOffset?)r.ChangedAt),
             })],

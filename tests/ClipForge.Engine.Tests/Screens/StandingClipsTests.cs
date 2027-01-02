@@ -68,6 +68,7 @@ public class StandingClipsTests
     [DataRow("read-only", All, "Файл отправок releases.jsonl занят или не записывается. Он лежит в папке данных.", AffairButton.Folder)]
     [DataRow("busy file", All, "Файл отправок releases.jsonl занят или не записывается. Он лежит в папке данных.", AffairButton.Folder)]
     [DataRow("clip", One, "Файл клипа занят другой программой или не читается. Закройте программу", AffairButton.Clip)]
+    [DataRow("part of the clip", One, "Файл клипа занят другой программой или не читается. Закройте программу", AffairButton.Clip)]
     public async Task Note10_AFailureOfADayIsToldOnce(string failure, string title, string words, AffairButton button)
     {
         await WorkAsync(0.1, 5); // the file of the sendings is made
@@ -86,6 +87,9 @@ public class StandingClipsTests
                 break;
             case "busy file" or "clip":
                 held = File.Open(failure == "clip" ? bench.Folder.Data.Clip(bench.Clips[0]) : bench.FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
+                break;
+            case "part of the clip":
+                held = bench.HoldPart(0);
                 break;
             default:
                 Refuse("GET accounts", int.Parse(failure));
@@ -308,6 +312,65 @@ public class StandingClipsTests
         Releases.Withdraw(bench.Base, bench.Clips[0]);
         Assert.AreEqual(("", 1), await WorkAsync(20));
         Assert.AreEqual((All, 2), await WorkAsync(5));
+    }
+
+    /// <summary>The words and the button about a file that is held go with its clip, and come back without a sound if the next one is held too.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Note10_TheAdviceAboutAClipGoesWithIt(bool isNextHeldToo)
+    {
+        bench.Accept(0);
+        bench.Folder.Clock.Time += TimeSpan.FromMinutes(1);
+        bench.Accept(1);
+        using var first = bench.HoldPart(0);
+        using var second = isNextHeldToo ? bench.HoldPart(1) : null;
+        Assert.AreEqual((One, 1), await WorkAsync(24.5));
+        Assert.AreEqual(bench.Clips[0], Affairs().Single().ClipId);
+        Releases.Withdraw(bench.Base, bench.Clips[0]);
+        Assert.IsEmpty(Affairs());
+        Assert.AreEqual(("", 1), await WorkAsync(0.1, 2));
+        Assert.AreEqual((isNextHeldToo ? One : "", 1), await WorkAsync(0.6, 2));
+        if (isNextHeldToo)
+            Assert.AreEqual(bench.Clips[1], Affairs().Single().ClipId);
+        else
+            Assert.AreEqual(ReleaseState.Out, bench.Of(1)!.State);
+    }
+
+    /// <summary>Another clip than the one that is held was taken out: the advice stays.</summary>
+    [TestMethod]
+    public async Task Note10_TheAdviceStaysWithItsClip()
+    {
+        bench.Accept(0);
+        bench.Folder.Clock.Time += TimeSpan.FromMinutes(1);
+        bench.Accept(1);
+        using var held = bench.HoldPart(0);
+        Assert.AreEqual((One, 1), await WorkAsync(24.5));
+        Releases.Withdraw(bench.Base, bench.Clips[1]);
+        Assert.AreEqual((One, 1), await WorkAsync(0.1, 2));
+    }
+
+    /// <summary>Two days without the account; it is connected again, and the next attempt meets one error of the service.</summary>
+    [TestMethod]
+    public async Task Note10_AfterAReasonToldAtOnceTheDayBeginsAnew()
+    {
+        bench.Accept(0);
+        Refuse("GET profiles", 500);
+        Assert.AreEqual(("", 0), await WorkAsync(2));
+        bench.Service.Instead.Clear();
+        bench.Service.Connected.Clear();
+        Assert.AreEqual((Lost, 1), await WorkAsync(48));
+        bench.Service.Connected["a1"] = ("invented", null);
+        Refuse("GET accounts", 500);
+        attention = new(() => Read() with { Accounts = [new("a1", "invented")] }, change =>
+        {
+            using var database = bench.Folder.Open();
+            return change(database);
+        }, () => sounds++, bench.Folder.Clock);
+        Assert.AreEqual(("", 1), await WorkAsync(0.5, 5));
+        bench.Service.Instead.Clear();
+        Assert.AreEqual(("", 1), await WorkAsync(0.5, 5));
+        Assert.AreEqual(ReleaseState.Out, bench.Of(0)!.State);
     }
 
     /// <summary>What was told at once is not told again after a day.</summary>
