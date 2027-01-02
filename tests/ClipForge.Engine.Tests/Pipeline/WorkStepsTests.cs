@@ -239,10 +239,26 @@ public sealed class WorkStepsTests : IDisposable
         Assert.AreEqual((ClipState.Waiting, ClipStates.Sha256(Data.Clip(clip))), (made.State, made.Sha256)); // CLIP-3: of the file under its ready name
         Assert.IsNotNull(made.Sha256);
 
+        // EDL-3: the data are of the render, not of the layout; a sheet made before them gives the same clip and gets them
+        var file = Data.Sheet(Bench.First, clip);
+        var text = File.ReadAllText(file);
+        Assert.AreEqual(FfmpegClipRenderer.Rebuild(sheet.Style).ToJsonString(), sheet.Rebuild!.ToJsonString());
+        Assert.DoesNotContain(Path.GetFileName(Data.Root), text);
+        var old = (sheet with { Rebuild = null }).ToJson();
+        File.WriteAllText(file, old);
+        Assert.IsInstanceOfType<StepResult.Done>(await StepAsync(StepName.Render));
+        Assert.AreEqual(text, File.ReadAllText(file));
+        Assert.AreEqual(made.Sha256, ClipStates.Sha256(ReadyFile.Part(Data.Clip(clip))));
+        Assert.IsInstanceOfType<StepResult.Done>(await StepAsync(StepName.Render)); // again, by a sheet that has them
+        Assert.AreEqual(text, File.ReadAllText(file));
+        Assert.AreEqual(made.Sha256, ClipStates.Sha256(ReadyFile.Part(Data.Clip(clip))));
+        File.WriteAllText(file, old);
+
         var broken = Path.Combine(Data.Root, "ffmpeg.cmd");
         File.WriteAllText(broken, "@exit /b 7");
         Set("ffmpeg", broken);
         Assert.AreEqual(new StepResult.Failed("программа закончилась с кодом 7"), await StepAsync(StepName.Render));
+        Assert.AreEqual(old, File.ReadAllText(file)); // EDL-3: nothing was rendered
     }
 
     [TestMethod]

@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace ClipForge.Engine.Montage;
@@ -55,6 +57,7 @@ public sealed record Blur(Crop Place, double Start, double End, double Sigma);
 /// session 2.12) must first pass them through <see cref="Subtitles.Replace"/> with the list of the channel (SUB-7).</para>
 /// <para><see cref="Zooms"/>: null in a sheet made before them or with the zooms switched off (ZOOM-6).</para>
 /// <para><see cref="Blurs"/>: null in a sheet made before them or by a profile without places of banners (BAN-1).</para>
+/// <para><see cref="Rebuild"/>: EDL-3, null in a sheet made before it or not rendered yet. Nothing here reads it, so it may have any form.</para>
 /// </summary>
 public sealed record EditList(
     int Version,
@@ -65,14 +68,18 @@ public sealed record EditList(
     IReadOnlyList<Word> Words,
     Style Style,
     IReadOnlyList<Zoom>? Zooms = null,
-    IReadOnlyList<Blur>? Blurs = null)
+    IReadOnlyList<Blur>? Blurs = null,
+    JsonNode? Rebuild = null)
 {
     public const int CurrentVersion = 1;
+
+    // the words stay readable, as the worker writes them
+    private static readonly JsonSerializerOptions Readable = new(MontageJson.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Reads a sheet and checks it: it is written by another program.</summary>
     public static EditList Parse(string json) => MontageJson.Read<EditList>(json).Checked();
 
-    public string ToJson() => JsonSerializer.Serialize(this, MontageJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, Readable);
 
     public EditList Checked()
     {

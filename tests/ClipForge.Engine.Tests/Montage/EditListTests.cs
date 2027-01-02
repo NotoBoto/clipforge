@@ -30,6 +30,20 @@ public class EditListTests
         Assert.AreEqual(sheet.ToJson(), EditList.Parse(sheet.ToJson()).ToJson());
         Assert.IsNull(sheet.Zooms, "ZOOM-6: a sheet made before the zooms");
         Assert.IsNull(sheet.Blurs, "BAN-4: a sheet made before the blurs");
+        Assert.IsNull(sheet.Rebuild, "EDL-3: a sheet made before the data for rebuilding");
+        Assert.DoesNotContain("rebuild", sheet.ToJson());
+        Assert.Contains("слово", sheet.ToJson());
+    }
+
+    [TestMethod]
+    [DataRow("{\"program\": 5, \"font\": null, \"new\": [1]}")]
+    [DataRow("\"text\"")]
+    [DataRow("null")]
+    public void Edl3_TheDataForRebuildingNeverSpoilsASheet(string data)
+    {
+        var sheet = EditList.Parse(Sheet.Replace("\"words\": [", $"\"rebuild\": {data}, \"words\": ["));
+        Assert.AreEqual(EditList.Parse(Sheet).ToJson(), (sheet with { Rebuild = null }).ToJson());
+        Assert.AreEqual(sheet.ToJson(), EditList.Parse(sheet.ToJson()).ToJson());
     }
 
     [TestMethod]
