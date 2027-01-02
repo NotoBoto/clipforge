@@ -253,8 +253,8 @@ public class ClipRendererTests
         string Text(string part, string name) => data[part]![name]!.ToString();
         double Number(string name) => data["subtitles"]![name]!.GetValue<double>();
 
-        var sheet = Sheet(10, 30, new Scene(5, 20, SceneKind.Face, Left), new Scene(20, 25, SceneKind.ScreenCam, CamCrop: Left, ScreenCrop: Right), new Scene(25, 40, SceneKind.Screen))
-            with { Zooms = [new(11, 14, 14.6, 1.12, 540, 1200)], Blurs = [new(Left, 11, 12, 30)] };
+        Scene[] scenes = [new(5, 20, SceneKind.Face, Left), new(20, 25, SceneKind.ScreenCam, CamCrop: Left, ScreenCrop: Right), new(25, 40, SceneKind.Screen)];
+        var sheet = Sheet(10, 30, scenes) with { Zooms = [new(11, 14, 14.6, 1.12, 540, 1200)], Blurs = [new(Left, 11, 12, 30)] };
         var graph = string.Join(' ', FfmpegClipRenderer.Arguments("a.mkv", sheet, "a.ass", "a.mp4"));
         Assert.Contains($",{data["background"]}[wg2]", graph);
         Assert.Contains($":steps={Text("banner_blur", "steps")}:", graph);
