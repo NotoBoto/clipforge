@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using ClipForge.Engine.Data;
 using ClipForge.Engine.Pipeline;
 using ClipForge.Engine.Processes;
 
@@ -21,7 +22,12 @@ using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
 using var close = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop);
 try
 {
-    return await Commands.RunAsync(args, Environment.GetEnvironmentVariable("CLIPFORGE_DATA"), Console.Out, stop.Token);
+    return await Commands.RunAsync(args, DataPointer.Find(Environment.GetEnvironmentVariable("CLIPFORGE_DATA"), AppContext.BaseDirectory), Console.Out, stop.Token);
+}
+catch (RefusedException e) // CMD-7
+{
+    Console.WriteLine(e.Message);
+    return Commands.Error;
 }
 finally
 {

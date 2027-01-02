@@ -115,4 +115,29 @@ public class DiskBlockTests
         registry[Autostart.Run] = "\"D:\\Old\\ClipForge.App.exe\" --tray"; // another copy of the program
         Assert.IsFalse(autostart.IsOn);
     }
+
+    /// <summary>SET-3: only a record of ours that leads nowhere is corrected; turned off stays turned off.</summary>
+    [TestMethod]
+    public void Set3_AfterAMoveWindowsStartsThisFile()
+    {
+        const string here = @"D:\Primer\Clip Forge\ClipForge.App.exe", ours = $"\"{here}\" --tray";
+        foreach (var (former, after) in new (string?, string?)[]
+        {
+            (null, null),
+            ("\"D:\\no such folder\\ClipForge.App.exe\" --tray", ours),
+            ($"\"{Environment.ProcessPath}\" --tray", $"\"{Environment.ProcessPath}\" --tray"), // another copy that is still there
+            ("\" --tray", "\" --tray"),
+            ("D:\\other.exe", "D:\\other.exe"),
+        })
+        {
+            Dictionary<string, object?> registry = new() { [Autostart.Run] = former, [Autostart.Approved] = new byte[] { 3 } };
+            new Autostart(registry.GetValueOrDefault, (key, value) => registry[key] = value, here).Follow();
+            Assert.AreEqual(after, registry[Autostart.Run]);
+            Assert.HasCount(1, (byte[])registry[Autostart.Approved]!);
+        }
+
+        new Autostart(_ => "\"D:\\no such folder\\ClipForge.App.exe\" --tray", (_, _) => throw new UnauthorizedAccessException(), here).Follow();
+        // INST-4: the former build, opened by hand after a break between the renames.
+        new Autostart(_ => "\"D:\\no such folder\\ClipForge.App.exe\" --tray", (_, _) => Assert.Fail(), @"D:\Primer\app.previous\ClipForge.App.exe").Follow();
+    }
 }

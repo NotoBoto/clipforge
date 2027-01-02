@@ -77,7 +77,7 @@ public sealed class Session : IAsyncDisposable
     public bool Paused => loop.Paused;
 
     /// <summary>UI-5, UI-11: refuses with the words for the user, and then the base has not changed.</summary>
-    /// <param name="data">The value of CLIPFORGE_DATA (CMD-3).</param>
+    /// <param name="data">The data folder (CMD-3, CMD-7).</param>
     /// <param name="patience">For tests: how long the window that is already open may be silent.</param>
     /// <returns>Null: the window that is already open has come forward, there is nothing more to do.</returns>
     public static Session? Open(string? data, Surroundings? around = null, TimeSpan? patience = null)
