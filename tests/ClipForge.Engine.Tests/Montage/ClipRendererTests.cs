@@ -247,6 +247,34 @@ public class ClipRendererTests
     }
 
     [TestMethod]
+    public void Edl3_TheDataForRebuildingAreTheNumbersOfTheRender()
+    {
+        var data = FfmpegClipRenderer.Rebuild(Look);
+        string Text(string part, string name) => data[part]![name]!.ToString();
+        double Number(string name) => data["subtitles"]![name]!.GetValue<double>();
+
+        Scene[] scenes = [new(5, 20, SceneKind.Face, Left), new(20, 25, SceneKind.ScreenCam, CamCrop: Left, ScreenCrop: Right), new(25, 40, SceneKind.Screen)];
+        var sheet = Sheet(10, 30, scenes) with { Zooms = [new(11, 14, 14.6, 1.12, 540, 1200)], Blurs = [new(Left, 11, 12, 30)] };
+        var graph = string.Join(' ', FfmpegClipRenderer.Arguments("a.mkv", sheet, "a.ass", "a.mp4"));
+        Assert.Contains($",{data["background"]}[wg2]", graph);
+        Assert.Contains($":steps={Text("banner_blur", "steps")}:", graph);
+        Assert.Contains($":interpolation={Text("zoom", "interpolation")}:", graph);
+        Assert.Contains($"*0+{Text("zoom", "ease").Replace("p", "ld(0)")})", graph);
+        Assert.Contains($",scale={Text("frame", "width")}:{Text("frame", "height")},setsar=1[o0]", graph);
+        Assert.Contains($",scale={Text("frame", "width")}:{Text("frame", "face_height")},setsar=1[t1]", graph);
+
+        int Showings(double second, double end) => Subtitles.Split([new(0, 0.1, "раз"), new(second, end, "два")], _ => 1, 10, 1).Count;
+        Assert.AreEqual((1, 2), (Showings(0.1 + Number("pause") - 0.01, 1), Showings(0.1 + Number("pause") + 0.01, 1)));
+        Assert.AreEqual((1, 2), (Showings(0.2, Number("hold")), Showings(0.2, Number("hold") + 0.01)));
+        Assert.Contains($"Dialogue: 0,0:00:00.00,0:00:00.{Number("shortest") * 100:00},", Subtitles.ToAss([new(0, 0, "раз")], Look, new(Path.Combine(Style.FontFolder, Look.FontFile))));
+
+        Assert.AreEqual(Look.FontFile, Text("font", "file"));
+        Assert.AreEqual(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(Style.FontFolder, Look.FontFile)))), Text("font", "sha256"));
+        Assert.MatchesRegex(@"^\d+\.\d+\.\d+(\+[0-9a-f]{40})?$", data["program"]!.ToString());
+        Assert.DoesNotContain(@"\\", data.ToJsonString()); // no paths
+    }
+
+    [TestMethod]
     public async Task Zoom5_ThreeMinutesOfZoomsAreDrawn()
     {
         // as many as fit (ZOOM-1, ZOOM-2): 3 s, 0.6 s back, 6 s apart; in those 6 s the crop never stands

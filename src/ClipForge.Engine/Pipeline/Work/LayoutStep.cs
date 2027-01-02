@@ -79,7 +79,7 @@ public sealed class LayoutStep : IStep
         return (stream.GetProperty("width").GetInt32(), stream.GetProperty("height").GetInt32(), rate[0] / rate[1]);
     }
 
-    private static string? Check(string path)
+    internal static string? Check(string path)
     {
         try
         {

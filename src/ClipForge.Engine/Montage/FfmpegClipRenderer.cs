@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClipForge.Engine.Data;
 using ClipForge.Engine.Logs;
 using ClipForge.Engine.Processes;
@@ -29,7 +31,10 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
     public const int Width = 1080;
     public const int Height = 1920;
     private const int FaceHeight = 768; // the face block of ScreenCam, the screen takes the rest
-
+    private const string Background = "boxblur=20";
+    private const int BlurSteps = 3;
+    private const string ZoomEase = "p*p*(3-2*p)"; // p: the part of the way, 0…1
+    private const string ZoomInterpolation = "cubic";
 
     // Of 60 frames a second every other one is exactly between two frames of the clip, and rounding took now the one, now
     // the other: the motion jerked. The shift is more than the error of times rounded to a millisecond and, not being a
@@ -102,6 +107,18 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         }
         ReadyFile.Move(part, path, overwrite: true);
     }
+
+    /// <summary>EDL-3: what the sheet does not say about the look of a clip this program renders by it. No paths: the sheet outlives the video.</summary>
+    internal static JsonNode Rebuild(Style style) => JsonSerializer.SerializeToNode(new
+    {
+        Program = typeof(FfmpegClipRenderer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+        Font = new { File = style.FontFile, Sha256 = ClipStates.Sha256(Path.Combine(Style.FontFolder, style.FontFile)) },
+        Frame = new { Width, Height, FaceHeight },
+        Background,
+        BannerBlur = new { Steps = BlurSteps },
+        Zoom = new { Ease = ZoomEase, Interpolation = ZoomInterpolation },
+        Subtitles = new { Subtitles.Pause, Subtitles.Hold, Subtitles.Shortest },
+    }, MontageJson.Options)!;
 
     public static IReadOnlyList<string> Arguments(string video, EditList sheet, string subtitles, string clip) =>
     [
@@ -178,7 +195,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         for (var k = 0; k < places.Count; k++)
         {
             var (place, sigma, when) = places[k];
-            graph.Append(CultureInfo.InvariantCulture, $";[p{k}]{Cut(place)},gblur=sigma={Number(sigma)}:steps=3:enable='{when}'[q{k}]");
+            graph.Append(CultureInfo.InvariantCulture, $";[p{k}]{Cut(place)},gblur=sigma={Number(sigma)}:steps={BlurSteps}:enable='{when}'[q{k}]");
             graph.Append(CultureInfo.InvariantCulture, $";[c{k}][q{k}]overlay={place.X}:{place.Y}:enable='{when}'");
             graph.Append(k + 1 < places.Count ? $"[c{k + 1}]" : "");
         }
@@ -200,7 +217,7 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
 
     /// <summary>The whole picture across the width of a block, over a blurred copy of itself.</summary>
     private static string Whole(int height, int k, string output) => string.Create(CultureInfo.InvariantCulture,
-        $"split[wa{k}][wb{k}];[wa{k}]scale={Width}:{height}:force_original_aspect_ratio=increase,crop={Width}:{height},boxblur=20[wg{k}];")
+        $"split[wa{k}][wb{k}];[wa{k}]scale={Width}:{height}:force_original_aspect_ratio=increase,crop={Width}:{height},{Background}[wg{k}];")
         + string.Create(CultureInfo.InvariantCulture, $"[wb{k}]scale={Width}:-2[wf{k}];[wg{k}][wf{k}]overlay=(W-w)/2:(H-h)/2,setsar=1[{output}{k}]");
 
     private static string Cut(Crop crop) => string.Create(CultureInfo.InvariantCulture, $"crop={crop.Width}:{crop.Height}:{crop.X}:{crop.Y}");
@@ -240,14 +257,14 @@ public sealed class FfmpegClipRenderer(string ffmpeg, string ffprobe, TechLog? l
         var top = $"'{Side(zooms.Select(z => (z.Y * z.Part, z.Ramp)))}'";
         var right = $"'W-{Side(zooms.Select(z => ((Width - z.X) * z.Part, z.Ramp)))}'";
         var bottom = $"'H-{Side(zooms.Select(z => ((Height - z.Y) * z.Part, z.Ramp)))}'";
-        return $",format=yuv420p,perspective={left}:{top}:{right}:{top}:{left}:{bottom}:{right}:{bottom}:interpolation=cubic:sense=source:eval=frame"
+        return $",format=yuv420p,perspective={left}:{top}:{right}:{top}:{left}:{bottom}:{right}:{bottom}:interpolation={ZoomInterpolation}:sense=source:eval=frame"
             + $":enable='{Sum([.. zooms.Select(z => z.Time)])}'"; // half of the time; the other frames go through as they are
 
         static string Side(IEnumerable<(double Way, string Ramp)> moves) => Sum([.. moves.Select(m => $"{Number(Math.Round(m.Way, 3))}*{m.Ramp}")]);
 
         // 0…1…0 with soft ends; `in` counts frames from 1, `n` from 0
         static string Ramp(int from, int to, int back) => string.Create(CultureInfo.InvariantCulture,
-            $"(st(0,clip((in-{from + 1})/{Math.Max(to - from, 1)},0,1)*(1-clip((in-{to + 1})/{Math.Max(back - to, 1)},0,1)))*0+ld(0)*ld(0)*(3-2*ld(0)))");
+            $"(st(0,clip((in-{from + 1})/{Math.Max(to - from, 1)},0,1)*(1-clip((in-{to + 1})/{Math.Max(back - to, 1)},0,1)))*0+{ZoomEase.Replace("p", "ld(0)")})");
     }
 
     private static string Labels(string name, int count) => string.Concat(Enumerable.Range(0, count).Select(k => $"[{name}{k}]"));

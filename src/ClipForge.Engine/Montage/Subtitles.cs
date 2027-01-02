@@ -10,9 +10,9 @@ public sealed record Word(double Start, double End, string Text);
 /// <summary>Subtitles by words: the whole line, the spoken word in another color (SUB-1…SUB-7).</summary>
 public static partial class Subtitles
 {
-    private const double Pause = 0.7; // a longer pause ends the showing
-    private const double Hold = 2.0; // a showing takes no longer
-    private const double Shortest = 0.2; // the recognizer gives words without length; they are shown too
+    internal const double Pause = 0.7; // a longer pause ends the showing
+    internal const double Hold = 2.0; // a showing takes no longer
+    internal const double Shortest = 0.2; // the recognizer gives words without length; they are shown too
 
     /// <summary>SUB-7: "as heard" -> "as written", a whole word in any case; the punctuation around it stays.</summary>
     public static IReadOnlyList<Word> Replace(IEnumerable<Word> words, IReadOnlyDictionary<string, string> spelling)
