@@ -14,4 +14,7 @@ public sealed record ScreenState(RecordingsState Recordings, KeyState? Key = nul
 
     /// <summary>SET-8.</summary>
     public PublishState? Publish { get; init; }
+
+    /// <summary>The connected accounts of TikTok with their names; null: not known.</summary>
+    public IReadOnlyList<Publishing.TikTokAccount>? Accounts { get; init; }
 }

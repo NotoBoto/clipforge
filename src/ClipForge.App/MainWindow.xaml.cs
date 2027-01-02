@@ -143,7 +143,7 @@ internal partial class MainWindow : Window
     /// <summary>For the screen of the camera: one for the whole session, or an answer that is still being saved could be lost.</summary>
     public CameraDesk? Cameras { get; init; }
 
-    /// <summary>SET-8; null: the settings have no such block.</summary>
+    /// <summary>SET-8, and on the screen of clips the names of the accounts and the answers about the unclear clips (ONCE-5); null: nobody to ask.</summary>
     public PublishDesk? Publishing { get; init; }
 
     /// <summary>SET-3; if not given, nothing outside the window is read or changed.</summary>

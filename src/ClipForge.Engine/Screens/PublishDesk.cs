@@ -86,6 +86,9 @@ public sealed class PublishDesk(Publisher publisher, ZernioAddress service, Tech
         return await TryAsync(() => publisher.AllowAsync(account));
     }
 
+    /// <summary>ONCE-5: the user has looked at TikTok.</summary>
+    public Task<string?> ResolveAsync(Guid release, bool isOut) => TryAsync(() => publisher.ResolveAsync(release, isOut));
+
     /// <summary>The names belong to the former key; its question may still be on the way.</summary>
     private async Task ForgetAsync()
     {

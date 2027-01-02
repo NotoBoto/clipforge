@@ -252,6 +252,6 @@ internal sealed partial class Zernio(HttpClient http, ZernioAddress address, str
     [GeneratedRegex(@"\A[A-Za-z0-9_-]+\z")]
     private static partial Regex Plain();
 
-    [GeneratedRegex(@"\Ahttps://(www\.)?tiktok\.com/\S+\z")]
+    [GeneratedRegex(@"\Ahttps://(www\.)?tiktok\.com/[^\s""]+\z")]
     private static partial Regex Seen();
 }

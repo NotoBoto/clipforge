@@ -139,6 +139,8 @@ public sealed partial class KeepingTests : IDisposable
             "ClipStates.cs", "Journal.cs", "Restore.cs", "Session.cs", "Surroundings.cs",
             // SET-8: the block of the settings; it turns the publishing on and off and sends nothing itself.
             "PublishState.cs", "PublishBlock.cs", "PublishDesk.cs", "ScreenState.cs", "PublishBlock.xaml.cs", "PublishCard.xaml.cs", "PublishStreamer.xaml.cs", "SettingsScreen.xaml.cs", "MainWindow.xaml.cs", "App.xaml.cs",
+            // The screen of clips: says where a clip goes, asks for it again and takes it out of the queue.
+            "RecordingsState.cs", "ClipPublication.cs", "ClipsPage.cs", "ClipsScreen.xaml.cs",
         }, Sources().Where(s => Recipient().IsMatch(s.Text)).Select(s => s.Name).ToArray());
         CollectionAssert.AreEqual(new[] { "Publisher.cs" }, Sources().Where(s => s.Text.Contains("to.SendAsync(", StringComparison.Ordinal)).Select(s => s.Name).ToArray());
     }
@@ -158,6 +160,7 @@ public sealed partial class KeepingTests : IDisposable
         ["ClipsPage.cs"] = ["Clip.ClipFile is not null && Stored.Verdict", ": clip.ClipFile is null ? ", "hasFile ? item.ClipFile : null,\n                hasFile", "entry.HasFile ? item.ClipFile : null,\n            CanWatch", "(next.Clip.Id, next.Clip.ClipFile!)",
             "Find(last.Clip)", "Id == former?.Id && ClipFile == former.ClipFile"],
         ["ClipPlayer.cs"] = [],
+        ["ClipPublication.cs"] = [],
         ["ClipsScreen.xaml.cs"] = [
             "ShowInFolder(view?.Clip?.ClipFile);", "If(clip.ClipFile is not null);", "if (clip.ClipFile is null)", "if (view?.Clip?.ClipFile is null || !isOpened)", "ShowInFolder(row.ClipFile);", "OpenClip(now.Clip);",
             """

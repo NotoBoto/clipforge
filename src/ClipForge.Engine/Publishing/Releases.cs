@@ -82,8 +82,15 @@ public static class Releases
         return Schedule.Next(settings, gone, first.AskedAt + BeforeFirst is var ready && ready > now ? ready : now, database.Clock.LocalTimeZone);
     }
 
-    /// <summary>ACC-1, TEXT-3: where and with what text the clip goes if it is accepted now, or why it does not; all null: it has gone.</summary>
+    /// <summary>ACC-1, TEXT-3: where and with what text the clip goes if it is accepted now, or why it does not; all null: it has gone. «Принять» compares it with what was on the screen.</summary>
     internal static (string? Account, string? Text, string? WhyNot) PlanOf(SqliteConnection connection, Guid clip)
+    {
+        var target = TargetOf(connection, clip);
+        return target is ({ } account, { } text, _) && ProblemOf(connection, RowOf(connection, clip, account, text, default)) is { } why ? (null, null, why) : target;
+    }
+
+    /// <summary>The same before TEXT-4 and ONCE-7 are looked at.</summary>
+    private static (string? Account, string? Text, string? WhyNot) TargetOf(SqliteConnection connection, Guid clip)
     {
         if (IsGone(Of(connection, clip)))
             return default;
@@ -98,7 +105,7 @@ public static class Releases
     /// <summary>QUE-1: in the transaction of «Принять». What cannot go is kept with the reason.</summary>
     internal static void Accepted(SqliteTransaction transaction, TimeProvider clock, Guid clip)
     {
-        if (PlanOf(transaction.Connection!, clip) is ({ } account, { } text, _))
+        if (TargetOf(transaction.Connection!, clip) is ({ } account, { } text, _))
             Add(transaction, clock, clip, account, text, Actor.Program);
     }
 
@@ -209,20 +216,24 @@ public static class Releases
         Read(connection, "recording_id = $recording AND clip_id <> $clip AND state <> 'NotOut' AND start_s < $end AND end_s > $start",
             ("$recording", row.Recording), ("$clip", row.Clip.ToString()), ("$start", row.Start), ("$end", row.End)).Count > 0;
 
+    /// <summary>TEXT-4, ONCE-7; null: it may go.</summary>
+    private static string? ProblemOf(SqliteConnection connection, Release row) => row.Text!.Length > PublishSettings.LongestText ? TooLong : IsSameMoment(connection, row) ? SameMoment : null;
+
+    /// <summary>A new one for this clip, not written yet.</summary>
+    private static Release RowOf(SqliteConnection connection, Guid clip, string account, string text, DateTimeOffset now) => connection.Query(
+        "SELECT c.recording_id, r.channel_id, c.start_s, c.end_s, c.sha256 FROM clips c JOIN recordings r ON r.id = c.recording_id WHERE c.id = $id",
+        r => new Release(Guid.NewGuid(), clip, r.GetString(0), r.GetString(1), r.GetDouble(2), r.GetDouble(3), account, ReleaseState.Queued, 0, null, now, null)
+        {
+            Sha256 = r.Text(4),
+            Text = text,
+        }, ("$id", clip.ToString())).Single();
+
     /// <returns>Null: it is in the queue.</returns>
     private static string? Add(SqliteTransaction transaction, TimeProvider clock, Guid clip, string account, string text, Actor actor)
     {
         var connection = transaction.Connection!;
-        var row = connection.Query(
-            "SELECT c.recording_id, r.channel_id, c.start_s, c.end_s, c.sha256 FROM clips c JOIN recordings r ON r.id = c.recording_id WHERE c.id = $id",
-            r => new Release(Guid.NewGuid(), clip, r.GetString(0), r.GetString(1), r.GetDouble(2), r.GetDouble(3), account, ReleaseState.Queued, 0, null, clock.GetUtcNow(), null)
-            {
-                Sha256 = r.Text(4),
-                Text = text,
-            }, ("$id", clip.ToString())).Single();
-        var problem = text.Length > PublishSettings.LongestText ? TooLong
-            : IsSameMoment(connection, row) ? SameMoment
-            : null;
+        var row = RowOf(connection, clip, account, text, clock.GetUtcNow());
+        var problem = ProblemOf(connection, row);
         if (problem is not null)
             row = row with { State = ReleaseState.NotOut, Reason = problem };
         connection.Execute("DELETE FROM releases WHERE clip_id = $clip AND step = 0", ("$clip", clip.ToString())); // a former reason; nothing went with it

@@ -40,7 +40,7 @@ public partial class WindowTests
         })!;
     }
 
-    private static MainWindow OfSettings(Session session, List<string> opened, Func<ScreenState>? read = null, Palette palette = Palette.Light, double textScale = 1) => new(read ?? session.Read, palette, textScale)
+    private static MainWindow OfSettings(Session session, List<string> opened, Func<ScreenState>? read = null, Palette palette = Palette.Light, double textScale = 1, TimeProvider? clock = null, DrawnPlayer? player = null) => new(read ?? session.Read, palette, textScale)
     {
         WindowStartupLocation = WindowStartupLocation.Manual,
         Left = -5000,
@@ -49,6 +49,8 @@ public partial class WindowTests
         Change = session.Change,
         Publishing = session.Publishing,
         Browser = opened.Add,
+        Clock = clock ?? TimeProvider.System,
+        Player = () => player ?? new DrawnPlayer(),
         Data = @"D:\Primer\clipforge",
     };
 
@@ -479,6 +481,52 @@ public partial class WindowTests
         service.Instead["GET accounts"] = (200, TwoAccounts);
         block = await OpenPublishingAsync(window);
         await Until(() => ((AccountCard)CardOf(block, "a1").DataContext).To == "@invented");
+        window.MayClose = true;
+        window.Close();
+    });
+
+    /// <summary>docs/PUBLISH_SPEC.md: both halves in one window: turned on in the settings, the name is on the screen of clips, accepted, and it goes to that account.</summary>
+    [TestMethod]
+    public void Pub_FromTheSettingsToAnAcceptedClip() => OnWindowThread(async () =>
+    {
+        using var bench = new Bench();
+        var clip = FillClips(bench.Folder)[0];
+        using var service = new FakeZernio();
+        await using var session = OpenForPublishing(bench, service);
+        await session.Publisher.SaveKeyAsync(FakeZernio.Key);
+        service.Instead["GET accounts"] = (200, TwoAccounts);
+        var (clock, player) = (new ManualTime(), new DrawnPlayer());
+        var window = OfSettings(session, [], clock: clock, player: player);
+        window.Show();
+        window.OpenClips(ClipList.Waiting, clip);
+        var screen = (App.Screens.ClipsScreen)window.Place.Content;
+        await Until(() => screen.Foot.YesWords.Text == "Принять"); // it goes nowhere yet
+
+        var block = await OpenPublishingAsync(window);
+        await Until(() => block.Cards.Children.Count == 2 && StreamersOf(block)[0].Choice.IsEnabled);
+        Choose(StreamersOf(block)[0], "@invented_two");
+        await Until(() => ((AccountCard)CardOf(block, "a4").DataContext).Below.StartsWith("Стример ", StringComparison.Ordinal));
+        var card = CardOf(block, "a4");
+        card.Fold.IsExpanded = true;
+        window.UpdateLayout();
+        Toggle(card.Consent);
+        Toggle(card.Switch);
+        await Until(() => window.SaidWords.Text == "Публикация в @invented_two включена");
+
+        window.OpenClips(ClipList.Waiting, clip);
+        screen = (App.Screens.ClipsScreen)window.Place.Content;
+        await Until(() => screen.Foot.YesWords.Text == "Принять и опубликовать в @invented_two" && player.File is not null);
+        Assert.AreEqual("@invented_two", ((ClipPublication)screen.Publication.DataContext).Account);
+        player.Now = 1;
+        await Task.Delay(100);
+        clock.Add(ClipsPage.Hold);
+        await Task.Delay(100);
+        Click(screen.Foot.Yes);
+        await Until(() => bench.Look(d => Releases.Of(d.Connection, clip)) is { State: ReleaseState.Queued, Account: "a4" });
+        window.OpenClips(ClipList.Accepted, clip);
+        screen = (App.Screens.ClipsScreen)window.Place.Content;
+        await Until(() => screen.Publication.DataContext is ClipPublication { Account: "@invented_two", CanWithdraw: true });
+        Assert.IsEmpty(service.Posts);
         window.MayClose = true;
         window.Close();
     });
