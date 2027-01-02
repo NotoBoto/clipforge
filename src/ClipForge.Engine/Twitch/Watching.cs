@@ -239,11 +239,14 @@ internal sealed class Watching(DataFolder folder, Surroundings around, TechLog l
 
     private enum Video { None, Going, Downloaded, Cancelled }
 
-    /// <summary>How far the recording of the row has gone; Cancelled: by the user, and then the rest of the stream is not taken either (WATCH-2).</summary>
+    /// <summary>
+    /// How far the recording of the row has gone; Cancelled: by the user, and then the rest of the stream is not taken either (WATCH-2), but not
+    /// by a cancel from before the channel was deleted (DEL-6).
+    /// </summary>
     private static Video VideoOf(SqliteTransaction transaction, WatchedStream row) => row.Cancelled ? Video.Cancelled : transaction.Connection!.Query(
         """
         SELECT s.state, r.video_deleted_at IS NOT NULL,
-            ifnull((SELECT event FROM journal WHERE recording_id = r.id AND event IN ('RecordingCancelled', 'RecordingRequeued') ORDER BY id DESC LIMIT 1), '')
+            ifnull((SELECT event FROM journal WHERE recording_id = r.id AND event IN ('RecordingCancelled', 'RecordingRequeued', 'RecordingDeleted') ORDER BY id DESC LIMIT 1), '')
         FROM recordings r JOIN steps s ON s.recording_id = r.id AND s.name = 'Video' WHERE r.id = $id
         """,
         r => r.GetString(2) == nameof(JournalEvent.RecordingCancelled) ? Video.Cancelled

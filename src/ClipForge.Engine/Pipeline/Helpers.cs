@@ -36,15 +36,15 @@ public sealed class Helpers(TimeSpan limit)
     /// <summary>WIN-2: the step of the loop; the frames are made during a pause too (CAM-13).</summary>
     public Task<bool> StopStepAsync() => StopAsync(t => t.IsStep);
 
-    /// <summary>Does the work while nothing works for this recording; the others go on.</summary>
+    /// <summary>Does the work while nothing works for these recordings; the others go on.</summary>
     /// <returns>False: a program did not close, and the work was not done.</returns>
-    public async Task<bool> WithoutAsync(string recording, Action work)
+    public async Task<bool> WithoutAsync(IReadOnlyCollection<string> recordings, Action work)
     {
         lock (gate)
-            held.Add(recording);
+            held.UnionWith(recordings);
         try
         {
-            if (!await StopAsync(t => t.Recording == recording))
+            if (!await StopAsync(t => recordings.Contains(t.Recording)))
                 return false;
             work();
             return true;
@@ -52,7 +52,7 @@ public sealed class Helpers(TimeSpan limit)
         finally
         {
             lock (gate)
-                held.Remove(recording);
+                held.ExceptWith(recordings);
         }
     }
 

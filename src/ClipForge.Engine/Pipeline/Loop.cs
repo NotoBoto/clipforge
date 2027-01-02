@@ -23,8 +23,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private readonly CardGuard guard = new(around.Card);
 
     // Only for this start of `run`: when a waiting step is looked at again, and how much room it asked for.
-    private readonly Dictionary<long, DateTimeOffset> looks = [];
-    private readonly Dictionary<long, long> needs = [];
+    private readonly Dictionary<(string, long), DateTimeOffset> looks = []; // by the recording too: after a deletion (DEL-6) the base gives a number of a step again
+    private readonly Dictionary<(string, long), long> needs = [];
 
     private readonly SemaphoreSlim wake = new(0);
 
@@ -57,10 +57,13 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         TidyDaily();
         Recover();
         var isAsked = false;
+        TechLog? said = log; // once for a start: it is tried every round
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
             TidyDaily();
+            ChannelDeletion.Finish(database, around.OnDelete, said);
+            said = null;
             RequeueMissing();
             RestartPauses();
             if (Paused)
@@ -170,7 +173,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private DateTimeOffset NotBefore(StepRow step, DateTimeOffset now)
     {
         var at = step.FinishedAt is { } end ? end + (step.State == StepState.WaitsForSpace ? AfterSpaceStop : Pause(step)) : DateTimeOffset.MinValue;
-        return looks.TryGetValue(step.Id, out var look) && look > at && look <= now + Minute ? look : at;
+        return looks.TryGetValue(Key(step), out var look) && look > at && look <= now + Minute ? look : at;
     }
 
     /// <summary>
@@ -197,9 +200,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     private async Task TryAsync(StepRow row, CancellationToken cancel)
     {
         var step = around.Steps.Single(s => s.Name == row.Name);
-        var needed = needs.GetValueOrDefault(row.Id, row.Name == StepName.Video ? StepJob.DownloadReserve : ReserveOf(row));
+        var needed = needs.GetValueOrDefault(Key(row), row.Name == StepName.Video ? StepJob.DownloadReserve : ReserveOf(row));
         // DISK-1. A size that is not known yet counts as nothing; a file that may be there already is looked at by the step first (FILE-2).
-        if (row.Name == StepName.Video && (needs.ContainsKey(row.Id) || !File.Exists(Folder.Video(row.Recording)))
+        if (row.Name == StepName.Video && (needs.ContainsKey(Key(row)) || !File.Exists(Folder.Video(row.Recording)))
             && RecordingsLimit.Reached(database, (needed - StepJob.DownloadReserve) / 2) is { } full)
         {
             Wait(row, StepState.WaitsForLimit, full, Minute);
@@ -238,8 +241,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
             }
         }
 
-        looks.Remove(row.Id);
-        needs.Remove(row.Id);
+        looks.Remove(Key(row));
+        needs.Remove(Key(row));
         going = null;
         using var stepLog = TechLog.ForStep(Folder.Logs, row.Name.ToString(), around.Clock);
         stepLog.Write($"recording {row.Recording}, clip {row.Clip}, attempt {row.Attempts + 1}" + (card is null ? "" : $", video card: {card}"));
@@ -303,8 +306,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
         }
         catch (NoSpaceException e)
         {
-            needs[row.Id] = e.Needed;
-            looks[row.Id] = Now + Minute;
+            needs[Key(row)] = e.Needed;
+            looks[Key(row)] = Now + Minute;
             var left = NoSpace(around.FreeBytes(Folder.Root), e.Needed);
             CleanUp(row);
             Set(row, e.Limit is null ? StepState.WaitsForSpace : StepState.WaitsForLimit, e.Limit ?? left, row.Attempts);
@@ -517,8 +520,8 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     /// <summary>The numbers in the base are always the last ones, for `status`; said once for every wait and start of `run`.</summary>
     private void Wait(StepRow row, StepState state, string reason, TimeSpan next)
     {
-        var isNew = row.State != state || !looks.ContainsKey(row.Id);
-        looks[row.Id] = Now + next;
+        var isNew = row.State != state || !looks.ContainsKey(Key(row));
+        looks[Key(row)] = Now + next;
         if (isNew || row.Reason != reason)
             Set(row, state, reason, row.Attempts, silent: !isNew);
     }
@@ -528,7 +531,7 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
     // again once it was cancelled and nothing reads it.
     // KEEP-7: the check does not read the video.
     private const string AsRead = $"""
-        id = $id AND (state = 'Running' OR attempts = $was_attempts AND iif(state = 'WaitsForClipLook', 'Queued', state) = $was)
+        id = $id AND recording_id = $of AND (state = 'Running' OR attempts = $was_attempts AND iif(state = 'WaitsForClipLook', 'Queued', state) = $was)
         AND ({Steps.AreChecks}
             OR NOT EXISTS (SELECT 1 FROM recordings WHERE id = recording_id AND video_deleted_at IS NOT NULL))
         AND (state <> 'Done' OR EXISTS (SELECT 1 FROM steps other WHERE other.recording_id = steps.recording_id
@@ -537,7 +540,9 @@ public sealed class Loop(Database database, Surroundings around, TechLog log, Ac
 
     private bool IsAsRead(StepRow row) => database.Connection.Scalar<long>($"SELECT count(*) FROM steps WHERE {AsRead}", Read(row)) > 0;
 
-    private static (string, object?)[] Read(StepRow row) => [("$id", row.Id), ("$was", row.State.ToString()), ("$was_attempts", row.Attempts)];
+    private static (string, long) Key(StepRow row) => (row.Recording, row.Id);
+
+    private static (string, object?)[] Read(StepRow row) => [("$id", row.Id), ("$of", row.Recording), ("$was", row.State.ToString()), ("$was_attempts", row.Attempts)];
 
     /// <param name="ended">The step was going: pauses are counted from this moment.</param>
     private void Set(StepRow row, StepState state, string? reason, long attempts, bool ended = false, bool newRound = false,
