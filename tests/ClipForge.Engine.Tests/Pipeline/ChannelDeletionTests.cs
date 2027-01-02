@@ -467,6 +467,7 @@ public sealed class ChannelDeletionTests : IDisposable
             using (File.Open(Data.Video(Bench.First), FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 await DeleteAsync(session);
+                await LookedAgain(session); // or its round after the deletion may see the new day and make the daily copy together with this one
                 using var database = bench.Folder.Open();
                 bench.Folder.Clock.Time += TimeSpan.FromDays(1);
                 middle = Backup.Make(database, Backup.Daily);

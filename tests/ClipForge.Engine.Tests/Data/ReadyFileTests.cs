@@ -148,6 +148,31 @@ public class ReadyFileTests
         }
     }
 
+    /// <summary>An antivirus, an indexer or a copier opens what has just been written.</summary>
+    [TestMethod]
+    [DataRow(false, FileShare.ReadWrite)]
+    [DataRow(false, FileShare.Read)] // it does not even let the file be flushed
+    [DataRow(true, FileShare.ReadWrite)]
+    public void File2_AFileHeldForAMomentGetsItsName(bool isFolder, FileShare share)
+    {
+        var path = Path.Combine(folder.Data.Root, isFolder ? "frames" : "x.json");
+        var file = isFolder ? Path.Combine(ReadyFile.Part(path), "1.jpg") : ReadyFile.Part(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "x");
+        var other = new FileStream(file, FileMode.Open, FileAccess.Read, share);
+        Assert.ThrowsExactly<IOException>(() => ReadyFile.Commit(path, _ => null)); // for good: the error as it is
+        Assert.AreEqual((false, true), (Path.Exists(path), File.Exists(file)));
+
+        var letsGo = Task.Run(async () =>
+        {
+            await Task.Delay(300);
+            other.Dispose();
+        });
+        ReadyFile.Commit(path, _ => null);
+        letsGo.Wait();
+        Assert.IsTrue(Path.Exists(path) && !Path.Exists(ReadyFile.Part(path)));
+    }
+
     [TestMethod]
     public void File4_AFinishedStepLeavesUnknownNeighboursAlone()
     {

@@ -61,7 +61,7 @@ public static partial class Backup
                 throw new RefusedException("clipforge.db — не база ClipForge");
             var part = ReadyFile.Part(path);
             Write(connection, part);
-            File.Move(part, path);
+            ReadyFile.Move(part, path);
         }
         catch (SqliteException e) when (Database.Damaged(e) is { } refused)
         {

@@ -33,7 +33,7 @@ public partial class WindowTests
         await Until(() => tray.Icon.Text == "ClipForge: Ждём новых стримов"); // the first look comes with the window itself
         var quiet = tray.Icon.Icon;
         state = affair;
-        await window.RefreshAsync(); // the timer itself is asked above, not waited for
+        await ReadAnew(window); // the timer itself is asked above, not waited for
         Assert.IsFalse(window.IsVisible);
         Assert.AreEqual("ClipForge: Речь не распозналась", tray.Icon.Text);
         Assert.AreNotSame(quiet, tray.Icon.Icon);
@@ -113,7 +113,7 @@ public partial class WindowTests
         var window = new MainWindow(() => OverviewTests.State(), Palette.Light) { Seen = _ => seen++ };
         await Until(() => seen == 1);
         System.Windows.Input.FocusManager.SetFocusedElement(window, new TextBox());
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.AreEqual(2, seen);
         window.MayClose = true;
         window.Close();
@@ -194,7 +194,7 @@ public partial class WindowTests
         await Until(() => block.Switch.IsChecked == true); // from the start
         Toggle();
         await Until(() => !Kept());
-        await window.RefreshAsync();
+        await ReadAnew(window);
         Assert.IsFalse(block.Switch.IsChecked);
         Assert.AreEqual(0, sounds);
         Click(block.Listen);

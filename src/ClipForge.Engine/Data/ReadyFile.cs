@@ -49,8 +49,8 @@ public static class ReadyFile
                 act();
                 return;
             }
-            catch (Exception e) when (i < 20 && e is UnauthorizedAccessException
-                || i < 20 && e is IOException { HResult: unchecked((int)0x80070005) or unchecked((int)0x80070020) }) // ERROR_ACCESS_DENIED: a folder with a file that is held; ERROR_SHARING_VIOLATION
+            // ERROR_SHARING_VIOLATION; ERROR_ACCESS_DENIED: also of a folder with a file that is held.
+            catch (Exception e) when (i < 20 && e is UnauthorizedAccessException or IOException { HResult: unchecked((int)0x80070020) or unchecked((int)0x80070005) })
             {
                 Thread.Sleep(100);
             }
