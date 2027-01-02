@@ -11,9 +11,10 @@ namespace ClipForge.Engine.Tests.Pipeline;
 public sealed class InstallTests : IDisposable
 {
     private readonly Bench bench = new();
-    private readonly string root = Directory.CreateTempSubdirectory("clipforge test ").FullName; // with a space, as a user may have
+    private readonly TestFolder place = new();
 
-    private string Program => Path.Combine(root, "program");
+    private string Root => place.Data.Root;
+    private string Program => Path.Combine(Root, "a program"); // with a space, as a user may have
     private string App => Path.Combine(Program, "app");
     private string Previous => Path.Combine(Program, "app.previous");
     private string Base => bench.Folder.Data.Database;
@@ -21,7 +22,7 @@ public sealed class InstallTests : IDisposable
     public void Dispose()
     {
         bench.Dispose();
-        Directory.Delete(root, recursive: true);
+        place.Dispose(); // waits for what Windows still holds after a program has ended
     }
 
     [TestMethod]
@@ -97,12 +98,12 @@ public sealed class InstallTests : IDisposable
     {
         await bench.FillAsync();
         Assert.Contains("-Data", await InstallAsync(1, "one"));
-        await InstallAsync(1, "one", "-Data", root); // no base there
-        Assert.IsFalse(File.Exists(Path.Combine(root, "clipforge.db")));
+        await InstallAsync(1, "one", "-Data", Root); // no base there
+        Assert.IsFalse(File.Exists(Path.Combine(Root, "clipforge.db")));
         await InstallAsync(0, "one", "-Data", bench.Folder.Data.Root);
         await InstallAsync(0, "two");
 
-        var empty = Directory.CreateDirectory(Path.Combine(root, "empty")).FullName;
+        var empty = Directory.CreateDirectory(Path.Combine(Root, "empty")).FullName;
         await RunAsync(1, "-From", empty);
         await RunAsync(1, "-From", App);
         var bad = Make("bad");
@@ -139,7 +140,7 @@ public sealed class InstallTests : IDisposable
     /// <summary>A build: the programs of this very one without its tests.</summary>
     private string Make(string word)
     {
-        var folder = Path.Combine(root, word);
+        var folder = Path.Combine(Root, word);
         if (Directory.Exists(folder))
             return folder;
         Directory.CreateDirectory(folder);
